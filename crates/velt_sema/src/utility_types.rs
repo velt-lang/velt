@@ -595,7 +595,8 @@ impl Ctx<'_> {
         // `never`, and a generic alias reaches this with any key.
         let unknown = self.dynamic(t) == Some(crate::any::Dynamic::Unknown);
         for key in &keys {
-            if names.contains(key) || (unknown && op == "Omit") {
+            // Nor in the type of a `...rest` (`FnCx::parameter_rest`, which is written nowhere).
+            if names.contains(key) || ((unknown || span == Span::DUMMY) && op == "Omit") {
                 continue;
             }
             let shown = self.display(t);

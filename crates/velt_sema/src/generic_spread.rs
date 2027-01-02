@@ -281,6 +281,35 @@ impl Ctx<'_> {
         Some(names)
     }
 
+    /// The requirement of a `...rest` of a value of type `from`, which is a `rest`: `from` is an
+    /// object type whose fields are all there is of its values (a class without `private` fields).
+    fn reduce_rest(&mut self, from: TyId, rest: TyId, span: Span) -> TyId {
+        if self.ty.has_error(rest) {
+            return rest;
+        }
+        let hidden = (self.class_of(from).and_then(|(d, _)| self.adt(d))).is_some_and(|a| {
+            let private = |f: &crate::defs::FieldInfo| {
+                f.private_to.is_some() && !f.name.starts_with(velt_syntax::ast::PRIVATE_NAME_PREFIX)
+            };
+            a.fields.iter().any(private)
+        });
+        let whole = self.spread_part_fields(from).is_some() && !hidden;
+        if !whole || self.spread_part_fields(rest).is_none() {
+            let tn = self.display(from);
+            self.error(
+                Diagnostic::error(
+                    format!("`...rest` of a value of type `{tn}` is not supported yet in a generic function"),
+                    span,
+                )
+                .with_note("`...rest` of a type parameter takes the rest of an object type, an interface of fields or a class instance without `private` fields"),
+            );
+            return self.ty.error;
+        }
+        let spreads = &mut self.object_copies.type_spreads;
+        spreads.push((from, span, rest, vec![]));
+        rest
+    }
+
     /// The requirement `TyOp::Convert` number `c` with known arguments `[from, to]`: `to` when
     /// a value of `from` is a `to` without a copy (or, for a spread built as `to`, has its
     /// fields), else `Error`, reported at `span`.
@@ -293,6 +322,8 @@ impl Ctx<'_> {
             [from, to, name, _] => (from, to, Some((name, true))),
             // The sources of an `Object.assign` (`FnCx::one_class_source`).
             [sources] => return self.reduce_assign_sources(sources, span),
+            // A `...rest` of a value of the first (`FnCx::parameter_rest`).
+            [from, rest, _, _, _] => return self.reduce_rest(from, rest, span),
             _ => return self.ty.error,
         };
         // A value of a generic body converted to a dynamic type (`never_call`): at this

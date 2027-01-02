@@ -10,13 +10,14 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind, TyOp, UseMode};
 
 impl FnCx<'_, '_> {
-    /// Is `t` a type whose fields are known only per instantiation: a type parameter, or a
-    /// deferred intersection or spread?
+    /// Is `t` a type whose fields are known only per instantiation: a type parameter, a deferred
+    /// intersection or spread, or the rest of such a value (`object_rest.rs`)?
     pub(super) fn deferred_object(&self, t: TyId) -> bool {
-        matches!(
-            self.cx.ty.kind(t),
-            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, _)
-        )
+        match self.cx.ty.kind(t) {
+            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, _) => true,
+            TyKind::Op(TyOp::Inline(f), _) => self.is_rest_form(*f),
+            _ => false,
+        }
     }
 
     /// Does object literal `props` spread a value whose fields are known only per instantiation?

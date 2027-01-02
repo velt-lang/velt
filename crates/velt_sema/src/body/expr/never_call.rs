@@ -169,7 +169,7 @@ impl FnCx<'_, '_> {
 
     /// Records the requirement `TyOp::Convert` over `args` of the expression that `key` names
     /// (`inst_sites::convert_site`), reported at its span.
-    pub(super) fn requirement(&mut self, args: Vec<TyId>, key: (TyId, TyId, Span)) {
+    pub(in crate::body) fn requirement(&mut self, args: Vec<TyId>, key: (TyId, TyId, Span)) {
         let span = key.2;
         let (_, op) = self.cx.convert_op(args, self.module, span);
         self.cx.type_level.converts.insert(key, op);

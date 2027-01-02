@@ -1,0 +1,16 @@
+// A `...rest` of a type parameter's value where the type argument is a class with a `private` field,
+// which JavaScript copies and the rest's type lacks: reported with the call that makes it so.
+class Hidden {
+  constructor(
+    public kind: string,
+    private secret: number,
+  ) {}
+  read(): number {
+    return this.secret;
+  }
+}
+function rest<T extends { kind: string }>(t: T): number {
+  const { kind, ...others } = t;
+  return Object.keys(others).length + kind.length;
+}
+console.log(rest(new Hidden("h", 1)));

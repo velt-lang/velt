@@ -33,6 +33,9 @@ pub(crate) struct Form {
     /// The requirement of a write `x[k] = v` (`Intrinsic::KeyWrite`): as `read`, and the
     /// object type `T` is at each instantiation has a field assigned (`Program::assigned_objects`).
     write: bool,
+    /// The type of a `...rest` of a type parameter's value (`FnCx::parameter_rest`), an `Omit<T, K>`:
+    /// its objects list their keys as the value they are the rest of does.
+    rest: bool,
 }
 
 /// The forms, and each one's id by where it is written and how.
@@ -396,6 +399,7 @@ impl Ctx<'_> {
                         ty: t.clone(),
                         read: false,
                         write: false,
+                        rest: false,
                     };
                     self.type_level.inline.add(key, new)
                 }
@@ -438,6 +442,7 @@ impl Ctx<'_> {
                     ty: t.clone(),
                     read,
                     write,
+                    rest: false,
                 };
                 self.type_level.inline.add(key, new)
             }
@@ -481,7 +486,46 @@ impl Ctx<'_> {
             self.type_level.mentioned.types.clear();
         }
         let t = self.subst(body, &args);
-        self.reduce_known_intersection(t)
+        let t = self.reduce_known_intersection(t);
+        self.note_rest_order(i, &args, t);
+        t
+    }
+
+    /// Form `i` is the type of a `...rest` of a type parameter's value, from now on.
+    pub(crate) fn rest_form(&mut self, i: u32) {
+        let form = &mut self.type_level.inline.forms[i as usize];
+        if std::mem::replace(&mut form.rest, true) {
+            return;
+        }
+        // Where it was reduced before, as the result of a function that was called.
+        let mut reduced = vec![];
+        for (&op, &t) in &self.type_level.reduced {
+            match self.ty.kind(op) {
+                TyKind::Op(TyOp::Inline(k), args) if *k == i => reduced.push((op, args.clone(), t)),
+                _ => {}
+            }
+        }
+        reduced.sort_by_key(|r| r.0);
+        for (_, args, t) in reduced {
+            self.note_rest_order(i, &args, t);
+        }
+    }
+
+    /// The objects of `t`, which form `i` is at `args`, list their keys as those they are the rest of
+    /// do. Noted where the type is made: the code generated for `JSON.stringify` reads it.
+    fn note_rest_order(&mut self, i: u32, args: &[TyId], t: TyId) {
+        let f = &self.type_level.inline.forms[i as usize];
+        let (ast::TypeExprKind::Named { args: of, .. }, true) = (&f.ty.kind, f.rest) else {
+            return;
+        };
+        let Some(whole) = of.first().cloned() else {
+            return;
+        };
+        let mut env = TyEnv::new(f.module, &f.params);
+        env.args = args.to_vec();
+        let from = self.resolve_type(&whole, &env);
+        let from = self.subst(from, args);
+        self.note_parts_order(&[from], t);
     }
 
     /// `body`, the type of a read `x[k]` (form `form`, `T[K]`, at known arguments), when `K` is
@@ -697,6 +741,6 @@ crate::units::codec::structs! {
         forms, ids, reads, written,
     }
     Form {
-        module, params, this_ty, ty, read, write,
+        module, params, this_ty, ty, read, write, rest,
     }
 }
