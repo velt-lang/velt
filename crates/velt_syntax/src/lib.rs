@@ -405,6 +405,24 @@ pub fn token_ranges(src: &str) -> Vec<std::ops::Range<u32>> {
     lexer.toks.iter().map(|t| t.lo..t.hi).collect()
 }
 
+/// Byte ranges of the tokens of `src`, in source order, as [`parse_with`] reads it with `opts`:
+/// a text, each part of a template between its values, a regular expression and a run of JSX
+/// text are one token each, and what lies between two tokens is white space and comments. For
+/// tools that write the source again without those (`velt_js`). This parses the file.
+pub fn token_ranges_as(src: &str, opts: &ParseOptions) -> Vec<std::ops::Range<u32>> {
+    on_parser_thread(|| {
+        let mut parser = parser::Parser::new(FileId(0), src);
+        parser.plain_ts = opts.plain_ts;
+        parser.typescript = opts.plain_ts || opts.tsx;
+        if opts.for_js {
+            parser.read_for_js();
+        }
+        parser.ambient = Some(vec![]);
+        let _ = parser.parse_module();
+        parser.token_ranges()
+    })
+}
+
 /// The first `this: T` parameter of `src` (`function f(this: T, x: A)`, `(this: void) => R`),
 /// if any. The AST does not keep them, so tools that print the AST back (`velt fmt`) must not
 /// rewrite such a file.

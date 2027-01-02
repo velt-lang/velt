@@ -36,9 +36,9 @@ export function linuxOpenDir(arch: string): i32 {
   return arch == "arm64" ? 0x8c000 : 0;
 }
 
-/** Whether the program runs on macOS, whose `open` flags and errno numbers differ from Linux's. */
+/** Whether the program runs on macOS or iOS, whose `open` flags and errno numbers differ from Linux's. */
 export function isMac(): bool {
-  return platform() == "darwin";
+  return platform() == "darwin" || platform() == "ios";
 }
 
 /** Whether the program is a WebAssembly one, whose `open` flags are wasi-libc's. */
