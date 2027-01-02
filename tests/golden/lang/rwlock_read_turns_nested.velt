@@ -1,0 +1,236 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// The readers of this program take turns (`mixes`), and their reads nest: two stores in both orders, three
+// in a ring, four deep, one in itself, in a `write` of another, beside writers, and left by a throw.
+// None waits for another for ever. Node, with `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Store {
+  nodes: Node[] = [];
+  size = 0;
+}
+
+class Hold {
+  n: Node | null = null;
+}
+
+type S = shared<RwLock<Store>>;
+
+function made(k: number): S {
+  const s: S = shared(new RwLock<Store>(new Store()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      g.nodes.push(new Node(k + i));
+    }
+  });
+  return s;
+}
+
+function good(s: S, k: number): boolean {
+  return s.read((g) => {
+    for (let i = 0; i < 4; i++) {
+      if (
+        g.nodes[i]!.id !== k + i || g.nodes[i]!.text !== `node ${k + i}, long enough for the heap`
+      ) {
+        return false;
+      }
+    }
+    return g.nodes.length === 4;
+  });
+}
+
+// What makes the program's readers take turns.
+function mixes(s: S, mine: Hold, c: Node, many: boolean): number {
+  return s.read((g) => {
+    const h = many ? mine : new Hold();
+    h.n = c;
+    h.n = c;
+    return g.nodes.length;
+  });
+}
+
+function two(x: S, y: S, id: number): number {
+  return x.read((g) => {
+    const own = g.nodes[id % 4]!;
+    const l: Node[] = [own, g.nodes[0]!];
+    const k = y.read((h) => {
+      l.push(own);
+      const o = h.nodes[id % 4]!;
+      const m = [o, o];
+      return m.length + o.id;
+    });
+    return k + l.length + own.id + l[2]!.id;
+  });
+}
+
+function both(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  sum += id % 2 === 0 ? two(a, b, id) : two(b, a, id);
+  return sum;
+}
+
+function ring(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  sum += id % 3 === 0 ? two(a, b, id) : id % 3 === 1 ? two(b, c, id) : two(c, a, id);
+  return sum;
+}
+
+function deep(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  sum += a.read((g) => {
+    const o = g.nodes[1]!;
+    return b.read(
+      (h) => c.read(
+        (i) => a.read((j) => {
+          const l = [o, h.nodes[2]!, i.nodes[3]!, j.nodes[0]!];
+          return l.length + l[0]!.id + l[1]!.id + l[2]!.id;
+        }),
+      ),
+    ) +
+      o.id;
+  });
+  sum += c.read(
+    (g) => b.read((h) => a.read((i) => g.nodes[0]!.id + h.nodes[0]!.id + i.nodes[0]!.id)),
+  );
+  return sum;
+}
+
+function same(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  sum += a.read((g) => {
+    const o = g.nodes[2]!;
+    return a.read((h) => {
+      const l = [o, h.nodes[2]!];
+      return l[0] === l[1] ? l[0]!.id : -1000;
+    }) +
+      o.id;
+  });
+  return sum;
+}
+
+function inwrite(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  if (id % 2 === 0) {
+    sum += a.write((g) => {
+      g.size++;
+      const n2 = new Node(1);
+      g.nodes[1] = n2;
+      return b.read((h) => h.nodes[1]!.id) + g.nodes[1]!.id;
+    });
+  } else {
+    sum += b.read((h) => {
+      const o = h.nodes[3]!;
+      return a.read((g) => g.nodes[1]!.id) + o.id;
+    });
+  }
+  return sum;
+}
+
+function writers(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  if (r % 8 === id) {
+    [a, b, c][id % 3]!.write((g) => {
+      const i = r % 4;
+      g.nodes[i] = new Node(g.nodes[i]!.id);
+    });
+  }
+  sum += id % 2 === 0 ? two(a, b, id) : two(b, c, id) + two(c, a, id);
+  return sum;
+}
+
+function throws(id: number, r: number, a: S, b: S, c: S): number {
+  let sum = 0;
+  try {
+    sum += a.read((g) => {
+      const o = g.nodes[1]!;
+      if (r % 3 === id % 3) {
+        throw new Error("out");
+      }
+      return b.read((h) => {
+        if (r % 5 === 0) {
+          throw new Error("in");
+        }
+        return h.nodes[0]!.id + o.id;
+      });
+    });
+  } catch (e) {
+    sum += 1;
+  }
+  try {
+    sum += b.read((g) => {
+      try {
+        return a.read((h) => {
+          if (r % 2 === 0) {
+            throw new Error("x");
+          }
+          return h.nodes[0]!.id;
+        });
+      } catch (e) {
+        return g.nodes[1]!.id;
+      }
+    });
+  } catch (e) {
+    sum += 2;
+  }
+  return sum;
+}
+
+function way(k: string, id: number, r: number, a: S, b: S, c: S): number {
+  switch (k) {
+    case "both":
+      return both(id, r, a, b, c);
+    case "ring":
+      return ring(id, r, a, b, c);
+    case "deep":
+      return deep(id, r, a, b, c);
+    case "same":
+      return same(id, r, a, b, c);
+    case "inwrite":
+      return inwrite(id, r, a, b, c);
+    case "writers":
+      return writers(id, r, a, b, c);
+    case "throws":
+      return throws(id, r, a, b, c);
+  }
+  return -1;
+}
+
+async function task(k: string, id: number, a: S, b: S, c: S): Promise<number> {
+  let sum = 0;
+  const mine = new Hold();
+  const n = new Node(900);
+  for (let r = 0; r < 60; r++) {
+    sum += way(k, id, r, a, b, c) + mixes(a, mine, n, r % 2 === 0);
+    if (r % 16 === 0) {
+      await Promise.resolve(0);
+    }
+  }
+  return sum + (mine.n?.id ?? 0);
+}
+
+async function main(): Promise<void> {
+  for (const k of ["both", "ring", "deep", "same", "inwrite", "writers", "throws"]) {
+    const a = made(0);
+    const b = made(10);
+    const c = made(20);
+    const ts: Promise<number>[] = [];
+    for (let i = 0; i < 8; i++) {
+      ts.push(spawn(task(k, i, a, b, c)));
+    }
+    const got: number[] = [];
+    for (const t of ts) {
+      got.push(await t);
+    }
+    console.log(k, got.join(), good(a, 0), good(b, 10), good(c, 20));
+  }
+}
+
+main();

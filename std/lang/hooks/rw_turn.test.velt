@@ -1,0 +1,88 @@
+// velt/lang/hooks (tests): an `RwLock`'s reads in a program whose readers take turns (rw_turn.velt), run by
+// `velt test std/`: who holds the turn, in a nested read and after one, and that no two hold it.
+import { describe, expect, it } from "velt/test";
+import { rwReadInTurn, rwReadInTurnUnlock } from "velt/lang/hooks/rw_turn";
+import { WORDS } from "velt/lang/hooks/rw_read";
+import { rwWrite, rwWriteUnlock } from "velt/lang/hooks/rw_write";
+import { abandonReads, R_TURN, R_TURNS } from "velt/lang/hooks/rw_self";
+import { tryLockExclusive, unlockExclusive } from "velt/lang/hooks/rw_lock";
+import * as h from "velt/lang/hooks/rw_reader";
+import * as mr from "velt/lang/hooks/mem_raw";
+
+/** A new `RwLock`'s words, from the C library: they live to the end of the run. */
+function lock(): usize {
+  return mr.lastingZeroed(WORDS * 8);
+}
+
+/** Is the turn at `turn` free? */
+function free(turn: usize): bool {
+  const got = tryLockExclusive(turn);
+  if (got) {
+    unlockExclusive(turn);
+  }
+  return got;
+}
+
+/** Reads the locks at `p` and `q` in each other `n` times, counting in `at` without an atomic. */
+async function reads(p: usize, q: usize, at: usize, n: i64): Promise<void> {
+  for (let i: i64 = 0; i < n; i++) {
+    const a = rwReadInTurn(p, 0);
+    mr.st(at, mr.ld(at) + 1);
+    const b = rwReadInTurn(q, a & ~(7 as usize));
+    mr.st(at, mr.ld(at) + 1);
+    rwReadInTurnUnlock(q, b);
+    mr.st(at, mr.ld(at) + 1);
+    rwReadInTurnUnlock(p, a);
+  }
+}
+
+describe("reads in turn", () => {
+  it("hold the turn from the first lock to the last unlock", () => {
+    const p = lock();
+    const q = lock();
+    const a = rwReadInTurn(p, 0);
+    const r = h.reader();
+    const turn = mr.ld(r + R_TURN);
+    expect(turn !== 0).toBe(true);
+    expect(free(turn)).toBe(false);
+    expect(h.depth(r)).toBe(1);
+    const b = rwReadInTurn(q, r);
+    const c = rwReadInTurn(p, r);
+    expect(h.depth(r)).toBe(3);
+    expect(mr.ld32(r + R_TURNS)).toBe(3);
+    rwReadInTurnUnlock(p, c);
+    rwReadInTurnUnlock(q, b);
+    expect(free(turn)).toBe(false);
+    rwReadInTurnUnlock(p, a);
+    expect(free(turn)).toBe(true);
+    expect(h.depth(r)).toBe(0);
+    rwWriteUnlock(p, rwWrite(p, 0));
+  });
+
+  it("give the turn back where a panic ended them", () => {
+    const p = lock();
+    const r = h.reader();
+    rwReadInTurn(p, r);
+    rwReadInTurn(lock(), r);
+    const turn = mr.ld(r + R_TURN);
+    abandonReads();
+    expect(free(turn)).toBe(true);
+    expect(mr.ld(r + R_TURN)).toBe(0);
+    rwReadInTurnUnlock(p, rwReadInTurn(p, r));
+    expect(free(turn)).toBe(true);
+  });
+
+  it("run one at a time, nested in both orders", async () => {
+    const p = lock();
+    const q = lock();
+    const at = mr.lastingZeroed(8);
+    const all: Promise<void>[] = [];
+    for (let i = 0; i < 8; i++) {
+      all.push(spawn(reads(i % 2 === 0 ? p : q, i % 2 === 0 ? q : p, at, 2000)));
+    }
+    for (const t of all) {
+      await t;
+    }
+    expect(mr.ld(at)).toBe(8 * 2000 * 3);
+  });
+});

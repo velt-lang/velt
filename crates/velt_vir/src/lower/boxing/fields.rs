@@ -106,6 +106,8 @@ fields! {
     lock_builds
     gens_ask
     read_indirect
+    as_caller
+    reads_mixed
 }
 
 impl Boxing {

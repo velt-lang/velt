@@ -1,0 +1,82 @@
+// check: no leaks
+// An object that a `read` callback makes and stores into the caller's containers as an interface value stays
+// the same object there: what the callback changes afterwards is seen through the container, as in JavaScript
+// (#8656). Also where the callback puts an object of the caller's into it after that.
+class Item {
+  n = 0;
+  text = "an item with a text on the heap";
+}
+
+interface Holder {
+  size(): number;
+}
+
+class Box implements Holder {
+  k = 0;
+  item: Item | null = null;
+  size(): number {
+    return this.k + (this.item === null ? 0 : this.item.n + this.item.text.length);
+  }
+  put(item: Item): void {
+    this.item = item;
+  }
+}
+
+class Fixed implements Holder {
+  readonly item: Item;
+  k = 0;
+  constructor(item: Item) {
+    this.item = item;
+  }
+  size(): number {
+    return this.item.n * 100 + this.k;
+  }
+}
+
+class Store {
+  items: Item[] = [new Item()];
+}
+
+function main(): void {
+  const store = new RwLock<Store>(new Store());
+  const item = new Item();
+  item.n = 7;
+  for (let round = 0; round < 300; round++) {
+    const list: Holder[] = [];
+    const map = new Map<number, Holder>();
+    const one: { held: Holder | null } = { held: null };
+    let last: Holder | null = null;
+    const fixed: Holder[] = [];
+    store.read((s) => {
+      const box = new Box();
+      list.push(box);
+      box.k = 5;
+      list.push(box);
+      map.set(1, box);
+      one.held = box;
+      last = box;
+      box.put(item);
+      box.k += list[0].size();
+      const f = new Fixed(item);
+      fixed.push(f);
+      f.k = 3;
+      fixed.push(new Fixed(new Item()), f);
+      return s.items.length;
+    });
+    item.n = round % 3;
+    if (round % 100 === 0) {
+      console.log(
+        list.map((h) => h.size()).join(" "),
+        map.get(1)!.size(),
+        one.held!.size(),
+        last!.size(),
+        list[0] === map.get(1),
+        fixed.map((h) => h.size()).join(" "),
+      );
+    }
+    item.n = 7;
+  }
+  console.log(item.n, item.text);
+}
+
+main();

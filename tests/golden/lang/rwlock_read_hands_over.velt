@@ -1,0 +1,221 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// What a `read` callback of an `RwLock` runs puts an object into a list of the code outside every read: a
+// constructor, by its parameter, by what the new object holds or in a field's initializer, a class's own
+// iterator and `toJSON`, a method on a union of two classes, and a generator that is sent the object.
+// Node, with `read(f)` as `f(value)`, prints the same.
+class Item {
+  constructor(public n: number) {}
+  v: number[] = [1, 2, 3];
+}
+
+class Plain {
+  name = "p";
+  xs: Item[] = [new Item(1), new Item(2)];
+}
+
+class Keep {
+  all: Item[] = [];
+}
+
+class Other {
+  all: Item[] = [];
+}
+
+class Given {
+  constructor(k: Keep, m: Item) {
+    k.all.push(m);
+  }
+}
+
+class Held {
+  constructor(public k: Keep, m: Item) {
+    this.k.all.push(m);
+  }
+}
+
+class Derived extends Held {
+  z = 1;
+  constructor(k: Keep, m: Item) {
+    super(k, m);
+    this.z = 2;
+  }
+}
+
+class Base {
+  constructor(public k: Keep, public m: Item) {}
+}
+
+class Inits extends Base {
+  z: number = this.k.all.push(this.m);
+}
+
+class Steps {
+  constructor(public k: Keep, public m: Item) {}
+  *[Symbol.iterator](): Generator<number> {
+    this.k.all.push(this.m);
+    yield 1;
+  }
+}
+
+class Json {
+  constructor(public k: Keep, public m: Item) {}
+  toJSON(): number {
+    this.k.all.push(this.m);
+    return 1;
+  }
+}
+
+interface Box {
+  put(x: Item): void;
+}
+
+class One implements Box {
+  n: Item | null = null;
+  put(x: Item): void {
+    this.n = x;
+  }
+}
+
+class Two implements Box {
+  ns: Item[] = [];
+  put(x: Item): void {
+    this.ns.push(x);
+  }
+}
+
+function put(k: Keep | Other, m: Item): void {
+  k.all.push(m);
+}
+
+function* taker(k: Keep): Generator<number, void, Item> {
+  let x = yield 0;
+  while (true) {
+    k.all.push(x);
+    x = yield k.all.length;
+  }
+}
+
+function* echo(k: Keep): Generator<Item | null, void, Item> {
+  let x = yield null;
+  while (true) {
+    k.all.push(x);
+    x = yield x;
+  }
+}
+
+function* pairs(k: Keep): Generator<number, void, [Item, number]> {
+  let x = yield 0;
+  while (true) {
+    k.all.push(x[0]);
+    x = yield x[1];
+  }
+}
+
+function run(form: string, p: shared<RwLock<Plain>>, inside: boolean): void {
+  const k = new Keep();
+  const u: Keep | Other = k.all.length > 0 ? new Other() : k;
+  const bs: Box[] = [new One(), new Two()];
+  const g = taker(k);
+  const e = echo(k);
+  const q = pairs(k);
+  g.next(new Item(0));
+  e.next(new Item(0));
+  q.next([new Item(0), 0]);
+  let s = 0;
+  for (let i = 0; i < 50; i++) {
+    const out = new Item(i);
+    s += p.read((v) => {
+      const m = inside ? new Item(i) : out;
+      let t = v.xs.length;
+      switch (form) {
+        case "given":
+          new Given(k, m);
+          break;
+        case "held":
+          new Held(k, m);
+          break;
+        case "derived":
+          t += new Derived(k, m).z;
+          break;
+        case "inits":
+          t += new Inits(k, m).z > 0 ? 1 : 0;
+          break;
+        case "iterator":
+          for (const x of new Steps(k, m)) {
+            t += x;
+          }
+          break;
+        case "spread":
+          t += [...new Steps(k, m)].length;
+          break;
+        case "json":
+          t += JSON.stringify(new Json(k, m)).length;
+          break;
+        case "union":
+          put(k, m);
+          break;
+        case "local":
+          u.all.push(m);
+          break;
+        case "bound": {
+          const ys = [new One(), bs[1]!];
+          ys[1]!.put(m);
+          ys[0]!.put(m);
+          k.all.push(m);
+          break;
+        }
+        case "sent":
+          t += g.next(m).value ?? 0;
+          break;
+        case "echoed": {
+          const x = e.next(m).value;
+          t += x ? x.n : 0;
+          break;
+        }
+        case "pair":
+          t += q.next([m, 3]).value ?? 0;
+          break;
+        case "closure": {
+          const f = (x: Item) => {
+            g.next(x);
+          };
+          f(m);
+          break;
+        }
+      }
+      return t;
+    });
+  }
+  let h = 0;
+  for (const x of k.all) {
+    h += x.n * x.v.length + x.v[2]!;
+  }
+  console.log(form, inside, s, k.all.length, h);
+}
+
+function main() {
+  const p = shared(new RwLock(new Plain()));
+  for (const form of [
+    "given",
+    "held",
+    "derived",
+    "inits",
+    "iterator",
+    "spread",
+    "json",
+    "union",
+    "local",
+    "bound",
+    "sent",
+    "echoed",
+    "pair",
+    "closure",
+  ]) {
+    run(form, p, false);
+    run(form, p, true);
+  }
+}
+
+main();

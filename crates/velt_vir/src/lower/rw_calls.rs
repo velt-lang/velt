@@ -6,6 +6,12 @@
 //! site names the call it lowers ([`LockCall`]), and this picks the hook: their arguments are the
 //! old runtime functions', an address passed as a `usize`.
 
+mod as_caller;
+mod stored_as;
+mod whose;
+pub(super) use as_caller::AsCaller;
+pub(super) use whose::Whose;
+
 use crate::lower::hook_calls::{self as hooks, ty, Call, Construct, HookTy};
 use crate::lower::{cint, ice, FnLower};
 use crate::vir::{Operand, Place, Rvalue, Ty};
@@ -24,14 +30,22 @@ pub(super) enum LockCall {
     /// `rwRead` / `rwReadUnlock`: a shared `read`.
     RwLockRead,
     RwLockReadUnlock,
-    /// `rwWrite` / `rwWriteUnlock`: a `write`, or a `read` its value can't share.
+    /// `rwWrite` / `rwWriteUnlock`: a `write`.
     RwLockWrite,
     RwLockWriteUnlock,
+    /// `rwReadAlone` / `rwReadAloneUnlock`: a `read` of a value readers can't share.
+    RwLockReadAlone,
+    RwLockReadAloneUnlock,
+    /// `rwReadInTurn` / `rwReadInTurnUnlock`: a shared `read` in a program whose readers take turns
+    /// (whose.rs).
+    RwLockReadInTurn,
+    RwLockReadInTurnUnlock,
     /// Read mode's calls (read_mode.velt).
     LkMode,
     LkWrite,
     LkLeave,
     LkLeaveTo,
+    LkAsCaller,
     LkKeepMade,
     LkShareMade,
     LkKeptAgain,
@@ -71,6 +85,24 @@ impl FnLower<'_, '_> {
                 let call = hooks::rw_write(self, c, p, reader);
                 put(self, call, dest);
             }
+            LockCall::RwLockReadAlone => {
+                let (p, reader) = (word(self), word(self));
+                let call = hooks::rw_read_alone(self, c, p, reader);
+                put(self, call, dest);
+            }
+            LockCall::RwLockReadAloneUnlock => {
+                let (p, how) = (word(self), word(self));
+                hooks::rw_read_alone_unlock(self, c, p, how).emit(self);
+            }
+            LockCall::RwLockReadInTurn => {
+                let (p, reader) = (word(self), word(self));
+                let call = hooks::rw_read_in_turn(self, c, p, reader);
+                put(self, call, dest);
+            }
+            LockCall::RwLockReadInTurnUnlock => {
+                let (p, how) = (word(self), word(self));
+                hooks::rw_read_in_turn_unlock(self, c, p, how).emit(self);
+            }
             LockCall::RwLockReadUnlock => {
                 let (p, how) = (word(self), word(self));
                 hooks::rw_read_unlock(self, c, p, how).emit(self);
@@ -96,8 +128,18 @@ impl FnLower<'_, '_> {
                 let call = hooks::lk_leave_to(self, c, ty::U64::arg(levels));
                 put(self, call, dest);
             }
+            LockCall::LkAsCaller => {
+                let to = a
+                    .next()
+                    .unwrap_or_else(|| ice("lkAsCaller without its depth"));
+                let call = hooks::lk_as_caller(self, c, ty::U64::arg(to));
+                put(self, call, dest);
+            }
             LockCall::LkMode => {
-                let call = hooks::lk_mode(self, c);
+                let call = match self.cx.boxing.as_caller.get() {
+                    true => hooks::lk_caller_mode(self, c),
+                    false => hooks::lk_mode(self, c),
+                };
                 put(self, call, dest);
             }
             _ => self.rw_call_void(r, a.collect()),
@@ -139,11 +181,15 @@ impl FnLower<'_, '_> {
             LockCall::RwLockRead
             | LockCall::RwLockWrite
             | LockCall::RwLockReadUnlock
-            | LockCall::RwLockWriteUnlock => {
+            | LockCall::RwLockWriteUnlock
+            | LockCall::RwLockReadAlone
+            | LockCall::RwLockReadAloneUnlock
+            | LockCall::RwLockReadInTurn
+            | LockCall::RwLockReadInTurnUnlock => {
                 ice("an RwLock read or write in a program sema demanded no RwLock hooks for")
             }
             LockCall::LkMode | LockCall::LkKeptAgain | LockCall::LkKeptBefore => cint(0, Ty::U8),
-            LockCall::LkLeaveTo => {
+            LockCall::LkLeaveTo | LockCall::LkAsCaller => {
                 (args.into_iter().next()).unwrap_or_else(|| ice("lkLeaveTo without its levels"))
             }
             _ => return,

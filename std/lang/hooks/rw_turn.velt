@@ -1,0 +1,78 @@
+// velt/lang/hooks (internal): `RwLock.read` in a program whose readers take turns (velt_vir
+// lower/rw_calls/whose.rs): one of its reads may change an object and can't tell whether it is the
+// caller's, so no two callbacks may run at once, as each counts what it refers to without an atomic.
+//
+// The locks stay shared, and there is one turn for the whole program, which a thread holds while it
+// runs such callbacks and gives up while it waits for the lock of a read nested in them. So nobody
+// waits for a lock while holding the turn: who holds it goes on and gives it up, and what waits for
+// each other here would wait for each other with shared reads too. (A lock held alone by each
+// reader in turn is no way: one that reads A and B in it and one that reads B and A in it would wait
+// for each other.) A `with` and a `write` stop the program in such a callback as in any read.
+
+import { noInline, statePoll } from "velt/lang/intrinsics";
+import * as l from "./rw_lock";
+import * as h from "./rw_reader";
+import * as m from "./mem_raw";
+import { EXCLUSIVE, lockSlow, rwRead, rwReadUnlock } from "./rw_read";
+import { R_TURN, R_TURN_END, R_TURNS } from "./rw_self";
+import { fnAddress } from "velt/lang/intrinsics";
+
+/** The low bits of a read's `how` beside the record (rw_read.velt `HOW`). */
+const HOW: usize = 7;
+
+/** The address of the turn: a lock (rw_lock.velt) in memory of its own cache lines, once made. */
+const TURN = new Atomic<usize>(0);
+
+/** `rwRead` of the `RwLock` at `p` in such a program: how it went in. */
+export function rwReadInTurn(p: usize, reader: usize): usize {
+  const r = reader !== 0 ? reader : h.reader();
+  const outer = m.ld32(r + R_TURNS);
+  if (outer !== 0) {
+    giveUp(r);
+  }
+  const how = rwRead(p, r);
+  const at = TURN.load("acquire");
+  const turn = at !== 0 ? at : made();
+  if (!l.tryLockExclusive(turn)) {
+    lockSlow(turn, EXCLUSIVE);
+  }
+  m.st(r + R_TURN, turn);
+  m.st(r + R_TURN_END, fnAddress(abandoned));
+  m.st32(r + R_TURNS, outer + 1);
+  return how;
+}
+
+/** The end of the read that `rwReadInTurn` returned `how` for. */
+export function rwReadInTurnUnlock(p: usize, how: usize): void {
+  const r = how & ~HOW;
+  const left = m.ld32(r + R_TURNS) - 1;
+  m.st32(r + R_TURNS, left);
+  if (left === 0) {
+    giveUp(r);
+  }
+  rwReadUnlock(p, how);
+}
+
+/** The thread of record `r`, which holds the turn, gives it up. */
+function giveUp(r: usize): void {
+  const turn = m.ld(r + R_TURN);
+  m.st(r + R_TURN, 0);
+  l.unlockExclusive(turn);
+}
+
+/** The turn at `turn` of a thread whose reads a panic ended (rw_self.velt `abandonReads`) is free. */
+function abandoned(turn: usize, _: usize): u32 {
+  l.unlockExclusive(turn);
+  return 0;
+}
+
+@noInline
+function made(): usize {
+  const n = m.lastingZeroed(128);
+  const was = TURN.compareExchange(0, n, "acqrel", "acquire");
+  if (was !== 0) {
+    m.lastingRelease(n);
+    return was;
+  }
+  return n;
+}

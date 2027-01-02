@@ -11,6 +11,8 @@
 //! caller's (takes_out/captured_stores.rs).
 
 mod captured_stores;
+mod gives;
+pub(super) use gives::Gives;
 
 use super::whole::Whole;
 use rustc_hash::{FxHashMap, FxHashSet};

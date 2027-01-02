@@ -1,0 +1,71 @@
+// check: no leaks
+// As rwlock_read_stored_as_interface.velt, where the stored object can't be given another object later: readers
+// in eight tasks read at the same time.
+class Item {
+  n: number;
+  text: string;
+  constructor(n: number) {
+    this.n = n;
+    this.text = `item ${n}, on the heap`;
+  }
+}
+
+interface Holder {
+  size(): number;
+}
+
+class Fixed implements Holder {
+  readonly item: Item;
+  k = 0;
+  constructor(item: Item) {
+    this.item = item;
+  }
+  size(): number {
+    return this.item.n * 100 + this.item.text.length + this.k;
+  }
+}
+
+class Store {
+  items: Item[] = [new Item(0), new Item(1)];
+}
+
+async function work(store: shared<RwLock<Store>>, id: number): Promise<number> {
+  let sum = 0;
+  const item = new Item(id);
+  for (let round = 0; round < 200; round++) {
+    const list: Holder[] = [];
+    const map = new Map<string, Holder>();
+    sum += store.read((s) => {
+      const f = new Fixed(item);
+      list.push(f);
+      f.k = 3;
+      map.set("a", f);
+      list.push(new Fixed(new Item(2)), f);
+      f.k += list.length;
+      return s.items[round % 2].n;
+    });
+    for (const h of list) {
+      sum += h.size();
+    }
+    sum += map.get("a") === list[0] ? 1 : 0;
+    if (round % 50 === 0) {
+      await null;
+    }
+  }
+  return sum + item.text.length;
+}
+
+async function main(): Promise<void> {
+  const store = shared(new RwLock<Store>(new Store()));
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    tasks.push(spawn(work(store, i)));
+  }
+  const all: number[] = [];
+  for (const t of tasks) {
+    all.push(await t);
+  }
+  console.log(all.join(" "));
+}
+
+main();

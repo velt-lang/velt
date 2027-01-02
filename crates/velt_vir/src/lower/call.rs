@@ -161,16 +161,15 @@ impl FnLower<'_, '_> {
         // function changing it, runs by the counts outside read mode, freeing after the reads
         // (`LkMode::Deferred`): what it is given to keep is counted the same way, or a copy of
         // what may be the store's (caller_stores.rs `keep_for_caller`), and its result is handed
-        // to the reader (`hand_to_reader`). A result read mode could not take over (an object
-        // outside the lock set holding lock-set objects, as an iterator) leaves the call in
-        // read mode.
+        // to the reader (`hand_to_reader`). A result it couldn't take over (an object outside the
+        // lock set holding lock-set objects, as an iterator) leaves the call in read mode.
         let changes_captured = pre.is_empty()
             && args.iter().zip(&modes).enumerate().any(|(i, (a, m))| {
-                (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
-                    && self.captured_root(a)
+                (self.captured_root(a) || self.callers_outside(a)) && self.may_change(def, i, *m)
             });
+        self.note_unknown(def, args, (pre.len(), ret));
         let rty = ret;
-        let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
+        let plain = changes_captured && self.runs_for_caller(def, rty, args, &modes);
         let own = matches!(work, Work::Apart(..));
         let mode = match plain {
             true => LkMode::Deferred,
@@ -209,6 +208,8 @@ impl FnLower<'_, '_> {
         }
         let outer = std::mem::replace(&mut self.frozen_args, frozen != 0);
         let to_caller = std::mem::replace(&mut self.args_to_caller, plain);
+        let gives = self.gives(args);
+        let gives = std::mem::replace(&mut self.read_info.gives, gives);
         let kept = match plain {
             true => self.kept_args_of(args, &modes),
             false => 0,
@@ -231,6 +232,7 @@ impl FnLower<'_, '_> {
         let drops = std::mem::replace(&mut self.kept_drops, drops);
         self.kept_args = kept;
         self.args_to_caller = to_caller;
+        self.read_info.gives = gives;
         self.frozen_args = outer;
         let whole = ret;
         let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
@@ -608,6 +610,7 @@ impl FnLower<'_, '_> {
                 (Some(PassMode::Borrow), false) if self.inline_table(a) => {
                     self.table_read(a).map(Operand::Copy)
                 }
+                _ if self.read_info.args_for_caller => self.made_arg(a),
                 _ => self.passed_on(a),
             };
             self.view_widen = self.converted_early(a, &args[i + 1..]);

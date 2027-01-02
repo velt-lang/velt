@@ -266,8 +266,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // runs it right without read mode's deferred frees.
         let frame_own = in_frame && !borrowed && !self.own_nested();
         let reached = self.called_here.contains(&def) || borrowed;
-        let inner = !read_callback
-            && (frame_own || reached && self.runs_own(def))
+        let given = self.given_callers(def, read_callback);
+        let inner = (!read_callback && (frame_own || reached && self.runs_own(def)) || given)
             && self.mode == LkMode::Read
             && self.own_captures;
         let deep = match inner {
@@ -284,6 +284,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => LkMode::Checked,
         };
+        let mode = self.lent_mode(def, given, mode);
         // A closure such a callback makes that may outlive it (not `inner`): it may be called
         // in read mode, as part of this callback or a later one, or outside every read.
         let escapes_own = !read_callback
@@ -296,8 +297,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             && self.cx.has_lock_set()
             // What the `Checked` code runs right it keeps, without asking the mode each call.
             && self.runs_own(def);
-        // A closure made outside read mode that changes what it captured: a `read` callback may
-        // call it, and that is counted by the counts outside read mode there too. Code whose mode is asked makes one of either.
+        // One made outside read mode that changes what it captured, which a `read` callback may call.
         let by_caller = !read_callback
             && mode == LkMode::Checked
             && self.mode != LkMode::Read

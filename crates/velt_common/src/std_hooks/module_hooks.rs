@@ -57,11 +57,24 @@ macro_rules! with_module_hooks {
             /// The end of the write that returned the second argument.
             rw_write_unlock => lang_hooks_mutex_slow, "rwWriteUnlock", sig((usize, usize) -> void), lowered, prebuilt,
                 constructs(RwLock);
+            /// `rw.read(f)`'s lock where readers can't share the value: they take turns.
+            rw_read_alone => lang_hooks_mutex_slow, "rwReadAlone", sig((usize, usize) -> usize), lowered, prebuilt,
+                constructs(RwLock);
+            /// The end of the read that returned the second argument.
+            rw_read_alone_unlock => lang_hooks_mutex_slow, "rwReadAloneUnlock", sig((usize, usize) -> void), lowered,
+                prebuilt, constructs(RwLock);
+            /// `rw.read(f)`'s lock in a program whose readers take turns, and its end.
+            rw_read_in_turn => lang_hooks_mutex_slow, "rwReadInTurn", sig((usize, usize) -> usize), lowered, prebuilt,
+                constructs(RwLock);
+            rw_read_in_turn_unlock => lang_hooks_mutex_slow, "rwReadInTurnUnlock", sig((usize, usize) -> void), lowered,
+                prebuilt, constructs(RwLock);
             // read_mode.velt: what code that counts or writes the objects an `RwLock`'s value
             // reaches asks and tells read mode (velt_vir `rc.rs`, `leave_levels.rs`,
             // `glue/transfer.rs`, `callers_own.rs`) on every target.
             /// 1 when this thread runs a `read` callback.
             lk_mode => lang_hooks_mutex_slow, "lkMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
+            /// The same in a program with `lkAsCaller`'s calls: 2 in code that runs for the caller.
+            lk_caller_mode => lang_hooks_mutex_slow, "lkCallerMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
             /// About to write the object whose count word is at the address.
             lk_write => lang_hooks_mutex_slow, "lkWrite", sig((usize) -> void), lowered, prebuilt, constructs(RwLock);
             /// `(count word, object, drop glue, keeps)`: the reader's own object leaves a callback.
@@ -69,6 +82,8 @@ macro_rules! with_module_hooks {
                 constructs(RwLock);
             /// The frame the next transfers go to, in callbacks out; returns the one it replaces.
             lk_leave_to => lang_hooks_mutex_slow, "lkLeaveTo", sig((u64) -> u64), lowered, prebuilt, constructs(RwLock);
+            /// Code at this read depth runs for the caller, or at the depth given; returns the one it replaces.
+            lk_as_caller => lang_hooks_mutex_slow, "lkAsCaller", sig((u64) -> u64), lowered, prebuilt, constructs(RwLock);
             /// A transfer keeping what the caller holds moves the reader's own object.
             lk_keep_made => lang_hooks_mutex_slow, "lkKeepMade", sig((usize) -> void), lowered, prebuilt,
                 constructs(RwLock);

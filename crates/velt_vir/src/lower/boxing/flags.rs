@@ -101,7 +101,7 @@ pub(in crate::lower) fn outgrown(was: &[bool], is: &[bool]) -> bool {
 }
 
 /// How many [`CountedSeed::flags`](super::CountedSeed) there are: [`FLAGS`] names each, and `with_seed` sets each.
-pub(super) const FLAG_COUNT: usize = 26;
+pub(super) const FLAG_COUNT: usize = 28;
 
 /// What each of [`CountedSeed::flags`](super::CountedSeed) decides, program-wide, about live values or the tables
 /// they point at.
@@ -119,6 +119,8 @@ pub(super) const FLAGS: [&str; FLAG_COUNT] = [
     "whether a read of a record held as `any` asks again",
     "the `any` tables' number slot",
     "what a shared read counts",
+    "whether a shared read runs code for its caller",
+    "whether readers of an `RwLock` take turns",
     "the `any` tables' member slots",
     "the wrappers of function values",
     "whether a function's apply slot calls one that returns a promise",
@@ -150,6 +152,8 @@ pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
         b.any_named_reads.get(),
         b.any_number.get(),
         b.read_indirect.get(),
+        b.as_caller.get(),
+        b.reads_mixed.get(),
         b.any_members.get(),
         b.fn_wrappers.get(),
         b.any_applies.get(),

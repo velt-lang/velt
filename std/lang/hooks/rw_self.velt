@@ -6,13 +6,22 @@
 // the record; a thread that never read has no record. The object uses these thread-locals as
 // the program's (velt_common `std_hooks/prebuilt.rs` `THREAD_SHARED`).
 
-import { addressAtomicStore } from "velt/lang/intrinsics";
+import { addressAtomicStore, statePoll } from "velt/lang/intrinsics";
 import * as m from "./mem_raw";
 
 /** A record's block of reader slots (which holds the record), then its read depth. */
 export const R_BLOCK: usize = 0;
 /** The read callbacks the thread is in, with `FREES_WAIT` (rw_reader.velt `push`). */
 export const R_DEPTH: usize = 8;
+/** The read depth at which this thread runs code for the caller (read_mode.velt `lkAsCaller`), or 0. */
+export const R_AS_CALLER: usize = 12;
+/**
+ * The program's turn this thread holds (rw_turn.velt), or 0; the function that frees it where a panic
+ * ended the thread's reads; and how many reads in turn the thread is in.
+ */
+export const R_TURN: usize = 200;
+export const R_TURN_END: usize = 208;
+export const R_TURNS: usize = 216;
 /** In `R_DEPTH`: objects wait for this thread's reads to end; its outermost unlock frees them. */
 export const FREES_WAIT: u32 = 2147483648;
 /** A block's word that says a thread owns it. */
@@ -93,7 +102,7 @@ const SLOTS: usize = 17;
  * A panic on this thread was caught (sched_node_catch.velt `caughtPoll`) out of the `read`
  * callbacks it was in, which never end: the thread's read state goes back to outside every read,
  * so it can start tasks and lock again. As for a `Mutex` (`catchPanic`'s docs), a lock the panic
- * left held stays held: a read that took the lock's count keeps it, while one that only named
+ * left held stays held (but not the program's turn, which every reader needs): a read that took the lock's count keeps it, while one that only named
  * the lock in its slot (a biased read) ends with the slot. What read mode kept for the reads'
  * end (objects to free, objects leaving, the kept set) is left as is, leaked as the panicked
  * code's memory is. Nothing to do when the thread is in no read (the usual case).
@@ -111,6 +120,16 @@ export function abandonReads(): void {
     }
   }
   m.st32(r + R_DEPTH, 0);
+  m.st32(r + R_AS_CALLER, 0);
+  m.st32(r + R_TURNS, 0);
+  const turn = m.ld(r + R_TURN);
+  if (turn !== 0) {
+    m.st(r + R_TURN, 0);
+    // SAFETY: rw_turn.velt `abandoned`, of this signature, in the locks' object.
+    unsafe {
+      statePoll(m.ld(r + R_TURN_END), turn, 0);
+    }
+  }
   m.st(r + R_HOLDS, 0);
   m.st(r + R_DROPS, 0);
   m.st(r + M_WAITING + 8, 0);

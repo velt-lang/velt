@@ -84,6 +84,8 @@ impl Boxing {
             lock_builds,
             gens_ask,
             read_indirect,
+            as_caller,
+            reads_mixed,
             shared_fns,
             cycle_walks,
             built_classes,

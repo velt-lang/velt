@@ -244,7 +244,8 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn gen_resume_with(&mut self, g: &hir::Expr, v: &hir::Expr) -> Operand {
         let gr = self.gen_ref(g);
         let at = self.resume_input(v);
-        let r = self.gen_step(&gr, at);
+        let caller = self.steps_as_caller(g, Some(v));
+        let r = self.step_as_caller(caller, |lw| lw.gen_step(&gr, at));
         self.gen_result(g, &gr, r, 0)
     }
 
@@ -258,7 +259,8 @@ impl FnLower<'_, '_> {
         }
         let gr = self.gen_ref(g);
         let at = self.resume_input(e);
-        let r = self.call_gen_throw(&gr, at);
+        let caller = self.steps_as_caller(g, Some(e));
+        let r = self.step_as_caller(caller, |lw| lw.call_gen_throw(&gr, at));
         self.gen_result(g, &gr, r.clone(), 0);
         r
     }

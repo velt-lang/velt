@@ -77,6 +77,7 @@ impl FnLower<'_, '_> {
         cls: TyId,
         key: Option<&Place>,
     ) -> (Place, TyId) {
+        self.note_hook(m, cls);
         let ret = self.hook_result(m, cls);
         let targs = self.hook_targs(m, cls);
         let modes = self.cx.passed_modes(m);

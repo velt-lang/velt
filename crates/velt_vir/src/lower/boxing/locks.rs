@@ -31,15 +31,22 @@ impl Cx<'_> {
         // barrier, `LOCAL`), and the function value may write any of them, which sema cannot
         // see. Elsewhere sema rejects the writes, and only what is shared is counted.
         next.read_indirect |= self.facts.read_indirect.get();
+        next.as_caller |= self.facts.as_caller.get();
+        // Code that counts neither as a reader nor as the caller (rw_calls/as_caller.rs).
+        next.reads_mixed |= self.facts.reads_mixed.get();
         if next.read_indirect.get() {
             for &v in &values {
                 self.count_reached(next, v);
             }
         }
+        if next.reads_mixed.get() {
+            // All code counts as outside a read, also what an earlier pass took for a reader's.
+            (next.lock_roots, next.lock_boxes) = Default::default();
+        }
         for v in values {
             let mut roots = FxHashSet::default();
             let mut boxes = FxHashSet::default();
-            if self.lock_reach(next, v, &mut roots, &mut boxes) {
+            if !next.reads_mixed.get() && self.lock_reach(next, v, &mut roots, &mut boxes) {
                 next.lock_roots.extend(roots);
                 next.lock_boxes.extend(boxes);
             } else {
@@ -231,10 +238,12 @@ impl Cx<'_> {
         let mut seen = FxHashSet::default();
         let mut work = vec![t];
         while let Some(t) = work.pop() {
+            // (A placeholder's answer is its representative's, shape/.)
+            let t = self.ph_rep(t);
             if !seen.insert(t) {
                 continue;
             }
-            if self.lock_counted(t) {
+            if self.lock_counted(t) || self.is_ph(t) {
                 return true;
             }
             let parts = match self.kind(t) {
@@ -250,6 +259,20 @@ impl Cx<'_> {
             work.extend(parts);
         }
         false
+    }
+
+    /// Do the program's readers take turns (rw_calls/whose.rs)?
+    pub(in crate::lower) fn in_turns(&self) -> bool {
+        self.boxing.reads_mixed.get()
+    }
+
+    /// Is `v` a value whose readers could share it, and take turns only as the program's readers do? They
+    /// hold the lock shared, and the program's one turn (std's rw_turn.velt).
+    pub(in crate::lower) fn reads_in_turn(&mut self, v: TyId) -> bool {
+        self.in_turns() && {
+            let b = self.boxing.clone();
+            self.lock_reach_all(&b, v, &mut vec![])
+        }
     }
 
     /// May `read` on an `RwLock` of `v` run beside other readers (module docs)?
