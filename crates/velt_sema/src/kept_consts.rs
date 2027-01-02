@@ -57,7 +57,8 @@ pub(crate) struct ForFns {
 
 /// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the
 /// function has nothing to write, and only `===` tells it from another, so a check that reports
-/// errors starts over without these ([`retry`]). Module state can't be used in a `with` callback,
+/// errors starts over without these ([`retry`]). So it does for a constant kept because an
+/// initializer gives it to a function that keeps it ([`keep_readers`]). Module state can't be used in a `with` callback,
 /// say, which may read another part of `d`.
 pub(crate) fn keep_for_fn(cx: &mut Ctx, d: DefId) {
     if !cx.for_fns.off && !changes(cx, d) && keep(cx, d) {
@@ -127,6 +128,7 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
     // A constant first checked inside a check that was rolled back keeps what that check's
     // `keep` did: an initializer that takes another constant over (`const B = { a: A }`).
     let mut inits = FxHashMap::default();
+    let mut giving = vec![];
     for &d in &consts {
         // Read in place (a finished unit's constants, in a check by units, are never written).
         let DefInfo::Global(g) = &cx.info[d.0 as usize] else {
@@ -137,10 +139,19 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
         };
         let mut facts = Facts::default();
         crate::visit_ref::expr(init, &mut facts);
+        if facts.gives {
+            giving.push(init.clone());
+        }
         for &a in &facts.shared {
             keep(cx, a);
         }
         inits.insert(d, facts);
+    }
+    giving.extend(variables_giving(cx, from));
+    for init in giving {
+        for a in crate::ownership::kept_of_initializer(cx, &init) {
+            keep_for_fn(cx, a);
+        }
     }
     let fns = reachable_fns(cx, &inits);
     // Who reads each global, and who calls or creates each function: a constant or a function
@@ -184,6 +195,29 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
     unkeep_unread(cx);
 }
 
+/// The initializers of the module-level `let`s and changeable statics from definition `from` on in
+/// which a call gets a global as an argument (`let api = new Api(config)`).
+fn variables_giving(cx: &Ctx, from: usize) -> Vec<hir::Expr> {
+    let mut out = vec![];
+    for i in from..cx.info.len() {
+        let DefInfo::Global(g) = &cx.info[i] else {
+            continue;
+        };
+        let Some(init) = g.init.as_ref().filter(|_| g.mutable) else {
+            continue;
+        };
+        if cx.modules[g.module].is_std {
+            continue;
+        }
+        let mut facts = Facts::default();
+        crate::visit_ref::expr(init, &mut facts);
+        if facts.gives {
+            out.push(init.clone());
+        }
+    }
+    out
+}
+
 /// A constant kept that no live code reads is one again. Lowering evaluates what is in the module
 /// state whether or not code reads it, but only code that is live was checked for what it needs of
 /// std, and a dependency's is live once the program reaches it (`lazy_std::live_roots`). Nothing
@@ -200,13 +234,14 @@ fn unkeep_unread(cx: &mut Ctx) {
 }
 
 /// What evaluating an expression or a function body may reach: the globals it reads, the
-/// functions it calls or creates, and the constants it takes over (`Share` of a constant, as
-/// `global_read` makes them).
+/// functions it calls or creates, the constants it takes over (`Share` of a constant, as
+/// `global_read` makes them), and whether a call in it gets a global as an argument.
 #[derive(Default)]
 struct Facts {
     globals: Vec<DefId>,
     fns: Vec<DefId>,
     shared: Vec<DefId>,
+    gives: bool,
 }
 
 impl crate::visit_ref::Visit for Facts {
@@ -219,6 +254,9 @@ impl crate::visit_ref::Visit for Facts {
                 ..
             } => self.fns.push(*g),
             _ => {}
+        }
+        if let E::Call { args, .. } | E::New { args, .. } = &e.kind {
+            self.gives |= !self.gives && args.iter().any(crate::ownership::roots_global);
         }
         if let E::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
