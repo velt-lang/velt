@@ -53,6 +53,9 @@ pub(crate) struct ForFns {
     pub called: Option<FxHashSet<velt_common::Span>>,
     /// Those of any function that were asked about (`crate::source_answers::ask_again`).
     pub asked: FxHashSet<velt_common::Span>,
+    /// The constants an initializer gives to a function that keeps them, which this check makes
+    /// again at each use all the same, each with the initializer ([`say_lost`]).
+    lost: Vec<(DefId, velt_common::Span)>,
 }
 
 /// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the
@@ -151,6 +154,9 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
     for init in giving {
         for a in crate::ownership::kept_of_initializer(cx, &init) {
             keep_for_fn(cx, a);
+            if cx.for_fns.off && !changes(cx, a) {
+                cx.for_fns.lost.push((a, init.span));
+            }
         }
     }
     let fns = reachable_fns(cx, &inits);
@@ -193,6 +199,62 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
         }
     }
     unkeep_unread(cx);
+}
+
+/// Warns of the constants an initializer gives to a function that keeps them, which this check makes
+/// again at each use all the same ([`retry`]: kept, one would be module state where the program reads
+/// it under a lock): what is changed through the one that was given is lost for the others. Not of an
+/// object that no code of the program writes a field of, nor of one it holds. Once everything is
+/// checked: with an error of another kind left, that is why none is kept, not a read under a lock.
+pub(crate) fn say_lost(cx: &mut Ctx) {
+    let lost = std::mem::take(&mut cx.for_fns.lost);
+    if lost.is_empty() || crate::error_count(cx) > 0 {
+        return;
+    }
+    let written = crate::assigned_fields::assigned_objects(cx);
+    for (d, at) in lost {
+        let Some((ty, name)) = cx.global(d).map(|g| (g.ty, g.name.clone())) else {
+            continue;
+        };
+        let writes = match cx.ty.kind(ty) {
+            hir::TyKind::Adt(..) => writes_within(cx, &written, ty, &mut FxHashSet::default()),
+            _ => true,
+        };
+        if !writes {
+            continue;
+        }
+        let d = velt_common::Diagnostic::warning(
+            format!("a change through the `{name}` given on here is lost for the rest of the program"),
+            at,
+        )
+        .with_note(format!("`{name}` is a module constant that code under a lock reads, so each use makes it anew, and what is given on is an object of its own"))
+        .with_note(format!("read what the lock's callback needs of `{name}` before it, or make both in `main`"));
+        cx.error(d);
+    }
+}
+
+/// Is a field of an object that a value of type `ty` is, or holds, one of those `written`?
+fn writes_within(
+    cx: &Ctx,
+    written: &FxHashSet<DefId>,
+    ty: hir::TyId,
+    seen: &mut FxHashSet<hir::TyId>,
+) -> bool {
+    if !seen.insert(ty) {
+        return false;
+    }
+    let mut within = |t: hir::TyId| writes_within(cx, written, t, seen);
+    match cx.ty.kind(ty) {
+        hir::TyKind::Adt(a, args) => {
+            let fields = cx.adt(*a).map(|a| &a.fields[..]).unwrap_or_default();
+            written.contains(a)
+                || args.iter().any(|t| within(*t))
+                || fields.iter().any(|f| within(f.ty))
+        }
+        hir::TyKind::Option(t, _) | hir::TyKind::Array(t) => within(*t),
+        hir::TyKind::Tuple(ts) => ts.iter().any(|t| within(*t)),
+        _ => false,
+    }
 }
 
 /// The initializers of the module-level `let`s and changeable statics from definition `from` on in
