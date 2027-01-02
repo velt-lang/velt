@@ -459,6 +459,9 @@ impl Cx<'_> {
             any_delete: _,
             any_keys: _,
             any_reflect: _,
+            reflect_names: _,
+            reflect_values: _,
+            reflect_hooks: _,
             any_named_reads: _,
             any_number: _,
             read_indirect: _,
@@ -694,6 +697,9 @@ impl Cx<'_> {
             &mut b.fn_views,
             &mut b.any_calls,
             &mut b.any_indexes,
+            &mut b.reflect_names,
+            &mut b.reflect_values,
+            &mut b.reflect_hooks,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;

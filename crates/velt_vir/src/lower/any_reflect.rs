@@ -1,8 +1,9 @@
 //! Reflection on `any` values (velt/reflect, https://veltlang.com/docs/std/reflect/): what a dynamic value holds
 //! and the entries it lists, read through slot 18 of the descriptor, `AnyReflect (data, op,
 //! index, text: *string, value: *any) -> u64`, present only when the program reflects
-//! (`Boxing::any_reflect`). It is the runtime type description any library may read; std's
-//! `JSON.stringify` of an `any` is Velt code over it (std/encoding/json/any.velt).
+//! (`Boxing::any_reflect`), with the answers it asks for alone (any_reflect_asked.rs). It is the
+//! runtime type description any library may read; std's `JSON.stringify` of an `any` is Velt code
+//! over it (std/encoding/json/any.velt).
 //!
 //! | op | does | answers |
 //! |---|---|---|
@@ -44,6 +45,9 @@ mod keyed;
 #[path = "any_reflect_info.rs"]
 mod info;
 
+#[path = "any_reflect_asked.rs"]
+mod asked;
+
 pub(super) const SLOT_REFLECT: i128 = 18;
 
 pub(super) const OP_INFO: i128 = 0;
@@ -52,6 +56,11 @@ pub(super) const OP_NAME: i128 = 2;
 pub(super) const OP_VALUE: i128 = 3;
 pub(super) const OP_HOOK: i128 = 4;
 pub(super) const OP_OPTIONAL: i128 = 5;
+/// How many there are.
+const OPS: i128 = 6;
+
+/// What the slot stops with for a question the program was not seen to ask (`Cx::reflect_asked`).
+const NOT_ASKED: &str = "velt: a value held as `any` was asked what this program was built without";
 
 /// From this index on, `OP_NAME` and `OP_OPTIONAL` are asked of an object's members with those that
 /// hold functions, which its entries leave out; the name before is how many there are, `""` for an
@@ -119,7 +128,7 @@ impl FnLower<'_, '_> {
         arg: Option<&hir::Expr>,
         ty: TyId,
     ) -> Operand {
-        self.cx.note_any_reflect();
+        self.cx.note_any_reflect(op);
         let (data, desc) = self.any_receiver(a);
         let arg = arg.map(|e| (self.sub(e.ty), self.expr(e)));
         if self.dead() {
@@ -238,13 +247,19 @@ impl FnLower<'_, '_> {
             self.any_subclass_dispatch_as(Glue::AnyReflect, ty, d, args, (Ty::U64, UNLISTED));
         }
         let entries = self.reflect_entries(ty);
-        let blocks: Vec<vir::BlockId> = (0..6).map(|_| self.new_block()).collect();
-        let cases = (0..6).map(|i| (i as i128, blocks[i])).collect();
+        let asked: Vec<i128> = (0..OPS).filter(|&op| self.cx.reflect_asked(op)).collect();
+        let blocks: Vec<vir::BlockId> = (0..OPS).map(|_| self.new_block()).collect();
+        // A question no code asks is left out with all it brings; one that comes after all stops.
+        let none = (asked.len() < blocks.len()).then(|| self.new_block());
         self.terminate(Terminator::Switch {
             value: Operand::Copy(Place::local(op)),
-            cases,
-            default: blocks[0],
+            cases: asked.iter().map(|&i| (i, blocks[i as usize])).collect(),
+            default: none.unwrap_or(blocks[0]),
         });
+        if let Some(none) = none {
+            self.switch_to(none);
+            self.panic_msg(NOT_ASKED);
+        }
         let tp = Place {
             local: text,
             proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
@@ -256,87 +271,35 @@ impl FnLower<'_, '_> {
         let s = self.str_lit(&info);
         self.assign(tp.clone(), Rvalue::Use(s));
         self.ret_u64(0);
-        // Count.
-        self.switch_to(blocks[OP_COUNT as usize]);
-        self.reflect_extras((data, index), ty, OP_COUNT, &tp);
-        self.reflect_count(data, ty, &entries);
-        // Name.
-        self.switch_to(blocks[OP_NAME as usize]);
-        self.reflect_all_members((data, index), ty, &entries, Some(&tp));
-        self.reflect_extras((data, index), ty, OP_NAME, &tp);
-        self.reflect_entry(data, index, ty, &entries, Some(&tp), None);
-        // Value.
-        self.switch_to(blocks[OP_VALUE as usize]);
-        self.reflect_extras((data, index), ty, OP_VALUE, &vp);
-        self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
-        // Optional: asked of a type with an optional field only (else no entry is one).
-        self.switch_to(blocks[OP_OPTIONAL as usize]);
-        self.reflect_all_members((data, index), ty, &entries, None);
-        if self.lists_optional(&entries) {
-            self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
-            self.reflect_entry(data, index, ty, &entries, None, None);
-        } else {
-            self.ret_u64(0);
-        }
-        // Hook.
-        self.switch_to(blocks[OP_HOOK as usize]);
-        if self.is_proxy(ty) {
-            // A proxy: the value its traps give in Node's order (`Proxy[PROXY_JSON]`).
-            let r = self.proxy_receiver(data, ty);
-            let any = self.cx.any_ty();
-            let key = velt_common::std_key!(proxy_json);
-            let threw = cint(THREW, Ty::U64);
-            if !self.proxy_invoke_catching(key, (data, ty), vec![(r, any)], &vp, threw) {
-                self.any_nothing_into(Nothing::Undefined, &vp);
+        if asked.contains(&OP_COUNT) {
+            // Count.
+            self.switch_to(blocks[OP_COUNT as usize]);
+            self.reflect_extras((data, index), ty, OP_COUNT, &tp);
+            self.reflect_count(data, ty, &entries);
+            // Name.
+            self.switch_to(blocks[OP_NAME as usize]);
+            self.reflect_all_members((data, index), ty, &entries, Some(&tp));
+            self.reflect_extras((data, index), ty, OP_NAME, &tp);
+            self.reflect_entry(data, index, ty, &entries, Some(&tp), None);
+            // Optional: asked of a type with an optional field only (else no entry is one).
+            self.switch_to(blocks[OP_OPTIONAL as usize]);
+            self.reflect_all_members((data, index), ty, &entries, None);
+            if self.lists_optional(&entries) {
+                self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
+                self.reflect_entry(data, index, ty, &entries, None, None);
+            } else {
+                self.ret_u64(0);
             }
-            return self.ret_u64(0);
         }
-        // Only a program that compares sets or keyed maps (velt_sema `ANY_COLLECTIONS`), or maps
-        // by name that list an entry `""` holding `undefined` (`NAMED_SIZE`), asks.
-        let asked = self.cx.std_used(velt_sema::ANY_COLLECTIONS) || self.cx.std_used(NAMED_SIZE);
-        if let (Entries::Map { record, map, .. }, true) = (&entries, asked) {
-            // A `Map` or `Record` with string keys asked for `SIZE_KEY`: its live entries' count,
-            // which tells a live entry of the key `""` holding `undefined` from a deleted one (both
-            // list as `""`; std/lang/equal/collections.velt and by_name.velt).
-            let other = self.on_key(text, SIZE_KEY);
-            let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-            let (mp, map) = self.reflect_map(data, ty, (*record, *map), |lw| {
-                let n = Rvalue::Cast(cint(0, Ty::U64), Ty::F64);
-                let n = lw.rvalue_temp(Ty::F64, n);
-                lw.reflect_box(n, f64_, &vp, false);
-                lw.ret_u64(0);
-            });
-            let n = Operand::Copy(self.field_place(&mp, map, MAP_SIZE));
-            let n = self.rvalue_temp(Ty::F64, Rvalue::Cast(n, Ty::F64));
-            self.reflect_box(n, f64_, &vp, false);
-            self.ret_u64(0);
-            self.switch_to(other);
+        if asked.contains(&OP_VALUE) {
+            self.switch_to(blocks[OP_VALUE as usize]);
+            self.reflect_extras((data, index), ty, OP_VALUE, &vp);
+            self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
         }
-        match self.hook(ty, Hook::ToJson) {
-            Some(m) => {
-                let obj = self.any_value_place(data, ty);
-                let key = tp;
-                let obj = Operand::Copy(obj);
-                let any = self.cx.any_ty();
-                match self.hook_throws(m, ty) {
-                    Some(e) => {
-                        let threw = cint(THREW, Ty::U64);
-                        let rty = self.hook_result(m, ty);
-                        let v = self.call_catching_as(e, &vp, threw, vec![], |lw| {
-                            let (res, _) = lw.call_hook(m, obj, ty, Some(&key));
-                            Operand::Copy(res)
-                        });
-                        self.any_into(v, rty, any, &vp);
-                    }
-                    None => {
-                        let (res, rty) = self.call_hook(m, obj, ty, Some(&key));
-                        self.any_into(Operand::Copy(res), rty, any, &vp);
-                    }
-                }
-            }
-            None => self.any_nothing_into(Nothing::Undefined, &vp),
+        if asked.contains(&OP_HOOK) {
+            self.switch_to(blocks[OP_HOOK as usize]);
+            self.reflect_hook((data, text), ty, &entries, &tp, &vp);
         }
-        self.ret_u64(0);
     }
 
     fn ret_u64(&mut self, v: i128) {
