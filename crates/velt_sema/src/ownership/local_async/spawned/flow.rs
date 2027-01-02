@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{Into, Touch, ELEMENT};
+use super::touched::{Entries, Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
 mod build;
@@ -136,6 +136,10 @@ pub(super) struct Flow {
     same: FxHashSet<Span>,
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
+    /// The calls that may change what a `Map` or a `Set` has.
+    entries: FxHashMap<Span, Entries>,
+    /// The containers whose elements a closure is given (`m.forEach((v) => …)`).
+    walked: Vec<(Whose, Access)>,
     /// The expressions that are statements: nothing takes their value.
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
@@ -294,6 +298,19 @@ impl Flow {
             }
         }
         out
+    }
+
+    /// A closure is given the elements of the container at `fields` of `v`.
+    fn walk_through(&mut self, v: Whose, at: Node, fields: Vec<String>, span: Span) {
+        let (into, method) = (None, true);
+        let a = Access {
+            at,
+            fields,
+            into,
+            method,
+            span,
+        };
+        self.walked.push((v, a));
     }
 
     /// Is node `n` on every way through the body?

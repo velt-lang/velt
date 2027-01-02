@@ -5,6 +5,8 @@
 //! - **after a `spawn`** (`const t = spawn(run(c)); c.n = 1; await t;`): the change comes before the
 //!   body waits for anything, and the task always reads that part after it waited; or the task asks
 //!   for it in the condition of a loop that waits (`while (!st.stop)`), and is awaited only later.
+//!   Of a `Map` or a `Set` (`m.set(k, 1)`) it is a warning: the copy may have that entry already, or the
+//!   task look at another.
 //! - **after an install on the workers** (`const inst = installOnWorkers(() => c.n); c.n = 1;`), when
 //!   a task that calls the function is started after the change ([`installed`]).
 //! - **of what a `Mutex` gave back** (`const d = m.with((v) => v); d.n = 1;`): a change of the copy
@@ -238,7 +240,10 @@ impl Body<'_, '_> {
                 continue;
             };
             let all = self.changes(v);
-            for c in all.iter().filter(|c| !c.same) {
+            // What is certain is said first: one is said of each value.
+            let (may, sure): (Vec<&Later>, Vec<&Later>) =
+                (all.iter().filter(|c| !c.same)).partition(|c| c.entries.is_some());
+            for c in sure.into_iter().chain(may) {
                 let Some(rest) = self.rest(ty, &before, c) else {
                     continue;
                 };
@@ -257,7 +262,7 @@ impl Body<'_, '_> {
                     "`{name}` is changed after the `spawn` that gave a task a copy of it: the task goes on with {old}"
                 );
                 let fix = share_fix(self.cx, &name, ty);
-                let d = Diagnostic::error(msg, c.span).with_label(at, "spawned here");
+                let d = said(c, msg).with_label(at, "spawned here");
                 self.say(
                     c.span,
                     d.with_note(format!("change it before the `spawn`, or {fix}")),
@@ -275,12 +280,12 @@ impl Body<'_, '_> {
         if c.method {
             let types = Changed::types_of(self.cx, ty, &c.fields);
             let at = types.get(c.fields.len())?;
-            if !matches!(self.cx.ty.kind(*at), TyKind::Array(_)) {
+            if c.entries.is_none() && !matches!(self.cx.ty.kind(*at), TyKind::Array(_)) {
                 return None;
             }
             // `xs[0]` stays what it was, `xs.length` and `xs.join()` don't, unless the method only
             // changed the order, or what an element is.
-            if !c.length {
+            if !c.length && c.entries.is_none() {
                 return None;
             }
             rest.push("length".to_string());
@@ -295,6 +300,10 @@ impl Body<'_, '_> {
             return false;
         };
         let v = Whose::Local(into.1);
+        if let (Some(_), Some((_, path))) = (c.entries, fields.split_last()) {
+            let ask = &mut |i, rest: &[String]| touched.reads_entries(cx, i, rest);
+            return self.flow.at_once(at, c) && flow.reads_entries(v, path, true, ask);
+        }
         let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
         self.flow.at_once(at, c) && flow.reads_late(v, fields, ask)
             || self.flow.before_it_ends(at, c) && flow.polls(v, fields, ask)
@@ -334,6 +343,15 @@ impl Body<'_, '_> {
                 "change it inside `{with}`, which gets the value itself"
             )),
         );
+    }
+}
+
+/// What is said of the change `c`: a warning where the copy may have what it changes already, or the
+/// reader look at another entry.
+fn said(c: &Later, msg: String) -> Diagnostic {
+    match c.entries {
+        Some(_) => Diagnostic::warning(msg, c.span),
+        None => Diagnostic::error(msg, c.span),
     }
 }
 

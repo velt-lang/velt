@@ -13,6 +13,7 @@ use crate::hir::{
 
 use super::super::changes::in_library;
 use super::flow::{meet, Flow, Part};
+use super::Whose;
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
@@ -159,6 +160,7 @@ pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
     changes: FxHashMap<Into, Vec<Part>>,
+    entries: FxHashMap<(Into, Vec<String>), bool>,
 }
 
 impl Touched {
@@ -210,6 +212,24 @@ impl Touched {
         let c = c.unwrap_or_default();
         self.changes.insert(into, c.clone());
         c
+    }
+
+    /// Is `into` certain to read what the `Map` or `Set` at `path` of the value it is given has?
+    pub fn reads_entries(&mut self, cx: &Ctx, into: Into, path: &[String]) -> bool {
+        let key = (into, path.to_vec());
+        if let Some(r) = self.entries.get(&key) {
+            return *r;
+        }
+        // Of a call of itself: nothing more.
+        self.entries.insert(key.clone(), false);
+        let v = Whose::Local(into.1);
+        let r = self.flow(cx, into.0).is_some_and(|f| {
+            f.reads_entries(v, path, false, &mut |i, rest| {
+                self.reads_entries(cx, i, rest)
+            })
+        });
+        self.entries.insert(key, r);
+        r
     }
 
     /// May what `d` changes change after the call returned?
@@ -291,6 +311,35 @@ pub(super) fn changes_length(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+/// What a library's method may do to a `Map` or a `Set` it is called on, as far as a task with a copy
+/// would see it: an entry may have been there, with the same value, or not.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Entries {
+    /// `set`, `add`.
+    Given,
+    /// `delete`, `clear`.
+    Taken,
+}
+
+/// What the call `callee(args)` does to the `Map` or `Set` `args[0]`.
+pub(super) fn changes_entries(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Entries> {
+    let of = args.first()?.ty;
+    let Callee::Def(d, _) = callee else {
+        return None;
+    };
+    if !container(cx, of) || matches!(cx.ty.kind(of), TyKind::Array(_)) || !in_library(cx, *d) {
+        return None;
+    }
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    match f.name.rsplit('.').next()? {
+        "set" | "add" => Some(Entries::Given),
+        "delete" | "clear" => Some(Entries::Taken),
+        _ => None,
     }
 }
 

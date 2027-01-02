@@ -12,8 +12,8 @@ use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::touched::{
-    changes_it, changes_length, container, element, element_params, given, is_method, object,
-    Given, Into, ELEMENT,
+    changes_entries, changes_it, changes_length, container, element, element_params, given,
+    is_method, object, Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
 use super::same::Literals;
@@ -721,6 +721,9 @@ impl Build<'_, '_> {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
             }
+            if let Some(e) = changes_entries(self.cx, callee, args) {
+                self.flow.entries.insert(self.span, e);
+            }
             self.store(v, fields.clone(), adds, true);
         }
         let (more, into) = match given(self.cx, callee, args, i) {
@@ -742,6 +745,8 @@ impl Build<'_, '_> {
                 return;
             }
             Given::Elements => {
+                let at = self.step();
+                self.flow.walk_through(v, at, fields.clone(), self.span);
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {
                     if let E::Closure(k) = unshared(x).kind {

@@ -1,0 +1,11 @@
+map_changed_after_spawn.velt:25:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:35:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:45:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:57:5: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:68:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:78:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:88:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:98:3: warning: `o` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:109:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:123:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:135:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was

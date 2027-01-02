@@ -154,8 +154,12 @@ impl Body<'_, '_> {
                 parts.push((vec![], c));
             } else if object(self.cx, ty) && !self.flow.reassigned(l) {
                 all = self.changes(v);
-                let list = self.changes(v).into_iter().filter(|c| !c.same);
-                for c in list {
+                // (Of a `Map` or a `Set` that was installed, `installed_may` warns.)
+                let task = matches!(by, By::Task);
+                let list = (self.changes(v).into_iter())
+                    .filter(|c| !c.same && (task || c.entries.is_none()));
+                let (may, sure): (Vec<Later>, Vec<Later>) = list.partition(|c| c.entries.is_some());
+                for c in sure.into_iter().chain(may) {
                     if let Some(rest) = self.rest(ty, &[], &c) {
                         parts.push((rest, c));
                     }
@@ -168,7 +172,12 @@ impl Body<'_, '_> {
                         By::Task => self.flow.at_once(at, c),
                         By::Workers(fields) => self.called_after(at, c, fields),
                     }
-                    && self.reads_only(into, rest)
+                    && match (c.entries, rest.split_last()) {
+                        (Some(_), Some((_, path))) => {
+                            self.touched.reads_entries(self.cx, into, path)
+                        }
+                        _ => self.reads_only(into, rest),
+                    }
             });
             // (The write of a field is refused already where an async closure captured it: `crate::moves`.)
             // It names the field, `c` the whole assignment.
@@ -240,7 +249,7 @@ impl Body<'_, '_> {
                 "the install",
             ),
         };
-        let d = Diagnostic::error(msg, c.span).with_label(at, label);
+        let d = said(c, msg).with_label(at, label);
         self.say(
             c.span,
             d.with_note(format!("change it before {before}, or {fix}")),
