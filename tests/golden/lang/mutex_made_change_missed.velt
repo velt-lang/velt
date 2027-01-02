@@ -37,6 +37,19 @@ function main(): void {
     s.list.push(u);
     console.log(u.name);
   });
+  // Something else of the caller's reaches what goes into the object, and changes it before the store: the copy is
+  // made at the store, so the value has that.
+  const more = ["m"];
+  const fill = (): void => {
+    more.push("n");
+  };
+  m.with((s) => {
+    const u = new User("four");
+    u.tags = more;
+    fill();
+    s.list.push(u);
+    u.name = "fourth";
+  });
   console.log(m.with((s) => s.list.map((u) => u.name + u.tags.join("")).join()));
 }
 main();

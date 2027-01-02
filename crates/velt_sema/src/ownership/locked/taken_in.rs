@@ -4,7 +4,8 @@
 //! the copy is made of `tags`, where it goes into `u`, and `u` stays the one object.
 //!
 //! Only where nothing else can tell when the copy was made: the callback names the variable that holds the caller's
-//! object there alone, and `u` is put into the value before, or right after but for other fields that are given it. In
+//! object there alone, and nothing else of the caller's that may reach it (a closure, an object that could hold it);
+//! and `u` is put into the value before, or right after but for other fields that are given it. In
 //! the second case only if `u` is used once more: else a copy of `u` is as good, and nobody is to be told of it.
 //!
 //! Elsewhere `u` is copied, and a change of it after that is warned about ([`Lost`]).
@@ -18,7 +19,9 @@ use super::stores::unshared;
 use super::summary::{outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
-use crate::hir::{Block, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, UseMode};
+use crate::hir::{
+    Block, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId, TyKind, UseMode,
+};
 use crate::visit_ref::{self, Visit};
 
 /// A change of an object after it went into the locked value: its variable with the name, where it went in, and where
@@ -41,12 +44,13 @@ pub(super) fn find(
         r,
         body: r.callback,
         times: FxHashMap::default(),
+        given: FxHashMap::default(),
     };
     for (d, f) in bodies {
         named.body = *d;
         visit_ref::block(&f.body.block, &mut named);
     }
-    let times = named.times;
+    let (times, given) = (named.times, named.given);
     let (mut out, mut lost) = (vec![], vec![]);
     for (d, f) in bodies {
         let mut blocks = Blocks {
@@ -65,21 +69,56 @@ pub(super) fn find(
         }
     }
     out.retain(|(_, e)| !cx.owns_uncopyable(e.ty) && cx.is_shared_value(e.ty));
+    // What else of the caller's the callback names, other than to give it to an object.
+    let others: Vec<TyId> = (bodies.iter().filter(|(d, _)| *d == r.callback))
+        .flat_map(|(d, f)| f.captures.iter().map(move |k| (*d, k.inner, f)))
+        .filter(|(d, l, _)| {
+            let k = r.key((*d, *l));
+            times.get(&k) > given.get(&k)
+        })
+        .map(|(_, l, f)| f.body.locals[l.0 as usize].ty)
+        .collect();
+    out.retain(|(_, e)| {
+        let of = bare(e).ty;
+        !others
+            .iter()
+            .any(|t| may_reach(cx, *t, of, &mut FxHashSet::default()))
+    });
     let mut out: Vec<_> = out.into_iter().map(|(k, e)| (k, e.span)).collect();
     out.sort_unstable_by_key(|(k, at)| (k.0 .0, k.1 .0, at.lo));
     out.dedup();
     (out, lost)
 }
 
-/// How often each variable is named.
+/// May a value of type `t` be an object of type `of`, hold one, or be or hold a function, which may have captured it?
+fn may_reach(cx: &mut Ctx, t: TyId, of: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    if t == of {
+        return true;
+    }
+    if !seen.insert(t) || cx.is_string_value(t) {
+        return false;
+    }
+    match cx.ty.kind(t).clone() {
+        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
+        k => (cx.parts_of(k).into_iter()).any(|p| may_reach(cx, p, of, seen)),
+    }
+}
+
+/// How often each variable is named, and how often of these to give what it holds to an object (`u.f = tags`).
 struct Named<'a> {
     r: &'a Regions,
     body: DefId,
     times: FxHashMap<Key, u32>,
+    given: FxHashMap<Key, u32>,
 }
 
 impl Visit for Named<'_> {
     fn expr(&mut self, e: &Expr) {
+        if let E::Assign { place, value } = &e.kind {
+            if let (E::Field { .. }, E::Local(l, _)) = (&place.kind, &bare(value).kind) {
+                *self.given.entry(self.r.key((self.body, *l))).or_default() += 1;
+            }
+        }
         if let E::Local(l, _) = e.kind {
             *self.times.entry(self.r.key((self.body, l))).or_default() += 1;
         }
