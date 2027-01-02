@@ -153,7 +153,7 @@ fn intrinsic_declarations_are_documented() {
     assert_eq!(f.kind, Kind::Function);
     assert_eq!(
         f.signature,
-        "@intrinsic declare function arraySwap<T>(xs: Mut<T[]>, i: usize, j: usize): void"
+        "declare function arraySwap<T>(xs: Mut<T[]>, i: usize, j: usize): void"
     );
     assert_eq!(f.doc, "Swaps two elements.");
 }
@@ -166,10 +166,42 @@ fn decorated_c_declarations_are_not_intrinsics() {
     let m = extract("std/lang/intrinsics/probe", src);
     let names: Vec<&str> = m.items.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, ["marked"]);
+    assert_eq!(m.items[0].signature, "declare function marked(n: i64): i64");
+}
+
+/// std's own decorators say how to compile a function, not how to use it: no target shows them.
+#[test]
+fn std_signatures_have_no_decorators() {
+    let src = r#"@variant("fetchPlain", { arg: 0, startsWith: "http:" })
+export async function fetch(input: string | URL, @lent init?: Init): Promise<Response> {}
+@repr("c")
+export class C {
+  @align(8) x: i64 = 0;
+  @inline static m(@lent a: C): i64 {
+    return 0;
+  }
+}
+@cold
+export enum E {
+  A,
+}
+"#;
+    let m = extract("std/net/http", src);
+    let sigs: Vec<&str> = m.items.iter().map(|i| i.signature.as_str()).collect();
     assert_eq!(
-        m.items[0].signature,
-        "@mark declare function marked(n: i64): i64"
+        sigs,
+        [
+            "async function fetch(input: string | URL, init?: Init): Promise<Response>",
+            "class C",
+            "enum E",
+        ]
     );
+    let members: Vec<&str> = m.items[1]
+        .members
+        .iter()
+        .map(|m| m.signature.as_str())
+        .collect();
+    assert_eq!(members, ["x: i64 = 0", "static m(a: C): i64"]);
 }
 
 #[test]

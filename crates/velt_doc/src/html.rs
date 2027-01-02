@@ -462,7 +462,7 @@ fn item_html(page: &Page, m: &DocModule, item: &DocItem, parent: Option<&DocItem
 pub fn index_body(title: &str, intro: &str, modules: &[DocModule]) -> String {
     let mut out = format!("<h1>{}</h1>\n{}", escape(title), to_html(intro));
     out.push_str("<table class=\"modules\">\n<tbody>\n");
-    for m in modules {
+    for m in modules.iter().filter(|m| !m.internal()) {
         out.push_str(&format!(
             "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td></tr>\n",
             module_file(&m.name),
@@ -491,7 +491,7 @@ pub fn search_index(modules: &[DocModule], prefix: &str, pages: &[NavLink]) -> S
         .iter()
         .map(|p| row(&p.title, "page", "", &p.href, ""))
         .collect();
-    for m in modules {
+    for m in modules.iter().filter(|m| !m.internal()) {
         let page = format!("{prefix}{}", module_file(&m.name));
         rows.push(row(&m.name, "module", &m.name, &page, &summary(&m.doc)));
         for item in m.items.iter().filter(|it| it.kind != Kind::ReExport) {
@@ -547,7 +547,8 @@ mod tests {
 
     #[test]
     fn module_page_and_index() {
-        let m = extract("std/demo", "// Demo module. More.\n\n/// Adds \"x\".\nexport function add(a: i64): i64 {\n  return a;\n}\n");
+        let mut m = extract("std/demo", "// Demo module. More.\n\n/// Adds \"x\".\nexport function add(a: i64): i64 {\n  return a;\n}\n");
+        m.index = true; // `std/demo/index.velt`: a module programs import
         let body = module_body(&m, &HashMap::new());
         assert!(body.contains("id=\"function.add\""), "{body}");
         assert!(body.contains("function add(a: i64): i64"), "{body}");
