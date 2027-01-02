@@ -92,6 +92,7 @@ mod lits;
 mod memo;
 mod module_installs;
 mod named;
+mod package_closures;
 mod passed;
 mod reach;
 mod readers;
@@ -416,6 +417,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
+    package_closures::check(cx, &g, &p.carries);
     if let Some(f) = g.recursive_limit.get() {
         let name = &cx.fn_info(f).name;
         let limit = instances::RECURSIVE_LIMIT;
