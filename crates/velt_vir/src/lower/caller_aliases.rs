@@ -44,7 +44,7 @@ pub(super) struct Aliases {
 impl FnLower<'_, '_> {
     /// Is `l` a variable of this `read` callback naming one of the caller's objects: bound to
     /// a part of what the callback captured (`captured_root`, or of another such variable),
-    /// directly or as a `for…of` element, and never given another value? Code changing what it
+    /// directly as a `for…of` element or in a `match` (`o.a?.set(v)`), and never given another value? Code changing what it
     /// names changes the caller's containers.
     pub(super) fn caller_alias(&mut self, l: LocalId) -> bool {
         if self.read_info.aliases.is_none() {
@@ -274,6 +274,18 @@ impl Bindings {
             if let K::Local(l, _) = place.kind {
                 self.changed.insert(l);
                 self.assigned.insert(l);
+            }
+        }
+        // `o.a?.set(v)`: the arm's variable is the object `o.a` holds.
+        if let K::Match { scrutinee, arms } = &e.kind {
+            for a in arms {
+                let mut p = &a.pat;
+                while let hir::PatKind::Some(inner) = &p.kind {
+                    p = inner;
+                }
+                if let hir::PatKind::Binding(l, _) = p.kind {
+                    self.bind(l, scrutinee, false);
+                }
             }
         }
         match &e.kind {
