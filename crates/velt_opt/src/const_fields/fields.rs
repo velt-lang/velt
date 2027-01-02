@@ -20,7 +20,8 @@ use std::cell::OnceCell;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_vir::vir::{
-    AggId, AggLayout, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, AggLayout, Const, FuncId, Function, Local, Operand, Place, Proj, Rvalue, Stmt,
+    Terminator, Ty,
 };
 
 use super::readonly::ReadOnly;
@@ -47,6 +48,16 @@ impl Known {
             || self.nested.iter().any(|(_, k)| k.has_code())
     }
 
+    /// The functions whose addresses are known fields, at any depth.
+    pub(super) fn codes(&self) -> Vec<FuncId> {
+        let own = self.fields.iter().filter_map(|(_, c, _)| match c {
+            Const::Func(f) => Some(*f),
+            _ => None,
+        });
+        let inner = self.nested.iter().flat_map(|(_, k)| k.codes());
+        own.chain(inner).collect()
+    }
+
     fn nested_at(&self, field: u32) -> Option<&Known> {
         self.nested
             .iter()
@@ -55,7 +66,7 @@ impl Known {
     }
 
     /// What is known about the aggregate at the end of the field path `path`.
-    fn at_path(&self, path: &[u32]) -> Option<&Known> {
+    pub(super) fn at_path(&self, path: &[u32]) -> Option<&Known> {
         path.iter().try_fold(self, |k, &f| k.nested_at(f))
     }
 
