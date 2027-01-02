@@ -13,7 +13,7 @@
 // The map sits behind a `Mutex` in a static atomic, as velt/net/http's sessions do: not module
 // state, which every task touching it would lock at each poll.
 
-import { recordMemory } from "#symbol-record";
+import { recordMemory } from "#sym-mem";
 import {
   addressLoad,
   addressStore,

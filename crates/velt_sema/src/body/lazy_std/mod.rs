@@ -189,8 +189,11 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
         && velt_common::std_hooks::find(qualified).is_some_and(|h| {
             !h.fallback
                 && h.constructs.is_empty()
-                && !sched_lists::has(qualified)
+                && !SCHED_HOOKS.contains(&qualified)
+                && !SCHED_JOBS.iter().any(|j| j.1 == qualified)
+                && !HOST_HOOKS.contains(&qualified)
                 && !panic_parts::PANIC_HOOKS.contains(&qualified)
+                && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
                 && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)
         }))
@@ -255,8 +258,8 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
-    /// `velt dev` runs the program (`CheckOptions::supervised`).
-    pub supervised: bool,
+    pub supervised: bool, // `velt dev` runs the program (`CheckOptions::supervised`)
+    pub regex_images: bool, // `CheckOptions::regex_images`
     /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
@@ -290,16 +293,12 @@ pub(crate) struct Lazy {
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
-    /// Have [`RECORD_HOOKS`] been reached?
-    record_hooks: bool,
-    /// Have [`SCHED_HOOKS`] been reached?
-    sched_hooks: bool,
+    record_hooks: bool, // have [`RECORD_HOOKS`] been reached?
+    sched_hooks: bool,  // have [`SCHED_HOOKS`]?
     /// The jobs whose hooks were demanded ([`SCHED_JOBS`]).
     sched_jobs: u32,
-    /// Have [`MODULE_HOOKS`] been reached?
-    module_hooks: bool,
-    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
-    share_off_hooks: bool,
+    module_hooks: bool,    // have [`MODULE_HOOKS`]?
+    share_off_hooks: bool, // have [`share_off::SHARE_OFF_HOOKS`]?
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// The methods using `this` of the object literals the program's own code puts into an
@@ -365,6 +364,7 @@ impl Lazy {
             check_all: false,
             jit: false,
             supervised: false,
+            regex_images: false,
             check_only: false,
             modules: vec![],
             unnoted: None,
@@ -780,7 +780,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, supervised, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
+        on, check_all, jit, supervised, regex_images, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, sched_jobs, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
