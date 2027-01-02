@@ -1,0 +1,135 @@
+// check: no leaks
+// A generic class made with `never` and with another type, called through a generic interface: the one
+// at `never` gives nothing, so its slot is called as it is made (#8668).
+interface Model<T> {
+  peek(): T;
+  readonly now: T;
+  maybe(go: boolean): T | null;
+  later(): () => T;
+  same<K>(k: K): T;
+  each(f: (v: T) => void): number;
+}
+
+class Reads<T> implements Model<T> {
+  constructor(readonly read: () => T) {}
+  peek(): T {
+    return this.read();
+  }
+  get now(): T {
+    return this.read();
+  }
+  maybe(go: boolean): T | null {
+    return go ? this.read() : null;
+  }
+  later(): () => T {
+    return () => this.read();
+  }
+  same<K>(k: K): T {
+    return this.read();
+  }
+  each(f: (v: T) => void): number {
+    f(this.read());
+    return 1;
+  }
+}
+
+class Quiet<T> implements Model<T> {
+  constructor(readonly v: T) {}
+  peek(): T {
+    return this.v;
+  }
+  get now(): T {
+    return this.v;
+  }
+  maybe(go: boolean): T | null {
+    return go ? this.v : null;
+  }
+  later(): () => T {
+    return () => this.v;
+  }
+  same<K>(k: K): T {
+    return this.v;
+  }
+  each(f: (v: T) => void): number {
+    f(this.v);
+    return 1;
+  }
+}
+
+interface Pair<A, B> {
+  left(): A;
+  right(): B;
+}
+
+class Both<A, B> implements Pair<A, B> {
+  constructor(readonly a: () => A, readonly b: () => B) {}
+  left(): A {
+    return this.a();
+  }
+  right(): B {
+    return this.b();
+  }
+}
+
+type Big = { a: number; b: string; c: number[] };
+
+function tried(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, "throws", (e as Error).message);
+  }
+}
+
+function all<T>(name: string, ms: Model<T>[]): void {
+  for (const m of ms) {
+    tried(name + " peek", () => m.peek());
+    tried(name + " now", () => m.now);
+    tried(name + " maybe", () => m.maybe(false));
+    tried(name + " maybe", () => m.maybe(true));
+    tried(name + " later", () => m.later()());
+    tried(name + " same", () => m.same<number>(3));
+    tried(
+      name + " each",
+      () => m.each((v) => {
+        console.log("got", v);
+      }),
+    );
+  }
+}
+
+const none = new Reads<never>(() => {
+  throw new Error("none");
+});
+all<string>("string", [none, new Reads<string>(() => "b"), new Quiet<string>("q")]);
+all<number>("number", [none, new Reads<number>(() => 7)]);
+all<boolean>("boolean", [new Quiet<boolean>(true), none]);
+all<Big>("big", [none, new Quiet<Big>({ a: 1, b: "two", c: [3] })]);
+all<number | string>("union", [none, new Reads<number | string>(() => 1)]);
+const pairs: Pair<string, number>[] = [
+  new Both<never, number>(
+    () => {
+      throw new Error("left");
+    },
+    () => 2,
+  ),
+  new Both<string, never>(
+    () => "l",
+    () => {
+      throw new Error("right");
+    },
+  ),
+  new Both<never, never>(
+    () => {
+      throw new Error("l");
+    },
+    () => {
+      throw new Error("r");
+    },
+  ),
+  new Both<string, number>(() => "x", () => 1),
+];
+for (const p of pairs) {
+  tried("left", () => p.left());
+  tried("right", () => p.right());
+}
