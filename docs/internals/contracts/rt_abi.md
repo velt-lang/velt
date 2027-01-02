@@ -457,7 +457,7 @@ never freed. On wasm32 each table address takes the
 first half of its 8-byte slot.
 
 Symbols are std code (`std/lang/symbol/`); the runtime has none. `Symbol(desc)` at run time
-makes a record in `record.velt`, carved from a 4 KiB chunk of `#symbol-record`'s memory (one
+makes a record in `record.velt`, carved from a 4 KiB chunk of `#sym-mem`'s memory (one
 chunk at a time per thread): the C library's `calloc`, outside the leak counts, or in the browser
 the compiled code's allocator, which does not zero it, so `record.velt` writes all four words
 itself. The description moves into the record's first three words, which keep that reference
