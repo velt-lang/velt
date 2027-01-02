@@ -101,6 +101,11 @@ pub(crate) fn is_live(cx: &Ctx, d: DefId) -> bool {
     cx.lazy.modules.is_empty() || cx.lazy.live.live.contains(&d)
 }
 
+/// Was std's function `d` checked at most, and never runs? Who calls it does so in code nothing compiles.
+pub(crate) fn never_runs(cx: &Ctx, d: DefId) -> bool {
+    !is_live(cx, d) && deferred(cx, d)
+}
+
 /// Does lowering build the checked program? Not in `velt check` (`CheckOptions::check_only`).
 /// Then the live set has none of what lowering alone calls or builds. That covers the
 /// functions it looks up by name and the hooks (the roots' [`BY_NAME`], [`HELPERS`] and hook
