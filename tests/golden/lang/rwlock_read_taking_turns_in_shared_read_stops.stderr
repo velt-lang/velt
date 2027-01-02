@@ -1,0 +1,2 @@
+`read` of an `RwLock` whose readers take turns
+cannot run inside the `read` callback of one whose readers share the value
