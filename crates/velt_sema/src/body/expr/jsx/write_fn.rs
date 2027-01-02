@@ -155,6 +155,9 @@ impl FnCx<'_, '_> {
         }
         let p = self.jsx_provider(e.span)?;
         let mut t = Writing::new(&p, p.writer?);
+        if let Some(parts) = self.jsx_later.take() {
+            return Some(self.write_parts(t, parts, e.span));
+        }
         if writes == Writes::Jsx && !may_write(e) {
             // `return out.add(1);` drops the value; that of `return el;` is an element.
             let h = self.expr_stmt(e);
