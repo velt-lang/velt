@@ -1,0 +1,67 @@
+// What goes over the lock is a copy, also by a function made in the callback, through a container that holds objects
+// of both sides, or with the object it was put into: a change outside isn't one of the locked value, nor the other
+// way round. Where a container may be of the value or of what is outside (`lists`), the use of an outside object
+// after it was stored there is warned about.
+class Node {
+  constructor(public id: number) {}
+}
+class Box {
+  it: Node | null = null;
+}
+class Store {
+  nodes = [new Node(1), new Node(2)];
+  more: Node[] = [];
+  boxes: Box[] = [];
+}
+
+function main(): void {
+  const k = 0;
+  const m = new Mutex<Store>(new Store());
+  const out: Node[] = [];
+  const boxes: Box[] = [];
+  const mine = [new Node(50), new Node(60)];
+  m.with((s) => {
+    const get = (i: number): Node => s.nodes[i + k];
+    out.push(get(0));
+    const keep = (n: Node): void => {
+      out.push(n);
+    };
+    keep(get(1));
+    const put = (box: Box, n: Node): Box => {
+      box.it = n;
+      return box;
+    };
+    const box = put(new Box(), get(0));
+    boxes.push(box);
+    const both: Node[] = [];
+    both.push(get(1));
+    both.push(out[0]);
+    out.push(both[0]);
+    s.more.push(both[1]);
+  });
+  for (const n of out) {
+    n.id = 77;
+  }
+  boxes[0].it!.id = 77;
+  m.with((s) => {
+    console.log(s.nodes.map((n) => n.id).join(), s.more.map((n) => n.id).join());
+    for (const n of [...s.nodes, ...s.more]) {
+      n.id = 88;
+    }
+  });
+  console.log(out.map((n) => n.id).join(), boxes[0].it!.id);
+
+  const lists: Node[][] = [[]];
+  m.with((s) => {
+    const all = new Map<string, Node[]>();
+    all.set("value", s.more);
+    all.set("outside", lists[0]);
+    all.get("value")!.push(mine[0]);
+    all.get("outside")!.push(s.nodes[0]);
+  });
+  mine[0].id = 51;
+  lists[0][0].id = 52;
+  console.log(m.with((s) => s.more.length + " " + s.more[1].id + " " + s.nodes[0].id), mine[0].id);
+}
+
+main();

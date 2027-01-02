@@ -15,7 +15,7 @@ use velt_common::Span;
 use super::handles::is_handle;
 use super::links::{link_of, Link};
 use super::read_parts::read_part;
-use super::regions::{crosses, holds_shared, Regions, IN, OUT};
+use super::regions::{crosses, holds_shared, Regions, IN, MIXED, OUT};
 use super::stored_parts::stored_parts;
 use super::summary::{call_flows, outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
@@ -27,6 +27,7 @@ use crate::hir::{
 };
 use crate::visit::{self, VisitMut};
 
+mod in_read;
 mod into;
 pub(super) use into::grow;
 
@@ -136,6 +137,8 @@ impl Stores<'_, '_, '_, '_> {
     fn assign(&mut self, place: &Expr, value: &mut Expr) {
         let b = self.mentions(value);
         let (root, dest) = self.dest(place);
+        let own = matches!(&place.kind, E::Field { base, .. } | E::Index { base, .. }
+            if self.r.is_own_new(self.def, base));
         let rebind = matches!(place.kind, E::Local(..))
             && root.is_some_and(|l| !self.r.is_home(self.def, l));
         if let (true, Some(root)) = (self.rewrite, root) {
@@ -146,9 +149,13 @@ impl Stores<'_, '_, '_, '_> {
             self.note_made(value, dest, false);
             self.note_order(root, value, (dest, b), true);
         }
-        if rebind || dest == 0 || !crosses(dest, b) {
+        if rebind || own || dest == 0 || !crosses(dest, b) {
             if let (false, Some(root)) = (self.rewrite, root) {
-                self.r.add(self.def, root, b);
+                let mixed = match own && crosses(dest, b) {
+                    true => MIXED,
+                    false => 0,
+                };
+                self.r.add(self.def, root, b | mixed);
             }
             if !self.rewrite {
                 match (&place.kind, rebind) {
@@ -187,6 +194,9 @@ impl Stores<'_, '_, '_, '_> {
             _ => 0,
         };
         if !self.rewrite {
+            if let Callee::Indirect(f) = callee {
+                self.given_to(f.span, args, &bits);
+            }
             // A closure passed to a call is given what the other arguments reach.
             for (i, a) in args.iter().enumerate() {
                 if let E::Closure(n) = a.kind {
@@ -267,20 +277,28 @@ impl Stores<'_, '_, '_, '_> {
                 Some(b) => self.dest(&args[b]),
                 None => continue,
             };
-            if let (false, Some(b), false) = (self.rewrite, b, crosses(dest, bits[a])) {
-                // A builtin or std's method keeps what it is given in the object itself.
-                let own = match callee {
-                    Callee::Def(g, _) => self.cx.scopes[self.cx.fn_info(*g).module].is_std,
-                    Callee::Intrinsic(_) => true,
-                    _ => false,
-                };
+            // A builtin or std's method keeps what it is given in the object itself.
+            let own = match callee {
+                Callee::Def(g, _) => self.cx.scopes[self.cx.fn_info(*g).module].is_std,
+                Callee::Intrinsic(_) => true,
+                _ => false,
+            };
+            let own_new = own && b.is_some_and(|b| self.r.is_own_new(self.def, &args[b]));
+            let cross = !own_new && crosses(dest, bits[a]);
+            if let (false, Some(b), false) = (self.rewrite, b, cross) {
                 let (place, value) = (args[b].clone(), args[a].clone());
                 self.stored(&place, own, &value, bits[a]);
             }
-            if dest == 0 {
+            if dest == 0 || own_new {
                 if let (false, Some(root)) = (self.rewrite, root) {
-                    self.r.add(self.def, root, bits[a]);
+                    let mixed = match crosses(dest, bits[a]) {
+                        true => MIXED,
+                        false => 0,
+                    };
+                    self.r.add(self.def, root, bits[a] | mixed);
                 }
+            }
+            if dest == 0 {
                 continue;
             }
             if self.rewrite {
@@ -303,7 +321,7 @@ impl Stores<'_, '_, '_, '_> {
                     continue;
                 }
             }
-            if !crosses(dest, bits[a]) || !self.rewrite || !done.insert(a) {
+            if !cross || !self.rewrite || !done.insert(a) {
                 continue;
             }
             if k < stores && read_part(self.cx, self.r, self.def, &args[a], (dest, bits[a])) {
@@ -316,80 +334,6 @@ impl Stores<'_, '_, '_, '_> {
                 self.unfixable.push(Unfixable { span, kind });
             }
         }
-    }
-
-    /// For a `read` callback, where variables of its bodies go into the caller's containers, and
-    /// where what may be the caller's objects go into variables of its bodies
-    /// (`super::stored_then_given`).
-    fn note_order(
-        &mut self,
-        root: Option<LocalId>,
-        value: &Expr,
-        (dest, bits): (u8, u8),
-        whole: bool,
-    ) {
-        if self.r.read.is_none() {
-            return;
-        }
-        let x = unshared(value);
-        if let (true, E::Local(l, _)) = (whole && dest & OUT != 0, &x.kind) {
-            let l = *l;
-            if !self.r.is_home(self.def, l) {
-                for (d, l) in self.r.same_object(self.def, l) {
-                    self.r.outed.push((d, l, value.span));
-                }
-            }
-        }
-        let Some(root) = root.filter(|&r| !self.r.is_home(self.def, r)) else {
-            return;
-        };
-        let counted = self.cx.is_shared_value(value.ty) && !self.cx.is_string_value(value.ty);
-        if bits & OUT != 0 && counted && !is_copy(self.cx, x) {
-            for (d, l) in self.r.same_object(self.def, root) {
-                self.r.inbound.push((d, l, value.span));
-            }
-        }
-    }
-
-    /// Does a change through `recv` (a call changing it) reach an element of an object the
-    /// `read` callback made that may hold the caller's objects (`h.rows[0].push(5)`)? At run
-    /// time the callback cannot tell such an element from the value's own.
-    fn writes_caller_part(&mut self, recv: &Expr) -> bool {
-        if self.r.read.is_none() || outer_mode(recv) != Some(UseMode::BorrowMut) {
-            return false;
-        }
-        let mut x = recv;
-        let mut indexed = false;
-        loop {
-            match &x.kind {
-                E::Index { base, .. } => {
-                    indexed = true;
-                    x = base;
-                }
-                E::Field { base, .. } | E::UnwrapSome(base, _) => x = base,
-                _ => break,
-            }
-        }
-        let E::Local(l, _) = x.kind else {
-            return false;
-        };
-        indexed && self.r.made_locals.contains(&(self.def, l)) && self.r.get(self.def, l) & OUT != 0
-    }
-
-    /// Does a closure made in a `read` callback change, through `recv`, a variable of the
-    /// callback bound to a call's result (`const g = first(mine)`)? It may name the caller's
-    /// object or the callback's own, which a closure cannot tell apart.
-    fn changes_call_alias(&mut self, recv: &Expr) -> bool {
-        if self.r.read.is_none() || self.def == self.r.callback {
-            return false;
-        }
-        let Some(root) = place_root(recv) else {
-            return false;
-        };
-        let k = self.r.key((self.def, root));
-        k.0 == self.r.callback
-            && self.r.call_locals.contains(&k)
-            && outer_mode(recv) == Some(UseMode::BorrowMut)
     }
 
     /// A closure a `read` callback made, given to the caller's containers while the callback
@@ -489,7 +433,10 @@ impl Stores<'_, '_, '_, '_> {
             || (holds_shared(self.cx, ty) && !is_handle(self.cx, self.s, ty, 0));
         let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
         if let (Some(outer), true) = (outer, identity) {
-            self.inward.push((outer, e.span, itself));
+            match dest & MIXED != 0 && !itself {
+                true => self.r.mixed.push((outer, e.span)),
+                false => self.inward.push((outer, e.span, itself)),
+            }
         }
     }
 
@@ -687,7 +634,7 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                     self.r.made_fns.insert((self.def, *local), d);
                 }
                 if let (true, Some(root)) = (is_place(x), place_root(x)) {
-                    self.r.link(self.def, *local, root);
+                    self.r.link(self.def, *local, (self.def, root));
                 }
                 if is_call_result(x) {
                     self.r.call_locals.insert((self.def, *local));
