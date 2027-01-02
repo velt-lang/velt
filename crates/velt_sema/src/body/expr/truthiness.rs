@@ -515,6 +515,12 @@ impl FnCx<'_, '_> {
             self.array_used_in_place(&l);
             return self.object_and(l, r);
         }
+        // `ok && f()` with an `f` that gives nothing is `false` or `undefined`, as in TypeScript.
+        let value = exp != Some(self.cx.ty.unit) && !self.is_any(l.ty);
+        let r = match r.ty == self.cx.ty.unit && value {
+            true => self.void_as_undefined(r),
+            false => r,
+        };
         let bool_left = test == Test::Bool || matches!(test, Test::Option(p) if p == b);
         if bool_left && (r.ty == b || self.test_of(r.ty) == Test::Bool) {
             let l = self.truthy(l);

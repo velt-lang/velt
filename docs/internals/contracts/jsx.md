@@ -217,15 +217,17 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   gives (`"stroke-width"?: number`) is checked as any other, as in `tsc`; another only needs to be
   `AttrValue`, as do all attributes of tags containing `-` or `:` (custom elements, `svg:rect`). A field that is not `T | null` is a required attribute (TS2741 when missing).
   Spread `{...obj}` expands `obj`'s fields at compile time (its type must be an object type or a `Record`),
-  checked the same way; a later attribute overrides a spread field in place, whose value is not
-  checked then. A field of type `n?: T | null` leaves the attribute out for either.
+  checked the same way; a later attribute, or a later spread that always has the name, overrides a
+  spread field in place, whose value is not checked then. A field a later spread may lack (`n?: T`)
+  leaves the earlier value where it does. A field of type `n?: T | null` leaves the attribute out for either.
   The names no type gives, a `Record`'s keys and those an object has that its type lacks, are known
   only at run time: the lists `jsx` is given take them in the place JavaScript gives each
   (`body/expr/jsx/open_spread.rs`, std/lang/hooks/attrs_spread.velt). Of these, a name no tag can
   hold, an event handler's (`on…`), `key`, `ref` and `children` are left out, and so is a function;
   an object other than `style`'s is its text. A provider whose `AttrValue` is `any` gets all but `key`.
 - **Component props:** attributes form an object literal checked against `P` (missing required
-  fields and unknown fields are errors); spreads merge like object spread.
+  fields and unknown fields are errors); spreads merge like object spread. As in `tsc`, an unknown
+  name with a hyphen (`data-id`, `aria-label`) is no error: it is given as `{...{ "data-id": v }}` is.
   A name a spread's type has and the props' type lacks, and the keys of a `Record`, are no fields: the
   props have them as extra keys where the program shows those (`body/expr/jsx/whole_spread.rs`). A
   function without

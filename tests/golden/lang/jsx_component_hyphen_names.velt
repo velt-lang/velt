@@ -1,0 +1,27 @@
+// @jsxImportSource ./_jsx_hyphens
+
+// An attribute of a component whose name has a hyphen and that its props don't declare: as in TypeScript it is
+// taken, and the props have it.
+
+import { render } from "./_jsx_test_provider/render";
+
+type Props = { n: number; "data-own"?: string };
+
+function Plain(props: Props): JSX.Element {
+  return <div>{props.n}{props["data-own"] ?? "-"}</div>;
+}
+
+function Listing(props: Props): JSX.Element {
+  return <div>{Object.keys(props).join()}</div>;
+}
+
+function text(s: string): string {
+  console.log("made", s);
+  return s;
+}
+
+async function main() {
+  console.log(await render(<Plain n={1} data-other="x" aria-hidden></Plain>));
+  console.log(await render(<Plain n={2} data-own="own" data-id={text("id")}></Plain>));
+  console.log(await render(<Listing data-first={1} n={3} data-id={text("a")} aria-hidden></Listing>));
+}
