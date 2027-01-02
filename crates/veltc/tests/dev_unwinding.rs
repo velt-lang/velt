@@ -74,8 +74,8 @@ fn velt(dir: &Path, args: &[&str], fills: bool) -> Output {
     cmd.output().unwrap()
 }
 
-/// Ends as it should, and says whether the hook library was open. On Windows code the JIT made doesn't catch:
-/// the first panic ends the program with its text.
+/// Ends as it should, and says whether std's hooks came from the library: a start that compiles them in says so.
+/// On Windows code the JIT made doesn't catch: the first panic ends the program with its text.
 fn runs(dir: &Path) -> bool {
     let out = velt(dir, &["dev", "--host", "-v", "main.velt"], false);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -89,7 +89,7 @@ fn runs(dir: &Path) -> bool {
             "{stderr}"
         ),
     }
-    stderr.contains("prebuilt hook library is linked and open")
+    !stderr.contains("std's prebuilt hook modules are compiled in")
 }
 
 #[test]
@@ -99,7 +99,8 @@ fn a_caught_panic_leaves_the_program_running() {
     assert!(!runs(dir.path()));
 }
 
-/// The library is linked by the first start that finds its objects, for the next one.
+/// The library is linked by the first start that finds its objects, for the next one: the link writes to that
+/// start's stderr, which ends with it.
 #[test]
 fn a_caught_panic_does_with_the_prebuilt_library_too() {
     let dir = test_dir::TestDir::new();
@@ -107,6 +108,8 @@ fn a_caught_panic_does_with_the_prebuilt_library_too() {
     let built = velt(dir.path(), &["build", "main.velt", "-o", "filled"], true);
     let stderr = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{stderr}");
-    let opened = (0..4).any(|_| runs(dir.path()));
+    assert!(!runs(dir.path()), "the first start had a library");
+    // (A link a busy machine stopped is made by the next start.)
+    let opened = (0..3).any(|_| runs(dir.path()));
     assert!(opened, "no start had the library");
 }
