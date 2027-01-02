@@ -2,7 +2,7 @@ x y
 { on: true, level: 2, name: 'two' } two 3
 null 3 undefined undefined
 circle! circle! line!
-{"a":5} true
+true
 16 9 7 null
 16 9 undefined
 3

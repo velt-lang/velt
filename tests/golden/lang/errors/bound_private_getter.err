@@ -1,0 +1,5 @@
+bound_private_getter.velt:16:18
+error: the type `Hidden` does not implement `{ type: string }`
+required by `T extends { type: string }` of function `kind`
+bound_private_getter.velt:17:18
+error: the type `Kept` does not implement `{ type: string }`

@@ -67,22 +67,27 @@ impl Ctx<'_> {
             return None;
         };
         self.class_of(ty)?;
-        if self.protected_field(d, name).is_some() {
-            return None;
-        }
         let found = crate::collect::lookup_method(self, d, &args, name)?;
         let get = self.fn_info(found.def());
-        let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+        let public = !get.is_private && self.protected_fn(found.def()).is_none();
+        let ret = Some(get.ret).filter(|r| get.is_getter && public && *r != self.ty.error)?;
         Some(self.subst(ret, &found.owner_args()))
     }
 
     /// The method giving the bound's field `name` of type `want`, which holds `null` or `undefined`, of
     /// class or object type `ty` without such a field: what its getter of another type gives,
-    /// converted at each read, else `undefined`.
+    /// converted at each read, else `undefined`. One whose type doesn't convert (a class instance for
+    /// an object type) is no reason to refuse a function that may not read the field.
     pub(crate) fn nullable_getter(&mut self, d: DefId, ty: TyId, name: &str, want: TyId) -> DefId {
         let mark = self.impl_fns_mark();
         let made = match self.own_getter_ty(ty, name) {
-            Some(_) => self.narrower_getter(ty, name, want),
+            Some(_) => self.made_getter(ty, name, want, |g, obj, span| {
+                let name = name.to_string();
+                let prop = velt_syntax::ast::Ident { name, span };
+                let read = g.getter_read(obj, &prop, span).ok()?;
+                let none = g.mk(H::Lit(hir::Lit::Null), want, span);
+                Some(g.try_coerce(read, want).unwrap_or(none))
+            }),
             None => None,
         };
         let Some(made) = made else {
