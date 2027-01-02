@@ -206,6 +206,36 @@ jobs:
           $Guided = if ($env:GUIDED -eq "true") { @("-ProfileData", "dist/profile/velt.profdata") } else { @() }
           pwsh -NoProfile -File scripts/package.ps1 -Lld "$env:RUNNER_TEMP/lld/lld.exe" @Guided
           exit $LASTEXITCODE
+      # For this trial alone: chains and memory of the guided compiler and a plain one, and debug builds of the
+      # package just made against v0.6.0's.
+      - name: trial, chains and memory
+        if: env.GUIDED == 'true' && inputs.measure
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          exe=; [ "$RUNNER_OS" != Windows ] || exe=.exe
+          plain="target/release/velt$exe" guided="target/guided/${{ matrix.target }}/release/velt$exe"
+          export VELT_STD="$PWD/std"
+          for c in "$guided" "$plain"; do
+            echo; echo "$c"; echo; echo "| chain | | 10,000 | 20,000 | 40,000 |"; echo "|---|---|---|---|---|"
+            "$python" bench/against/chains.py "$c" "$RUNNER_TEMP/chains" 180
+          done | tee chains.md
+          "$python" bench/compile/scale/app.py 20000 "$RUNNER_TEMP/app20k"
+          "$python" bench/against/memory.py "$RUNNER_TEMP/app20k/main.velt" "$RUNNER_TEMP/memory" plain="$plain" guided="$guided" | tee memory.md
+          { cat chains.md; echo; cat memory.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: trial, rows against v0.6.0
+        if: env.GUIDED == 'true' && inputs.measure
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ext=tar.gz; [ "$RUNNER_OS" != Windows ] || ext=zip
+          gh release download v0.6.0 --repo "$GITHUB_REPOSITORY" --pattern "velt-0.6.0-${{ matrix.target }}.$ext" --dir "$RUNNER_TEMP/old"
+          python=$(command -v python3 || command -v python)
+          "$python" bench/against/rows.py "$RUNNER_TEMP/old/velt-0.6.0-${{ matrix.target }}.$ext" \
+            "dist/velt-${{ needs.version.outputs.version }}-${{ matrix.target }}.$ext" "$RUNNER_TEMP/rows" 7 | tee rows.md
+          cat rows.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: how to release without the guided build
         if: failure() && env.GUIDED == 'true'
         shell: bash
