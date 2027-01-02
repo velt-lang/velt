@@ -1,0 +1,1 @@
+:11:27: warning: a method with a default that is no literal, read as a `(f64) => string`, doesn't get the arguments a `(f64, i64) => string` call adds: its default is used in their place

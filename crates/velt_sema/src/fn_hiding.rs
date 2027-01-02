@@ -60,7 +60,7 @@
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
 //! with `function run(f: () => void) { f(); }`). The hidden function goes nowhere else.
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
@@ -69,11 +69,13 @@ mod boxed;
 mod entries;
 mod follow;
 mod instances;
+mod report;
 
 use boxed::{boxed_fns, may_hide};
 pub(crate) use entries::settle_entries;
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
 pub(crate) use instances::Sites;
+use report::report;
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
 #[derive(Clone, Copy)]
@@ -93,6 +95,9 @@ pub(crate) enum Event {
         /// The body it is in (`Ctx::checking`), whose instantiations its type is made at when
         /// it mentions type parameters (`instances`).
         within: Option<DefId>,
+        /// A widening of it is a warning: a method read as a value, without a parameter whose
+        /// default is no literal (`Ctx::hide_is_mild`).
+        mild: bool,
     },
     /// A value of function type `from` converted to `to`, which takes more parameters, with
     /// what the value is known to be (module docs).
@@ -195,7 +200,16 @@ impl Ctx<'_> {
                 rest,
                 unwrap,
                 within: self.checking.last().copied(),
+                mild: false,
             });
+        }
+    }
+
+    /// The last hide noted is one that a program could always have: widening its value is a
+    /// warning, since the parameter left out may be one whose argument nobody means to pass.
+    pub(crate) fn hide_is_mild(&mut self) {
+        if let Some(Event::Hide { mild, .. }) = self.fn_hiding.last_mut() {
+            *mild = true;
         }
     }
 
@@ -211,6 +225,7 @@ impl Ctx<'_> {
                 rest: true,
                 unwrap,
                 within: self.checking.last().copied(),
+                mild: false,
             });
         }
     }
@@ -331,6 +346,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
                 rest,
                 unwrap,
                 within,
+                mild,
             } => Some(Hidden {
                 ty,
                 span,
@@ -339,6 +355,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
                 rest,
                 unwrap: entries::settled(cx, unwrap),
                 within,
+                mild,
             }),
             Event::Widen { .. } => None,
         })
@@ -350,7 +367,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     let derives = hides.iter().any(derived);
     let mut boxed = None;
     let casts = derives
-        && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
+        && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast && !h.mild)).any(|h| {
             !h.dynamic || {
                 let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx, &mut sites));
                 let open = instances::has_param(cx, h.ty);
@@ -465,10 +482,17 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
             break;
         }
     }
+    let strict: Vec<bool> = (hides.iter().zip(&live))
+        .map(|(h, l)| *l && !h.mild)
+        .collect();
     for w in &found {
-        if let Some(h) = m.meets(cx, w, (&hides, &live), false) {
+        let hit = match m.meets(cx, w, (&hides, &strict), false) {
+            None => m.meets(cx, w, (&hides, &live), false),
+            hit => hit,
+        };
+        if let Some(h) = hit {
             let at = (w.from, w.to, w.span, w.within);
-            report(cx, at, (h.ty, h.span, h.within));
+            report(cx, at, (h.ty, h.span, h.within), h.mild);
         }
     }
 }
@@ -579,6 +603,7 @@ struct Hidden {
     rest: bool,
     unwrap: Unwrap,
     within: Option<DefId>,
+    mild: bool,
 }
 
 /// Does a rest array (`unknown[]`) hold each argument a function of type `t` takes?
@@ -661,91 +686,6 @@ fn open(cx: &Ctx, t: TyId) -> bool {
         found |= matches!(k, TyKind::Param(_) | TyKind::Op(..))
     });
     found
-}
-
-/// Function type `t` as the message shows it: an error set checking hasn't settled (a
-/// callback's expected type, filled in from the call) is left out, as a type written without
-/// `throws` shows.
-fn shown(cx: &mut Ctx, t: TyId) -> String {
-    let error = cx.ty.error;
-    let never = cx.ty.never;
-    let plain = match cx.ty.kind(t).clone() {
-        TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        } if throws == error => cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws: never,
-            rest,
-        }),
-        _ => t,
-    };
-    cx.display(plain)
-}
-
-/// The names of the type parameters of body `d`, as its checking shows them.
-fn param_names(cx: &Ctx, d: Option<DefId>) -> Vec<String> {
-    match d.and_then(|d| cx.info.get(d.0 as usize)) {
-        Some(crate::defs::DefInfo::Fn(f)) => f.generics.names.clone(),
-        _ => vec![],
-    }
-}
-
-/// Report widening `from` → `to` at `span` in body `within` of a type `hidden` a function is
-/// hidden into at `at` in body `hid_in`; type parameters are shown by the names their bodies
-/// give them.
-fn report(
-    cx: &mut Ctx,
-    (from, to, span, within): (TyId, TyId, Span, Option<DefId>),
-    (hidden, at, hid_in): (TyId, Span, Option<DefId>),
-) {
-    // A callback's result checking hasn't settled (`map`'s `U`) is the function's own.
-    let to = match (cx.ty.kind(to).clone(), cx.ty.kind(from)) {
-        (
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            },
-            TyKind::FnPtr { ret: own, .. },
-        ) if ret == cx.ty.error => {
-            let ret = *own;
-            cx.ty.intern(TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            })
-        }
-        _ => to,
-    };
-    let names = param_names(cx, within);
-    let saved = std::mem::replace(&mut cx.display_params, names);
-    let (f, t) = (shown(cx, from), shown(cx, to));
-    cx.display_params = param_names(cx, hid_in);
-    let h = shown(cx, hidden);
-    cx.display_params = saved;
-    let d = Diagnostic::error(
-        format!(
-            "a `{f}` converts to `{t}` by passing it only the first arguments, and this program makes a `{f}` from a function taking parameters `{f}` doesn't list"
-        ),
-        span,
-    )
-    .with_label(
-        at,
-        format!("a function taking more parameters becomes a `{h}` here"),
-    )
-    .with_note(format!(
-        "TypeScript allows both and Node passes a call's arguments on to the function itself; Velt calls a `{f}` with the arguments its type lists, so the function made one here would not get the ones a `{t}` call adds"
-    ))
-    .with_note(format!(
-        "declare the parameters the function reads in `{f}` (optional ones as `x?: T`), or convert the function itself to `{t}`"
-    ));
-    cx.error(d);
 }
 
 /// A function hidden into a type in the program is refused, or gets a rest entry, where a widening

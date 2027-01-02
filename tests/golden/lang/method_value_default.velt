@@ -1,0 +1,32 @@
+// A method read as a value whose parameter has a default that is no literal: a conversion to a
+// function type that passes more arguments passes them on (#6764).
+class I {
+  k = 3;
+
+  r(a: number, b: number = a): string {
+    return a + ":" + b;
+  }
+
+  q(a: number, b: number = this.k): string {
+    return a + "/" + b;
+  }
+
+  same(a: number): string {
+    return "o" + a;
+  }
+}
+const i = new I();
+const g = i.r;
+const two: (a: number, b: number) => string = g;
+console.log(g(1), two(1, 4));
+const q = i.q.bind(i);
+const twoOfQ: (a: number, b: number) => string = q;
+console.log(q(1), twoOfQ(1, 4));
+const o = { f: i.r };
+const one: (a: number) => string = o.f;
+console.log(one(1), o.f(2));
+const all = [i.r, i.same];
+console.log(all[0](1), all[1](2));
+console.log([5, 6].map(i.r).join(), [5, 6].map(i.q.bind(i)).join());
+const x: any = i.r;
+console.log(x(1), x(1, 4));
