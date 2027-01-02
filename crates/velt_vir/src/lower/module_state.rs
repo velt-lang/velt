@@ -603,16 +603,6 @@ impl FnLower<'_, '_> {
             self.whole_block();
         }
     }
-
-    /// `Intrinsic::InitSlots(from, to)`: the root file's slots `from..to`, where the root
-    /// file's statements reach their declarations.
-    pub(super) fn init_slots(&mut self, from: u32, to: u32) {
-        let block = self.whole_block();
-        let slots = (self.cx.root_slots(from, to))
-            .unwrap_or_else(|| super::ice("the initializers of no slot"));
-        let f = self.cx.func(Work::ModuleInit(slots));
-        self.call(vir::Callee::Func(f), vec![block], None, false);
-    }
 }
 
 /// Call `f` with every expression of the code of definition `d` (a function's body, a global's initializer)
