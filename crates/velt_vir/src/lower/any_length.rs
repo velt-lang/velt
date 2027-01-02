@@ -31,6 +31,7 @@ impl Cx<'_> {
             TyKind::Array(_) if self.types.is_byte_array(ty) => TAG_ARRAY_BIT | TAG_BUFFER_BIT,
             TyKind::Array(_) => TAG_ARRAY_BIT,
             _ if self.holds_env(ty) && self.traces_fn_box(ty) => TAG_FN_BOX_BIT,
+            _ if self.traces_value_box(ty) => TAG_FN_BOX_BIT | self.symbol_field_bits(ty),
             _ => self.symbol_field_bits(ty),
         }
     }

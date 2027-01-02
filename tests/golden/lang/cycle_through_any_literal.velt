@@ -1,0 +1,107 @@
+// check: no leaks
+// A ring through an object literal that an `any` or `unknown` keeps in a box of its own (`h.bag = { host: h }`) is
+// freed, also in a list, in a map, one in another, beside a function and behind a second literal. What is
+// still held stays whole.
+import { cycles } from "velt/mem";
+
+interface Run {
+  run(): number;
+}
+class Host {
+  n: number;
+  bag: any = null;
+  other: unknown = 0;
+  list: any[] = [];
+  map = new Map<string, any>();
+  runs: Run[] = [];
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+class Job implements Run {
+  host: Host;
+  constructor(host: Host) {
+    this.host = host;
+  }
+  run(): number {
+    return this.host.n;
+  }
+}
+
+function made(i: number): Host {
+  const h = new Host(i);
+  h.runs.push(new Job(h));
+  h.runs.push(new Job(h));
+  switch (i % 8) {
+    case 0:
+      h.bag = { host: h };
+      break;
+    case 1:
+      h.bag = h.runs[1];
+      h.bag = { run: h.runs[0], up: h };
+      break;
+    case 2:
+      h.other = { a: { b: { host: h } } };
+      break;
+    case 3:
+      h.list.push({ host: h, i }, { text: `text number ${i}, on the heap`, host: h });
+      break;
+    case 4:
+      h.map.set("a", { host: h });
+      break;
+    case 5:
+      h.bag = { f: () => h.n, host: h };
+      break;
+    case 6: {
+      const inner: any = { host: h };
+      h.bag = { inner, more: [inner] };
+      break;
+    }
+    default:
+      h.bag = { at: [h, i] as [Host, number] };
+  }
+  return h;
+}
+
+function read(h: Host): number {
+  switch (h.n % 8) {
+    case 0:
+      return h.bag.host.n;
+    case 1:
+      return h.bag.run.run();
+    case 2:
+      return (h.other as any).a.b.host.n;
+    case 3:
+      return h.list[1].text.length + h.list[0].host.n;
+    case 4:
+      return h.map.get("a").host.n;
+    case 5:
+      return h.bag.f();
+    case 6:
+      return h.bag.more[0].host.n;
+    default:
+      return h.bag.at[0].n;
+  }
+}
+
+function main(): void {
+  const kept: Host[] = [];
+  let sum = 0;
+  for (let i = 0; i < 2000; i++) {
+    const h = made(i);
+    sum += read(h);
+    if (i % 97 === 0) {
+      kept.push(h);
+    }
+    if (i % 500 === 0) {
+      cycles.collect();
+    }
+  }
+  cycles.collect();
+  let same = true;
+  for (const h of kept) {
+    same = same && read(h) >= h.n && read(h) === read(made(h.n));
+  }
+  console.log(sum, kept.length, same);
+}
+main();
