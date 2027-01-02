@@ -48,6 +48,7 @@ mod shared;
 mod startup_order;
 mod system;
 pub mod wasm;
+mod wasm_host;
 
 pub use archive::{archive_index, write_archive};
 pub use hook_library::{hook_library_extension, link_hook_library, HostExports};
