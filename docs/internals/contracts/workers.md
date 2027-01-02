@@ -23,16 +23,18 @@ that serves through `velt:worker` (packages/http-server's JS-host variant, condi
 - Output: a directory, `-o <dir>`, else `<name>-<condition>/` in the build's default directory
   (`target/velt/` of the file's package; a package's name is without its `@scope/`). It must be new,
   empty, or hold nothing but files the host package scaffolds and, when it has `.velt-host` (an
-  earlier host build's marker), the build's own files (`vpm::host::BUILD_FILES`, by-products
-  `program.o`, `program.entry.o` and the stamps included) and the entries and scaffolded files the
+  earlier host build's marker), the build's own files (`vpm::host::is_build_file`) and the entries
+  and scaffolded files the
   marker lists (`entry <name>`, `scaffold <name>`, one per line). The entry replaces only a listed
   entry, never a scaffolded file. Otherwise the build fails before compiling, so it never writes
   over the user's files, whichever host an earlier build was for. Names are compared with the
   build's files without ASCII case (`vpm::host::is_build_file`; a case-insensitive file system takes
   `.VELT-HOST` for `.velt-host`), and the marker is read before the build writes anything. The build
   writes through what the directory holds: a symbolic link the user put there under a build file's
-  name is followed (packages ship plain files only). It holds `program.wasm` (with the build's
-  object and stamps), `velt_web.mjs` (the core glue every browser build gets), `velt_serve.mjs` (the
+  name is followed (packages ship plain files only). The build's objects and stamps are in
+  `target/velt/objects/` (cli.md), and those an earlier velt left in the directory are removed
+  (`vpm::host::is_by_product`), as it is deployed as it is. It holds `program.wasm`, `velt_web.mjs`
+  (the core glue every browser build gets), `velt_serve.mjs` (the
   server core below), `velt_modules.mjs` (generated: `export const modules = { ["<module>"]: <its
   default export>, … }` with computed keys, so `__proto__` is a key), the host modules of packages
   under `hosts/<package>/<path below src/>` (`.` for each `/` in the package's name:

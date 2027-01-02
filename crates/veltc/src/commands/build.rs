@@ -8,7 +8,7 @@ use velt_common::target::System;
 
 use crate::backend::Backend;
 use crate::cli::{BuildArgs, Emit};
-use crate::driver::{self, Artifact, BuildError, BuildOptions, Session};
+use crate::driver::{self, Artifact, BuildError, BuildOptions, OutputPaths, Session};
 
 use super::discarded_output::Discarded;
 use super::project::Project;
@@ -235,7 +235,13 @@ fn finish_executable(opts: &BuildOptions, artifact: &Artifact) -> Result<(), Str
     };
     super::wasm::write_glue(&opts.target(), module)?;
     match &opts.host {
-        Some(host) => super::host::write(module, host, opts.packages.as_ref()),
+        Some(host) => {
+            let objects = OutputPaths::of(opts, &opts.target()).object;
+            if objects.parent() != module.parent() {
+                super::host::remove_by_products(module);
+            }
+            super::host::write(module, host, opts.packages.as_ref())
+        }
         None => Ok(()),
     }
 }
@@ -467,6 +473,8 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             opts.packages = Some(project.graph);
         }
     }
+    // A `--host` build's directory is deployed as it is.
+    opts.objects_away |= opts.host.is_some();
     if threads.is_some() {
         opts.target = threads;
     }
