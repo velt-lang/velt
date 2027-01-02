@@ -461,7 +461,7 @@ impl Sites<'_, '_> {
             .filter(|d| !std_def(self.cx, *d))
             .collect::<Vec<_>>();
         let given: Vec<Var> = (values.iter().chain(&methods))
-            .filter_map(|d| run(d))
+            .filter_map(&run)
             .flat_map(|(d, f)| {
                 let own = f.params.iter().skip(f.captures.len());
                 own.map(move |p| (d, p.local))
