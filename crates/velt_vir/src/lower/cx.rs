@@ -425,6 +425,8 @@ pub(super) struct Cx<'h> {
     pub(super) asks_mode: FxHashSet<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     pub(super) closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
+    /// What `glue::callers_captures` said of each closure it was asked about.
+    pub(super) callers_captures: FxHashMap<DefId, Vec<u32>>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.

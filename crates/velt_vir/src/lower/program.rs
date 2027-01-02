@@ -230,6 +230,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -337,7 +338,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }
