@@ -548,6 +548,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   old executable or the new one, never a file the linker is still writing. On Windows, an
   executable that cannot be replaced while it runs is renamed to `<exe>.old-<pid>-<n>` first and
   removed once nothing runs it.
+- Objects of `velt build -o <program>`. What only the next build reads, the program's objects,
+  `<object stem>.std/`, its lock, the build stamp and the link stamp, is in
+  `target/velt/objects/<stem>-<hash of the program's path>/` of the input's package (of the current
+  directory outside one), so that the folder `-o` names gets the program alone. Where that
+  can't be made or written to, and without `-o`, they are beside the program, as the following says.
 - Build stamp and build cache. `build`, `run` and `test` with `--emit exe`
   (the default) and no `--report` skip parsing, checking and codegen when `<exe>.build-stamp`
   matches: the compiler (version, executable size and time), the options, a generated root's

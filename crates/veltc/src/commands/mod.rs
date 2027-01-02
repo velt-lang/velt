@@ -44,6 +44,7 @@ pub use build::{build_options, exit_code, failure_code, report};
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
 pub fn execute(cmd: Command) -> ExitCode {
     let code = execute_command(cmd);
+    crate::small_pages::end();
     // The last thing a command does: its result is out.
     crate::driver::units_background::start_wanted();
     code

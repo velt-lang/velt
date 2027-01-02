@@ -64,6 +64,60 @@ impl OutputPaths {
         }
     }
 
+    /// The output paths of a build with `opts` for `target`. With [`BuildOptions::objects_away`] the
+    /// objects of a program named by `-o` are in a directory of their own where a build without `-o`
+    /// has them, told from other programs of the name by where the program is: the folder it goes to
+    /// may be one that is sent to a server. Where it can't be made or written to, they are beside it.
+    pub(crate) fn of(opts: &BuildOptions, target: &str) -> OutputPaths {
+        let paths = Self::new(&opts.input, opts.output.as_deref(), opts.emit, target);
+        if !opts.objects_away || opts.output.is_none() || opts.emit != Emit::Exe {
+            return paths;
+        }
+        paths.objects_in(&default_dir(&opts.input))
+    }
+
+    /// These paths with the objects in `<dir>/objects/<stem>-<hash of the program's path>`.
+    fn objects_in(self, dir: &Path) -> OutputPaths {
+        use std::hash::{Hash, Hasher};
+        let absolute = |p: &Path| {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            vpm::relpath::absolute(&cwd.join(p))
+        };
+        let executable = absolute(&self.executable);
+        if executable.parent() == Some(&*absolute(dir)) {
+            return self;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        executable.hash(&mut h);
+        let stem = self.object.file_stem().unwrap_or_default();
+        let name = format!("{}-{:016x}", stem.to_string_lossy(), h.finish());
+        let all = dir.join("objects");
+        let dir = all.join(name);
+        // Which program they are of is written down again while that isn't there: it is being built.
+        let of = dir.join(OF);
+        let begins = !executable.is_file() || !of.is_file();
+        let writes = match begins {
+            true => std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(&of, executable.to_string_lossy().as_bytes())),
+            // One that another user made, or that came with a `target` from elsewhere, may be read only.
+            false => (std::fs::File::options().append(true).open(&of)).map(drop),
+        };
+        if writes.is_err() {
+            return self;
+        }
+        if begins {
+            remove_objects_of_none(&all);
+        }
+        let object = dir.join(self.object.file_name().unwrap_or_default());
+        OutputPaths { object, ..self }
+    }
+
+    /// The program's file name where its objects are, which stamps are named after and lie beside.
+    pub(crate) fn stamps(&self) -> PathBuf {
+        let name = self.executable.file_name().unwrap_or_default();
+        self.object.with_file_name(name)
+    }
+
     /// Output paths for `input` given `-o`, `--emit` and the target.
     pub fn new(input: &Path, output: Option<&Path>, emit: Emit, target: &str) -> OutputPaths {
         let dir = default_dir(input);
@@ -207,7 +261,7 @@ pub(super) fn link_stage(
     let linked = crate::link::link_executable(
         target,
         objects,
-        &paths.executable,
+        (&paths.executable, &paths.stamps()),
         // Release settings strip debug info (and PDB generation on Windows).
         opts.release && !opts.debug_info,
         &libraries.native,
@@ -221,6 +275,26 @@ pub(super) fn link_stage(
         sess.record_details("link", &[("up to date", t.elapsed())]);
     }
     Ok(())
+}
+
+/// The file in a directory of objects that says which program they are of ([`OutputPaths::of`]).
+const OF: &str = "program";
+
+/// Removes the directories in `all` whose program is gone. One
+/// whose program went missing a short time ago stays: a build may be at it.
+fn remove_objects_of_none(all: &Path) {
+    const A_BUILD: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    for dir in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        let of = dir.path().join(OF);
+        let Ok(program) = std::fs::read_to_string(&of) else {
+            continue;
+        };
+        let begun = std::fs::metadata(&of).and_then(|m| m.modified());
+        let long_ago = begun.is_ok_and(|t| t.elapsed().is_ok_and(|e| e > A_BUILD));
+        if long_ago && !Path::new(&program).is_file() {
+            let _ = std::fs::remove_dir_all(dir.path());
+        }
+    }
 }
 
 /// The file name of library `name` on `target`.
@@ -267,6 +341,34 @@ mod tests {
     fn paths(input: &str, out: Option<&str>, emit: Emit, target: &str) -> (PathBuf, PathBuf) {
         let p = OutputPaths::new(Path::new(input), out.map(Path::new), emit, target);
         (p.executable, p.object)
+    }
+
+    #[test]
+    fn objects_go_when_their_program_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (to, all) = (tmp.path().join("out"), tmp.path().join("t/objects"));
+        std::fs::create_dir(&to).unwrap();
+        let of = |name: &str| {
+            let out = to.join(name);
+            OutputPaths::new(Path::new("app.velt"), Some(&out), Emit::Exe, LINUX)
+                .objects_in(&tmp.path().join("t"))
+        };
+        let (kept, gone, begun) = (of("kept"), of("gone"), of("begun"));
+        std::fs::write(&kept.executable, "").unwrap();
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        for p in [&kept, &gone] {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(p.object.with_file_name(OF))
+                .unwrap();
+            file.set_modified(ago).unwrap();
+        }
+        let new = of("new");
+        let there = |p: &OutputPaths| p.object.parent().unwrap().is_dir();
+        assert!(there(&kept) && there(&begun) && there(&new) && !there(&gone));
+        assert_eq!(std::fs::read_dir(all).unwrap().count(), 3);
+        // The stamps are named after the program, with its objects.
+        assert_eq!(new.stamps(), new.object.with_file_name("new"));
     }
 
     #[test]
