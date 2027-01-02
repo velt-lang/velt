@@ -579,7 +579,7 @@ fn lower_passes<'h>(
                 && !cx.sched_observers.is_empty();
             let entry_poll =
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
-            let (program, cx) = match keep {
+            let ((program, wrong), cx) = match keep {
                 true => (cx.finish_kept(want_seed), Some(cx)),
                 false => (cx.finish(), None),
             };
@@ -614,6 +614,7 @@ fn lower_passes<'h>(
                 counted_passes += 1;
                 continue;
             }
+            diags.extend(wrong);
             return (program, diags, seeds, cx);
         }
         // The program is lowered again anyway: without the `await` steps when nothing of it so far
