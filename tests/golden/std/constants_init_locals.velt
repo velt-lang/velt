@@ -1,0 +1,30 @@
+// check: no leaks
+// What a module constant's initializer makes and takes is the same object whatever the initializers
+// before it read: one that holds a function over an object without `clone()` too. And a list made of
+// another has all its elements.
+import { COUNT, FIRST, SHARED_COUNT } from "./_constants_init_locals_conf";
+import {
+  again,
+  ALL,
+  base,
+  BOXES,
+  MORE,
+  MORE_TOOLS,
+  PAIR,
+  PLUGINS,
+  TOOLS,
+  view,
+} from "./_constants_init_locals_list";
+
+console.log(COUNT, FIRST, SHARED_COUNT);
+console.log(again === base, BOXES[0] === base, BOXES[1] === base);
+base.hits.push(2);
+console.log(again.hits.length, BOXES[0].hits.length);
+console.log(PLUGINS[0] === view, PLUGINS[0].setup(), view.setup());
+console.log(PAIR[0].n, PAIR[1] === base);
+console.log(MORE.length, MORE[0] === base, MORE[2].id);
+console.log(ALL.length, ALL[0] === view, ALL[2] === view, ALL[3] === view, ALL[3].setup());
+console.log(TOOLS.map((t) => t.id).join(), TOOLS[1].run());
+console.log(MORE_TOOLS.map((t) => t.id).join(), MORE_TOOLS[3].run());
+// Constants are read in place only where tasks may run.
+console.log(await spawn(async () => MORE.length));
