@@ -58,6 +58,8 @@ pub const ARRAY_HOLE: &str = "";
 /// assigned to the target first thing in the body; no source can name it.
 pub const FOR_TARGET: &str = "#of";
 
+pub use parser::script::awaits_itself;
+
 /// The name of the function the parser makes of a root file's top-level statements when the file
 /// declares a `main` of its own (`function main() { … }` then `main();`, as TypeScript programs
 /// end; #1567): the statements are the entry point, as in Node, and `main` is an ordinary

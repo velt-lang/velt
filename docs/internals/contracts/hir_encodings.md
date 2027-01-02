@@ -1436,6 +1436,11 @@ treats an unchecked one. What lowering may rely on is what
 `Program::hooks_demanded` lists. `Program::unchecked` lists the ones nothing
 reached. Each still has a definition, so every `DefId` has one:
 
+- A slot of the root file whose initializer awaits itself (#1450) is filled by `main` too, which is
+  `async` then: `InitSlots(n, n + 1)` has one argument, the initializer with its temporaries as
+  locals of `main`, which lowering stores in the slot (`fill_slot`) before the slot may be read. The
+  slot's own initializer does nothing. Under `velt dev` an edit of one is an edit of `main`, which
+  restarts the program.
 - a function or method: a `Def::Fn` with its signature (`name`, `generics`, `params` as the
   first locals, `this` first for a method, `self_ty`, `ret`, `is_async`, `is_generator`) and an
   empty body (no statements, no value);
