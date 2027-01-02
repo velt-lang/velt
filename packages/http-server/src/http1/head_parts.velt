@@ -31,4 +31,13 @@ export class HeadParts {
     utf8Encode("text/html; charset=utf-8"),
     utf8Encode("text/event-stream"),
   ];
+  /// For each of `types`, what the head of a whole body says from its type to its length: `typeHead`, the
+  /// type and `lengthHead` in one piece.
+  sized: u8[][] = [
+    utf8Encode("\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "),
+    utf8Encode("\r\nContent-Type: application/octet-stream\r\nContent-Length: "),
+    utf8Encode("\r\nContent-Type: application/json\r\nContent-Length: "),
+    utf8Encode("\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "),
+    utf8Encode("\r\nContent-Type: text/event-stream\r\nContent-Length: "),
+  ];
 }
