@@ -242,6 +242,7 @@ export async function loadVelt(source, host = {}) {
   const instance = await WebAssembly.instantiate(module, imports);
   rt.exports = {
     ...instance.exports,
+    ...programExports(instance.exports, host),
     velt_start() {
       const code = instance.exports.velt_start();
       // `main` returned: the end, unless it handed its root to the turns, which tell theirs.
@@ -251,6 +252,30 @@ export async function loadVelt(source, host = {}) {
   rt.stackTop = instance.exports.__stack_pointer?.value;
   rt.memory = host.memory ?? instance.exports.memory;
   return rt;
+}
+
+/**
+ * The program's own exports (`@export`), which JavaScript calls directly. A call that ends with a throw,
+ * of a panic or a trap, leaves the stack pointer where it was then: it is set back to where the call
+ * began, so that the next call has the whole stack again.
+ */
+function programExports(exports, host) {
+  const own = {};
+  const pointer = exports.__stack_pointer;
+  for (const [name, f] of Object.entries(exports)) {
+    if (typeof f !== "function" || name.startsWith("velt_")) continue;
+    own[name] = (...args) => {
+      const before = pointer.value;
+      try {
+        return f(...args);
+      } catch (e) {
+        const message = e instanceof WebAssembly.RuntimeError ? host.trapped?.() : undefined;
+        pointer.value = before;
+        throw message === undefined ? e : new WebAssembly.RuntimeError(message, { cause: e });
+      }
+    };
+  }
+  return own;
 }
 
 async function compile(source) {
