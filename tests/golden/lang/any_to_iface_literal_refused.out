@@ -1,4 +1,4 @@
-the value is not an One (it is an object)
-the value is not a Two (it is an object)
-the value is not a Yes (it is an object)
+the value is not an One (it is an object): for an object of a class, the class must declare `implements One` (#4850); an object literal must have its members, of the same types
+the value is not a Two (it is an object): for an object of a class, the class must declare `implements Two` (#4850); an object literal must have its members, of the same types
+the value is not a Yes (it is an object): for an object of a class, the class must declare `implements Yes` (#4850); an object literal must have its members, of the same types
 1
