@@ -24,11 +24,20 @@ function mixed(a: f32, b: f64, c: u8, d: bool, e: usize): f64 {
   return (a as f64) + b + (c as f64) + (d ? 1 : 0) + (e as f64);
 }
 
+@cExport("flag")
+function flag(on: bool): i32 {
+  return on ? (on === true ? 7 : 8) : 0;
+}
+
 /** Frames of a stack of its own. */
 @cExport("deep")
 function deep(n: i32): i32 {
   const here = [n, n + 1, n + 2];
-  return n === 0 ? here.length as i32 : deep(n - 1) + here[0] - n;
+  if (n === 0) {
+    return here.length as i32;
+  }
+  const below = deep(n - 1);
+  return (below * 31 + here[below % 3]) % 1009;
 }
 
 /** What a page sees of a call's output, `main` ended or not. */

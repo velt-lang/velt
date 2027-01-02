@@ -25,6 +25,10 @@ use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 /// reserved names (std/ffi/velt_h.velt): native code completes a `Completion<R>` with them.
 const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled", "velt_alloc"];
 
+/// Functions that std hands to the C library by their address, besides the executor's (`std_sched_…`).
+/// No program's export has the name of one: the compiler builds those where std uses them.
+const STD_EXPORTS: &[&str] = &["std_rw_thread_end", "std_stdout_flush_at_exit"];
+
 /// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
 /// defines under the glue's names, reserved names otherwise: the final flush, turns and conversions of host
 /// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
@@ -232,6 +236,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     // (std/host/rt.velt); so are velt.h's (std/ffi/velt_h.velt), and a C
     // library's allocator of std's own (std/lang/hooks/heap_threads_c.velt).
     let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
+        || name.starts_with("std_")
         || VELT_H_EXPORTS.contains(&name.as_str())
         || C_HEAP.contains(&name.as_str()))
         && match cx.info.get(d.0 as usize) {
@@ -405,6 +410,12 @@ fn c_name(name: &str) -> Result<(), String> {
     }
     if name.starts_with("velt_") || name.starts_with("VELT_") {
         return Err("names starting with `velt_` are the Velt runtime's".into());
+    }
+    if name.starts_with("std_sched_") || STD_EXPORTS.contains(&name) {
+        return Err(
+            "it is the standard library's: names starting with `std_sched_` are its executor's"
+                .into(),
+        );
     }
     if name.starts_with("rust_") {
         return Err("names starting with `rust_` are the Rust runtime's (`rust_eh_personality`, `rust_begin_unwind`), which the Velt runtime links".into());

@@ -260,7 +260,8 @@ export const MEMORY_PAGES = 512;
  *           write?: (stream: number, bytes: Uint8Array) => void,
  *           imports?: Record<string, Record<string, Function>> }} options `stack`: the bytes of this
  *        thread's stack, 1 MiB unless given; the first thread's is the program's own, 8 MiB.
- * @returns the program as `loadVelt` gives it. A call that panics throws a `VeltExit`.
+ * @returns the program as `loadVelt` gives it. A call that panics throws a `VeltExit`, one too deep for its
+ *          stack a `WebAssembly.RuntimeError`; the worker may call again after either.
  */
 export async function openVelt(source, { memory, first = false, stack = 1 << 20, write, imports }) {
   const { behind, seen } = noteOf(memory);

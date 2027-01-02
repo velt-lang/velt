@@ -9,16 +9,38 @@ const glue = (name) => import(pathToFileURL(join(dir, name)).href);
 const write = (_, bytes) => process.stdout.write(bytes);
 const LANES = 4;
 
+/** What a call of `f` ends with. */
+function end(f) {
+  try {
+    return f();
+  } catch (e) {
+    return e.code ?? e.constructor.name;
+  }
+}
+
+/**
+ * What `deep` gives after calls that left the program's stack where they threw: 20,000 panics, and calls
+ * that run out of stack (which the engine's own stack may do first, with an error of its own).
+ */
+function again({ boom, deep }) {
+  const ends = new Set();
+  for (let i = 0; i < 20000; i++) ends.add(end(boom));
+  const first = end(() => deep(2000));
+  let over = 0;
+  for (let i = 0; i < 3; i++) over += /^R(untime|ange)Error$/.test(end(() => deep(100000000)));
+  return `after ${[...ends].join()} ${first} ${over} ${end(() => deep(2000))}`;
+}
+
 /** What one call of each export gives. */
 function each(exports) {
-  const { mixed, deep, boom } = exports;
+  const { mixed, deep, boom, flag } = exports;
   let ended = "no end";
   try {
     boom();
   } catch (e) {
     ended = `${e.constructor.name} ${e.code}`;
   }
-  return `mixed ${mixed(0.5, 0.25, 7, 1, 3)} deep ${deep(2000)} boom ${ended}`;
+  return `mixed ${mixed(0.5, 0.25, 7, 1, 3)} deep ${deep(2000)} boom ${ended} flags ${[0, 1, 2, 256].map(flag)}`;
 }
 
 if (!isMainThread) {
@@ -37,7 +59,7 @@ if (!isMainThread) {
         Atomics.notify(gate, 1);
       } else Atomics.wait(gate, 1, turn);
     }
-    parentPort.postMessage(`lane ${lane} ${sum} of ${exports.total()} starts ${exports.starts()} ${each(exports)}`);
+    parentPort.postMessage(`lane ${lane} ${sum} of ${exports.total()} starts ${exports.starts()} ${each(exports)} ${again(exports)}`);
   });
   parentPort.postMessage("open");
 } else if (how === "threads") {
@@ -63,5 +85,5 @@ if (!isMainThread) {
   const code = await rt.done;
   const { work, total, starts } = rt.exports;
   rt.exports.say(5);
-  console.log(`ended ${code} work ${work(3, 1)} total ${total()} starts ${starts()} ${each(rt.exports)}`);
+  console.log(`ended ${code} work ${work(3, 1)} total ${total()} starts ${starts()} ${each(rt.exports)} ${again(rt.exports)}`);
 }

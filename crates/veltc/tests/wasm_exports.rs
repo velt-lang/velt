@@ -47,7 +47,7 @@ fn a_page_calls_the_program_s_exports() {
         assert!(out.status.success(), "{how}: {out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    let each = "mixed 11.75 deep 3 boom VeltExit 101";
+    let each = "mixed 11.75 deep 577 boom VeltExit 101 flags 0,7,7,7 after 101 577 3 577";
     // Each of 500 phases and 4 lanes adds the length of `<phase>:<lane>`, four times.
     let digits: usize = (1..=500).map(|n: u32| n.to_string().len()).sum();
     let total = (digits + 500 * 2) * 4 * 4;
@@ -78,6 +78,32 @@ fn a_page_calls_the_program_s_exports() {
             })
             .collect();
         assert_eq!(drive("threads"), lanes, "{release:?}");
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// A name that std's own functions have is refused, as the runtime's are.
+#[test]
+fn an_export_named_as_one_of_std_s_is_an_error() {
+    let root = root();
+    let work = work_dir::work_dir(&root, "wasm-exports-names").join(std::process::id().to_string());
+    let _ = std::fs::remove_dir_all(&work);
+    wasm_tools::copy_dir(&root.join("crates/veltc/tests/wasm_exports"), &work);
+    for name in [
+        "std_sched_poll",
+        "std_rw_thread_end",
+        "std_stdout_flush_at_exit",
+        "velt_turn",
+    ] {
+        let lib = format!(
+            "import {{ export as cExport }} from \"velt/ffi\";\n\n\
+            @cExport(\"{name}\")\nfunction f(): i32 {{\n  return 1;\n}}\n\n\
+            export const started = new Atomic<i32>(0);\n"
+        );
+        std::fs::write(work.join("sim/src/lib.velt"), lib).unwrap();
+        let (ok, said) = velt(&work.join("app"), &["--emit", "vir", "--target", TARGET]);
+        let why = format!("`{name}` can't be the C name of an `@export` function");
+        assert!(!ok && said.contains(&why), "{name}: {said}");
     }
     let _ = std::fs::remove_dir_all(&work);
 }

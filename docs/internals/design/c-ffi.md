@@ -902,7 +902,7 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   loaded later doesn't find the executable's functions there.
 - **WebAssembly**: a module for a browser (`wasm32-unknown-unknown`, with `--threads` or without) keeps the
   program's exports as its own (LLVM's `wasm-export-name`), called or not. JavaScript calls one with
-  numbers, an `i64` as a `BigInt`, once `main` ran: what modules made stays after `main`'s end. Several
+  numbers, an `i64` as a `BigInt` and for a `bool` anything but 0 as true, once `main` ran: what modules made stays after `main`'s end. Several
   threads of a page call in as [wasm-threads.md](wasm-threads.md) "A page with workers of its own" says.
   One that takes or gives a C struct, or is named `memory` as the module's memory is, is an error; so is
   any for WASI, whose modules have no C callers to link with.

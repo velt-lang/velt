@@ -268,6 +268,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // On wasm32 `usize` crosses as C's 32-bit `size_t`, as in a call through an address
         // (address_thunk.rs), and is widened for the call.
         let wasm32 = c_call::wasm32(&lw.cx.target);
+        // JavaScript passes any number for a `bool`, where C has 0 or 1.
+        let of_js = super::host::js_host(&lw.cx.target);
         // C structs by value: the target's convention places the parameters (c_export_struct.rs).
         let structs = e.params.contains(&CTy::Struct) || e.ret == CTy::Struct;
         let tys: Vec<_> = f.params.iter().map(|p| p.ty).collect();
@@ -275,7 +277,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let params: Vec<Ty> = match &layout {
             Some(l) => l.params.clone(),
             None => (e.params.iter())
-                .map(|t| c_call::c_vir(*t, wasm32))
+                .map(|t| match *t {
+                    CTy::Bool if of_js => Ty::I32,
+                    t => c_call::c_vir(t, wasm32),
+                })
                 .collect(),
         };
         // The function parameter a declared scalar parameter `k` is.
@@ -324,6 +329,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     }
                 }
                 false => local,
+            };
+            let local = match ct {
+                CTy::Bool if of_js => {
+                    let v = Operand::Copy(crate::vir::Place::local(local));
+                    let is = Rvalue::Binary(crate::vir::BinOp::Ne, v, super::cint(0, Ty::I32));
+                    match lw.rvalue_temp(Ty::Bool, is) {
+                        Operand::Copy(b) => b.local,
+                        _ => super::ice("a tested argument is not a temporary"),
+                    }
+                }
+                _ => local,
             };
             info.push(LInfo::new(Some(local), p.ty, false, false, LState::Init));
             args.push(read(p.ty));

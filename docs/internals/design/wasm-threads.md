@@ -299,7 +299,10 @@ exports.work(phase, lane);
 
 A worker's heap is its own as any thread's is: it begins at the first block it takes. `velt:threads` has
 nothing to start here, so `workerCount()` is 1. A panic in an export throws a `VeltExit` in the worker that
-called it; the page ends the others. The memory of a worker that ended stays taken.
+called it, and calls too deep for its stack a `WebAssembly.RuntimeError`; the glue sets `__stack_pointer`
+back then, so the worker may call again (a call through the glue costs some 25 ns more than one of the
+instance's own export). What the function had begun stays as it was. The memory of a worker that ended stays
+taken, and a lock it held stays locked: a page ends its workers between steps.
 
 ## Compilation
 
