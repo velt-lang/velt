@@ -215,7 +215,10 @@ impl FnCx<'_, '_> {
             },
             Err(h) => h,
         };
-        let h = match self.generic_key_string(h, exp) {
+        let h = match (self.bound_member_value(h, exp))
+            .or_else(|h| self.read_as_bound_member(h, exp))
+            .or_else(|h| self.generic_key_string(h, exp))
+        {
             Ok(k) => return Ok(k),
             Err(h) => h,
         };

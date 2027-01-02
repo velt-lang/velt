@@ -1,0 +1,56 @@
+// check: no leaks
+// `T["k"]` of a type parameter bounded by a type with fields, and of a union of object types.
+interface HasId {
+  id: string | number;
+}
+function same<T extends HasId>(t: T, id: T["id"]): boolean {
+  return t.id === id;
+}
+function differs<T extends HasId>(t: T, id: T["id"]): boolean {
+  return id !== t.id;
+}
+function text<T extends HasId>(id: T["id"]): string {
+  const held: string | number = id;
+  return typeof held + " " + String(held);
+}
+const two = { id: 2 as string | number, n: "two" };
+console.log(same(two, 2), same(two, "2"), same({ id: "a" as string | number }, "a"));
+console.log(differs(two, 2), differs(two, "2"));
+console.log(text<HasId>(5), text<HasId>("5"));
+
+// The bound's field is wider than the type argument's.
+console.log(same({ id: 7 }, 7), same({ id: "x" }, "y"));
+
+// An optional field, and one of literal types.
+function hasName<T extends { name?: string | null }>(t: T, name: T["name"]): boolean {
+  return t.name === name;
+}
+const unnamed: { name?: string | null } = {};
+console.log(hasName(unnamed, undefined), hasName(unnamed, null), hasName({ name: null as string | null }, null));
+type Id<T extends HasId> = T["id"];
+function viaAlias<T extends HasId>(t: T, id: Id<T>): boolean {
+  return t.id === id;
+}
+console.log(viaAlias(two, 2), viaAlias(two, 3));
+
+// A field read given to a variable, a parameter and a result of its own type.
+function by<T extends { kind: string }>(xs: T[], k: string): T[] {
+  return xs.filter((x) => {
+    const kind: T["kind"] = x.kind;
+    return kind === k;
+  });
+}
+console.log(by([{ kind: "a", n: 1 }, { kind: "b", n: 2 }], "b"));
+function idOf<T extends HasId>(t: T): T["id"] {
+  return t.id;
+}
+console.log(idOf(two), idOf({ id: "q" }), same(two, idOf(two)));
+
+// Of a union of object types: what each member gives.
+type Ev = { type: "add"; n: number } | { type: "clear"; n: string };
+const t: Ev["type"] = "add";
+const n: Ev["n"][] = [1, "one"];
+function named(type: Ev["type"]): string {
+  return "<" + type + ">";
+}
+console.log(t, n, named("clear"), named(t));

@@ -60,6 +60,12 @@ impl Forms {
         &self.forms[i as usize].ty
     }
 
+    /// Form `i` as written, and its type parameters.
+    pub(crate) fn written(&self, i: u32) -> (&ast::TypeExpr, Vec<String>) {
+        let form = &self.forms[i as usize];
+        (&form.ty, form.params.clone())
+    }
+
     /// Form `i` as written with `args`, each as it is shown, in place of its parameters.
     pub(crate) fn shown(&self, i: u32, args: &[String]) -> String {
         let form = &self.forms[i as usize];
