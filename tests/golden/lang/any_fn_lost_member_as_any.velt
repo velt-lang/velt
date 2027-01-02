@@ -1,0 +1,5 @@
+// As a member of type `any`.
+type F = (() => number) & { tag: string };
+const g: F = Object.assign(() => 1, { tag: "t" });
+const k = Object.assign(() => 2, { held: (g as () => number) as any });
+console.log(k.held.tag);

@@ -98,6 +98,7 @@ macro_rules! with_fields {
             writes_asked
             list_cuts
             never_fns
+            bared_fns
         }
     };
 }
