@@ -252,7 +252,7 @@ impl FnLower<'_, '_> {
         // (array_view/vectors.rs)
         let vector = (frozen == 0 && !fault).then(|| self.vector_access_of(&f.name, args));
         let r = match fault {
-            _ if let Some(a) = vector.flatten() => self.vector_access(&a, &argv, |lw| {
+            _ if let Some(a) = vector.flatten() => self.vector_access(&a, &argv, ret, |lw| {
                 lw.finish_call(vir::Callee::Func(fid), argv.clone(), ret, throws)
             }),
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
