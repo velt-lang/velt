@@ -64,6 +64,7 @@ impl<'h> Cx<'h> {
             cpu_checks: Default::default(),
             not_there: Default::default(),
             native_threads: vec![],
+            regex_images: None,
             unavailable: vec![],
             unreduced: vec![],
             rest_closures: Default::default(),
@@ -229,6 +230,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -336,8 +338,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the
-    /// same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }
@@ -612,8 +613,7 @@ impl<'h> Cx<'h> {
 
     /// [`Self::extern_sym`] of a C function, `variadic` (`params` its fixed parameters) or not.
     /// c_call.rs checked its declaration against the symbol's extern so far; the compiler's
-    /// own variadic extern of a symbol the program declared otherwise is an error at that
-    /// declaration.
+    /// own variadic extern of a symbol the program declared otherwise is an error at that declaration.
     pub(super) fn extern_sym_c(
         &mut self,
         symbol: &str,

@@ -1,0 +1,22 @@
+// The same where the function changes nothing.
+import { installOnWorkers } from "velt/task";
+import { runHook, setHook } from "lib";
+
+async function main() {
+  const text = "a";
+  const step = (n: number): void => {
+    if (text.length === n) {
+      throw new Error("no");
+    }
+  };
+  setHook(() => {
+    step(2);
+  });
+  const inst = installOnWorkers((): void => {
+    runHook();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log("done", text);
+}
+
+await main();

@@ -2,10 +2,14 @@
 
 import { ArchiveEntry } from "registry-core";
 import { mkdirSync } from "velt/fs";
-import { dirname, join } from "velt/path";
+import { basename, dirname, join } from "velt/path";
 import { makeStaging, removeTree } from "../extract/staging";
-import { moveInto, writeNew } from "../extract/write";
+import { isThere, move, moveInto, writeNew } from "../extract/write";
 import { VpmError } from "../vpm_error";
+import { FileLock } from "./file_lock";
+
+/** How long after the first look at a directory that seems wrong the second one is, in milliseconds. */
+const AGAIN: i64 = 50;
 
 /**
  * Writes `entries`, whose paths are checked, as the directory `dest`, which is replaced when it is
@@ -13,6 +17,86 @@ import { VpmError } from "../vpm_error";
  * file is made new: two paths that are one file here (`A` and `a` on macOS) are an error.
  */
 export function placeFiles(entries: ArchiveEntry[], dest: string): void throws VpmError {
+  const staging = stage(entries, dest);
+  try {
+    moveInto(staging, dest);
+  } catch (e) {
+    removeTree(staging);
+    throw cannotWrite(dest, e as Error);
+  }
+}
+
+/**
+ * `placeFiles` for a directory that other processes may be writing too, each with the same files:
+ * the first one's is kept. `isRight` says whether `dest` holds them. One that does is never moved
+ * away, as another process may be reading it; one that doesn't is replaced by one process at a time.
+ */
+export async function placeShared(
+  entries: ArchiveEntry[],
+  dest: string,
+  isRight: () => bool,
+): Promise<void> throws VpmError {
+  const staging = stage(entries, dest);
+  try {
+    // A rename onto a directory that isn't empty fails, so only one process can be first.
+    if (isThere(dest) || refused(() => move(staging, dest), dest, isRight) != null) {
+      await replaceWrong(staging, dest, isRight);
+    }
+  } finally {
+    // Gone when it was renamed.
+    removeTree(staging);
+  }
+}
+
+/** A second look: on Windows a file that another program has open for a moment can't be read. */
+async function isRightLater(isRight: () => bool): Promise<bool> {
+  await sleep(AGAIN);
+  return isRight();
+}
+
+/** Why `dest` isn't right after `rename`; null when it is, also by another process's. */
+function refused(
+  rename: () => void throws Error,
+  dest: string,
+  isRight: () => bool,
+): VpmError | null throws VpmError {
+  try {
+    rename();
+    return null;
+  } catch (e) {
+    if (isRight()) {
+      return null;
+    }
+    const why = cannotWrite(dest, e as Error);
+    if (isThere(dest)) {
+      return why;
+    }
+    throw why;
+  }
+}
+
+/** Replaces `dest`, unless another process did while this one waited for its turn. */
+async function replaceWrong(
+  staging: string,
+  dest: string,
+  isRight: () => bool,
+): Promise<void> throws VpmError {
+  const lock = await FileLock.take(join(dirname(dest), `.${basename(dest)}.lock`), () => {
+    console.error(`waiting for another velt that writes \`${dest}\``);
+  });
+  try {
+    const right = isRight() || (await isRightLater(isRight));
+    const why = right ? null : refused(() => moveInto(staging, dest), dest, isRight);
+    if (why != null) {
+      throw why;
+    }
+  } finally {
+    lock.release();
+  }
+}
+
+/** A new directory beside `dest` with `entries` in it. */
+function stage(entries: ArchiveEntry[], dest: string): string throws VpmError {
   let staging = "";
   try {
     staging = makeStaging(dest);
@@ -21,11 +105,15 @@ export function placeFiles(entries: ArchiveEntry[], dest: string): void throws V
       mkdirSync(dirname(path), { recursive: true });
       writeNew(path, entry.bytes);
     }
-    moveInto(staging, dest);
+    return staging;
   } catch (e) {
     if (staging != "") {
       removeTree(staging);
     }
-    throw new VpmError(`cannot write \`${dest}\`: ${(e as Error).message}`);
+    throw cannotWrite(dest, e as Error);
   }
+}
+
+function cannotWrite(dest: string, why: Error): VpmError {
+  return new VpmError(`cannot write \`${dest}\`: ${why.message}`);
 }

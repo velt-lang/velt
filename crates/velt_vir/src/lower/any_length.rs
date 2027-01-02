@@ -7,7 +7,9 @@
 //! The table of an array type `T[]` has [`TAG_ARRAY_BIT`] in its tag word ([`Cx::any_tag_extra`]):
 //! an `any` holding one points at its header, counted or not (the member read's slot reads the
 //! length there, any_glue.rs). When `x`'s table has the bit and the header's data pointer is
-//! untagged, the length is the header's, read inline; anything else (a view, a string, a typed
+//! untagged, the length is the header's, read inline. A tuple's is in its table's tag word, as its
+//! type says it ([`TAG_TUPLE_BIT`]): a view of one (`[string, f64]` given as a `readonly Part[]`)
+//! asks for it at each read too (#8403). Anything else (a view, a string, a typed
 //! array, a proxy, an object with a `length`, `null` / `undefined`) takes the slot and the
 //! conversion as before, so every value reads what it read.
 //!
@@ -16,7 +18,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any::{TAG_ARRAY_BIT, TAG_BUFFER_BIT, TAG_FN_BOX_BIT};
+use super::any::{TAG_ARRAY_BIT, TAG_BUFFER_BIT, TAG_FN_BOX_BIT, TAG_TUPLE_BIT, TAG_TUPLE_LEN};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
@@ -30,6 +32,7 @@ impl Cx<'_> {
         match self.kind(ty) {
             TyKind::Array(_) if self.types.is_byte_array(ty) => TAG_ARRAY_BIT | TAG_BUFFER_BIT,
             TyKind::Array(_) => TAG_ARRAY_BIT,
+            TyKind::Tuple(es) => TAG_TUPLE_BIT | (es.len() as u64) << TAG_TUPLE_LEN,
             _ if self.holds_env(ty) && self.traces_fn_box(ty) => TAG_FN_BOX_BIT,
             _ if self.traces_value_box(ty) => TAG_FN_BOX_BIT | self.symbol_field_bits(ty),
             _ => self.symbol_field_bits(ty),
@@ -105,8 +108,8 @@ impl FnLower<'_, '_> {
         Some(Operand::Copy(out))
     }
 
-    /// Where the `any` of `data` and the table `desc` holds an array whose header says its length:
-    /// that, as the float `vt`, into `out` and on to `done`. Any other value goes on in the
+    /// Where the `any` of `data` and the table `desc` holds an array whose header says its length, or
+    /// a tuple: that, as the float `vt`, into `out` and on to `done`. Any other value goes on in the
     /// current block.
     fn array_length_into(
         &mut self,
@@ -116,11 +119,25 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         let word = self.any_tag_word(desc.clone());
-        let bit = cint(TAG_ARRAY_BIT as i128, Ty::U64);
-        let has = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, word, bit));
-        let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, has, cint(0, Ty::U64)));
+        let has = |lw: &mut Self, bit: u64| {
+            let bit = cint(bit as i128, Ty::U64);
+            let has = Rvalue::Binary(BinOp::BitAnd, word.clone(), bit);
+            let has = lw.rvalue_temp(Ty::U64, has);
+            lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, has, cint(0, Ty::U64)))
+        };
         let (arr, plain, slow) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(has, arr, slow);
+        let (other, tuple) = (self.new_block(), self.new_block());
+        let array = has(self, TAG_ARRAY_BIT);
+        self.branch(array, arr, other);
+        self.switch_to(other);
+        let is = has(self, TAG_TUPLE_BIT);
+        self.branch(is, tuple, slow);
+        self.switch_to(tuple);
+        let by = cint(TAG_TUPLE_LEN as i128, Ty::U64);
+        let n = Rvalue::Binary(BinOp::Shr, word.clone(), by);
+        let n = self.rvalue_temp(Ty::U64, n);
+        self.assign(out.clone(), Rvalue::Cast(n, vt));
+        self.goto(done);
         self.switch_to(arr);
         let agg = self.cx.array_agg();
         let dp = self.operand_place(data.clone(), Ty::Ptr);

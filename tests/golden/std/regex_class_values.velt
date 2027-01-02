@@ -1,0 +1,30 @@
+// `RegExp` given on as a class: its patterns are known when it is called alone, so the program has the
+// tables of letters' other cases and of Unicode properties (velt_sema `regex_tables.rs`).
+type Made = new (pattern: string, flags: string) => RegExp;
+
+function made(C: Made, pattern: string): RegExp {
+  return new C(pattern, "iu");
+}
+
+function madeOf<T>(C: new (pattern: string, flags: string) => T): T {
+  return new C("é+", "i");
+}
+
+class Loud extends RegExp {}
+
+const held: Made = RegExp;
+const list: Made[] = [RegExp, Loud];
+const record = { made: RegExp as Made };
+
+console.log(
+  made(RegExp, "é").test("É"),
+  made(held, "\\p{Lu}").test("ß"),
+  made(Loud, "é").test("É"),
+);
+console.log(madeOf<RegExp>(RegExp).exec("xÉé")?.[0]);
+for (const C of list) {
+  const re = new C("[à-ý]$", "i");
+  console.log(re.test("SOLÉ"), re.source, re instanceof C);
+}
+const C = record.made;
+console.log(new C("ж", "i").test("Ж"), new C("\\u{10400}", "iu").test("\u{10428}"));

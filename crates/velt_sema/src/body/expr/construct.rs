@@ -209,6 +209,10 @@ impl FnCx<'_, '_> {
         };
         let h = self.mk(kind, ck.ret, span);
         let h = self.proxy_new(d, h, span);
+        let h = match ctor {
+            Some(c) => self.noting_regex_tables(h, c, args),
+            None => h,
+        };
         self.guarded_call(h, ck.guard)
     }
 
