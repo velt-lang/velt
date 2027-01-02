@@ -203,16 +203,16 @@ impl FnCx<'_, '_> {
             }
             let sty = s.ty;
             let sname = format!("<assign@{}:{i}>", span.lo);
-            // A record that may be `null` or `undefined`: copied when present, as
-            // `Object.assign` skips a `null` or `undefined` source.
+            // One that may be `null` or `undefined`: copied when present, as `Object.assign` skips
+            // a `null` or `undefined` source.
             let core = self
                 .cx
                 .ty
                 .core(sty)
                 .filter(|_| self.cx.ty.nothing_of(sty).is_some());
-            let copy = if record && core.is_some_and(|c| self.record_args(c).is_some()) {
+            let copy = if core.is_some() {
                 self.named_temp(&sname, s, &mut lets);
-                SourceCopy::MaybeRecord
+                SourceCopy::Maybe
             } else if record && self.record_args(sty).is_some() {
                 let s = self.coerce(s, tty);
                 SourceCopy::Record(self.named_temp(&sname, s, &mut lets))
@@ -227,9 +227,11 @@ impl FnCx<'_, '_> {
         }
         for (src, sname, sty, copy) in bound {
             let keys = match copy {
-                SourceCopy::MaybeRecord => {
-                    // A record target is the temporary `tname` (never written in place).
-                    self.copy_maybe_record(&tname, &sname, span, &mut lets);
+                SourceCopy::Maybe => {
+                    let to = in_place
+                        .clone()
+                        .unwrap_or_else(|| Synth::new(span, span.lo as usize).name(&tname));
+                    self.copy_maybe(to, (&sname, src.span), span, &mut lets);
                     continue;
                 }
                 SourceCopy::Record(s_read) => {
@@ -416,68 +418,27 @@ impl FnCx<'_, '_> {
         self.with_lets(lets, t_read)
     }
 
-    /// `if (source != null) Object.assign(target, source!)` of a record target `tname` and a
-    /// record source `sname` that may be `null` or `undefined` (both temporaries in scope).
-    fn copy_maybe_record(
+    /// `if (source != null) Object.assign(target, source!)` of the temporary `source`, which the
+    /// argument at `at` gave and which may be `null` or `undefined`.
+    fn copy_maybe(
         &mut self,
-        tname: &str,
-        sname: &str,
+        target: ast::Expr,
+        (source, at): (&str, Span),
         span: Span,
         lets: &mut Vec<hir::Stmt>,
     ) {
-        let read = |name: &str| {
-            synth(
-                ast::ExprKind::Ident(ast::Ident {
-                    name: name.to_string(),
-                    span,
-                }),
-                span,
-            )
+        let syn = Synth::new(span, span.lo as usize);
+        let there = ast::Expr {
+            span: at,
+            ..syn.expr(ast::ExprKind::NonNull(Box::new(syn.name(source))))
         };
-        let copy = synth(
-            ast::ExprKind::Call {
-                callee: Box::new(synth(
-                    ast::ExprKind::Member {
-                        object: Box::new(read("Object")),
-                        prop: ast::Ident {
-                            name: "assign".into(),
-                            span,
-                        },
-                        optional: false,
-                    },
-                    span,
-                )),
-                type_args: vec![],
-                args: vec![
-                    read(tname),
-                    synth(ast::ExprKind::NonNull(Box::new(read(sname))), span),
-                ],
-                optional: false,
-            },
-            span,
-        );
-        let present = synth(
-            ast::ExprKind::Binary {
-                op: ast::BinaryOp::NotEq,
-                lhs: Box::new(read(sname)),
-                rhs: Box::new(synth(ast::ExprKind::Lit(ast::Lit::Null), span)),
-            },
-            span,
-        );
-        let stmt = ast::Stmt {
-            kind: ast::StmtKind::If {
-                cond: Box::new(present),
-                then: ast::Block {
-                    stmts: vec![ast::Stmt {
-                        kind: ast::StmtKind::Expr(copy),
-                        span,
-                    }],
-                    span,
-                },
-                els: None,
-            },
-            span,
-        };
+        let copy = syn.method(syn.name("Object"), "assign", vec![target, there]);
+        let null = syn.expr(ast::ExprKind::Lit(ast::Lit::Null));
+        let stmt = syn.stmt(ast::StmtKind::If {
+            cond: Box::new(syn.binary(ast::BinaryOp::NotEq, syn.name(source), null)),
+            then: syn.block(vec![syn.expr_stmt(copy)]),
+            els: None,
+        });
         self.stmt(&stmt, lets);
     }
 
@@ -788,8 +749,8 @@ pub(super) fn reads_place(e: &hir::Expr) -> bool {
 
 /// How one `Object.assign` source, already in its temporary, is copied.
 enum SourceCopy {
-    /// A record that may be `null` or `undefined`, onto a record.
-    MaybeRecord,
+    /// One that may be `null` or `undefined` (`copy_maybe`).
+    Maybe,
     /// A record onto a record: the temporary's read.
     Record(hir::Expr),
     /// The own keys it gives (`assign_source_keys`).
