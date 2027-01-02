@@ -188,7 +188,7 @@ impl FnCx<'_, '_> {
     /// ([`FnCx::check_extension_ambiguity`] reports it at the call); the first is used then.
     fn extension_method(&mut self, recv: TyId, name: &str) -> Option<Resolved> {
         self.note_vector_lookup(recv, name);
-        let candidates = self.applicable_extensions(recv, name);
+        let candidates = self.extension_candidates(recv, name);
         let (i, owner) = self
             .most_specific(&candidates)
             .first()
@@ -265,7 +265,7 @@ impl FnCx<'_, '_> {
         if !self.is_extension_method(*def, name) {
             return;
         }
-        let candidates = self.applicable_extensions(recv, name);
+        let candidates = self.extension_candidates(recv, name);
         let best = self.most_specific(&candidates);
         if best.len() < 2 {
             return;
@@ -293,6 +293,27 @@ impl FnCx<'_, '_> {
                 .vector_lookups
                 .insert((recv, name.to_string()));
         }
+    }
+
+    /// [`FnCx::applicable_extensions`] as the code that calls `name` sees them. A check by std's
+    /// unit has the blocks of all of std, also of modules a load of the program alone doesn't have
+    /// (`SourceModule::extra`). In the program's own code such a block is no rival of one of the
+    /// program's, and one that implements an interface is std's own inside: nobody's to call.
+    /// Any other of std's, as the program may be what has its module loaded (`x.toFixed()`).
+    fn extension_candidates(&mut self, recv: TyId, name: &str) -> Vec<(usize, Vec<TyId>)> {
+        let mut candidates = self.applicable_extensions(recv, name);
+        if self.cx.scopes[self.module].is_std {
+            return candidates;
+        }
+        let cx = &*self.cx;
+        let module = |i: usize| cx.fn_info(cx.extensions[i].methods[name].def).module;
+        let extra = |i: usize| cx.modules[module(i)].extra;
+        if candidates.iter().any(|(i, _)| extra(*i)) {
+            let own = (candidates.iter()).any(|(i, _)| !cx.scopes[module(*i)].is_std);
+            let inside = |i: usize| own || !cx.extensions[i].implements.is_empty();
+            candidates.retain(|(i, _)| !(extra(*i) && inside(*i)));
+        }
+        candidates
     }
 
     /// `extend` blocks with a method `name` that apply to `recv`, with their type arguments.
