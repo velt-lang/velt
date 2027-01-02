@@ -51,6 +51,11 @@ impl Look {
         }
     }
 
+    /// Is it no more than a test or a conversion to an object type?
+    pub fn is_small(&self) -> bool {
+        self.how != How::Taken
+    }
+
     /// May it see a write to the entry at `to`? `views`: the types whose conversions are views, which
     /// have the entries the type doesn't name too.
     pub fn sees(&self, cx: &Ctx, to: &Keys, views: &dyn Fn(TyId) -> bool) -> bool {
@@ -70,7 +75,7 @@ impl Look {
 }
 
 /// The key `e` is, where it is known.
-fn key(e: &Expr) -> Option<String> {
+pub(super) fn key(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Lit(Lit::Str(s)) => Some(s.clone()),
         E::Lit(Lit::Float(n)) => Some(n.to_string()),
@@ -116,6 +121,11 @@ pub(super) fn path(cx: &Ctx, e: &Expr) -> Option<(LocalId, Span, Keys)> {
             callee: Callee::Intrinsic(Intrinsic::Share),
             args,
         } => path(cx, args.first()?),
+        // An `unknown` as an `any`, and the other way.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            args,
+        } if cx.dynamic(e.ty).is_some() => path(cx, args.first()?),
         _ => {
             let (base, k) = member(cx, e)?;
             let (l, at, mut keys) = path(cx, base)?;
@@ -159,6 +169,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             }
             out
         }
+        Callee::Intrinsic(Intrinsic::AnyTo) if cx.dynamic(e.ty).is_some() => first(How::Taken),
         Callee::Intrinsic(Intrinsic::AnyTo) => first(How::To(cx.present(e.ty))),
         _ if member(cx, e).is_some() => look(e, How::Taken).into_iter().collect(),
         _ => vec![],
