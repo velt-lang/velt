@@ -230,7 +230,7 @@ export function claimedOff(task: usize): void {
   while (h !== 0 && (h & jn.KEPT) === 0) {
     const fl = m.load32(h + nd.N_FLAGS);
     const own = (fl & decided) === claimed;
-    const hub = !own && (fl & sw.HUB_WATCHED) !== 0 && sw.claimedSince(h);
+    const hub = stdUsed("shares") && !own && (fl & sw.HUB_WATCHED) !== 0 && sw.claimedSince(h);
     // Listed by its owner's drop (`dropResult`), never watched: the checkpoint drops it whatever
     // else it says.
     const kept = (fl & (WATCHED | sw.HUB_WATCHED)) === 0;
@@ -371,7 +371,7 @@ export function report(task: usize): void {
       REST.set(next as u64);
       if ((rev & jn.KEPT) !== 0) {
         jn.dropKept(rev & ~jn.KEPT);
-      } else if ((m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+      } else if (stdUsed("shares") && (m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
         sw.checked(rev);
         nd.release(rev);
       } else {

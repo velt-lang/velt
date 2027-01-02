@@ -37,9 +37,14 @@ export const WRAPS: u32 = 2147483648;
  * can hold that one; `quiet` drops `w`'s result without reporting a rejection (0: nothing to drop).
  */
 export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
-  if (w === 0 || inner === 0) {
-    return;
+  // Else `inner` is no holder, nor keeps one.
+  if (stdUsed("shares") && w !== 0 && inner !== 0) {
+    standsForInner(w, inner, quiet);
   }
+}
+
+/** `schedFutAlias` in a program that shares promises. */
+function standsForInner(w: usize, inner: usize, quiet: usize): void {
   if (m.ld(w) !== fnAddress(nd.nodePoll)) {
     // A converted promise is always boxed as a node (`schedBox`, on any thread).
     return;
@@ -100,7 +105,7 @@ export function schedFutViews(on: u8): void {
 
 /** The holder converted promise node `n` keeps of the promise it stands for, or 0. */
 export function holder(n: usize): usize {
-  if ((m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
+  if (!stdUsed("shares") || (m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
     return 0;
   }
   return m.ld(x.get(n) + x.X_ALIAS);
@@ -138,7 +143,7 @@ export function lazyDone(n: usize, claim: bool): void {
 
 @noInline
 function claimedSlow(n: usize, fl: u32): void {
-  if ((fl & ALIASED) !== 0) {
+  if (stdUsed("shares") && (fl & ALIASED) !== 0) {
     m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
   }
   if ((fl & (WRAPS | nd.FINISHED)) === WRAPS) {
@@ -197,7 +202,7 @@ export const N_REPORTED: u32 = 1073741824;
  */
 export function reported(n: usize): void {
   m.or32(n + nd.N_FLAGS, N_REPORTED);
-  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+  if (stdUsed("shares") && (m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
     m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, REPORTED);
   }
 }
@@ -239,7 +244,7 @@ export function resultDrop(n: usize, rdrop: usize): usize {
 /** Did someone handle the promise converted node `n` stands for (its rejection is quiet)? */
 @inline("always")
 export function handledElsewhere(n: usize): bool {
-  if ((m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
+  if (!stdUsed("shares") || (m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
     return false;
   }
   return (m.load32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS) & sh.CLAIMED) !== 0;
@@ -264,7 +269,7 @@ export function keepWhereThrown(n: usize): void {
  */
 @inline("always")
 export function keepLoc(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & (ALIASED | loc.LOC)) === ALIASED) {
+  if (stdUsed("shares") && (m.load32(n + nd.N_FLAGS) & (ALIASED | loc.LOC)) === ALIASED) {
     keepLocSlow(n);
   }
 }
@@ -285,7 +290,7 @@ function keepLocSlow(n: usize): void {
 /** The owner of node `n` drops it: a converted one gives up its holder (on the promise's task). */
 @inline("always")
 export function forget(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+  if (stdUsed("shares") && (m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
     forgetSlow(n);
   }
 }
@@ -305,6 +310,9 @@ function forgetSlow(n: usize): void {
 
 /** Side block `b` is freed with its node (any thread): an alias gives back its keep of the hub. */
 export function freed(b: usize): void {
+  if (!stdUsed("shares")) {
+    return;
+  }
   const h = m.ld(b + x.X_HUB);
   if (h !== 0) {
     unwatch(h);

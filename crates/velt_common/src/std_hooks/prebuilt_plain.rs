@@ -1,12 +1,18 @@
 //! WebAssembly's executor comes as two objects in one file (veltc `std_cache/prebuilt_pair.rs`): the
-//! full one for any program, and a plain one for a program that hands no promise to another task, sets
-//! no Node timer and yields nowhere.
+//! full one for any program, and a plain one for a program that hands no promise to another task, awaits
+//! none from two places, sets no Node timer and yields nowhere.
 
 use crate::std_hooks::Hook;
 
 /// The facts the executor's plain object is without (WebAssembly's, [`in_plain`]): what they
 /// switch on is a third of its code, which most programs that await never run.
-pub const PLAIN_WITHOUT: &[&str] = &["handedRejections", "inputInPoll", "nodeTimers", "yields"];
+pub const PLAIN_WITHOUT: &[&str] = &[
+    "handedRejections",
+    "inputInPoll",
+    "nodeTimers",
+    "shares",
+    "yields",
+];
 
 /// The executor's hooks only its full object has: those that note a fact of [`PLAIN_WITHOUT`], and
 /// those a program calls only where other code notes one with them (std/prelude/timers.velt). (A

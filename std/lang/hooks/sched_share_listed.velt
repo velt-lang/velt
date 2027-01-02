@@ -22,7 +22,7 @@
 // any listed one does (it finishes, or is given up), and when a holder of it is handed to another
 // task (`handedOver`); its entries take their references back then (`unlisted`).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as sw from "./sched_share_sweep";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
@@ -333,7 +333,7 @@ export function relistSlow(n: usize): void {
  */
 @noInline
 export function unlisted(task: usize, n: usize, fl: u32): void {
-  if ((fl & sh.HUB_HERE) === 0) {
+  if (!stdUsed("shares") || (fl & sh.HUB_HERE) === 0) {
     return;
   }
   const h = m.ld(n + sh.N_HUB);
@@ -476,7 +476,7 @@ export function checkHanded(h: usize): void {
  * `checkListDead`): a shared one's hub holds the task's own wakers without references only.
  */
 export function checkHub(k: usize, n: usize, fl: u32): void {
-  if ((fl & sh.HUB_HERE) === 0) {
+  if (!stdUsed("shares") || (fl & sh.HUB_HERE) === 0) {
     return;
   }
   const h = m.ld(n + sh.N_HUB);

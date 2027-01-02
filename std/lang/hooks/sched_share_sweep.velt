@@ -9,7 +9,7 @@
 // of `Promise.allSettled`, whose inputs are shared (it copies the array it is given), counts as one
 // nothing can wake, and the join over it as one nothing can wake (sched_join_dead.velt).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as x from "./sched_node_ext";
@@ -39,7 +39,7 @@ export function later(w: usize, h: usize): void {
  */
 @inline("always")
 export function ended(task: usize, n: usize, now: u32): void {
-  if ((now & SWEEP) !== 0) {
+  if (stdUsed("shares") && (now & SWEEP) !== 0) {
     swept(n);
   }
   if ((now & nd.DETACHED) !== 0 && lost.mayPark(n)) {

@@ -38,7 +38,15 @@
 // so for every holder `f - 8` holds its hub (for the original, the node's `N_HUB` word); a handle
 // handed to another task has a hub word of 0 and its proxy in its forward word.
 
-import { fnAddress, futDrop, futPoll, inline, noInline, statePoll } from "velt/lang/intrinsics";
+import {
+  fnAddress,
+  futDrop,
+  futPoll,
+  inline,
+  noInline,
+  noteStdUse,
+  statePoll,
+} from "velt/lang/intrinsics";
 import * as pt from "./program_thread";
 import { isCopying, isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
@@ -284,8 +292,14 @@ export function schedFutId(f: usize): u64 {
   return g as u64;
 }
 
-/** A new holder of the promise of hub `h`: a handle of its own. */
+/**
+ * A new holder of the promise of hub `h`: a handle of its own. Noted (`shares`): every hub comes
+ * with one (`schedShare`), and the flags, polls and lists that tell a shared promise are set after
+ * it. So a program that reaches none of this has none of the executor's code that looks for them, an eighth of
+ * a small WebAssembly module with tasks.
+ */
 export function newHandle(h: usize): usize {
+  noteStdUse("shares");
   m.inc(h + H_ROLES);
   const size = m.ld(h + H_SIZE);
   const base = m.alloc(FRONT + 16 + size);

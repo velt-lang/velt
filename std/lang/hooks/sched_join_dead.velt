@@ -32,7 +32,7 @@
 // the poll that finds it so takes the record back (sched_node_await.velt `awaitedIdle`, `idleAway`
 // here), and the join is looked at as that poll ends, the other children as above (#4163).
 
-import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import { fnAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -145,7 +145,7 @@ function holderOf(c: usize, f: usize): usize {
  * about: it is dead with the child (1), when the child's other clone is (`kidState`).
  */
 function drives(c: usize, f: usize): usize {
-  if (m.ld(f) !== fnAddress(sh.holderPoll)) {
+  if (!stdUsed("shares") || m.ld(f) !== fnAddress(sh.holderPoll)) {
     return 0;
   }
   const h = m.ld(f - 8);
@@ -347,7 +347,8 @@ export function spawned(k: usize): bool {
 @inline("always")
 export function lone(n: usize): bool {
   const refs = m.load(n + nd.N_REFS);
-  return refs === 3 || (refs === 4 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0);
+  return refs === 3 ||
+    (stdUsed("shares") && refs === 4 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0);
 }
 
 /**
@@ -376,7 +377,11 @@ export function ranOut(spawned: bool, n: usize): bool {
  */
 @noInline
 export function startedDriving(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED && dr.idle(n)) {
+  if (
+    stdUsed("shares") &&
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED &&
+    dr.idle(n)
+  ) {
     after(n);
   }
 }
@@ -387,7 +392,9 @@ export function startedDriving(n: usize): void {
 @noInline
 export function release(n: usize): void {
   if (
-    m.load(n + nd.N_REFS) === 4 && (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED
+    stdUsed("shares") &&
+    m.load(n + nd.N_REFS) === 4 &&
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | BUSY)) === nd.STARTED
   ) {
     dr.idle(n);
   }
@@ -468,7 +475,7 @@ export function after(n: usize): void {
     lost.awayIdle(m.ld(n + nd.N_TASK), n);
     return;
   }
-  if ((fl & sh.HUB_HERE) !== 0) {
+  if (stdUsed("shares") && (fl & sh.HUB_HERE) !== 0) {
     // sched_share_listed.velt `relist`, written out: a join's look may come back here.
     if ((fl & lt.LISTED) === 0 && m.load(n + nd.N_REFS) === 2) {
       ls.relistSlow(n);

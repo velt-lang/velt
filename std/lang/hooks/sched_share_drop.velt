@@ -5,7 +5,7 @@
 // then, its node dropped as its owner drops it, unless the original handed to another task is
 // still held there (whichever of the two goes second frees it).
 
-import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as isoF from "./sched_isolate_fields";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
@@ -43,6 +43,9 @@ export function dropped(h: usize, f: usize): void {
  * handed to this task forwards to (a node of this task), or 0.
  */
 export function handledHolder(f: usize, qdrop: usize): usize {
+  if (!stdUsed("shares")) {
+    return f;
+  }
   let g = f;
   if (lf.isLeaf(g)) {
     // A shared leaf's holder: it forwards to its driver's original holder.

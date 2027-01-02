@@ -2,7 +2,7 @@
 // `schedPeek`): whether a promise settled with its result still in its slot, which `console.log`
 // then prints (`Promise { 42 }`) without claiming it.
 
-import { fnAddress } from "velt/lang/intrinsics";
+import { fnAddress, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as node from "./sched_node";
 import * as sh from "./sched_share";
@@ -21,7 +21,7 @@ export function peek(f: usize): u32 {
   if (m.ld(f) === fnAddress(node.nodePoll)) {
     return node.peek(f) ? 1 : 0;
   }
-  if (m.ld(f) === fnAddress(sh.holderPoll)) {
+  if (stdUsed("shares") && m.ld(f) === fnAddress(sh.holderPoll)) {
     return sp.peek(f) ? 1 : 0;
   }
   if (lf.isLeaf(f)) {

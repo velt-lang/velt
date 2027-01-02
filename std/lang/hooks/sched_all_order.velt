@@ -7,7 +7,7 @@
 // ran elsewhere (a promise something else reads too) may have rejected before: its reaction is
 // queued already and comes first, though the `all` finds it pending until then.
 
-import { addressLoad, fnAddress, noInline } from "velt/lang/intrinsics";
+import { addressLoad, fnAddress, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
@@ -60,7 +60,7 @@ function ranHere(n: usize): bool {
 
 /** Has input `f`, pending for the `all`, settled with an error (its result's tag, a byte)? */
 function rejected(f: usize, wraps: bool): bool {
-  if (m.ld(f) === fnAddress(sh.holderPoll)) {
+  if (stdUsed("shares") && m.ld(f) === fnAddress(sh.holderPoll)) {
     if (sh.forwardOf(f) !== 0) {
       // Handed to another task: its proxy has no entry in this one's queue.
       return false;

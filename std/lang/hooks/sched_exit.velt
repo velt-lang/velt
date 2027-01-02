@@ -51,7 +51,7 @@
 // a rejection then reports, and ends the program, after the synchronous code of the poll, as
 // Node reports one (#3027).
 
-import { atomicAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
@@ -294,7 +294,7 @@ function giveBackRest(self: usize): void {
     m.st(at, 0);
     if ((n & jn.KEPT) !== 0) {
       jn.dropKept(n & ~jn.KEPT);
-    } else if ((m.load32(n + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+    } else if (stdUsed("shares") && (m.load32(n + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
       // A shared promise's: its slot holds the hub's copy of the result, not this node's.
       sw.unwatched(n);
       nd.release(n);

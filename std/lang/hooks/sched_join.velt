@@ -303,7 +303,7 @@ export function panickedEnd(e: usize, k: usize, kind: u32): void {
   // handle's header gets `joinPanicked`. A shared handle's header is its holder's
   // (sched_share_leaf.velt): its record, which the driver polls through, gets it instead.
   const f = k + t.T_JOIN;
-  if (m.ld(f) !== fnAddress(lf.leafPoll) || !lf.panicked(f, fnAddress(joinPanicked))) {
+  if (!lf.isLeaf(f) || !lf.panicked(f, fnAddress(joinPanicked))) {
     m.st(f, fnAddress(joinPanicked));
   }
   const joiner = m.ld(k + t.T_JOINER);

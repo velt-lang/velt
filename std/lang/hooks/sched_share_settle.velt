@@ -5,7 +5,7 @@
 // `settled`); a hub on another task settles as its first waiting holder polls (sched_share.velt
 // `pollHolder`, sched_share_away.velt).
 
-import { fnAddress, inline, statePoll } from "velt/lang/intrinsics";
+import { fnAddress, inline, statePoll, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as nd from "./sched_node";
@@ -111,7 +111,7 @@ function nextInPlace(task: usize): bool {
  */
 @inline("always")
 export function settled(n: usize, task: usize, prev: u32): bool {
-  if ((prev & sh.HUB_HERE) === 0) {
+  if (!stdUsed("shares") || (prev & sh.HUB_HERE) === 0) {
     return false;
   }
   const h = m.ld(n + sh.N_HUB);

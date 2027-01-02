@@ -21,7 +21,15 @@
 // - A join handle's header changes under its slot's lock: its task may panic meanwhile on another
 //   worker (sched_join.velt `panickedEnd`), which then gives the record its new poll instead.
 
-import { fnAddress, futDrop, futPoll, noInline, stateDrop, statePoll } from "velt/lang/intrinsics";
+import {
+  fnAddress,
+  futDrop,
+  futPoll,
+  noInline,
+  stateDrop,
+  statePoll,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
@@ -161,7 +169,7 @@ export function handled(r: usize, qdrop: usize): void {
 
 /** Is `f` a shared leaf's holder (its header's poll is `leafPoll`)? */
 export function isLeaf(f: usize): bool {
-  return m.ld(f) === fnAddress(leafPoll);
+  return stdUsed("shares") && m.ld(f) === fnAddress(leafPoll);
 }
 
 /** The role leaf holder `f` forwards to (the driver's original holder, sched_share.velt). */

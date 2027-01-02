@@ -8,7 +8,7 @@
 // A node that only its owner's poll can run (`ownerOnly`, `nested`) is listed for its task, which
 // is given up the same way once all its promises are like that (sched_task_lost.velt).
 
-import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
@@ -64,7 +64,7 @@ export function dropPending(n: usize): void {
  */
 @inline("always")
 export function isProxy(n: usize): bool {
-  return m.ld(n + nd.N_POLL) === fnAddress(hand.proxyPoll);
+  return stdUsed("shares") && m.ld(n + nd.N_POLL) === fnAddress(hand.proxyPoll);
 }
 
 /**
@@ -407,7 +407,7 @@ export function started(task: usize, n: usize): void {
     const refs = m.load(n + nd.N_REFS);
     if (refs === 2) {
       lone(task, n);
-    } else if (refs === 3 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0) {
+    } else if (stdUsed("shares") && refs === 3 && (m.load32(n + nd.N_FLAGS) & dr.DRIVES) !== 0) {
       // It may drive a lazy shared promise its first run left with nothing to wake it.
       jd.startedDriving(n);
     }
