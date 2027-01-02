@@ -335,13 +335,15 @@ first task that uses it; uses outside any task are not checked. A cell reached t
 state (a closure stored in a module-level variable) is the exception: a use by another task while
 that task holds the module lock (below) makes the cell *guarded*, and from then on every use must
 hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
-shared through module state, and task … used it without the module lock`` and aborts.
+shared through module state, and task … used it without the module lock`` and aborts. A use in the
+callback of a `Mutex` or an `RwLock` (but a `read` that runs beside others) makes the cell that task's:
+what lies behind a lock belongs to whoever has it.
 Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
-`schedCellCopy`, `schedCellFree`, `schedCellHanding`; velt_vir `lower/cells.rs`): a new cell, each
+`schedCellCopy`, `schedCellFree`, `schedCellHanding`, `schedCellLocked`; velt_vir `lower/cells.rs`): a new cell, each
 count change and each entry to a closure that assigns the captured variable, the transfer glue's
 hand-over of the only reference and its fresh copy of a shared cell, the last reference's free, and
 the start and end of a call whose promise goes to another task (`spawn(run())`), whose copies no
-use in between claims. A program that
+use in between claims, and of a lock's callback. A program that
 runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
 nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
 layout is the same. The runtimes have no cell entries.
