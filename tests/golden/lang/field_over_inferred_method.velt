@@ -1,0 +1,79 @@
+// A field whose function takes the place of a base class's method that has no written result: the result
+// the base's body gives is the method's, and the field's function is called through the base (#8554).
+class Base {
+  hi() {
+    return "base";
+  }
+  add(n: number) {
+    return n + 1;
+  }
+  maybe(n: number) {
+    return n > 0 ? "some" : null;
+  }
+  either(b: boolean) {
+    return b ? 1 : "one";
+  }
+  list() {
+    return [this.hi()];
+  }
+  quiet() {
+    console.log("base is quiet");
+  }
+  async later() {
+    return this.hi() + " later";
+  }
+  run() {
+    return `${this.hi()} ${this.add(1)} ${this.maybe(1)} ${this.either(true)} ${this.list().join()}`;
+  }
+}
+class Field extends Base {
+  hi = () => "field";
+  add = (n: number) => n * 10;
+  maybe = (n: number) => `always ${n}`;
+  either = (b: boolean) => (b ? "yes" : "no");
+  list = () => ["a", this.hi()];
+  quiet = () => console.log("field is quiet");
+  later = async () => "field later";
+}
+class Third extends Field {
+  hi = () => `third ${1 + 1}`;
+}
+class Early {
+  seen: string;
+  constructor() {
+    this.seen = this.name();
+  }
+  name() {
+    return "early";
+  }
+}
+class Late extends Early {
+  name = () => "late";
+}
+class Generic<T> {
+  constructor(readonly value: T) {}
+  get() {
+    return this.value;
+  }
+  twice() {
+    return [this.get(), this.get()];
+  }
+}
+class Fixed extends Generic<number> {
+  get = () => 42;
+}
+
+async function main(): Promise<void> {
+  for (const b of [new Base(), new Field(), new Third()]) {
+    console.log(b.run());
+    b.quiet();
+    console.log(await b.later());
+  }
+  const f = new Field();
+  console.log(f.hi().length, f.add(2), f.maybe(-1).length, f.either(false).length, f.list().length);
+  const late = new Late();
+  const early: Early = late;
+  console.log(late.seen, late.name(), early.name());
+  console.log(new Fixed(1).twice().join(), new Fixed(1).get() + 1);
+}
+main();
