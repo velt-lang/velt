@@ -43,8 +43,9 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, TyId, TyKind,
     UseMode,
 };
-use crate::ownership::local_closures::walk::{self, Visit};
+use crate::ownership::local_closures::walk;
 
+use super::body_parts::reassigns;
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
 use super::fn_names::callee_name;
@@ -778,23 +779,6 @@ pub(super) fn param_changes(
     }
     give_back(cx, d, f, memo);
     found.into_iter().next().map(|x| x.2)
-}
-
-/// Does body `f` assign local `l` as a whole?
-fn reassigns(f: &FnDef, l: LocalId) -> bool {
-    struct Assigns(LocalId, bool);
-    impl Visit for Assigns {
-        fn expr(&mut self, e: &Expr) {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-                if matches!(place.kind, E::Local(x, _) if x == self.0) {
-                    self.1 = true;
-                }
-            }
-        }
-    }
-    let mut v = Assigns(l, false);
-    walk::block(&f.body.block, &mut v);
-    v.1
 }
 
 pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {
