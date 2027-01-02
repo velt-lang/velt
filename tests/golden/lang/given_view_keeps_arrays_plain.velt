@@ -1,0 +1,89 @@
+// check: heap blocks at most 1800
+// An object given from an any as a type that holds an instance of a class of the program is a copy, as
+// before: no view of it, so the lists and pairs that a function makes stay plain (2,218 blocks with a view).
+// Expected output: Node's.
+type Place = { x: f64; y: f64; w: f64 };
+type Span = f64 | [f64, f64];
+type Options = { capacity: i64; life: Span };
+
+abstract class Drawn {
+  abstract get version(): i64;
+}
+
+class Particles extends Drawn {
+  #o: Options;
+  constructor(options: Options) {
+    super();
+    this.#o = options;
+  }
+  get options(): Options {
+    return this.#o;
+  }
+  override get version(): i64 {
+    return 1;
+  }
+}
+
+class Plain extends Drawn {
+  override get version(): i64 {
+    return 2;
+  }
+}
+
+type Props = { title?: string; items: Drawn[]; size: f64; span?: Span; at?: f64[] };
+type Made = { title?: string; items: Drawn[]; size: f64; span?: Span; at?: f64[]; more: string };
+
+function write(x: any): void {
+  x.title = "t";
+}
+
+function show(p: Props): f64 {
+  return p.size + (p.items.length as f64) + (p.title ?? "").length;
+}
+
+function places(n: i64, at: f64): Place[] {
+  const all: Place[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    all.push({ x: at + (i as f64), y: 0.0, w: 10.0 });
+  }
+  return all;
+}
+
+function measure(items: f64[], at: f64): f64 {
+  const seen = items.slice(2, 12);
+  const back = seen.toReversed();
+  const sorted = [...back].sort((a, b) => a - b);
+  const ps = places(seen.length as i64, at);
+  let t = 0.0;
+  for (const p of ps) {
+    t += p.x + p.w;
+  }
+  const pair: [f64, f64] = [sorted[0], back[0]];
+  return t + pair[0] + pair[1];
+}
+
+function main() {
+  const made: Made = {
+    title: "a",
+    items: [new Plain()],
+    size: 2.0,
+    span: [1.0, 2.0],
+    at: [1.0],
+    more: "m",
+  };
+  const raw: any = made;
+  write(raw);
+  const props: Props = raw;
+  const items: f64[] = [];
+  for (let i = 0; i < 40; i++) {
+    items.push(i * 1.5);
+  }
+  let total = show(props);
+  const n = 200;
+  for (let i = 0; i < n; i++) {
+    total += measure(items, i as f64);
+  }
+  console.log(total);
+}
+
+main();

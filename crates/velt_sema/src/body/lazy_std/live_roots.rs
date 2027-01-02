@@ -97,6 +97,7 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     }
     string_tag_root(cx);
     added_keys_root(cx);
+    velt_dev_root(cx);
     fn_views(cx);
 }
 
@@ -123,6 +124,17 @@ fn added_keys_root(cx: &mut Ctx) {
     }
 }
 
+/// The `stdUsed` name of "`velt dev` runs this program" (`CheckOptions::supervised`): only then do its
+/// listeners come from the supervisor (std/net/tcp_sched.velt).
+pub(super) const VELT_DEV: &str = "veltDev";
+
+/// Notes [`VELT_DEV`] where live code waits for the answer.
+fn velt_dev_root(cx: &mut Ctx) {
+    if cx.lazy.supervised && (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == VELT_DEV) {
+        super::note_std_uses(cx, vec![VELT_DEV.to_string()], vec![]);
+    }
+}
+
 impl Ctx<'_> {
     /// [`Ctx::writes_string_tag`], looked for once per check.
     pub(crate) fn names_string_tag(&mut self) -> bool {
@@ -139,10 +151,12 @@ impl Ctx<'_> {
 pub(super) const STRING_TAG: &str = "stringTag";
 
 /// The conversions of an `any` to a function type that lowering makes inside another one, where
-/// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).
+/// live code has that type or the program's own code makes one too (`dynamic_fn_views`,
+/// `Ctx::library_fn_views`).
 fn fn_views(cx: &mut Ctx) {
     let mut found: Vec<DefId> = (cx.library_fn_views())
-        .filter(|(t, d)| cx.lazy.live.types.contains(t) && !cx.lazy.live.live.contains(d))
+        .filter(|(t, _)| cx.lazy.live.types.contains(t) || cx.fn_views.own.contains(t))
+        .filter(|(_, d)| !cx.lazy.live.live.contains(d))
         .map(|(_, d)| d)
         .collect();
     found.sort_unstable_by_key(|d| d.0);
@@ -349,12 +363,16 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
     // the program calls one.
     let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // Nor those of the executor's jobs, which are live where the program asks for one
+    // (`super::super::sched_lists::sched_job_hooks`).
+    let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
     let looked = HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            && !job(h.qualified())
     });
     looked
         .filter_map(|h| {

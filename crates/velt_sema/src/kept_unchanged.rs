@@ -2,8 +2,8 @@
 
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
-use crate::kept::{finish, KeptCheck};
-use crate::kept_again::{check_again, reaches_more};
+use crate::kept::KeptCheck;
+use crate::kept_again::{check_again, finish, reaches_more};
 use crate::kept_literals::{self, GpuCode};
 use crate::kept_reload::find_fn;
 use crate::kept_versions::{Version, Versions};

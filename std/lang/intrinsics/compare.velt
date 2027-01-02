@@ -14,8 +14,8 @@ export declare function hash<T>(value: T): u64;
 
 /**
  * Where a map with the secret `secret` (odd) places the key `value` (std/lang/map/spread.velt),
- * agreeing with `keyEq`: a string, whatever `T` is, by a hash made with the secret, any other key by its `hash` times
- * the secret.
+ * agreeing with `keyEq`: a key made of parts (a string, a bigint, a tuple, a `struct`
+ * value, whatever `T` is) by a hash made with the secret, any other key by its `hash` times the secret.
  */
 @intrinsic
 export declare function hashBySecret<T>(value: T, secret: u64): u64;
@@ -26,6 +26,12 @@ export declare function hashBySecret<T>(value: T, secret: u64): u64;
  */
 @intrinsic
 export declare function holdsString<T>(probe: T): bool;
+
+/**
+ * A constant, as `holdsString`: may `hashBySecret` of a `T` be another than its `hash` times the secret?
+ */
+@intrinsic
+export declare function ownHashBySecret<T>(probe: T): bool;
 
 /**
  * JavaScript's SameValueZero, the `Map` and `Set` key comparison: `===` with floats compared so

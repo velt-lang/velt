@@ -13,9 +13,11 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod fixed;
+mod lasting;
 mod more_slots;
 mod reassigned;
 mod unread;
+pub(super) use lasting::MayLast;
 pub(super) use more_slots::slot_index;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
@@ -42,6 +44,12 @@ pub(super) enum Access {
     /// `State` for a slot nothing changes once it is initialized (module_state/fixed.rs): without the
     /// module lock then.
     Fixed,
+    /// `() -> bool`: whether functions in module state are made to last (module_state/lasting.rs).
+    Lasting,
+    /// `(env: ptr) -> bool`: asks a function's environment to last; whether it does.
+    AskToLast,
+    /// `(env: ptr, drop: ptr)`: environment `env` lasts from now on, if `drop` is its drop entry.
+    Last,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -350,6 +358,7 @@ impl FnLower<'_, '_> {
         self.cx.note_slot(slot);
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
+            false if self.fixed_by_type(slot) => Access::Fixed,
             false => Access::State,
         };
         let f = self.cx.func(Work::ModuleAccess(access));
@@ -405,6 +414,9 @@ impl FnLower<'_, '_> {
 
     /// The place of module state slot `slot` of the current task.
     pub(super) fn module_slot(&mut self, slot: u32) -> Place {
+        if let Some(functions) = self.cx.may_last(slot) {
+            return self.lasting_slot(slot, &functions);
+        }
         let block = self.module_block(slot);
         self.slot_in(block, slot)
     }
@@ -505,7 +517,9 @@ impl FnLower<'_, '_> {
                 false => {
                     let slot = lw.cx.hir.module_state().map(|m| m.slots[i as usize]);
                     let d = slot.unwrap_or_else(|| super::ice("a slot without module state"));
-                    lw.init_slot(d, i, state);
+                    if let Some(at) = lw.init_slot(d, i, state) {
+                        lw.make_last(i, &at);
+                    }
                 }
             }
             if !lw.dead() {
@@ -521,19 +535,6 @@ impl FnLower<'_, '_> {
         lw.pop_scope();
         lw.terminate(Terminator::Return(super::unit()));
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
-    }
-
-    /// The slots with a key below `n` of the block at `state` may be read from now on, and no other.
-    pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
-        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
-        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
-        self.call(vir::Callee::Func(ready), args, None, false);
-    }
-
-    /// The address of module descriptor `desc`, as a hook's `usize` argument.
-    pub(super) fn desc_arg(&mut self, desc: StaticId) -> Operand {
-        let p = Operand::Const(Const::Static(desc), Ty::Ptr);
-        self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
 
     /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
@@ -746,16 +747,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let process = a == Access::Process;
                 let b = lw.state_through(Operand::Copy(Place::local(slot)), process);
                 lw.terminate(Terminator::Return(b));
-                let name = match process {
-                    true => "_Gmodule_state_process",
-                    false => "_Gmodule_state",
-                };
+                let name = super::MODULE_ACCESS[usize::from(process)];
                 (name, vec![Ty::U64], Ty::Ptr)
             }
             Access::Block => {
                 let b = lw.block_through();
                 lw.terminate(Terminator::Return(b));
-                ("_Gmodule_block", vec![], Ty::Ptr)
+                (super::MODULE_ACCESS[2], vec![], Ty::Ptr)
             }
             Access::Ready => {
                 let state = lw.new_local(Ty::Ptr, Some("state".into()));
@@ -769,6 +767,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 ("_Gmodule_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit)
             }
             Access::Fixed => lw.fixed_access_body(),
+            Access::Lasting => lw.lasting_access_body(),
+            Access::AskToLast => lw.ask_to_last_body(),
+            Access::Last => lw.last_body(),
             Access::Touch | Access::With | Access::WithEnd => lw.module_lock_body(a),
         };
         lw.scopes.clear();

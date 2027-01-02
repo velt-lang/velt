@@ -7,7 +7,7 @@ import {
   hash,
   hashBySecret,
   holdsNull,
-  holdsString,
+  ownHashBySecret,
   keyEq,
   needsDrop,
   nullAs,
@@ -57,7 +57,7 @@ import { AnyEntries } from "velt/lang/map/any_entries";
 import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { SPREAD, textBySecret } from "velt/lang/map/spread";
+import { lookupBySecret, SPREAD } from "velt/lang/map/spread";
 import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
 /**
@@ -128,7 +128,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
-    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
     const e = this.lookup(key, p);
     if (e >= 0) {
       this.entryValues[e as usize] = value;
@@ -140,7 +140,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** `set(key, value)`: whether it added the key (a record asks: it may be an array index). */
   [MAP_ADDED](key: K, value: V): bool {
-    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
     const e = this.lookup(key, p);
     if (e >= 0) {
       this.entryValues[e as usize] = value;
@@ -155,7 +155,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * itself: an object is shared (another reference to it), a number or string is copied.
    */
   get(key: K): V | undefined {
-    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
+    const e = this.lookup(key, hash(key) * (ownHashBySecret(key) ? FIB : this.secret));
     if (e < 0) {
       return undefined;
     }
@@ -167,7 +167,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * unlike `get(key)!` it reads a live entry holding null as that null.
    */
   [MAP_AT](key: K): V {
-    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
+    const e = this.lookup(key, hash(key) * (ownHashBySecret(key) ? FIB : this.secret));
     if (e < 0) {
       panic("ICE: Map[MAP_AT] of a missing key");
     }
@@ -176,7 +176,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** Whether the map has an entry for `key`, matched as `get` matches it. */
   has(key: K): bool {
-    return this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret)) >= 0;
+    return this.lookup(key, hash(key) * (ownHashBySecret(key) ? FIB : this.secret)) >= 0;
   }
 
   /**
@@ -185,7 +185,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `m.upsert(word, 1, (n) => n + 1)` counts words.
    */
   upsert(key: K, init: V, f: (value: V) => V) {
-    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
     const found = this.lookup(key, p);
     if (found >= 0) {
       const e = found as usize;
@@ -208,7 +208,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Returns whether `key` was present.
    */
   update(key: K, f: (value: V) => void): bool {
-    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
+    const e = this.lookup(key, hash(key) * (ownHashBySecret(key) ? FIB : this.secret));
     if (e < 0) {
       return false;
     }
@@ -218,14 +218,14 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** The value stored for `key`, inserting `make()` first if `key` is absent. */
   getOrInsert(key: K, make: () => V): V {
-    let p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    let p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
     let e = this.lookup(key, p);
     if (e < 0) {
       const edits = this.edits;
       const v = make();
       if (this.edits != edits) {
         // `make` changed the map through another reference: find the key again.
-        p = hash(key) * (holdsString(key) ? FIB : this.secret);
+        p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
         e = this.lookup(key, p);
         if (e >= 0) {
           this.entryValues[e as usize] = v;
@@ -240,7 +240,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** Removes `key`; returns whether it was present. The value is dropped immediately. */
   delete(key: K): bool {
-    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const p = hash(key) * (ownHashBySecret(key) ? FIB : this.secret);
     const found = this.lookup(key, p);
     if (found < 0) {
       return false;
@@ -426,8 +426,8 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     if (this.slots.length == 0) {
       return -1;
     }
-    if (holdsString(key) && this.shift >= SPREAD) {
-      p = textBySecret(key, this.secret);
+    if (ownHashBySecret(key) && this.shift >= SPREAD) {
+      return lookupBySecret(this, key);
     }
     const mask = this.slots.length - 1;
     let s = (p >> this.shift) as usize;

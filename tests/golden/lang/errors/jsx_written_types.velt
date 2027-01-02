@@ -1,0 +1,42 @@
+/** @jsxImportSource ../_jsx_write/out */
+
+// A wrong prop, attribute or child in JSX that is written is the error it is in an element, once:
+// also in a function that is compiled a second time to write.
+import { Out } from "../_jsx_write/core";
+
+function Hand(props: { n: number }, out: Out): void {
+  out.add(`${props.n}`);
+}
+
+function Twice(props: { n: number }) {
+  return (
+    <p>
+      {props.m}
+      <Hand n="1" />
+    </p>
+  );
+}
+
+// Refused by a pass over the finished bodies.
+function Grown(props: { items: number[] }) {
+  const items = props.items;
+  return (
+    <p>
+      {items.map((item) => {
+        items.push(item);
+        return <b>{item}</b>;
+      })}
+    </p>
+  );
+}
+
+function main() {
+  const a = <Hand n={1} />;
+  const draw: (out: Out) => void = () => (
+    <p title={1}>
+      <Twice n={1} />
+      {new Date()}
+    </p>
+  );
+  draw(new Out());
+}

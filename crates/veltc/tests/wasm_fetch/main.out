@@ -12,7 +12,7 @@ post text: second a=1 | b=2
    POST first text/plain;charset=UTF-8 14 héllo, wörld
 put bytes: PUT application/octet-stream 6 0001027f80ff
 utf-8 headers: 68c3a96c6c6f då
-bad header: IoError EINVAL
+bad header: TypeError
 stream: before the rest was sent: first;
   then 200000 bytes in more than one piece: true
 abort before response: AbortError: stopped by the program

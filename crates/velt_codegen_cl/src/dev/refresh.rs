@@ -117,12 +117,14 @@ impl DevSession {
         if again.is_empty() {
             return Ok(as_it_is());
         }
-        if block.is_some_and(ModuleState::copied) {
-            return Err(super::classify::COPIED.into());
-        }
         let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
+        }
+        if let (Some(name), true) = (names.first(), block.is_some_and(ModuleState::copied)) {
+            return Err(format!(
+                "`{name}` would be made again, and workers have copies of it"
+            ));
         }
         let changed_once = |name: &&String| {
             let name = name.rsplit("::").next().unwrap_or(name);

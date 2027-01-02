@@ -259,7 +259,7 @@ collector never decrements, frees or enters such a block. A static block with a 
 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
 `std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
-`boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
+`boxing/cycles.rs` `tracked_class`; or an object type's box) has the header of any counted object, one count word, and no
 marks in it: bits 0 to 33 are its count, bits 34 to 61 the number of its slot in its owner's
 tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
 retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
@@ -267,7 +267,9 @@ reach the object through a field before its constructor has written the others).
 count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
-std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+std's), and before a call copies what its closure captured (cycles.md); before an object literal of a tracked type
+it starts in `cycleSafepoint()` or, where collections may run code of the program, in `cycleSafepointKeeping()`, which
+frees nothing that does. Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold(before)`, which is given the first's result, also when a panic leaves it: no collection
 starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
 runs between `cycleLocked(at, open)` and `cycleUnlocked(before)` (`cycleUnlockedUnwinding(before)` where a panic
@@ -1000,9 +1002,24 @@ A module constant that holds a function without captures, or a class as a value,
 whenever it is made, so reading it takes no lock (velt_vir `module_state/fixed.rs`): the read calls
 `schedModuleFixed(desc, slot)`, which answers as `schedModuleState` does and takes the lock only
 where the slot is not initialized yet, and then uses the function itself. `velt_module_ready` stores
-its count with release order for that. As before are a program without the executor, one whose
-functions have identities of their own (their environments' counts are not atomic), a `velt dev`
-version, a worker's isolate, and a variable the program assigns.
+its count with release order for that. A constant of a type without counts or with atomic ones (numbers,
+booleans, texts, `shared<T>`, `null` and unions of them) is read through its slot in the block that
+`schedModuleFixed` answers, without the lock too. With the leak counters on, which drop the block at the
+end, `schedModuleFixed` always takes the lock. As before are a program without the executor, a `velt dev`
+version, a worker's isolate, and a variable the program assigns. In a program that compares functions,
+such a function has no environment either: its code, which makes one function only, is its identity, as
+a declared function's is ("Function properties" below).
+
+A module constant whose function has captures (`const Page = component(setup)`) keeps its environment in
+its slot. Once an initializer has filled the slot, and `schedModuleLasting()` says so (not with the leak
+counters on), the function is made to *last*: the three header words of its environment go to null and its
+count to `RC_IMMORTAL`, so a share, a drop and a transfer leave it alone, as they do any environment without
+these entries, and tasks use it at the same time. An environment lasts if all it captured does: values
+without a count or with an atomic one, and functions whose environments last. The environment's drop entry
+is asked, called with the count `1 << 42`: it answers with the count `RC_IMMORTAL`, or, as every entry that
+doesn't know the question, with another one, and the count is put back (velt_vir `module_state/lasting.rs`).
+A read calls `schedModuleFixed` and looks at the function's first header word: not null, it calls
+`schedModuleState`, so a function whose captures change, or that captured an object, takes the lock.
 
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
@@ -1237,7 +1254,8 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `fnPropLen`, `fnPropKey`, `fnPropIdentity` and `fnPropIdentityOf` (velt_common `std_hooks`,
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
-program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
+program with writes through `any` that holds functions there gives every closure a counted one but
+those a module's initializers make once, which are known by their code as declared functions are), so the table maps the environment's address (a `u64`)
 to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
 1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
 taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
@@ -1274,6 +1292,10 @@ program that may give functions properties calls `schedModuleWith` before each `
 on an identity keeps its entries. The table keeps identities to the end; with the leak counters
 on (`VELT_RC_STATS=1`), `velt_main` calls `fnPropsExit` at a normal end, after module state
 went, which frees them with their properties.
+
+An environment that lasts (a module constant's function, "Module state" above) keeps its null entries when
+it gets a property, as an identity keeps its own; one that has properties when it is asked to last is asked
+with its original entries back in place, and keeps them null.
 
 The first `fnPropSet` on an environment replaces its drop entry (its first word) and its transfer
 entry (its third) with std's (`envDrop`, `envTransfer`: C-callable functions of
