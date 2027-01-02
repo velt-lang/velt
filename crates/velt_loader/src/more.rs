@@ -190,7 +190,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             variant_page: false,
             parsed_alone: state.parsed_alone,
             parses: state.parses,
-            size: 0,
+            size: (0, 0),
         }
     }
 

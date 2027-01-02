@@ -1,0 +1,2 @@
+jsx_written_raw_tags.velt:6:13: error: the JSX provider '_jsx_written_raw_tags' exports `RawChildren`, but writes no markup
+`jsxWriteRaw` gets the markup an element opens with, which only a runtime with `jsxWriteMarkup` has (docs/internals/contracts/jsx.md "Children that are no markup")

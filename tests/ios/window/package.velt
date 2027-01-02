@@ -1,0 +1,22 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "ios-window",
+  version: "0.1.0",
+  description: "A window of one colour on iOS, whose loop hosts the executor",
+  native: {
+    c: {
+      window: {
+        sources: ["native/loop.c"],
+        headers: ["native/window.h"],
+        platforms: {
+          ios: {
+            sources: ["native/window.m"],
+            links: ["framework:UIKit", "framework:Foundation", "framework:CoreFoundation"],
+          },
+        },
+      },
+    },
+    targets: ["aarch64-apple-ios-sim"],
+  },
+};
