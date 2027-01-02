@@ -1,7 +1,7 @@
-//! `velt_eh_catches` (crate::eh) in the `velt dev` JIT: 0, since the JIT registers no LSDA and its
-//! `velt_eh_try` is a plain call, so std never raises Velt's exception there (a raise with no
-//! catch to claim it would reach the runtime's frames). Objects, where it is 1 on macOS and Linux,
-//! are run by veltc's `unwinding` test.
+//! `velt_eh_catches` (crate::eh) in the `velt dev` JIT: 1 on macOS and Linux, where its landing pads are
+//! registered (unwind/jit_systemv.rs), as in an object. On Windows 0: its `velt_eh_try` is a plain call, so std
+//! never raises Velt's exception there (a raise with no catch to claim it would reach the runtime's frames).
+//! Programs that catch are run by veltc's `unwinding` test, under `velt dev` too.
 
 use cranelift_jit::{JITBuilder, JITModule};
 use velt_vir::vir::{Callee, Place, Rvalue, Terminator, Ty};
@@ -9,7 +9,7 @@ use velt_vir::vir::{Callee, Place, Rvalue, Terminator, Ty};
 use super::{copy_local, FuncBuilder, ProgramBuilder};
 
 #[test]
-fn the_jit_does_not_catch() {
+fn the_jit_catches_where_it_registers_landing_pads() {
     let (mut pb, _) = ProgramBuilder::new();
     let (params, ret) = velt_vir::eh::catches_signature();
     assert!(params.is_empty());
@@ -37,5 +37,5 @@ fn the_jit_does_not_catch() {
     let code = module.get_finalized_function(built.funcs[0].expect("defined"));
     // SAFETY: `catches` was compiled with signature () -> U64 for the host.
     let catches: extern "C" fn() -> u64 = unsafe { std::mem::transmute(code) };
-    assert_eq!(catches(), 0);
+    assert_eq!(catches(), u64::from(cfg!(unix)));
 }
