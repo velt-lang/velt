@@ -328,7 +328,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A method value's function type, where it is read, its method's parameter count and its
     /// callee (`recv.m`), when the method takes parameters the type doesn't list
     /// (`expr/method_value.rs` `bound_parts`): its arrow gets a rest entry.
-    pub method_hide: Option<(TyId, Span, usize, velt_syntax::ast::Expr)>,
+    pub method_hide: Option<(TyId, Span, usize, velt_syntax::ast::Expr, bool)>,
     /// A timer's callback that is a function value, not an arrow (`expr/callback.rs`).
     pub task_callback: Option<Span>,
     /// The member of a union of function types each arrow (by span) was typed by, for the

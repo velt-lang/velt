@@ -77,6 +77,12 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        // A callback's result that the call still infers (`map`'s `U`) is the function's own,
+        // where the conversion passes every argument on to what `h` holds (rest_wrappers.rs).
+        let exp = match self.settled_as(h.ty, exp) {
+            Some(t) if self.unwraps_rest(h.ty, t) => t,
+            _ => exp,
+        };
         // A module-level constant or a field initializer has no frame for the hidden local.
         if self.frameless() || !self.fn_widens(h.ty, exp, true) {
             return Err(h);
@@ -128,6 +134,37 @@ impl FnCx<'_, '_> {
                 Err(keep)
             }
         }
+    }
+
+    /// Function type `exp` with the result and error types checking hasn't settled taken from
+    /// `from`; `None` when it has none, or `from`'s are no better.
+    fn settled_as(&mut self, from: TyId, exp: TyId) -> Option<TyId> {
+        if self.settled(exp) || !self.settled(from) {
+            return None;
+        }
+        let (own, throws_own) = match self.cx.ty.kind(from) {
+            TyKind::FnPtr { ret, throws, .. } => (*ret, *throws),
+            _ => return None,
+        };
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(exp).clone()
+        else {
+            return None;
+        };
+        let error = self.cx.ty.error;
+        let pick = |t: TyId, own: TyId| if t == error { own } else { t };
+        let t = TyKind::FnPtr {
+            params,
+            ret: pick(ret, own),
+            throws: pick(throws, throws_own),
+            rest,
+        };
+        let t = self.cx.ty.intern(t);
+        self.settled(t).then_some(t)
     }
 
     /// For each parameter of an arrow (`params`, typed `own`) checked against a function type

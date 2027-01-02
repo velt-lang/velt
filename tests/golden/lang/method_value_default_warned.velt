@@ -1,0 +1,13 @@
+// A method with a default that is no literal, read as a value and given later to a caller that passes more, in a
+// program that can't pass it on: a warning, and the default is used. Here the arguments are what it gives, so
+// the program prints what Node does.
+class I {
+  r(a: number, b: number = a): string {
+    return a + ":" + b;
+  }
+}
+const i = new I();
+const g = i.r;
+console.log([0, 1, 2].map(g).join());
+// No warning: the method itself, and an arrow.
+console.log([5, 6].map(i.r).join(), [5, 6].map((x) => g(x)).join());
