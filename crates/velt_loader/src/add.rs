@@ -61,6 +61,7 @@ impl Loader<'_, '_> {
                     self.parses += 1;
                     let opts = velt_syntax::ParseOptions {
                         defines: self.ambient.defines(),
+                        for_js: self.opts.for_js,
                         ..vpm::sources::parse_options(path)
                     };
                     let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
