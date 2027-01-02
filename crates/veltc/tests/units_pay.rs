@@ -39,6 +39,12 @@ const OVER: &str = "// over twice the rounds by the unit\n";
 /// As [`OVER`], of a program that counts one round more by the unit.
 const ONE_MORE: &str = "// one round more by the unit\n";
 
+/// What those programs make whose check takes many rounds: the first build or check of a large one that
+/// does goes whole.
+const PROXY: &str = "console.log(new Proxy({ a: 1 }, {}).a);\n";
+
+const ASKS: &str = "console.log(Reflect.ownKeys({ a: 1 }).length);\n";
+
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
                       const c = new AbortController();\nc.abort();\n\
@@ -333,8 +339,8 @@ fn either_way_a_build_finds_the_executor_s_own_modules() {
         assert_eq!(said.contains(LOADED), by_unit, "{said}");
         said.contains("it has the executor's own modules")
     };
-    // The first build of a large program is a whole one.
-    let large = "// a line of a large program\n".repeat(1600);
+    // The first build of a large program that makes a `Proxy` is a whole one.
+    let large = format!("{PROXY}{}", "// a line of a large program\n".repeat(1600));
     let reads = "import { readFile } from \"velt/fs\";\n\
                  console.log((await readFile(\"main.velt\")).length > 0);\n";
     assert!(build(&format!("{large}{reads}"), false));
@@ -428,8 +434,9 @@ fn module_of(functions: usize) -> String {
     (0..functions).map(function).collect()
 }
 
-/// A large program goes by the unit only after a whole check or build of few rounds: one of many
-/// never does, not even once, whether its size is its own or a package's. A package that may be in the unit
+/// A large program that makes a `Proxy` goes by the unit only after a whole check or build of few rounds:
+/// one of many never does, not even once, whether its size is its own or a package's. One that makes none
+/// starts with the unit, and stays while that takes one round. A package that may be in the unit
 /// counts from 500 KB on while nothing is known of it (`units_pay::packages`): with a smaller one the first check
 /// goes over std's unit, which costs the program below 2.03 G instructions against 3.96 G whole (a release
 /// compiler, the package of 50 KB).
@@ -454,7 +461,7 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     let on_it = ", dependencies: { steps: { path: \"../steps\" }, small: { path: \"../small\" } }";
     std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
     std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
-    let many = rounds();
+    let many = format!("{PROXY}{}", rounds());
     for from in ["./steps", "steps"] {
         let main = |name: &str, text: &str| {
             let text = format!(
@@ -482,14 +489,30 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         .unwrap();
         goes(&build, false, "rounds, more than");
         goes(&check, false, "its last whole check took");
-        // One of few rounds goes by it from the second on.
+        // One of few rounds goes by it from the second on, or from the first where nothing in its code
+        // tells that it may take many.
+        let held = format!("held_{name}");
+        main(&held, PROXY);
+        let file = format!("src/{held}.velt");
+        goes(&["check", &file], false, "no whole build or check before");
+        goes(&["check", &file], true, "");
+        goes(
+            &["build", &file, "-o", "out"],
+            false,
+            "no whole build or check before",
+        );
         let few = format!("few_{name}");
         main(&few, "");
         let file = format!("src/{few}.velt");
-        let check = ["check", &file];
-        goes(&check, false, "no whole build or check before");
-        goes(&check, true, "");
-        goes(&check, true, "");
+        for command in [&["check", &file][..], &["build", &file, "-o", "out"]] {
+            goes(command, true, "");
+            std::fs::write(
+                app.join(&file),
+                std::fs::read_to_string(app.join(&file)).unwrap() + "// edited\n",
+            )
+            .unwrap();
+            goes(command, true, "the check took 1 rounds");
+        }
     }
     let light = format!(
         "import {{ step7 }} from \"small\";\n{many}{FETCHES}console.log(step7(1), typeof f);\n"
@@ -543,7 +566,7 @@ fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
         let said = ways(&format!("large_{command}"), &large, command);
         assert_eq!(
             by_unit(&said),
-            [false, true, false, false, false],
+            [true, false, false, false, false],
             "{command}: {said:?}"
         );
         assert!(said[2].contains(why) && said[4].contains(why), "{said:?}");
@@ -595,7 +618,7 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     for command in ["check", "build"] {
         let first = ways("first", command, 3);
         assert_eq!(first[2..], [false], "{command}: {first:?}");
-        assert!(command == "build" || first[1], "it tries the unit once");
+        assert!(command == "build" || first[0], "it tries the unit once");
         assert_eq!(ways("second", command, 3), [false; 3], "{command}");
     }
     // A small program of that name costs less by the unit, and isn't held to what a large one takes.
@@ -621,4 +644,44 @@ fn a_first_check_with_reflect_or_a_dynamic_print_goes_by_the_unit() {
     // Another value first: nothing starts over, and whole costs less.
     let typed = "const a: any = 1;\nconst name = \"n\";\nconsole.log(name, 2);\nconsole.log(a);\n";
     assert_eq!(ways(dir, "typed.velt", "check", &[typed; 3]), [false; 3]);
+}
+
+/// What tells that the unit pays may be in a file the root file imports: the first build, large or not, and
+/// the next one load the program once, for the unit. A large one that makes a `Proxy` or calls `Reflect` there goes whole, and
+/// is loaded once too.
+#[test]
+fn a_program_of_several_files_is_loaded_once() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let main = "import { text } from \"./inner/rows\";\nconsole.log(text([1, 2]));\n";
+    let rows =
+        "export function text(rows: number[]): string {\n  return JSON.stringify(rows);\n}\n";
+    let large = "// a line of a large program\n".repeat(1600);
+    for (name, rows, first) in [
+        ("small", rows.to_string(), true),
+        ("large", format!("{rows}{large}"), true),
+        ("held", format!("{rows}{PROXY}{large}"), false),
+        ("asks", format!("{rows}{ASKS}{large}"), false),
+    ] {
+        std::fs::create_dir_all(dir.join(name).join("inner")).unwrap();
+        std::fs::write(dir.join(name).join("main.velt"), main).unwrap();
+        std::fs::write(dir.join(name).join("inner/rows.velt"), rows).unwrap();
+        let main = format!("{name}/main.velt");
+        for (build, by_unit) in [first, true].into_iter().enumerate() {
+            let (ok, out, said) = velt(dir, "cache", &["run", &main], None);
+            assert!(
+                ok && out.ends_with("[1,2]\n"),
+                "{name}, build {build}: {out}{said}"
+            );
+            assert_eq!(
+                said.contains(LOADED),
+                by_unit,
+                "{name}, build {build}: {said}"
+            );
+            assert!(
+                !said.contains("loaded again"),
+                "{name}, build {build}: {said}"
+            );
+        }
+    }
 }
