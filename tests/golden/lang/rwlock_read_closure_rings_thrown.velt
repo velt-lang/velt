@@ -1,0 +1,226 @@
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// The same where an error leaves the read: the objects of the store stay whole. (Not checked for leaks: what the
+// reader made in a ring stays then.)
+type F0 = () => number;
+type F1 = (n: number) => number;
+
+function ring(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
+function pairs(x: Node): number {
+  let t = 0;
+  const a = (n: number): void => {
+    if (n > 0) {
+      b(n - 1);
+    }
+  };
+  const b = (n: number): void => {
+    t += x.id;
+    if (n > 0) {
+      a(n - 1);
+    }
+  };
+  a(5);
+  return t;
+}
+
+function gring<T extends { id: number }>(x: T): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(2);
+}
+
+class Runner {
+  go(x: Node): number {
+    return ring(x) + pairs(x);
+  }
+}
+
+class Runner2 extends Runner {
+  override go(x: Node): number {
+    let e: F1 = (n) => n;
+    e = (n) => n == 0 ? x.id : e(n - 1);
+    return e(1);
+  }
+}
+
+function* steps(ns: Node[]): Generator<number> {
+  let e: F1 = (n) => n;
+  const x = ns[1];
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  yield e(2);
+  yield e(1);
+  yield ring(ns[2]);
+}
+
+function throws(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => {
+    if (n == 0) {
+      throw new Error(x.text);
+    }
+    return e(n - 1);
+  };
+  return e(2);
+}
+
+class Mine {
+  f: F1 | null = null;
+  x: Node;
+  constructor(x: Node) {
+    this.x = x;
+  }
+}
+
+class Solo {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+}
+
+class Hold implements Setter {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Hold2 extends Hold {
+  k = 0;
+  override set(x: Node) {
+    this.k++;
+    this.n = x;
+  }
+}
+
+interface Setter {
+  set(x: Node): void;
+}
+
+type Rec = { n: Node | null; m: Node | null };
+type Store = shared<RwLock<Graph>>;
+
+function bad(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (n.id != i || n.text != `node ${i}, long enough for the heap` || g.lists[i][0].id != i) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+function thrown(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  try {
+    s.read((g) => throws(g.nodes[1]));
+  } catch (e) {
+    sum += (e as Error).message.length;
+  }
+  try {
+    throws(c);
+  } catch {
+    sum++;
+  }
+  return sum;
+}
+
+function throw_mid(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  try {
+    s.read((g) => {
+      let e: F1 = (n) => n;
+      const x = g.nodes[1];
+      e = (n) => n == 0 ? x.id : e(n - 1);
+      if (e(2) == 1) {
+        throw new Error(x.text);
+      }
+      return 0;
+    });
+  } catch (e) {
+    sum += (e as Error).message.length;
+  }
+  return sum;
+}
+
+type Way = [string, (s: Store, r: number, c: Node, d: Node) => number];
+
+function ways(): Way[] {
+  return [
+    ["thrown", thrown],
+    ["throw_mid", throw_mid],
+  ];
+}
+
+async function reader(s: Store): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 20; r++) {
+    for (const [, way] of ways()) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    await null;
+  }
+  return sum;
+}
+
+async function main() {
+  const s: Store = shared(new RwLock<Graph>(new Graph()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      g.lists.push([n]);
+    }
+  });
+  let all = 0;
+  for (const [name, way] of ways()) {
+    let sum = 0;
+    for (let r = 0; r < 20; r++) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    all += sum;
+    console.log(name, sum, bad(s));
+  }
+  // Many readers at once.
+  const readers: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    readers.push(spawn(reader(s)));
+  }
+  let wrong = 0;
+  for (const p of readers) {
+    if ((await p) !== all) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, bad(s));
+}
+
+main();

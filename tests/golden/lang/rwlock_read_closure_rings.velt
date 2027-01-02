@@ -1,0 +1,419 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// Closures that a reader of an `RwLock` makes and that refer to each other in a ring (a function that calls
+// itself through its variable, two that call each other), around objects of the store, its own and the
+// caller's: in a helper, a method, a generator, a callback, with two stores, in a nested read. Each object
+// stays whole, and the ring ends with the read. Node, with `read(f)` as `f(value)`, prints the same.
+type F0 = () => number;
+type F1 = (n: number) => number;
+
+function ring(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
+function pairs(x: Node): number {
+  let t = 0;
+  const a = (n: number): void => {
+    if (n > 0) {
+      b(n - 1);
+    }
+  };
+  const b = (n: number): void => {
+    t += x.id;
+    if (n > 0) {
+      a(n - 1);
+    }
+  };
+  a(5);
+  return t;
+}
+
+function gring<T extends { id: number }>(x: T): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(2);
+}
+
+class Runner {
+  go(x: Node): number {
+    return ring(x) + pairs(x);
+  }
+}
+
+class Runner2 extends Runner {
+  override go(x: Node): number {
+    let e: F1 = (n) => n;
+    e = (n) => n == 0 ? x.id : e(n - 1);
+    return e(1);
+  }
+}
+
+function* steps(ns: Node[]): Generator<number> {
+  let e: F1 = (n) => n;
+  const x = ns[1];
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  yield e(2);
+  yield e(1);
+  yield ring(ns[2]);
+}
+
+function throws(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => {
+    if (n == 0) {
+      throw new Error(x.text);
+    }
+    return e(n - 1);
+  };
+  return e(2);
+}
+
+class Mine {
+  f: F1 | null = null;
+  x: Node;
+  constructor(x: Node) {
+    this.x = x;
+  }
+}
+
+class Solo {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+}
+
+class Hold implements Setter {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Hold2 extends Hold {
+  k = 0;
+  override set(x: Node) {
+    this.k++;
+    this.n = x;
+  }
+}
+
+interface Setter {
+  set(x: Node): void;
+}
+
+type Rec = { n: Node | null; m: Node | null };
+type Store = shared<RwLock<Graph>>;
+
+function bad(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (n.id != i || n.text != `node ${i}, long enough for the heap` || g.lists[i][0].id != i) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+function self(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    let e: (n: number) => number = (n) => n;
+    const first = g.nodes[0];
+    e = (n) => n == 0 ? first.id : e(n - 1);
+    return e(3);
+  });
+  return sum;
+}
+
+function evenodd(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    let t = 0;
+    const x = g.nodes[0];
+    const a = (n: number): void => {
+      if (n > 0) {
+        b(n - 1);
+      }
+    };
+    const b = (n: number): void => {
+      t += x.id;
+      if (n > 0) {
+        a(n - 1);
+      }
+    };
+    a(5);
+    return t;
+  });
+  return sum;
+}
+
+function evenodd_callers(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum +=
+    s.read((g) => {
+      let t = 0;
+      const x = c;
+      const a = (n: number): void => {
+        if (n > 0) {
+          b(n - 1);
+        }
+      };
+      const b = (n: number): void => {
+        t += x.id;
+        if (n > 0) {
+          a(n - 1);
+        }
+      };
+      a(5);
+      return t;
+    }) +
+    c.id;
+  return sum;
+}
+
+function out(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const x = c;
+  let e: (n: number) => number = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  sum += s.read((g) => e(3)) + e(1);
+  return sum;
+}
+
+function helper(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => ring(g.nodes[1]) + pairs(g.nodes[2])) + ring(c);
+  return sum;
+}
+
+function generic(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => gring(g.nodes[1]) + gring(c)) + gring(d);
+  return sum;
+}
+
+function method(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const o = new Runner();
+  sum += s.read((g) => o.go(g.nodes[1]) + o.go(c)) + o.go(d);
+  return sum;
+}
+
+function virtual(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const o: Runner = r % 2 ? new Runner2() : new Runner();
+  sum += s.read((g) => o.go(g.nodes[1]) + o.go(c)) + o.go(d);
+  return sum;
+}
+
+function map(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read(
+    (g) =>
+      g.nodes.map((x) => ring(x)).length +
+      g.nodes.map(pairs).length +
+      g.nodes.map((x) => {
+        let e: F1 = (n) => n;
+        e = (n) => n == 0 ? x.id : e(n - 1);
+        return e(1);
+      })[2],
+  );
+  return sum;
+}
+
+function generator(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    let t = 0;
+    for (const v of steps(g.nodes)) {
+      t += v;
+    }
+    return t;
+  });
+  for (const v of steps([c, d, c])) {
+    sum += v;
+  }
+  return sum;
+}
+
+function generator_half(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const it = steps(g.nodes);
+    return it.next().value as number;
+  });
+  return sum;
+}
+
+function two_stores(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const s2: Store = shared(new RwLock<Graph>(new Graph()));
+  s2.write((g) => {
+    g.nodes.push(new Node(5));
+  });
+  sum += s.read(
+    (g) => s2.read((h) => {
+      let t = 0;
+      const x = g.nodes[1];
+      const y = h.nodes[0];
+      let e: F1 = (n) => n;
+      e = (n) => n == 0 ? x.id + y.id : e(n - 1);
+      t += e(3);
+      return t + pairs(y) + pairs(x);
+    }),
+  );
+  sum += s2.read((h) => h.nodes[0].id);
+  return sum;
+}
+
+function nested(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => s.read((h) => ring(h.nodes[1]) + ring(g.nodes[2])) + ring(g.nodes[3]));
+  return sum;
+}
+
+function many(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    let t = 0;
+    for (let k = 0; k < 400; k++) {
+      t += ring(g.nodes[k % 4]) + pairs(g.nodes[(k + 1) % 4]);
+    }
+    return t;
+  });
+  return sum;
+}
+
+function many_reads(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  for (let k = 0; k < 300; k++) {
+    sum += s.read((g) => ring(g.nodes[k % 4]));
+  }
+  return sum;
+}
+
+function write(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.write((g) => ring(g.nodes[1]) + pairs(g.nodes[2]));
+  return sum;
+}
+
+function list_captured(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const ns = g.nodes;
+    const ls = g.lists;
+    let e: F1 = (n) => n;
+    e = (n) => n == 0 ? ns[1].id + ls[2][0].id : e(n - 1);
+    return e(3);
+  });
+  return sum;
+}
+
+function string(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const t = g.nodes[1].text;
+    let e: F1 = (n) => n;
+    e = (n) => n == 0 ? t.length : e(n - 1);
+    return e(3);
+  });
+  return sum;
+}
+
+type Way = [string, (s: Store, r: number, c: Node, d: Node) => number];
+
+function ways(): Way[] {
+  return [
+    ["self", self],
+    ["evenodd", evenodd],
+    ["evenodd_callers", evenodd_callers],
+    ["out", out],
+    ["helper", helper],
+    ["generic", generic],
+    ["method", method],
+    ["virtual", virtual],
+    ["map", map],
+    ["generator", generator],
+    ["generator_half", generator_half],
+    ["two_stores", two_stores],
+    ["nested", nested],
+    ["many", many],
+    ["many_reads", many_reads],
+    ["write", write],
+    ["list_captured", list_captured],
+    ["string", string],
+  ];
+}
+
+async function reader(s: Store): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 20; r++) {
+    for (const [, way] of ways()) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    await null;
+  }
+  return sum;
+}
+
+async function main() {
+  const s: Store = shared(new RwLock<Graph>(new Graph()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      g.lists.push([n]);
+    }
+  });
+  let all = 0;
+  for (const [name, way] of ways()) {
+    let sum = 0;
+    for (let r = 0; r < 20; r++) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    all += sum;
+    console.log(name, sum, bad(s));
+  }
+  // Many readers at once.
+  const readers: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    readers.push(spawn(reader(s)));
+  }
+  let wrong = 0;
+  for (const p of readers) {
+    if ((await p) !== all) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, bad(s));
+}
+
+main();

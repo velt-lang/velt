@@ -59,6 +59,7 @@ impl FnLower<'_, '_> {
         };
         let vt = self.cx.ty(ty);
         self.cycle_safepoint_cell(ty);
+        self.note_made_in_read(ty);
         let c = self.counted_alloc(vt);
         let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
