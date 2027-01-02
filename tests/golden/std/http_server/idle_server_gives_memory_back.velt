@@ -17,7 +17,8 @@ import { delay } from "velt/time";
 // Server and client side, within the default limit of 1,024 open files.
 const N = 400;
 const BODY = 12000;
-// What the connections' buffers hold at least: 16 KB each for the responses.
+// What the connections' buffers held at least: 16 KB each for the responses. An idle server has less than
+// that beside what it began with and what the client keeps, however early it gave them back.
 const HELD = N * 16384;
 
 // One response, read until all of its body came, every piece kept: what the client frees doesn't
@@ -54,6 +55,7 @@ async function main() {
     await all.promise;
     return new Response(body);
   });
+  const before = process.memoryUsage().heapUsed;
   const conns: TcpStream[] = [];
   const kept: string[] = [];
   for (let i = 0; i < N; i++) {
@@ -67,11 +69,14 @@ async function main() {
     await readOne(c, kept);
   }
   console.log(`answered ${arrived.get()}`);
-  const busy = process.memoryUsage().heapUsed;
+  let own = before;
+  for (const piece of kept) {
+    own += piece.length;
+  }
   let back = platform() != "linux";
   for (let i = 0; i < 10 && !back; i++) {
     await delay(1500);
-    back = busy - process.memoryUsage().heapUsed >= HELD;
+    back = process.memoryUsage().heapUsed - own < HELD;
   }
   console.log(back ? "memory given back" : "memory kept", kept.length >= N);
   for (const c of conns) {
