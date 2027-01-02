@@ -46,7 +46,6 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
-mod code;
 mod entries;
 
 use std::borrow::Cow;
@@ -61,7 +60,6 @@ use crate::vir::{
     StaticId, Stmt, Terminator, Ty,
 };
 
-pub use code::code_bytes;
 pub use entries::{has_entry, hooks_as_entries};
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).

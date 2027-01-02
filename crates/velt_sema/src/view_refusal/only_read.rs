@@ -120,7 +120,7 @@ impl Ctx<'_> {
     }
 
     /// Does `f` only read its variable `p`, and nothing else in between?
-    fn reads_local(&self, f: &FnDef, p: LocalId) -> bool {
+    pub(super) fn reads_local(&self, f: &FnDef, p: LocalId) -> bool {
         if f.is_async || f.is_generator {
             return false;
         }
