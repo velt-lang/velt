@@ -45,7 +45,22 @@ const FRESH: &[&str] = &[
 /// each with its root.
 pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut Memo) -> Roots {
     let mut taint = roots.clone();
-    let binds = binds(cx, f);
+    let mut binds = binds(cx, f);
+    if memo.whole {
+        // What a value is stored into by a place no local starts may be in any of the body's.
+        let mut all: Option<Vec<LocalId>> = None;
+        let stored =
+            |b: &&mut (Vec<LocalId>, Expr, Bind)| b.0.is_empty() && matches!(b.2, Bind::Held);
+        for (locals, ..) in binds.iter_mut().filter(stored) {
+            let all = all.get_or_insert_with(|| {
+                let own = |l: &LocalId| !f.params.iter().any(|p| p.local == *l);
+                let all = (0..f.body.locals.len() as u32).map(LocalId).filter(own);
+                all.filter(|l| !plain(cx, f.body.locals[l.0 as usize].ty))
+                    .collect()
+            });
+            locals.clone_from(all);
+        }
+    }
     // The bindings each local is read by: a binding is looked at again only when a local it
     // reads is newly reached, so each is evaluated at most once per local it reads (linear in
     // the body, also for a long chain of assignments in a loop).
@@ -81,7 +96,7 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             // reached value is stored in is a new value that may hold it.
             let direct = match bind {
                 Bind::Whole => direct,
-                Bind::Parts => true,
+                Bind::Parts => direct || !memo.certain,
                 Bind::Held => false,
             };
             for &x in locals {
@@ -99,7 +114,8 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     taint
 }
 
-/// The bindings of `f`'s locals, each with what it is made from.
+/// The bindings of `f`'s locals, each with what it is made from; of none where a value is stored into what
+/// no local starts.
 pub(super) fn binds(cx: &Ctx, f: &FnDef) -> Vec<(Vec<LocalId>, Expr, Bind)> {
     let mut binds = vec![];
     walk::block(&f.body.block, &mut Binds(&mut binds, cx));
@@ -237,9 +253,9 @@ impl Visit for Binds<'_, '_> {
             E::Assign { place, value } => match place.kind {
                 E::Local(l, _) => self.0.push((vec![l], (**value).clone(), Bind::Whole)),
                 _ => {
-                    if let Some(l) = base_local(place) {
-                        self.0.push((vec![l], (**value).clone(), Bind::Held));
-                    }
+                    // (None: what a call gave, `self().next = x`.)
+                    let of = base_local(place).into_iter().collect();
+                    self.0.push((of, (**value).clone(), Bind::Held));
                 }
             },
             // A library's method given values may store them in its receiver (`out.push(x)`,
@@ -247,10 +263,9 @@ impl Visit for Binds<'_, '_> {
             // judged by what it does, and a call through a function value (`f(a)`) is given no
             // container.
             E::Call { callee, args } if args.len() > 1 && stores(self.1, callee) => {
-                if let Some(l) = base_local(&args[0]) {
-                    for a in &args[1..] {
-                        self.0.push((vec![l], a.clone(), Bind::Held));
-                    }
+                let of: Vec<LocalId> = base_local(&args[0]).into_iter().collect();
+                for a in &args[1..] {
+                    self.0.push((of.clone(), a.clone(), Bind::Held));
                 }
             }
             E::Match { scrutinee, arms } => {
@@ -353,8 +368,9 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         // not `ctx.depth`).
         E::Index { base, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
-            if direct {
-                return Some((r, true));
+            // (What a new value holds only may be it.)
+            if direct || memo.certain {
+                return Some((r, direct));
             }
             match part_holds(cx, e.ty, r.ty, memo) {
                 Some(d) => Some((r, d)),
@@ -367,8 +383,8 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         // be the captured value.
         E::Field { base, index, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
-            if direct {
-                return Some((r, true));
+            if direct || memo.certain {
+                return Some((r, direct));
             }
             let field = field_of(cx, base.ty, *index);
             let by_key = field.is_some_and(|f| memo.fed_sites.contains_key(&f));

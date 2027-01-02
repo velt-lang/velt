@@ -14,6 +14,7 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
             "{}",
             serde_json::json!({
                 "version": env!("CARGO_PKG_VERSION"),
+                "commit": env!("VELT_GIT_HASH"),
                 "releaseTag": env!("VELT_RELEASE_TAG"),
                 "host": velt_codegen_cl::host_triple(),
                 "std": velt_loader::std_root()
