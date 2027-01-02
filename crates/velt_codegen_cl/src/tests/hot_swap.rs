@@ -22,8 +22,13 @@ pub(super) struct Edit {
     pub main_extra: bool,
     /// A new function `helper` that `answer` calls, inserted first (shifting every `FuncId`).
     pub helper: bool,
+    /// `helper` takes what it returns.
+    pub helper_takes: bool,
     /// What the pinned `task$poll` returns.
     pub poll: i64,
+    /// `answer` takes the address of a function of std's with so many parameters, and there is a layout
+    /// `Held` of so many fields.
+    pub std: Option<(usize, u32)>,
 }
 
 pub(super) const V1: Edit = Edit {
@@ -32,7 +37,9 @@ pub(super) const V1: Edit = Edit {
     point_fields: 1,
     main_extra: false,
     helper: false,
+    helper_takes: false,
     poll: 7,
+    std: None,
 };
 
 /// `answer`, `task` (returns `task$poll`'s address, like an async entry storing it in a future
@@ -45,7 +52,12 @@ pub(super) fn program(e: &Edit) -> Program {
 /// The same, where `poll_first` with other numbers: another build of the same sources has them.
 fn numbered(e: &Edit, poll_first: bool) -> Program {
     let (mut pb, rt) = ProgramBuilder::new();
-    let helper = e.helper.then(|| pb.add(constant_fn("helper", 100)));
+    let helper = e.helper.then(|| {
+        pb.add(match e.helper_takes {
+            true => same_fn("helper"),
+            false => constant_fn("helper", 100),
+        })
+    });
     let early = poll_first.then(|| pb.add(poll_fn(e.poll)));
     let point = pb.agg(AggLayout {
         name: "Point".into(),
@@ -53,7 +65,19 @@ fn numbered(e: &Edit, poll_first: bool) -> Program {
         align: 8,
         fields: (0..e.point_fields).map(|i| (I64, 8 * i)).collect(),
     });
-    let answer = pb.add(answer_fn(e, point, helper));
+    let of_std = e.std.map(|(params, fields)| {
+        pb.agg(AggLayout {
+            name: "Held".into(),
+            size: 8 * fields,
+            align: 8,
+            fields: (0..fields).map(|i| (I64, 8 * i)).collect(),
+        });
+        let mut fb = FuncBuilder::internal("_V3stdN4text", &vec![I64; params], I64);
+        let b = fb.block();
+        fb.term(b, Terminator::Return(int(5, I64)));
+        pb.add(fb.finish())
+    });
+    let answer = pb.add(answer_fn(e, point, helper, of_std));
     let poll = early.unwrap_or_else(|| pb.add(poll_fn(e.poll)));
     let task = pb.add(task_fn(poll));
     let main = pb.add(main_fn(e, &rt, answer, task));
@@ -68,7 +92,15 @@ fn constant_fn(symbol: &str, value: i64) -> Function {
     fb.finish()
 }
 
-fn answer_fn(e: &Edit, point: AggId, helper: Option<FuncId>) -> Function {
+/// Returns the number it takes.
+fn same_fn(symbol: &str) -> Function {
+    let mut fb = FuncBuilder::internal(symbol, &[I64], I64);
+    let b = fb.block();
+    fb.term(b, Terminator::Return(copy_local(Local(0))));
+    fb.finish()
+}
+
+fn answer_fn(e: &Edit, point: AggId, helper: Option<FuncId>, of_std: Option<FuncId>) -> Function {
     let params: &[Ty] = if e.param { &[I64] } else { &[] };
     let mut fb = FuncBuilder::internal("answer", params, I64);
     let pt = fb.local(Agg(point));
@@ -80,10 +112,15 @@ fn answer_fn(e: &Edit, point: AggId, helper: Option<FuncId>) -> Function {
         Stmt::Assign(field.clone(), Rvalue::Use(int(e.value.into(), I64))),
     );
     fb.assign(b, r, Rvalue::Use(copy_place(field)));
+    if let Some(f) = of_std {
+        let held = fb.local(Ptr);
+        fb.assign(b, held, Rvalue::Use(Operand::Const(Const::Func(f), Ptr)));
+    }
     let b = match helper {
         Some(h) => {
             let got = fb.local(I64);
-            let next = fb.call(b, Callee::Func(h), vec![], Some(Place::local(got)));
+            let args = e.helper_takes.then(|| int(200, I64)).into_iter().collect();
+            let next = fb.call(b, Callee::Func(h), args, Some(Place::local(got)));
             let sum = Rvalue::Binary(BinOp::Add, copy_local(r), copy_local(got));
             fb.assign(next, r, sum);
             next
@@ -166,7 +203,7 @@ fn reload(edit: Edit) -> (Reload, String) {
     (outcome, stdout)
 }
 
-fn swapped(functions: usize) -> Reload {
+pub(super) fn swapped(functions: usize) -> Reload {
     Reload::Swapped { functions }
 }
 
@@ -541,7 +578,7 @@ fn next_save_swaps(session: &mut DevSession, first: &Program, main: extern "C" f
     session.keep_running(first);
     let answer = (first.funcs.iter()).position(|f| f.symbol == "answer");
     let mut next = first.clone();
-    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 3, ..V1 }, AggId(0), None);
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 3, ..V1 }, AggId(0), None, None);
     let outcome = session.reload_changed(
         &next,
         &velt_vir::Changed::functions_of(&next, vec![answer.unwrap()]),
@@ -550,7 +587,7 @@ fn next_save_swaps(session: &mut DevSession, first: &Program, main: extern "C" f
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains('3'));
     // And the one after it, compared with what the first left.
-    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 5, ..V1 }, AggId(0), None);
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 5, ..V1 }, AggId(0), None, None);
     session.keep_running(&next);
     let outcome = session.reload_changed(
         &next,

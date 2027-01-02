@@ -151,10 +151,12 @@ impl Ctx<'_> {
 pub(super) const STRING_TAG: &str = "stringTag";
 
 /// The conversions of an `any` to a function type that lowering makes inside another one, where
-/// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).
+/// live code has that type or the program's own code makes one too (`dynamic_fn_views`,
+/// `Ctx::library_fn_views`).
 fn fn_views(cx: &mut Ctx) {
     let mut found: Vec<DefId> = (cx.library_fn_views())
-        .filter(|(t, d)| cx.lazy.live.types.contains(t) && !cx.lazy.live.live.contains(d))
+        .filter(|(t, _)| cx.lazy.live.types.contains(t) || cx.fn_views.own.contains(t))
+        .filter(|(_, d)| !cx.lazy.live.live.contains(d))
         .map(|(_, d)| d)
         .collect();
     found.sort_unstable_by_key(|d| d.0);
@@ -361,12 +363,16 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
     // the program calls one.
     let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // Nor those of the executor's jobs, which are live where the program asks for one
+    // (`super::super::sched_lists::sched_job_hooks`).
+    let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
     let looked = HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            && !job(h.qualified())
     });
     looked
         .filter_map(|h| {

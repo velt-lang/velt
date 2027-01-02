@@ -1,0 +1,84 @@
+// A function value whose type still names a type parameter is one closure of its shape: `may`, in a
+// method nothing calls, of a class whose object a spawned task holds through a base class. It was
+// taken to carry any closure, so every closure the program keeps counted as one that runs on
+// another task, and `ready` read a copy of `state`, made when it was called: "pending".
+class Access<W> {
+  constructor(readonly look: (n: number) => Promise<W>) {}
+
+  only(may: (who: W) => boolean): Access<W> {
+    const { look } = this;
+    return new Access<W>(async (n: number): Promise<W> => {
+      const who = await look(n);
+      if (!may(who)) {
+        throw new Error("not this one");
+      }
+      return who;
+    });
+  }
+}
+
+const everyone: Access<null> = new Access<null>(async (n: number): Promise<null> => null);
+
+abstract class Handled {
+  abstract ask(n: number): Promise<string>;
+}
+
+class Answers<W> extends Handled {
+  constructor(readonly access: Access<W>) {
+    super();
+  }
+  async ask(n: number): Promise<string> {
+    return `${await this.access.look(n)}`;
+  }
+}
+
+function handle<W>(access: Access<W>): Handled {
+  return new Answers<W>(access);
+}
+
+class State {
+  name: string = "pending";
+}
+
+class Hole {
+  constructor(readonly ready: () => Promise<string>) {}
+}
+
+class Out {
+  holes: Hole[] = [];
+  next: number = 0;
+}
+
+function scoped(out: Out, state: State, gate: Promise<void>): void {
+  const ready = async (): Promise<string> => {
+    await gate;
+    return state.name;
+  };
+  out.holes.push(new Hole(ready));
+}
+
+async function word(): Promise<string> {
+  await yieldNow();
+  return "ready";
+}
+
+async function written(): Promise<string> {
+  const state = new State();
+  const out = new Out();
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  scoped(out, state, gate);
+  const text = out.holes[0].ready();
+  state.name = await word();
+  open();
+  return await text;
+}
+
+async function main() {
+  console.log(await written());
+  const handled = handle(everyone);
+  const t = spawn((async () => handled.ask(1))());
+  console.log(await t);
+}

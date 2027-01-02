@@ -150,6 +150,7 @@ pub(crate) fn offer(
             b.loads = None;
             b.gen.generate = None;
             b.note_late_classes(&assumed);
+            b.for_reload.had = (b.info.len() as u32, b.impls.len());
             crate::kept_copies::share(&mut b);
             b
         }
@@ -473,7 +474,7 @@ impl KeptCheck {
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
-                cx.js_api_with_loaded(kept.modules.len())?;
+                cx.bigint_as_before(kept.modules.len())?;
             }
             let (mut more_fns, edited) = More::of(&cx, edited)?;
             let (found, mut edited_modules) = find_edited(&cx, modules, &edited)?;
@@ -701,7 +702,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None, None),
+                                    [None; 5],
                                 ));
                             }
                         }
@@ -724,21 +725,13 @@ impl KeptCheck {
                 next,
                 why,
                 crate::kept_rules::left(),
-                (
-                    crate::kept_calls::left(),
-                    crate::kept_block::left(),
-                    crate::ownership::libraries_left(),
-                ),
+                crate::kept_versions::left_of_passes(),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
-        (
-            versions.calls_over_all,
-            versions.block_over_all,
-            versions.libraries_walked,
-        ) = left;
+        versions.passes_left(left);
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),
@@ -749,20 +742,5 @@ impl KeptCheck {
             }
         }
         Ok(out)
-    }
-
-    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
-    /// made after (`crate::kept_numbers`), or leaves it its own, and says why. `types`: `before`'s, and after them
-    /// those its lowering made.
-    pub fn align(
-        &self,
-        (before, types): (&crate::hir::Program, &crate::hir::TyTable),
-        program: &mut crate::hir::Program,
-        files: &[velt_common::FileId],
-    ) -> Result<crate::Aligned, String> {
-        let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align((before, types), program, files)?;
-        versions.next_numbers = numbers;
-        Ok(done)
     }
 }

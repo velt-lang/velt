@@ -72,3 +72,25 @@ try { console.log(o.a); } catch (e) { console.log((e as Error).message); }
         assert_eq!(nums(proxy), 0, "{proxy}");
     }
 }
+
+/// An `any` holds no view, only a proxy the program made: a read of one asks for the proxy's `get` nowhere
+/// else, though a read of a view may throw.
+#[test]
+fn a_read_of_an_any_asks_for_a_proxy_only_where_the_program_makes_one() {
+    let src = |more: &str| {
+        let reads = "function read(o: any): any { return o.late; }\nfunction asks(o: any): boolean { return \"late\" in o; }\ntry { console.log(read(held) === null, asks(held)); } catch (e) { console.log((e as Error).message); }\n";
+        SRC.replace("PROXY", "") + reads + more
+    };
+    let asked = |more: &str| {
+        let v = lower_src(&src(more));
+        let of = |name: &str| {
+            let f = v.funcs.iter().find(|f| f.symbol.ends_with(name));
+            let calls = super::frozen_uncaught::calls(&v, f.expect("the function"));
+            calls.iter().filter(|c| c.contains("proxy")).count()
+        };
+        (of("_V4read"), of("_V4asks"))
+    };
+    assert_eq!(asked(""), (0, 0));
+    let (read, asks) = asked(PROXY);
+    assert!(read > 0 && asks > 0, "{read} {asks}");
+}

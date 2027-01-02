@@ -12,8 +12,15 @@ export function jsxWriteText(out: Out, text: string): void {
   out.add(`t ${text}`);
 }
 
-export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {
-  out.add(`a ${name} ${value}`);
+/** `string` for a value that is a text by its type, whatever `AttrValue` may be as well; `other` for an `AttrValue`. */
+export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
+  const type =
+    typeIs<V, string>()
+      ? "string"
+      : typeIs<V, number>()
+        ? "number"
+        : typeIs<V, boolean>() ? "boolean" : typeIs<V, AttrValue>() ? "other" : "none of them";
+  out.add(`a ${name} ${type} ${value}`);
 }
 
 export function jsxWriteChild(out: Out, child: Child): void {

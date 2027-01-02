@@ -5,6 +5,8 @@
 import { Ptr } from "velt/ffi";
 import { addressLoad, inline } from "velt/lang/intrinsics";
 
+export { givePages, takePages } from "./pages_posix";
+
 declare c("c") function getenv$check(name: Ptr<u8> | null): Ptr<u8> | null;
 declare c("c") function write$check(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
 declare c("c") function abort$check(): void;
