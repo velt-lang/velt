@@ -4,7 +4,10 @@
 // time never depends on the key or the data. velt/simd's emulation of the AES instructions uses
 // the same S-box (std/simd/aes_emulation.velt).
 
+import { inline } from "velt/lang/intrinsics/decorators";
+
 /** Swaps the bits of `q[i]` selected by `lo` with those of `q[j]` selected by `lo << s`. */
+@inline("always")
 function swapBits(q: u64[], i: usize, j: usize, lo: u64, s: u64) {
   const a = q[i];
   const b = q[j];

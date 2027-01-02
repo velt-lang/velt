@@ -172,6 +172,7 @@ function dropAlso(f: usize): void {
 }
 
 /** Does `s` satisfy a wait for `kind` with `arg`? An error or abort ends every wait. */
+@inline("always")
 export function satisfied(s: usize, kind: u32, arg: usize): bool {
   if (m.ld32(s + io.S_ERR) !== 0 || (m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
     return true;
