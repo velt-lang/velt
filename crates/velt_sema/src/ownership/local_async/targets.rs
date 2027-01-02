@@ -55,6 +55,8 @@ pub(super) enum Read {
 #[derive(Default)]
 pub(in crate::ownership) struct Literals {
     pub(super) fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
+    /// The same of a literal with methods of its own (`{ bump() { … } }`), for `spawned::own_method`.
+    pub(super) methods: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
     pub(super) spread: Vec<DefId>,
     /// Interfaces the program converts an `any` to: what it holds may implement them in ways
@@ -102,15 +104,20 @@ pub(in crate::ownership) struct Literals {
 }
 
 impl Literals {
-    /// Field `k` of object type `d` gets `v`: a closure or a named function is followed, any
-    /// other value makes the field's functions unknown.
-    fn store(&mut self, d: DefId, k: u32, v: &Expr) {
+    /// Field `k` of object type `d`, or of a literal's own class, gets `v`: a closure or a named
+    /// function is followed, any other value makes the field's functions unknown.
+    fn store(&mut self, cx: &Ctx, d: DefId, k: u32, v: &Expr) {
+        let fields = match cx.adt(d) {
+            Some(a) if object_type(a) => &mut self.fields,
+            Some(a) if a.kind == AdtKind::Class && a.decl.get().is_none() => &mut self.methods,
+            _ => return,
+        };
         let f = match v.kind {
             E::Closure(c) => Some(c),
             E::FnRef(g, _) => Some(g),
             _ => None,
         };
-        let entry = self.fields.entry((d, k)).or_insert_with(|| Some(vec![]));
+        let entry = fields.entry((d, k)).or_insert_with(|| Some(vec![]));
         match (entry.as_mut(), f) {
             (Some(list), Some(g)) => list.push(g),
             _ => *entry = None,
@@ -293,11 +300,8 @@ impl Visit for Scan<'_> {
             } if !self.2 => self.1.stores_by_key = true,
             E::ToDyn { expr, .. } if self.0.dynamic(e.ty).is_some() => self.1.to_any.push(expr.ty),
             E::AdtLit { def, fields, .. } => {
-                if !self.0.adt(*def).is_some_and(object_type) {
-                    return;
-                }
                 for (k, v) in fields.iter().enumerate() {
-                    self.1.store(*def, k as u32, v);
+                    self.1.store(self.0, *def, k as u32, v);
                 }
             }
             // A field of an object type assigned later (`obj.render = (c) => …`).
@@ -310,9 +314,7 @@ impl Visit for Scan<'_> {
                     _ => base.ty,
                 };
                 if let TyKind::Adt(d, _) = self.0.ty.kind(t) {
-                    if self.0.adt(*d).is_some_and(object_type) {
-                        self.1.store(*d, *index, value);
-                    }
+                    self.1.store(self.0, *d, *index, value);
                 }
             }
             E::Call {
@@ -674,7 +676,7 @@ fn find_values(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Literals {
-        fields, spread, from_any, values, made, to_any, outside, stores_by_key, targets,
+        fields, methods, spread, from_any, values, made, to_any, outside, stores_by_key, targets,
         subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any, made_in,
         store_sites,
     }
@@ -689,11 +691,10 @@ crate::units::codec::enums! {
 
 /// For a dispatched call whose targets are not known completely ([`targets_for`] gives `None`:
 /// an `any` converted to the interface, a literal storing a value that is not a function): what
-/// it may run by its method's name, the program's methods of that name and the functions its
-/// object literals store in a field of that name, and when one stores another value there (a
-/// parameter), every function value the program makes that fits the field's function type
-/// (every one when the field is not of a function type). `None` when the name is not known
-/// either.
+/// it may run by its method's name, the program's methods of that name and the functions its object literals
+/// store in a field of that name, and when one stores another value there (a parameter), every function value
+/// the program makes that fits the field's function type (every one when the field is not of a function type).
+/// `None` when the name is not known either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
     (lits, by_name): (&Literals, &ByName),
