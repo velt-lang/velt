@@ -6,6 +6,10 @@
 //! A class's texts are what that function's dispatch answers for it where the answer is a constant:
 //! they are read from its body, so the two can't differ. A program without the function has none, nor
 //! has a part compiled without the program's classes: its displays say 0, and the call answers.
+//!
+//! Nor has a `velt dev` version ([`Cx::no_texts`]): the first `x.constructor.name` of a program, the last one
+//! taken out or a class that gets a tag of its own would be another table of every class, and a table that
+//! changes restarts the program.
 
 use rustc_hash::FxHashMap;
 
@@ -55,8 +59,16 @@ impl Cx<'_> {
         found.map(|t| t.map(|t| self.static_str_object(&t)))
     }
 
+    /// Do the displays have no texts, whatever the program asks?
+    fn no_texts(&self) -> bool {
+        self.glue_slots.keep_all
+    }
+
     fn find_class_texts(&self) -> ClassTexts {
         let mut out = ClassTexts::default();
+        if self.no_texts() {
+            return out;
+        }
         for (text, hook) in DISPATCHES {
             let Some(d) = self.std_hook_live(hook) else {
                 continue;
@@ -92,7 +104,7 @@ impl Cx<'_> {
             }
             _ => return self.empty_display(),
         };
-        if self.std_hook_live(DISPATCHES[0].1).is_none() {
+        if self.no_texts() || self.std_hook_live(DISPATCHES[0].1).is_none() {
             return self.empty_display();
         }
         record::named("kind display", || record::Said::Text(name.into()));
