@@ -34,6 +34,7 @@ impl Cx<'_> {
             TyKind::Array(_) => TAG_ARRAY_BIT,
             TyKind::Tuple(es) => TAG_TUPLE_BIT | (es.len() as u64) << TAG_TUPLE_LEN,
             _ if self.holds_env(ty) && self.traces_fn_box(ty) => TAG_FN_BOX_BIT,
+            _ if self.traces_value_box(ty) => TAG_FN_BOX_BIT | self.symbol_field_bits(ty),
             _ => self.symbol_field_bits(ty),
         }
     }

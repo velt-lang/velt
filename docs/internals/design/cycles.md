@@ -717,6 +717,11 @@ an object that refers to nothing, 0 for a value that is no counted object (a num
 tuple or function). It is the word that says so where `object` is a weak key (lower/weak_object.rs).
 Trace glue then visits what a dynamic value holds as a field of that type; elsewhere it stops there,
 and the tables are as they were.
+An object literal that no code writes to and nothing shares is no counted object: the value keeps it in a box of its
+own or of its copies' (any_borrowed.rs), as it keeps a function. There the word is the glue that walks what
+the box holds (`Cx::value_box`), which goes on from a box with one reference and visits one with more as a
+block. The keys that a literal's type lacks are not asked about: one that nothing writes to has them from the
+start, so they close no cycle.
 
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
 record, a tuple, a dynamic value or an object its holder keeps between objects of tracked classes and object types, once one of those
