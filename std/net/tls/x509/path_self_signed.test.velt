@@ -1,0 +1,122 @@
+// velt/net (tests): a CA certificate as the server's own, which Node and OpenSSL take and webpki refuses
+// (#3488): the self-signed one that `openssl req -x509` makes, given as `ca` too, and one a root signed.
+// Made with OpenSSL 3.0.13, P-256, for localhost; Node 22 answers each pair as here. Run by
+// `velt test std/`.
+import { TlsFailure } from "velt/net/tls/alert";
+import { pemBlocks } from "velt/net/tls/pem";
+import { CertificateVerifier, trustAnchors } from "velt/net/tls/verifier";
+import { describe, expect, it } from "velt/test";
+
+// `openssl req -x509` as it is: a CA, without a keyUsage.
+const SELF = `-----BEGIN CERTIFICATE-----
+MIIBlTCCATugAwIBAgIUd6mw1wzt2nnttk1JiMMARUR1BWIwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjExNTc0N1oYDzIxMjYxMjA5
+MTE1NzQ3WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAQtur5lyEBNakmwtW9gmefAfwpg1JFtJpEswKHoeJdQEdnk++SrDrq+
+vIoeVwuWhsUQzAqfvKMeXFtwSQz7jc2qo2kwZzAdBgNVHQ4EFgQUFuvrhDRsWLUF
+JR0VKyi5hwK7O1gwHwYDVR0jBBgwFoAUFuvrhDRsWLUFJR0VKyi5hwK7O1gwDwYD
+VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwCgYIKoZIzj0EAwID
+SAAwRQIgMlU0ezRxJEDusauxK79VYnF3lxpc/IujXivqSmhWGLQCIQCoCBX9cNkF
+z7kumHhYZMBVM3frjI/20mnxcV+b0CvKSQ==
+-----END CERTIFICATE-----`;
+
+// Its keyUsage has keyCertSign and cRLSign alone.
+const SELF_SIGNS = `-----BEGIN CERTIFICATE-----
+MIIBpTCCAUugAwIBAgIUYsmo4cRi+cLgtuAnAbzcvZjVULkwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjExNTc0N1oYDzIxMjYxMjA5
+MTE1NzQ3WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATNqpIjBTTj2Pv20e/8anklwKPdhaU4BooKechhFYJ17BJ5waZN2v8/
+5GchOD2tq7d2ClZPLMkigbaG3Pzoua4yo3kwdzAdBgNVHQ4EFgQU3QnwaFu6mX8c
+u5iKhDRKbjqLd98wHwYDVR0jBBgwFoAU3QnwaFu6mX8cu5iKhDRKbjqLd98wDwYD
+VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwDgYDVR0PAQH/BAQD
+AgEGMAoGCCqGSM49BAMCA0gAMEUCIQDBev6OGLkLy8qhrvg7p2a2qr4an5FfFrou
+50Cwzl+hegIgLmRXEpIi6RIYvVD5TKN/l0j6gnk87bNMuaNOQERFdVA=
+-----END CERTIFICATE-----`;
+
+// Its keyUsage has keyCertSign and digitalSignature.
+const SELF_BOTH = `-----BEGIN CERTIFICATE-----
+MIIBpjCCAUugAwIBAgIUarUQnCheAi5vMshwWgAtR0bgWtgwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjExNTc0N1oYDzIxMjYxMjA5
+MTE1NzQ3WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAARhabNS8DbpfVN23x9ZT/MiJYVyla5DcCNKF1jYSzJ0wMTVLK5OKPgx
+yg/xu1fZ1Z7t8qwNM8h4W9XfVJYwjegIo3kwdzAdBgNVHQ4EFgQU076yeFODZJ1m
+K9qu6YXxmpkYIQkwHwYDVR0jBBgwFoAU076yeFODZJ1mK9qu6YXxmpkYIQkwDwYD
+VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwDgYDVR0PAQH/BAQD
+AgKEMAoGCCqGSM49BAMCA0kAMEYCIQD0oPxHoXmXjP6DfEdKjjbP0Z44HeKDn7Nh
+h80KqKDAvAIhAK1/hEd2Vtzog6dY3SZ6k16vkI79Y9AXiBnwza5KrOEI
+-----END CERTIFICATE-----`;
+
+// Its extKeyUsage has clientAuth alone.
+const SELF_CLIENT = `-----BEGIN CERTIFICATE-----
+MIIBqzCCAVCgAwIBAgIUEDXRp2R7dTqTnFX8c0X+lKa7Ad8wCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjExNTc0N1oYDzIxMjYxMjA5
+MTE1NzQ3WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATQ0Gw0TLGFVhbL5XeoabsFswAaZwmIbMvpiWaZEvk1joFBjeRs6tVo
+h9GecpAeJ0pUO8s4IcAFSdWeyMFdXyJBo34wfDAdBgNVHQ4EFgQUQ1Q6trfYgwuj
+hEpfGkHRpevVj7owHwYDVR0jBBgwFoAUQ1Q6trfYgwujhEpfGkHRpevVj7owDwYD
+VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwEwYDVR0lBAwwCgYI
+KwYBBQUHAwIwCgYIKoZIzj0EAwIDSQAwRgIhAL6lgiJ3JQq3xgaEAQ+a4UaQIfTZ
+T5V1LcldCXTOEahvAiEAkn6JD+CjB/iLrOQKyx44Ds61prRVjoSzOwWkd9MHRSE=
+-----END CERTIFICATE-----`;
+
+// Another CA, and a CA certificate for localhost that it signed.
+const ROOT = `-----BEGIN CERTIFICATE-----
+MIIBdDCCARugAwIBAgIUL97DywKR/b6yKxISh+6hPnLGILUwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMTU3NDdaGA8yMTI2MTIwOTExNTc0
+N1owDzENMAsGA1UEAwwEcm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAYt
+svwrvZwhJ452+ux1WivywJbwWuUJZL76u1E78Zoy25H3G3yuNYlvMl2zJ3gyREL/
+6PqQizv7xnOMZV48MCCjUzBRMB0GA1UdDgQWBBQZ79js1qceFq42newv3/op1xwI
+yTAfBgNVHSMEGDAWgBQZ79js1qceFq42newv3/op1xwIyTAPBgNVHRMBAf8EBTAD
+AQH/MAoGCCqGSM49BAMCA0cAMEQCIEY8r8x6AM4dub0mn5f53PANw5iJEBnotHXt
+AqcA1jCKAiAiy9j0BbfGVclxJWI8t1Ni2XpfC1NkKeGtBaNYSAYNhA==
+-----END CERTIFICATE-----`;
+
+const UNDER_ROOT = `-----BEGIN CERTIFICATE-----
+MIIBkTCCATagAwIBAgIUGeVsWRormp2k/b98OjE3KhFOD2owCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMTU3NDdaGA8yMTI2MTIwOTExNTc0
+N1owFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD
+QgAEdyfwJzR9RHThhwAcFOCg+1FGmMfi558EVRzbEywC+OxY8td1gBvOtW11K+kt
+4LCzNrubgA+zj+9RyHtB86JA8aNpMGcwDwYDVR0TAQH/BAUwAwEB/zAUBgNVHREE
+DTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFED5rxrttf79NdJxy0tK0bm7+0sZMB8G
+A1UdIwQYMBaAFBnv2OzWpx4Wrjad7C/f+inXHAjJMAoGCCqGSM49BAMCA0kAMEYC
+IQDtNfx28/n6oTQctgUYzrNfTO+4xIrTs2IxfoIeoUFIKQIhANgJBJpdZQTWXguE
+dvuDZhWXsiBbvndLUEUzNu7k/em0
+-----END CERTIFICATE-----`;
+
+// 2 January 2027, after all of them were made.
+const NOW: i64 = 1798900000;
+
+// "ok", or why a client that trusts `ca` refuses the server with `cert`.
+function answer(cert: string, ca: string, now: i64 = NOW): string {
+  const chain: u8[][] = [];
+  for (const b of pemBlocks(cert, "certificate")) {
+    chain.push(b.der);
+  }
+  try {
+    new CertificateVerifier(trustAnchors(ca), "localhost", true, now).verifyChain(chain);
+    return "ok";
+  } catch (e) {
+    return e instanceof TlsFailure ? e.message : `${e}`;
+  }
+}
+
+describe("a CA certificate as the server's own", () => {
+  it("is taken where it is trusted itself, or its issuer is", () => {
+    expect(answer(SELF, SELF)).toBe("ok");
+    expect(answer(SELF_BOTH, SELF_BOTH)).toBe("ok");
+    expect(answer(UNDER_ROOT, ROOT)).toBe("ok");
+  });
+
+  it("is refused where its usage is not a server's", () => {
+    expect(answer(SELF_SIGNS, SELF_SIGNS)).toContain("INVALID_PURPOSE");
+    expect(answer(SELF_CLIENT, SELF_CLIENT)).toContain("INVALID_PURPOSE");
+  });
+
+  it("is refused as any other where nobody trusts it, or it has expired", () => {
+    expect(answer(SELF, SELF_BOTH)).not.toBe("ok");
+    expect(answer(SELF, ROOT)).not.toBe("ok");
+    // Node looks for a self-signed root above it.
+    expect(answer(UNDER_ROOT, UNDER_ROOT)).not.toBe("ok");
+    expect(answer(SELF, SELF, NOW + 101 * 366 * 86400)).not.toBe("ok");
+  });
+});

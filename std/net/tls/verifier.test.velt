@@ -82,10 +82,8 @@ describe("CertificateVerifier.verifyChain", () => {
     expect(chain("localhost", 86400, v.CA_DER, certs)).toContain(
       "45 TLS: certificate is not yet valid",
     );
-    // certificate_unknown for a CA presented as the server's certificate.
-    expect(chain("localhost", NOW, v.CA_DER, [v.INT_DER])).toContain(
-      "46 TLS: the server's certificate is a CA",
-    );
+    // A CA presented as the server's certificate has a chain as any other, and is judged by its name.
+    expect(chain("localhost", NOW, v.CA_DER, [v.INT_DER])).toContain("no subjectAltName");
     // bad_certificate for the name, after the chain: an untrusted chain says so first.
     expect(chain("example.com", NOW, v.CA_DER, certs)).toBe(
       "42 TLS: Hostname/IP does not match certificate's altnames: Host: example.com. is not in the cert's altnames: DNS:localhost, DNS:*.velt.test, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1 (ERR_TLS_CERT_ALTNAME_INVALID)",

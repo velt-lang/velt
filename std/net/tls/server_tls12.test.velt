@@ -253,8 +253,13 @@ describe("the TLS 1.2 server", () => {
       ["00ff0100", "00ff0101", "a ClientHello without the null compression method", "2f"],
       // ec_point_formats without uncompressed points.
       ["000b000403000102", "000b000403010202", "ec_point_formats without uncompressed", "2f"],
-      // No ecdsa_secp256r1_sha256.
-      ["000a0008040305", "000a0008060305", "the client accepts no signature scheme", "28"],
+      // No ECDSA scheme: RSA's alone.
+      [
+        "000a0008040305030804",
+        "000a0008080508060804",
+        "the client accepts no signature scheme",
+        "28",
+      ],
       // No group of the server's.
       ["0006001d00170018", "0006001e0019001a", "no key exchange group in common", "28"],
       // A server name that is not UTF-8.
