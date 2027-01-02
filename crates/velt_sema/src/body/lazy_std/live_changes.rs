@@ -30,6 +30,7 @@ impl Assumed {
             no_fn_keeps,
             views,
             view_extends,
+            lists_any,
             // Come with `view_extends`.
             added_classes: _,
             view_tests,
@@ -65,6 +66,10 @@ impl Assumed {
             (*strict_catches, "reads `catch`es by the strict rule"),
             (*no_fn_keeps, "keeps no constant for a function"),
             (*views || *view_extends, "sees objects as other types"),
+            (
+                *lists_any,
+                "lists the keys given to an object without fields",
+            ),
             (!view_tests.is_empty(), "tests writes through other types"),
             (
                 !static_tables.is_empty(),
