@@ -1,0 +1,21 @@
+<i>c false - undefined -</i>
+<i>c false - undefined -</i>
+<i>a,c true a text, long enough for the heap undefined -</i>
+<i>a,b,c,f true - undefined -</i>
+<i>a,b,c,f true all of them, long enough for the heap 1,2 all 5</i>
+<i>a,c true a text, long enough for the heap undefined -</i>
+<i>a,c true a text, long enough for the heap undefined -</i>
+<i>a,b,c,f true a text, long enough for the heap undefined -</i>
+<i>b,c false - own -</i>
+<i>b,c false - own -</i>
+<i>c,f false - undefined own 11</i>
+<i>c false - undefined -</i>
+<i>c false - undefined -</i>
+<i>a,b,c,f true all of them, long enough for the heap 1,2 all 12</i>
+<i>a,c true before, long enough for the heap undefined -</i>
+<i>b,c false - later -</i>
+<i>c false - undefined -</i>
+<i>a,c true a text, long enough for the heap undefined -</i>
+<i>a,b,c,f true - undefined -</i>
+<b>items</b>
+<b>first,items</b>

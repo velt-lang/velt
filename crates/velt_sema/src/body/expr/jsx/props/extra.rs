@@ -11,8 +11,8 @@ use crate::hir;
 impl FnCx<'_, '_> {
     /// Value `h` of attribute `n` for the provider, checked against its
     /// `JSX.IntrinsicAttributes` type and converted to `JSX.AttrValue`. `at` is where it was
-    /// given: (attribute index, `None` for a written attribute or whether the spread source's
-    /// field is optional, and when it is there). A later value of a name replaces an earlier one in its place, as in
+    /// given: (attribute index, `None` for a written attribute or whether the spread source
+    /// has the field, for one it may lack). A later value of a name replaces an earlier one in its place, as in
     /// an object; an optional spread field that is absent keeps the earlier one.
     pub(super) fn push_extra(
         &mut self,
@@ -20,7 +20,7 @@ impl FnCx<'_, '_> {
         filled: &mut Filled,
         (n, span): (&str, Span),
         h: hir::Expr,
-        (seq, spread): (usize, Option<(bool, Option<hir::Expr>)>),
+        (seq, spread): (usize, Option<Option<hir::Expr>>),
     ) {
         let Some((_, _, ty, shown)) = Self::common_field(filled, n) else {
             return;
@@ -40,12 +40,15 @@ impl FnCx<'_, '_> {
                 );
             }
         }
-        let (optional, there) = spread.clone().unwrap_or_default();
-        let maybe_absent = optional && self.cx.ty.opt_payload(h.ty).is_some();
-        let (value, absent_if_null) = match earlier {
+        let (spread, has) = match spread {
+            Some(has) => (true, has),
+            None => (false, None),
+        };
+        let h = self.attr_coerce(h, p.attr_value, &note);
+        let (value, present) = match (earlier, has) {
             // `{ "client:load": false, ...o }` stays `false` while `o["client:load"]` is
             // absent: the earlier value, evaluated in its place, is the default.
-            Some(i) if maybe_absent => {
+            (Some(i), Some(has)) => {
                 let prev = std::mem::replace(&mut filled.extra[i].value, self.error_expr(span));
                 let mut stmts = vec![];
                 let prev = match is_constant(&prev) {
@@ -53,35 +56,20 @@ impl FnCx<'_, '_> {
                     false => self.moved_temp(prev, &mut stmts),
                 };
                 filled.staged.push((filled.extra[i].seq, stmts));
-                // Both may be absent: still a `T | null` (the same field's type).
-                let still = filled.extra[i].absent_if_null;
-                match there {
-                    // There and `undefined`: that is its value.
-                    Some(there) if !still => {
-                        let h = self.attr_coerce(h, p.attr_value, &note);
-                        let prev = self.attr_coerce(prev, p.attr_value, &note);
-                        (self.spread_if(there, h, prev, span), false)
-                    }
-                    _ => {
-                        let over = self.nullish_exprs(h, prev, span);
-                        match still {
-                            true => (over, true),
-                            false => (self.attr_coerce(over, p.attr_value, &note), false),
-                        }
-                    }
-                }
+                let before = filled.extra[i].present.take();
+                let present = before.map(|b| self.one_has(b, has.clone()));
+                (self.spread_if(has, h, prev, span), present)
             }
-            None if maybe_absent => (h, true),
-            _ => (self.attr_coerce(h, p.attr_value, &note), false),
+            (_, has) => (h, has),
         };
         filled.given.push((n.to_string(), given));
         let extra = Extra {
             name: n.to_string(),
             span,
             value,
-            spread: spread.is_some(),
+            spread,
             seq,
-            absent_if_null,
+            present,
         };
         match earlier {
             Some(i) => filled.extra[i] = extra,
