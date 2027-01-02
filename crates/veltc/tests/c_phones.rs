@@ -391,6 +391,7 @@ fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
         let made = vpm::c_headers::CHeaders::read(&bind).unwrap().unwrap();
         made.constants.contains_key(phone)
     };
+    let mut wrong: Vec<String> = vec![];
     for (file, old, new, kept) in [
         ("src/more.velt", "return 0", "return 1", true),
         ("package.velt", "LEVEL: \"1\"", "LEVEL: \"2\"", false),
@@ -408,7 +409,10 @@ fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
         let before = std::fs::read_to_string(&path).unwrap();
         assert_eq!(before.matches(old).count(), 1, "{file}: {old}");
         std::fs::write(&path, before.replace(old, new)).unwrap();
-        assert_eq!(record(None), kept, "{file}: {old}");
+        if record(None) != kept {
+            wrong.push(format!("{file}, {old}: kept is {}", !kept));
+        }
         std::fs::write(&path, before).unwrap();
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
