@@ -130,12 +130,7 @@ fn linux_gnu(opts: &Options, arch: Arch) -> Result<(), String> {
 /// Android: stubs of bionic, the startup object, and the runtime, compiled for the target where
 /// bionic's headers are (mimalloc and the unwinder include them).
 fn bionic(opts: &Options, arch: Arch) -> Result<(), String> {
-    stub_libraries(
-        opts,
-        arch,
-        &android::list(arch),
-        &android::LIBS.map(|(soname, _)| soname),
-    )?;
+    stub_libraries(opts, arch, &android::list(arch), &android::LIBS)?;
     if let Some(runtime) = opts.runtime {
         copy(runtime, &opts.out.join("libvelt_support.a"))?;
     }

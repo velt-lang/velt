@@ -12,7 +12,7 @@ const KIND: &str = "header-digest";
 
 /// The SHA-256 of a file's text, hex, in `\n` line endings: a checkout may have changed them,
 /// so an author's record still matches on another machine.
-pub(super) fn file_digest(file: &Path) -> Option<String> {
+pub fn file_digest(file: &Path) -> Option<String> {
     remembered(store(), file, "text", &text_digest)
 }
 

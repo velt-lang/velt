@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use vpm::c_headers::{CConstantValue, Probe};
 
+use super::clang::Clang;
 use super::ctype::{CType, Headers};
 use super::LibraryHeaders;
 
@@ -30,22 +31,21 @@ fn probe_source(includes: &str, names: &[&str]) -> String {
 pub(super) type Probed = (BTreeMap<String, Probe>, Vec<PathBuf>, Vec<PathBuf>);
 
 /// What clang says about `names` in a library's headers (of the package at `root`), with its
-/// `defines`, on `zig_target`, run in `dir`, and every file it read.
+/// `defines`, run in `dir`, and every file it read.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_clang(
-    zig: &Path,
+    clang: &Clang,
     dir: &Path,
     root: &Path,
     read_with: LibraryHeaders,
     names: &[&str],
-    zig_target: &str,
     long_bits: u32,
 ) -> Result<Probed, String> {
     let headers = read_with.headers;
     let includes = super::includes(root, headers)?;
     let file = dir.join(SOURCE);
     std::fs::write(&file, probe_source(&includes, names)).map_err(|e| e.to_string())?;
-    let mut cc1 = super::cc1_command(zig, dir, root, SOURCE, read_with, zig_target)?;
+    let mut cc1 = super::cc1_command(clang, dir, root, SOURCE, read_with)?;
     cc1.extend(["-ferror-limit".into(), "0".into(), "-ast-dump=json".into()]);
     cc1.extend(
         [
@@ -57,10 +57,8 @@ pub(super) fn run_clang(
         ]
         .map(str::to_string),
     );
-    let out = super::zig_command(zig, dir)
-        .args(&cc1)
-        .output()
-        .map_err(|e| format!("running {}: {e}", zig.display()))?;
+    let out = clang.cc1(dir).args(&cc1).output();
+    let out = out.map_err(|e| clang.failed(&e))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     let wrong = probe_errors(&stderr, headers.len(), names.len())?;
     let json: serde_json::Value =
@@ -104,12 +102,10 @@ pub(super) fn run_clang(
             ));
         }
         std::fs::write(&file, source).map_err(|e| e.to_string())?;
-        let mut cc1 = super::cc1_command(zig, dir, root, SOURCE, read_with, zig_target)?;
+        let mut cc1 = super::cc1_command(clang, dir, root, SOURCE, read_with)?;
         cc1.extend(["-emit-llvm".into(), "-o".into(), "-".into()]);
-        let out = super::zig_command(zig, dir)
-            .args(&cc1)
-            .output()
-            .map_err(|e| format!("running {}: {e}", zig.display()))?;
+        let out = clang.cc1(dir).args(&cc1).output();
+        let out = out.map_err(|e| clang.failed(&e))?;
         let ir = String::from_utf8_lossy(&out.stdout);
         for (i, name) in &floats {
             if let (Some(bits), Some(probe)) = (float_in_ir(&ir, *i), probes.get_mut(*name)) {
