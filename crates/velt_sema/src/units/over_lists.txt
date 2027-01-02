@@ -124,6 +124,7 @@ unit_sums.any_seen
 unit_sums.any_types
 unit_sums.asked
 unit_sums.called
+unit_sums.catch_any_calls
 unit_sums.closures
 unit_sums.converted.impls
 unit_sums.copies_lens
