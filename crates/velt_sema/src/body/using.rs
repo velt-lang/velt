@@ -6,8 +6,8 @@
 //!   it runs in a `try` whose `finally` runs the hook as a method call, so an error it throws
 //!   goes to the enclosing code (or is inferred into the function's `throws`), and when the
 //!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
-//!   both (`dispose_after`). A value something else still holds keeps its hook for its last
-//!   drop (the drop glue, where an error is uncaught), as before. So does one of a generator that
+//!   both (`dispose_after`). So it is for a value something else still holds (#7738), whose last
+//!   drop then doesn't run the hook again. One of a generator keeps it for that drop, if it
 //!   is dropped at a `yield`, where an error has nowhere to go; everywhere else, also where it is
 //!   closed, a generator disposes as a function does (`generators.rs` `unless_stopped`).
 //!   A value of an interface is disposed as JavaScript does, at the end of the block whoever else
