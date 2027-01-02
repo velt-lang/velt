@@ -1,12 +1,16 @@
 //! Which closures a `read` callback makes run as its own code (`Work::ReadOwn`, closure.rs
 //! `inner`): only those that take an element out of a container they captured (`out.shift()`,
-//! `out.pop()`, `out.splice(…)`) and drop it there (`n += out.shift()!.length`), which the
+//! `out.pop()`, `out.splice(…)`, which is std's `[ARRAY_CUT]` as a statement) and drop it there
+//! (`n += out.shift()!.length`), which the
 //! `Work::Checked` code a closure otherwise gets leaves counted in read mode (#3126). One that
 //! puts what it took back (`const e = out.pop()!; out.unshift(e)`), or takes nothing out, keeps
 //! the `Checked` code, which runs it right (and without read mode's deferred frees each read).
 //! One that keeps a closure in a container it captured (`fs.push(() => take())`) runs as the
 //! callback's own code too: read mode hands that closure's env, and the caller's objects in it,
-//! over once, however many closures share it.
+//! over once, however many closures share it. So does one that changes a variable of the
+//! caller's (takes_out/captured_stores.rs).
+
+mod captured_stores;
 
 use super::whole::Whole;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -37,14 +41,32 @@ pub(super) fn runs_own(
 impl super::FnLower<'_, '_> {
     /// [`runs_own`] of closure `def`.
     pub(super) fn runs_own(&mut self, def: DefId) -> bool {
+        if self.changes_callers(def) {
+            return true;
+        }
         let hir = self.cx.hir;
         runs_own(hir, def, |from, t| {
-            let plain = matches!(
-                self.cx.kind(t),
-                hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
-            );
-            plain || from.is_some_and(|l| self.caller_capture(l)) && self.never_lock_set(t)
+            self.scalar(t) || from.is_some_and(|l| self.caller_capture(l)) && self.never_lock_set(t)
         })
+    }
+
+    /// The same of closure `def` that code outside read mode makes, in a `read` callback that
+    /// calls it: all it captured is the caller's.
+    pub(super) fn runs_as_callers(&mut self, def: DefId) -> bool {
+        if self.changes_captured(def) {
+            return true;
+        }
+        let hir = self.cx.hir;
+        runs_own(hir, def, |from, t| {
+            self.scalar(t) || from.is_some() && self.never_lock_set(t)
+        })
+    }
+
+    fn scalar(&self, t: hir::TyId) -> bool {
+        matches!(
+            self.cx.kind(t),
+            hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
+        )
     }
 
     /// Can a value of `ty` not be a lock-set object itself: an object of a counted class
@@ -292,7 +314,9 @@ impl Scan<'_> {
                 Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
             ) => true,
             Callee::Def(d, _) => matches!(self.hir.def(*d), hir::Def::Fn(f)
-                if [".shift", ".splice", ".pop"].iter().any(|m| f.name.ends_with(m))),
+                if [".shift", ".splice", ".pop", velt_common::std_key!(array_cut)]
+                    .iter()
+                    .any(|m| f.name.ends_with(m))),
             _ => false,
         };
         takes && args.first().is_some_and(|a| self.captured_root(a))
@@ -312,7 +336,7 @@ impl Scan<'_> {
 }
 
 /// `e` through `!` (an unwrap, or a `match` on the value), a share and an upcast.
-fn strip(mut e: &Expr) -> &Expr {
+pub(super) fn strip(mut e: &Expr) -> &Expr {
     loop {
         e = match &e.kind {
             E::UnwrapSome(x, _) | E::Upcast(x) => x,

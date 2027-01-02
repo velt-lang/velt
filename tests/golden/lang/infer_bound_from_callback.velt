@@ -1,0 +1,62 @@
+// A type argument that an argument only bounds from above, by a function that takes a base class, is the
+// one expected where the call stands, else the parameter's bound (#8404, #8415).
+abstract class Whose {
+  abstract get n(): number;
+}
+abstract class Out extends Whose {
+  abstract text(s: string): string;
+}
+class NativeOut extends Out {
+  get n(): number {
+    return 1;
+  }
+  text(s: string): string {
+    return `<${s}>`;
+  }
+}
+interface Placed {
+  readonly id: number;
+}
+type Here = Placed | string | null;
+class Entry<O extends Out> {
+  constructor(readonly show: (props: {}, out: O) => Here) {}
+}
+function page<O extends Out>(show: (props: {}, out: O) => Here): Entry<O> {
+  return new Entry<O>(show);
+}
+function pages<O extends Out>(all: readonly Entry<O>[]): Entry<O>[] {
+  return [...all];
+}
+const gives = (props: {}, out: Whose): Here => `n ${out.n}`;
+const all = pages<NativeOut>([page(gives)]);
+console.log(all.length, all[0].show({}, new NativeOut()));
+const one = page(gives);
+console.log(one.show({}, new NativeOut()));
+const two: Entry<NativeOut> = page(gives);
+console.log(two.show({}, new NativeOut()));
+const placed = (props: {}, out: Whose): Placed => ({ id: out.n });
+const three: Entry<NativeOut> = page(placed);
+console.log(JSON.stringify(three.show({}, new NativeOut())));
+function runs<O extends Out>(f: (out: O) => void, out: O): void {
+  f(out);
+}
+runs((out: Whose) => console.log("runs", out.n), new NativeOut());
+interface Base {
+  id(): string;
+}
+interface Sub extends Base {
+  more(): string;
+}
+class S implements Sub {
+  id(): string {
+    return "s";
+  }
+  more(): string {
+    return "more";
+  }
+}
+function keep<T extends Sub>(f: (v: T) => string): (v: T) => string {
+  return f;
+}
+const kept = keep((v: Base) => v.id());
+console.log(kept(new S()));

@@ -32,7 +32,9 @@ mod call_copies;
 mod ctx_lookup;
 mod lib_dom_names;
 mod literal_ifaces_via_any;
+mod named_calls;
 mod not_found_notes;
+pub mod range_literals;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
@@ -178,6 +180,7 @@ mod kept_copies;
 mod kept_facts;
 mod kept_imports;
 mod kept_literals;
+mod kept_more;
 mod kept_numbers;
 mod kept_orders;
 mod kept_owned;
@@ -188,6 +191,7 @@ mod kept_rules;
 mod kept_scans;
 mod kept_self_consts;
 mod kept_shape;
+mod kept_unchanged;
 mod kept_unfree;
 mod kept_versions;
 mod kept_views;
@@ -316,6 +320,7 @@ pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_answers::Took;
 pub use kept_imports::IMPORTS;
 pub use kept_literals::{LiteralEdit, Reloaded};
+pub use kept_more::MORE;
 pub use kept_numbers::Aligned;
 pub use kept_owned::Late;
 pub use kept_reload::{body_name, member_name};
@@ -334,17 +339,19 @@ pub use type_walk::Walked;
 pub use types::is_built_in_type_name;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
-    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
+    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, Fit as PackagesFit,
+    UnitPackages,
 };
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::made::{
-    have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
-    take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
+    have_packages_unit, have_unit, make_only_with_packages, makes_another, makes_only_packages,
+    refused_packages, take_missed as take_missed_unit, take_missed_packages, MissedUnit,
+    ProgramsMiss, Refused as RefusedPackages,
 };
 pub use units::over::units_over_wanted;
 pub use units::{
-    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
-    units_kept_any, units_std_modules,
+    late_error_planted, left_out_read, refuse_stubs, set_program_load, take_late_errors,
+    take_stubs_refused, units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 

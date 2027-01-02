@@ -14,6 +14,7 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
             "{}",
             serde_json::json!({
                 "version": env!("CARGO_PKG_VERSION"),
+                "commit": env!("VELT_GIT_HASH"),
                 "releaseTag": env!("VELT_RELEASE_TAG"),
                 "host": velt_codegen_cl::host_triple(),
                 "std": velt_loader::std_root()
@@ -44,6 +45,8 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
                 return Ok(ExitCode::from(1));
             }
         }
+        Question::Packages => println!("{}", super::tools::packages()?),
+        Question::Tool { file, output } => return Ok(super::tools::build(file, output)),
         Question::PlaygroundGlue => print!("{}", playground::GLUE),
         Question::PlaygroundBuild { dir, release } => {
             if let Err(diagnostics) = playground::build(dir, *release) {

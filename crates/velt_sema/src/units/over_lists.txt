@@ -77,6 +77,7 @@ kept_fns.on?
 kept_fns.parents
 key_orders
 laid_out
+lazy.asked_hooks
 literal_orders
 lock_free_callbacks
 method_facts.glue_keys
@@ -124,10 +125,12 @@ unit_sums.any_seen
 unit_sums.any_types
 unit_sums.asked
 unit_sums.called
+unit_sums.catch_any_calls
 unit_sums.closures
 unit_sums.converted.impls
 unit_sums.copies_lens
 unit_sums.ctor_calls
+unit_sums.declared
 unit_sums.declared_modes
 unit_sums.demand.adding
 unit_sums.dispatches

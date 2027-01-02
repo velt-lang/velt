@@ -29,7 +29,10 @@ fn var(name: &str) -> String {
 
 fn make() -> Result<()> {
     let out = PathBuf::from(var("OUT_DIR"));
-    let (objects, old) = builtins(&out)?;
+    let (mut objects, old) = builtins(&out)?;
+    if var("CARGO_CFG_TARGET_OS") == "android" {
+        objects.extend(unwinder()?);
+    }
     let mut build = mimalloc(&out)?;
     build.objects(&objects);
     // Not `velt_support`: a `rustc-link-lib` of the crate's own name. No Rust code links it.
@@ -76,7 +79,7 @@ const BUILTINS: &[&str] = &[
 ];
 
 /// The objects of the compiler helpers for this target (see [`BUILTINS`]), and an input older
-/// than this run for [`place`]. macOS adds what C and Objective-C code calls for `@available`
+/// than this run for [`place`]. macOS and iOS add what C and Objective-C code calls for `@available`
 /// and `__builtin_available` (`__isPlatformVersionAtLeast`): `cc` links clang's own copy, which
 /// a link with the bundled lld hasn't.
 fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
@@ -89,8 +92,8 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     let mut build = helpers_build(&dir);
     build.files(BUILTINS.iter().map(|f| dir.join(f)));
     match var("CARGO_CFG_TARGET_OS").as_str() {
-        "macos" => _ = build.file(dir.join("os_version_check.c")),
-        "linux" if var("CARGO_CFG_TARGET_ARCH") == "aarch64" => {
+        "macos" | "ios" => _ = build.file(dir.join("os_version_check.c")),
+        "linux" | "android" if var("CARGO_CFG_TARGET_ARCH") == "aarch64" => {
             aarch64_linux(&mut build, &dir, out)?;
         }
         _ => {}
@@ -168,19 +171,20 @@ const F128: &[&str] = &[
 
 /// A build of C sources. For macOS they are compiled for the oldest version programs run on
 /// (velt_link's `macos_min_version`), unless `$MACOSX_DEPLOYMENT_TARGET` says another: without
-/// it cc takes the version of the SDK, and clang may then use what only that macOS has.
+/// it cc takes the version of the SDK, and clang may then use what only that macOS has. For iOS
+/// the same with its own variable and oldest version (velt_common's `target::IOS_OLDEST`).
 fn c_build() -> cc::Build {
-    const DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";
     let mut build = cc::Build::new();
-    if var("CARGO_CFG_TARGET_OS") == "macos" {
-        println!("cargo::rerun-if-env-changed={DEPLOYMENT_TARGET}");
-        if var(DEPLOYMENT_TARGET).is_empty() {
-            let oldest = match var("CARGO_CFG_TARGET_ARCH") == "x86_64" {
-                true => "10.12",
-                false => "11.0",
-            };
-            build.env(DEPLOYMENT_TARGET, oldest);
-        }
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    let (variable, oldest) = match var("CARGO_CFG_TARGET_OS").as_str() {
+        "macos" if arch == "x86_64" => ("MACOSX_DEPLOYMENT_TARGET", "10.12"),
+        "macos" => ("MACOSX_DEPLOYMENT_TARGET", "11.0"),
+        "ios" => ("IPHONEOS_DEPLOYMENT_TARGET", "17.4"),
+        _ => return build,
+    };
+    println!("cargo::rerun-if-env-changed={variable}");
+    if var(variable).is_empty() {
+        build.env(variable, oldest);
     }
     build
 }
@@ -199,6 +203,61 @@ fn helpers_build(dir: &Path) -> cc::Build {
     }
     build.define("VISIBILITY_HIDDEN", None);
     build
+}
+
+/// Android's unwinder: LLVM's libunwind, as the NDK links into a program too. bionic exports one from
+/// API level 30 on, and programs run on 29. Its source is the Rust toolchain's (the `rust-src`
+/// component), which Rust's own unwinder for musl is built from.
+fn unwinder() -> Result<Vec<PathBuf>> {
+    let dir = rust_sysroot()?.join("lib/rustlib/src/rust/src/llvm-project/libunwind");
+    if !dir.is_dir() {
+        return Err(format!("no {} (rustup component add rust-src)", dir.display()).into());
+    }
+    let build = || {
+        let mut build = c_build();
+        build
+            .include(dir.join("include"))
+            .opt_level(3)
+            .warnings(false);
+        for flag in [
+            "-funwind-tables",
+            "-ffunction-sections",
+            "-fvisibility=hidden",
+        ] {
+            build.flag(flag);
+        }
+        // Names of its own stay in the program; only this processor's registers; no logging.
+        for name in [
+            "_LIBUNWIND_HIDE_SYMBOLS",
+            "_LIBUNWIND_IS_NATIVE_ONLY",
+            "NDEBUG",
+        ] {
+            build.define(name, None);
+        }
+        build
+    };
+    let src = |names: &[&str]| -> Vec<PathBuf> {
+        let src = dir.join("src");
+        names.iter().map(|n| src.join(n)).collect()
+    };
+    let mut c = build();
+    // An exception passes through these.
+    c.std("c99").flag("-fexceptions");
+    c.files(src(&["UnwindLevel1.c", "UnwindLevel1-gcc-ext.c"]));
+    let mut asm = build();
+    asm.files(src(&["UnwindRegistersRestore.S", "UnwindRegistersSave.S"]));
+    let mut cpp = build();
+    cpp.cpp(true).std("c++17");
+    // No C++ library: its code uses none, nor exceptions of its own.
+    for flag in ["-nostdinc++", "-fno-exceptions", "-fno-rtti"] {
+        cpp.flag(flag);
+    }
+    cpp.files(src(&["libunwind.cpp"]));
+    let mut objects = vec![];
+    for part in [c, asm, cpp] {
+        objects.extend(part.try_compile_intermediates()?);
+    }
+    Ok(objects)
 }
 
 /// WebAssembly's archive: compiler-rt's 128-bit integer and float helpers (what LLVM's code and
@@ -294,18 +353,21 @@ fn wasm_compiler(build: &mut cc::Build) -> Result<()> {
     }
 }
 
-/// The Rust toolchain's `llvm-ar` (the `llvm-tools` component, for the host).
-fn llvm_ar() -> Result<PathBuf> {
+fn rust_sysroot() -> Result<PathBuf> {
     let print = Command::new(var("RUSTC"))
         .args(["--print", "sysroot"])
         .output()?;
-    let sysroot = String::from_utf8(print.stdout)?;
+    Ok(PathBuf::from(String::from_utf8(print.stdout)?.trim()))
+}
+
+/// The Rust toolchain's `llvm-ar` (the `llvm-tools` component, for the host).
+fn llvm_ar() -> Result<PathBuf> {
     let exe = if cfg!(windows) {
         "llvm-ar.exe"
     } else {
         "llvm-ar"
     };
-    let path = Path::new(sysroot.trim())
+    let path = rust_sysroot()?
         .join("lib/rustlib")
         .join(var("HOST"))
         .join("bin")
@@ -337,10 +399,15 @@ fn mimalloc(out: &Path) -> Result<cc::Build> {
     } else {
         build.file(source);
         build.flag_if_supported("-Wno-error=date-time");
-        // Programs are executables, and `velt dev`'s library takes `velt`'s mimalloc.
-        build.flag_if_supported("-ftls-model=initial-exec");
+        // Programs are executables, and `velt dev`'s library takes `velt`'s mimalloc. Android's
+        // archive goes into an app's library too, which its loader refuses with this model (it has
+        // no room for such thread data once a process runs); in a program the linker makes the
+        // general one the same code.
+        if var("CARGO_CFG_TARGET_OS") != "android" {
+            build.flag_if_supported("-ftls-model=initial-exec");
+        }
     }
-    if var("CARGO_CFG_TARGET_OS") == "macos" {
+    if var("CARGO_CFG_TARGET_VENDOR") == "apple" {
         // mimalloc's destructor, which clang would otherwise register with
         // `__cxa_atexit(…, &__dso_handle)`: ld bound that to the `___dso_handle` a zig-built C
         // package dylib exports, and could not reach it.

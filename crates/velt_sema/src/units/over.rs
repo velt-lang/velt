@@ -1,6 +1,6 @@
 //! A unit with packages made over std's finished one: the packages are checked as a program is, over std frozen,
-//! and what they and std then are is a unit again, as if both had been checked together. For `http-server` that
-//! takes 1.6 s in place of 3.8. (`VELT_UNITS_OVER=off`: not. `force`: whatever is known of it, for tests.)
+//! and what they and std then are is a unit again, as if both had been checked together. For a package of
+//! 370 kB that takes 1.6 s in place of 3.8. (`VELT_UNITS_OVER=off`: not. `force`: whatever is known of it, for tests.)
 //!
 //! The two are the same only where the packages change of std what is known to be carried over. [`serves`] says
 //! so of a check that ended, and says no to whatever it doesn't know: such packages have their unit made whole.
@@ -32,9 +32,15 @@ const STARTED_ANEW: &[&str] = &[
     // `module_state::check_locked_access`; none is the safe answer (`Ctx::forget_over`).
     "lock_free_callbacks",
     "viewless_callbacks",
+    // `lazy_std::live_units::walk_units_program`, which marks the hooks of `lazy.asked_hooks` again.
+    "lazy.live.live",
+    "lazy.live.todo",
     // Has lowering check itself, in a debug compiler.
     "lazy.live.check?",
 ];
+
+/// Why a program makes no unit though its packages could be in one.
+pub(crate) const WRITES: &str = "the program writes a member std reads";
 
 /// Does it not matter what `list` holds?
 fn started_anew(list: &str) -> bool {
@@ -103,7 +109,7 @@ pub(crate) fn finish(
     cx.forget_over();
     super::finish_std(&mut cx);
     if super::disk::direct_writes_differ(&cx, brands) {
-        super::made::refuse("the program writes a member std reads".into());
+        super::made::refuse(super::made::Refused::ForTheProgram(WRITES.into()));
         return Ok(());
     }
     serves(&cx)?;

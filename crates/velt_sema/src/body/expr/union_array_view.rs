@@ -169,7 +169,11 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if want != Want::BorrowMut && self.unnamed_with_text(&obj) {
+        // (A field narrowed to its arrays is such a value too: a view of them took a list for each read.)
+        let unnamed = !is_place(&obj)
+            && self.cx.union_view(obj.ty).is_none()
+            && self.indexed_union_elems(&obj).is_some();
+        if want != Want::BorrowMut && unnamed {
             return Ok(
                 self.read_held_union(obj, span, |s, o| s.held_union_index(o, index, true, span))
             );
@@ -213,7 +217,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `obj` a value no variable or field holds (`names()`), of a union with a `string` that
-    /// is read as one value (`union_array_view`)? One of arrays alone is read as their view.
+    /// is read as one value (`union_array_view`)? (The length of one of arrays alone: `text_or_array_length`.)
     fn unnamed_with_text(&mut self, obj: &hir::Expr) -> bool {
         !is_place(obj)
             && self.array_union_elems(obj).is_none()
@@ -291,7 +295,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` a union with an array member?
-    pub(super) fn union_with_array(&mut self, t: TyId) -> bool {
+    pub(in crate::body) fn union_with_array(&mut self, t: TyId) -> bool {
         let Some(members) = self.cx.union_members(t) else {
             return false;
         };
@@ -303,7 +307,7 @@ impl FnCx<'_, '_> {
 
     /// The element types of the members `obj` (of a union type) may still hold, when they are
     /// two or more and all arrays.
-    fn array_union_elems(&mut self, obj: &hir::Expr) -> Option<Vec<TyId>> {
+    pub(in crate::body) fn array_union_elems(&mut self, obj: &hir::Expr) -> Option<Vec<TyId>> {
         let str_ = self.cx.ty.str_;
         let live = self.live_members(obj)?;
         if live.contains(&str_) {

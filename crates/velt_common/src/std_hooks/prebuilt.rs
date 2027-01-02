@@ -85,7 +85,11 @@
 
 #[path = "entry_modules.rs"]
 mod entry_modules;
+#[path = "prebuilt_facts.rs"]
+mod facts;
+
 pub use entry_modules::{entry_module, ENTRY_MODULES};
+pub use facts::{facts_on, LIBRARY, TESTS_ONLY};
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -228,11 +232,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
-    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and
-    // lock, which programs reach through its hooks alone. A std module outside the list that
-    // imports one of them (abort signals, the sockets, child processes) is loaded only with the
-    // executor itself: a program that loads one calls no entry point of the object
-    // (`velt_sema` `lazy_std/hook_stubs.rs`).
+    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and lock, which
+    // programs reach through its hooks alone. One outside the list that imports one (abort signals,
+    // the sockets, child processes) is loaded only with the executor itself: a program that loads
+    // one calls no entry point of the object (`velt_sema` `lazy_std/hook_stubs.rs`).
     (
         "lang_hooks_sched",
         &[
@@ -282,6 +285,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_make",
             "std/lang/hooks/sched_mem",
             "std/lang/hooks/sched_micro",
+            "std/lang/hooks/sched_mode",
             "std/lang/hooks/sched_module",
             "std/lang/hooks/sched_monitor",
             "std/lang/hooks/sched_monitor_lazy",
@@ -352,6 +356,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_wake",
             "std/lang/hooks/sched_wake_away",
             "std/lang/hooks/sched_wake_pause",
+            "std/lang/hooks/sched_worker_count",
             "std/lang/hooks/sched_workers",
             "std/lang/hooks/sched_yield",
             "std/lang/hooks/sched_yield_list",
@@ -381,6 +386,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_posix",
             "std/lang/hooks/out_darwin",
             "std/lang/hooks/out_linux",
+            "std/lang/hooks/log_none",
+            "std/lang/hooks/log_lines",
+            "std/lang/hooks/log_android",
+            "std/lang/hooks/log_ios",
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
             "std/lang/hooks/out_wasi",
@@ -508,53 +517,27 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 ];
 
 /// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
-/// as each copy only remembers what any thread works out again to the same value.
+/// as each only remembers what any thread works out again to the same value.
 const COPIED: &[(&str, &[&str])] = &[
-    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
-    // code imports too).
+    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`; `RwLock` has it too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
+    (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
 
+/// [`COPIED`] for every object: the powers WebAssembly works out instead of carrying them.
+pub const COPIED_BY_ALL: &[&str] = &[POWERS, "std/lang/number/fives_small"];
+const POWERS: &str = "std/lang/number/powers_small";
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
 pub fn copied(object: &str) -> &'static [&'static str] {
-    (COPIED.iter())
-        .find(|(m, _)| *m == object)
-        .map_or(&[], |(_, list)| list)
+    let of = COPIED.iter().find(|(m, _)| *m == object);
+    of.map_or(&[], |(_, list)| list)
 }
-
-/// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
-/// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
-/// object is compiled once for every program, so its world notes them all: a guard turned on
-/// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
-const FACTS_ON: &[(&str, &[&str])] = &[
-    // std/prelude/timers.velt and std/task/signal_timeout.velt note the first, std/task/catch_sched.velt
-    // the second.
-    (EXECUTOR, &["nodeTimers", "catchesPanics"]),
-];
-
-/// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.
-pub fn facts_on(object: &str) -> &'static [&'static str] {
-    (FACTS_ON.iter())
-        .find(|(m, _)| *m == object)
-        .map_or(&[], |(_, list)| list)
-}
-
-/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
-/// program wait at chosen points. A program that notes one links no such object.
-pub const TESTS_ONLY: &[&str] = &[
-    "orderDeliverPause",
-    "orderFlightPause",
-    "orderGrantPause",
-    "orderTakePause",
-];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
 pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
-    (THREAD_SHARED.iter())
-        .find(|(m, _)| *m == module_entry)
-        .map_or(&[], |(_, list)| list)
+    let of = THREAD_SHARED.iter().find(|(m, _)| *m == module_entry);
+    of.map_or(&[], |(_, list)| list)
 }
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
@@ -641,9 +624,8 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
-/// native build and in debug builds for WebAssembly, and every other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only (a release
+/// build compiles it in), regular expressions' ([`REGEX`]) but for WebAssembly's release, and others.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),

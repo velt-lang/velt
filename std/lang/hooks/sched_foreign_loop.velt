@@ -219,6 +219,43 @@ export function request(
   return true;
 }
 
+/**
+ * Worker 0 is lent to the host of a library from now on (sched_library.velt): as in a run entered
+ * with this wake and this relay, that no task asked for, until `takeBack`.
+ */
+export function lend(kind: u32, a: u64, b: u64, arm: usize, disarm: usize): void {
+  ARM.set(arm as u64);
+  DISARM.set(disarm as u64);
+  const q = m.zeroed(Q_SIZE);
+  m.st(q + Q_KIND, kind as usize);
+  m.st(q + Q_A, a as usize);
+  m.st(q + Q_B, b as usize);
+  WAKE.store(q as u64, "seqcst");
+  DEPTH.set(1);
+  RAN.set(true);
+  ACTIVE.store(1, "release");
+  AWAY.store(1, "relaxed");
+  // The host may call at any time: what waits is never the end.
+  end.keepAcquire(t.main());
+}
+
+/** The host of a library gave worker 0 back, between two turns: nothing wakes it any more. */
+export function takeBack(): void {
+  mod.handOver();
+  backFromLoop();
+  disarm();
+  const q = WAKE.load("relaxed") as usize;
+  DEPTH.set(0);
+  ACTIVE.store(0, "release");
+  // Against `wakeBegin`, as in `enter`.
+  WAKE.store(0, "seqcst");
+  while (CALLS.load("seqcst") !== 0) {
+    atomicSpinHint();
+  }
+  m.release(q, Q_SIZE);
+  end.keepRelease(t.main());
+}
+
 /** The task polls on worker 0 so far (0 before the executor starts), from any thread. */
 export function polls(): i64 {
   const g = t.main();

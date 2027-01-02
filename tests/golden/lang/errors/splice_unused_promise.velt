@@ -1,0 +1,14 @@
+// A `splice` whose result nothing takes drops the promises it takes out: an error, as for any other
+// call that gives promises.
+async function load(id: number): Promise<number> {
+  return id;
+}
+
+async function main(): Promise<void> {
+  const ps = [load(1), load(2)];
+  ps.splice(0, 1);
+  void ps.splice(0, 1);
+  await Promise.all(ps);
+}
+
+main();

@@ -10,6 +10,7 @@ use crate::lower::any::TAG_OBJECT;
 use crate::lower::cells::CellCheck;
 use crate::lower::closure::closure_name;
 use crate::lower::closure::way_back::WayBack;
+use crate::lower::kept::About;
 use crate::lower::operand::proj;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, Cx, FnLower, Work};
@@ -656,7 +657,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.release_cell_ptr(cell.clone(), ty);
         self.goto(done);
         self.switch_to(look);
-        let one = self.count_is_one(cell.clone());
+        let one = self.cell_is_unique(cell.clone(), ty);
         self.branch(one, unique, shared);
         self.switch_to(shared);
         let cp = self.operand_place(cell.clone(), Ty::Ptr);
@@ -678,6 +679,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(done);
         self.switch_to(unique);
         self.cell_check(CellCheck::Give, vec![cell.clone()]);
+        if self.cx.cycle_cell(ty) {
+            self.untrack_sent(cell.clone());
+        }
         let cp = self.operand_place(cell, Ty::Ptr);
         self.transfer_in_place(proj(&cp, Proj::Deref(vt)), ty);
         self.goto(done);
@@ -687,9 +691,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
 /// The env fields of closure `def`'s captures that are variables of the code outside every
 /// read: `def` is written in a `read` callback that captured the variable, through each `read`
-/// callback around it, from code outside them (`Cx::closure_parents`). Only such a closure can
-/// be stored into that code's containers by a transfer that keeps what it holds.
-pub(in crate::lower) fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
+/// callback around it, from code outside them (`Cx::closure_parents`); or in a closure that
+/// code made and a reader calls (`Work::ByMode`), which captured the variable. Only such a
+/// closure can be stored into that code's containers by a transfer that keeps what it holds: none in
+/// a program without a lock set.
+pub(in crate::lower) fn callers_captures(cx: &mut Cx<'_>, def: DefId) -> Vec<u32> {
+    if !cx.has_lock_set() {
+        return vec![];
+    }
+    cx.note_reader(About::Callers(def));
+    let found = find_callers_captures(cx, def);
+    cx.callers_captures.insert(def, found.clone());
+    found
+}
+
+/// [`callers_captures`] of a program with a lock set, by the closures around `def` as they are now.
+pub(in crate::lower) fn find_callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
     let f = cx.fn_def(def);
     let header = cx.env_header(def);
     let mut out = vec![];
@@ -708,14 +725,15 @@ fn from_outside_reads(cx: &Cx<'_>, def: DefId, mut var: LocalId) -> bool {
     let Some((Some(mut p), false)) = cx.closure_parent(def) else {
         return false;
     };
-    // Through closures `def` is written in, inside the callback (`const mk = () => () => …`).
+    // Through closures `def` is written in, inside the callback (`const mk = () => () => …`), or
+    // with no callback around them.
+    let mut through = false;
     while let Some((Some(pp), false)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;
         };
-        (var, p) = (c.outer, pp);
+        (var, p, through) = (c.outer, pp, true);
     }
-    let mut through = false;
     while let Some((parent, true)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;

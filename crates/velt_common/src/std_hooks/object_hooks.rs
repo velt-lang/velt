@@ -21,7 +21,7 @@ macro_rules! with_object_hooks {
             /// The same in a program that loads the properties `Object.defineProperty` defines on records (std/lang/record/symbols.velt): a record with one is copied.
             record_from_spread_defined => lang_record_spread_defined, "recordFromSpreadDefined", sig(<A>(move Record(string, A)) -> Record(string, A));
             /// `const { a, ...rest } = o` of an `any` (`velt_sema` `literal_patterns.rs`).
-            rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any);
+            rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any throws TypeError);
             /// `Object.hasOwn(o, k)` of an `any` (`velt_sema` `object_own.rs`).
             any_has_own => lang_hooks_any_object, "anyHasOwn", sig((&any, &union(string, symbol)) -> bool);
             /// `o.hasOwnProperty(k)`, `o.propertyIsEnumerable(k)`, and `o.toString()` of an object with
@@ -46,9 +46,9 @@ macro_rules! with_object_hooks {
             any_entries => lang_hooks_any_object, "anyEntries", sig((&any) -> [tuple(string, any)]);
             /// `(names, values, plan, given)`: the attributes of a host element with a spread that may
             /// give names no type has (`velt_sema` `jsx/open_spread.rs`).
-            attrs_spread => lang_hooks_attrs_spread, "attrsSpread", sig(<A>(&mut [string], &mut [A], &[string], &[[tuple(string, any)]], bool) -> void);
+            attrs_spread => lang_hooks_attrs_spread, "attrsSpread", sig(<A>(&mut [string], &mut [A], &[string], &[[tuple(string, any)]], bool) -> void throws TypeError);
             /// `Object.getPrototypeOf(v)` of an `any` holding no class instance (`object_prototypes.rs`).
-            any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
+            any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype) throws TypeError);
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
             any_record_prototype => lang_hooks_any_object, "anyRecordPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
@@ -56,14 +56,14 @@ macro_rules! with_object_hooks {
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
             any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string throws TypeError);
             /// `v.constructor.name` of an `any` holding no class instance (`velt_sema` `ctor_name.rs`).
-            any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string);
+            any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string throws TypeError);
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.
             any_ctor_name_unsupported => lang_hooks_any_object, "anyCtorNameUnsupported", sig((&string) -> string);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy (`velt_sema` `proxy.rs`).
-            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool);
+            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code: `""`, or the
             /// message of Node's `TypeError` the site throws (`velt_sema` `proxy.rs`).
-            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string);
+            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code, in a program that
             /// defines no properties: Node's `TypeError` as a runtime fault (`text_faults.rs`).
             any_delete_fault => lang_hooks_any_object, "anyDeleteFault", sig((&any, &any) -> bool throws TypeError);
@@ -73,7 +73,7 @@ macro_rules! with_object_hooks {
             // proxy_spread.velt: the spread of a typed proxy.
             /// `{ ...x }` of a typed proxy into an object of a fixed shape: its entries, read once
             /// but for the keys given (`velt_sema` `spread_proxy.rs`).
-            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any, &string) -> [any]);
+            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any, &string) -> [any] throws TypeError);
             /// The same where a trap's error has nowhere to go: it ends the process as uncaught.
             proxy_spread_uncaught => lang_hooks_proxy_spread, "proxySpreadUncaught", sig((move any, &string) -> [any]);
             /// Is a key one of those entries?
@@ -83,7 +83,7 @@ macro_rules! with_object_hooks {
             /// Those entries by the names given (then the keys left out): each one's place among
             /// them and its value, for an object lowering makes of them (`velt_vir`
             /// `spread_source.rs`).
-            proxy_spread_fields => lang_hooks_proxy_spread, "proxySpreadFields", sig((move any, &string, &string) -> [any]);
+            proxy_spread_fields => lang_hooks_proxy_spread, "proxySpreadFields", sig((move any, &string, &string) -> [any] throws TypeError);
             /// The same where a trap's error has nowhere to go.
             proxy_spread_fields_uncaught => lang_hooks_proxy_spread, "proxySpreadFieldsUncaught", sig((move any, &string, &string) -> [any]);
             /// The order of those entries, as a key order word of the names given.
@@ -92,7 +92,7 @@ macro_rules! with_object_hooks {
             // proxy_literal.velt: a literal with an accessor whose key is known at run time, on demand.
             /// The object of the literal, from three elements for each property (`velt_sema`
             /// `run_time_accessors.rs`).
-            literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
+            literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any throws TypeError);
 
             // timer_callback.velt: a timer's callback held as `any`, on demand.
             /// The callback itself, or Node's `TypeError` where it is no function (`velt_sema`

@@ -3,7 +3,8 @@
 //! of the function making the call takes one; anywhere else the program stops, as before. Each
 //! function of velt_common `std_hooks::FAULT_VARIANTS` stops the program with its `TypeError`;
 //! its variant (the same parameters and passing modes) throws it instead. A call of the function
-//! from a program's code, where the innermost `catch` of the calling function takes everything
+//! from a program's code, where the innermost `catch` of the calling function, or with one error
+//! type for all the function's caller, takes everything
 //! the variant throws (the `TypeError`, and a trap's errors it passes on), calls the variant:
 //! the error reaches that `catch`. The `TypeError` of a refused write or `delete` also leaves a
 //! function that throws it, without a `catch` of its own (`FnLower::leaves_with_faults`). Every
@@ -29,17 +30,20 @@ impl FnLower<'_, '_> {
         if !self.user_body || self.dead() {
             return None;
         }
-        use velt_common::std_hooks::{fault_variant, range_fault};
+        use velt_common::std_hooks::{fault_variant, leaving_variant, range_fault};
         let v = match range_fault(name) {
+            Some(f) if !self.in_try() => self.cx.std_hook_live(leaving_variant(f))?,
             // Checked where sema found such a call in a `try`.
             Some(f) => self.cx.std_hook_live(f.variant)?,
             None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,
         };
         let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
+        // (With one error type for all each of them may: can_throw/ counts the call.)
+        let leaves = refuses || self.cx.hir.types().one_error.is_some();
         let to = match self.innermost_catch() {
             Some(to) => to,
-            None => self.leaves_with_faults().filter(|_| refuses),
+            None => self.leaves_with_faults().filter(|_| leaves),
         }?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
@@ -91,4 +95,17 @@ impl FnLower<'_, '_> {
         };
         modes(a) == modes(b)
     }
+}
+
+/// May the call of `f` with `args` raise an error of std's own: that of an argument
+/// out of range, not with a literal it takes, or one of `Proxy` and `Reflect`?
+pub(in crate::lower) fn ranged(p: &hir::Program, f: &hir::FnDef, args: &[hir::Expr]) -> bool {
+    use velt_common::std_hooks::{fault_variant, literal_passes, range_fault};
+    let name = |d: DefId| match p.def(d) {
+        hir::Def::Adt(a) => Some(a.name.as_str()),
+        _ => None,
+    };
+    fault_variant(&f.name).is_some()
+        || range_fault(&f.name)
+            .is_some_and(|r| !literal_passes(r, &velt_sema::range_literals::literals(args, &name)))
 }

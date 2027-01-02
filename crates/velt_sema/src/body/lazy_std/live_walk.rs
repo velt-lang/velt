@@ -54,9 +54,11 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
         });
         // The runtime's declaration, not the executor's own `declare c` of the symbol. Read from
         // the record: `finalize` makes a declared function's definition only after this walk.
-        w.tasks |= f.kind == FnKind::Extern
-            && f.c.is_none()
-            && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
+        if f.kind == FnKind::Extern && f.c.is_none() {
+            let job = super::super::sched_lists::job_bit(&f.name);
+            w.tasks |= job != 0;
+            w.jobs |= job;
+        }
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
     let Leaves { sets, noted } = leaves;
@@ -427,10 +429,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.texts.extend([ty.f64, ty.i64, ty.u64]);
         }
         E::Call {
-            callee: Callee::Intrinsic(I::Print | I::PrintErr),
+            callee: Callee::Intrinsic(i @ (I::Print | I::PrintErr)),
             args,
         } => {
-            let (float, glued) = super::super::number_text::printed(ty, args);
+            let err = matches!(i, I::PrintErr);
+            let (float, glued) = super::super::number_text::printed(ty, args, err);
             w.prints_float |= float;
             w.hidden |= literal_has_o(args);
             w.prints.extend(glued.iter().map(|&t| (t, false)));
@@ -525,13 +528,24 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(i),
             ..
-        } if crate::transfer_starts::intrinsic(*i) => w.constructs |= transfer_bit(*i),
+        } if crate::transfer_starts::intrinsic(*i) => {
+            w.constructs |= transfer_bit(*i);
+            if matches!(i, I::Spawn | I::SpawnHandled) {
+                w.tasks = true;
+                w.jobs |= super::super::sched_lists::job_bit(super::super::sched_lists::SPAWN);
+            }
+        }
         // A yield or a sleep is a leaf of the executor (velt_vir `sched_job`: `schedYieldFut`,
         // `schedSleep`), even kept as a promise in code that is not async.
         E::Call {
-            callee: Callee::Intrinsic(I::YieldNow | I::Sleep),
+            callee: Callee::Intrinsic(i @ (I::YieldNow | I::Sleep)),
             ..
-        } => w.tasks = true,
+        } => {
+            w.tasks = true;
+            if matches!(i, I::Sleep) {
+                w.jobs |= super::super::sched_lists::job_bit(super::super::sched_lists::SLEEP);
+            }
+        }
         E::Call {
             callee: Callee::Dyn {
                 method_type_args, ..

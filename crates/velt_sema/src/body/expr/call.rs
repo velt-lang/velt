@@ -110,7 +110,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.dynamic_number_test(callee, args, span) {
             return h;
         }
-        if let Some(h) = self.object_helper_call(callee, type_args, args, span) {
+        if let Some(h) = self.object_helper_call(callee, type_args, args, exp, span) {
             return h;
         }
         if let Some(h) = self.object_builtin_call(callee, type_args, args, exp, span) {

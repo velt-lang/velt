@@ -37,6 +37,8 @@ pub(super) enum Stabilize {
     Direct(super::replaceable::CalleeId),
     /// A quiet callee (quiet.rs): the same facts recorded, no shares.
     Facts,
+    /// As `Facts`, and the arguments after the first do nothing it is held against (walk_args.rs).
+    Walks,
     IfView, // Quiet where the array it is given is no view: a view alone is shared.
     /// A runtime extern: plain borrows.
     No,
@@ -98,7 +100,12 @@ impl FnLower<'_, '_> {
             true => Writes::Of(reach.callee),
             false => Writes::None,
         };
-        if self.cx.counted(ty)
+        // (Nor does one that may be `null`: `walk(n.next)` of a list.)
+        let object = match self.cx.kind(ty) {
+            TyKind::Option(inner, _) => inner,
+            _ => ty,
+        };
+        if self.cx.counted(object)
             && (is_part(a) || matches!(a.kind, hir::ExprKind::Global(_)))
             && !reach.moved
             && !reach.sibling

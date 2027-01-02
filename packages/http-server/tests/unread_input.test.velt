@@ -2,6 +2,7 @@
 // writing, and reads all of the server's last words (a reset fails its next write, and on Windows
 // takes away what it had not read yet). Each test has the client's bytes arrive before the handler
 // goes on.
+import { newSpares } from "../src/http1/spare";
 import { readDirSync } from "velt/fs";
 import { connect, connectTls, listen, TcpStream } from "velt/net";
 import { platform } from "velt/os";
@@ -147,6 +148,7 @@ describe("a connection the server ends with input unread", () => {
           webSockets: null,
           parts: shared(new HeadParts()),
           classes: shared(byteClasses()),
+          spares: newSpares(),
           told: shared(new Atomic<bool>(false)),
         } as Limits,
         new AbortController().signal,
