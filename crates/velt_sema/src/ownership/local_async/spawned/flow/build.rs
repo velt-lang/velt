@@ -16,7 +16,7 @@ use super::super::touched::{
     changes_it, changes_length, container, element, element_params, given, is_method, object,
     Given, Into, ELEMENT,
 };
-use super::super::{unshared, Whose};
+use super::super::{keys, unshared, Whose};
 use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
@@ -723,7 +723,13 @@ impl Build<'_, '_> {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
             }
+            if let Some(e) = keys::changes(self.cx, callee, args) {
+                self.flow.entries.insert(self.span, e);
+            }
             self.store(v, fields.clone(), adds, true);
+        }
+        if let Some(k) = keys::asks(self.cx, callee, args).filter(|_| i == 0) {
+            self.flow.asked.insert(self.span, k);
         }
         let what = given(self.cx, callee, args, i);
         (self.flow).gives_to(&what, i, (v, &fields), self.cur);
@@ -746,6 +752,8 @@ impl Build<'_, '_> {
                 return;
             }
             Given::Elements => {
+                let at = self.step();
+                self.flow.walk_through(v, at, fields.clone(), self.span);
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {
                     if let E::Closure(k) = unshared(x).kind {
