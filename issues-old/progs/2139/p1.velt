@@ -1,0 +1,3 @@
+const a: any = new Map([["a", { x: "1" }]]);
+const m = a as Map<string, Record<string, string>>;
+console.log(m.get("a")!["x"]);

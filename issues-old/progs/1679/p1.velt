@@ -1,0 +1,2 @@
+extend f64 { static half(x: f64): f64 { return x / 2; } }
+console.log(f64.half(3));

@@ -1,0 +1,6 @@
+const Parent = (n: number): string => "parent " + n;
+const Child = (n: number): string => "child " + n;
+const Menu = Object.assign(Parent, { Item: Child });
+console.log(Menu === Parent, Menu.Item(1), Menu(2));
+const m: any = Menu;
+console.log(m === (Parent as any));

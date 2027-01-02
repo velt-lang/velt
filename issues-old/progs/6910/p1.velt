@@ -1,0 +1,9 @@
+function id<T extends { id: number }>(t: T) { return t.id; }
+function a<T extends { id: number; n: string }>(t: T) { return id(t); }
+console.log(a({ id: 1, n: "x" }));
+function ids<T extends { id: number }>(t: T[]) { return t.length; }
+function arr<T extends { id: number; n: string }>(t: T[]) { return ids(t); }
+console.log(arr([{ id: 1, n: "x" }]));
+class Store<T extends { id: number }> { items: T[] = []; add(t: T) { this.items.push(t); return t.id; } }
+class Repo<T extends { id: number; n: string }> { s = new Store<T>(); put(t: T) { return this.s.add(t); } }
+console.log(new Repo<{ id: number; n: string }>().put({ id: 7, n: "y" }));

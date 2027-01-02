@@ -1,0 +1,113 @@
+// velt/net (internal): the socket constants and layouts of Linux for velt/net's sockets on the
+// reactor of the executor in Velt (std/net/tcp_sched.velt, #2649 step 2): what differs per OS in
+// `<sys/socket.h>`, `<netdb.h>` and `<errno.h>`, and the runtime's error code of an `errno`
+// (std/native/error.velt).
+
+import { SC_OPEN_MAX as OPEN_MAX } from "#c-library";
+import { addressLoad, addressStore } from "velt/lang/intrinsics";
+
+/** `AF_INET6`. */
+export const AF_INET6: i32 = 10;
+/** `SOL_SOCKET`, `SO_ERROR`, `SO_REUSEADDR`. */
+export const SOL_SOCKET: i32 = 1;
+export const SO_ERROR: i32 = 4;
+export const SO_REUSEADDR: i32 = 2;
+/**
+ * `SO_REUSEPORT` (0: none), set on each listener of `listen(addr, { reusePort: true })`, and
+ * whether the OS spreads a port's connections over the listeners that set it. Linux spreads the
+ * connections of a port over the listeners bound to it with it, by a hash of each connection's
+ * addresses.
+ */
+export const SO_REUSEPORT: i32 = 15;
+export const REUSEPORT_SPREADS: bool = true;
+/** `SO_BROADCAST` (UDP sockets: std/net/udp/udp_sched.velt). */
+export const SO_BROADCAST: i32 = 6;
+/** Where `struct addrinfo` keeps `ai_addr` (Linux has it before `ai_canonname`). */
+export const AI_ADDR: usize = 24;
+
+/** The family of the `sockaddr` at `sa`: a `u16` at byte 0. */
+export function familyOf(sa: usize): i32 {
+  // SAFETY: `sa` is a socket address the OS filled.
+  return unsafe { addressLoad<u16>(sa + 0) } as i32;
+}
+
+/** Before socket `fd` connects to `sa`: nothing here (a refused connect fails at once). */
+export function beforeConnect(fd: i32, sa: usize): void {}
+
+/**
+ * A Unix socket address (`sockaddr_un`, velt dev's channel, std/dev/handover_posix.velt): a
+ * `u16` family, then up to 108 bytes of path. `cmsghdr`: a `size_t` length, the level and type
+ * `int`s, then the data.
+ */
+export const SUN_PATH_AT: usize = 2;
+export const SUN_PATH_MAX: usize = 108;
+export const CMSG_LEVEL: usize = 8;
+export const CMSG_TYPE: usize = 12;
+export const CMSG_DATA: usize = 16;
+/**
+ * The channel's socket and the descriptor it receives are close-on-exec, as std's other sockets
+ * (`SOCK_CLOEXEC` at creation, `MSG_CMSG_CLOEXEC` on the `recvmsg`): a child the program spawns
+ * does not hold the supervisor's listener after `velt dev` stops.
+ */
+export const SOCK_CLOEXEC: i32 = 0x80000;
+export const MSG_CMSG_CLOEXEC: i32 = 0x40000000;
+
+/** Writes the family of a Unix socket address at `sa` with a `len`-byte path; its length. */
+export function unixAddress(sa: usize, len: usize): u32 {
+  // SAFETY: `sa` is a zeroed `sockaddr_un`.
+  unsafe {
+    addressStore<u16>(sa, 1);
+  }
+  return (SUN_PATH_AT + len + 1) as u32;
+}
+
+/** The runtime's error code (std/native/error.velt) of `errno` `e`. */
+export function codeOf(e: i32): i32 {
+  switch (e) {
+    case 2:
+      return 1;
+    case 13:
+    case 1:
+      return 2;
+    case 17:
+      return 3;
+    case 22:
+      return 4;
+    case 110:
+      return 6;
+    case 111:
+      return 7;
+    case 104:
+    case 103:
+    case 107:
+      return 8;
+    case 98:
+      return 9;
+    case 32:
+      return 10;
+    case 38:
+      return 12;
+    case 9:
+      return 16;
+    default:
+      return 99;
+  }
+}
+
+/**
+ * The socket option that tells what a peer acknowledged (std/net/fd_acked.velt): `TCP_INFO` of
+ * `IPPROTO_TCP`, whose `tcpi_bytes_acked`, a `u64`, is 120 bytes in.
+ */
+export const ACKED_LEVEL: i32 = 6;
+export const ACKED_NAME: i32 = 11;
+export const ACKED_AT: usize = 120;
+/** Whether that is what is still to be acknowledged instead. */
+export const ACKED_LEFT: bool = false;
+
+/** Whether `errno` `e` says that no more descriptors can be opened (`EMFILE`, `ENFILE`). */
+export function noDescriptors(e: i32): bool {
+  return e === 24 || e === 23;
+}
+
+/** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
+export const SC_OPEN_MAX: i32 = OPEN_MAX;

@@ -1,0 +1,7 @@
+import { TlsListenOptions } from "velt/net";
+type ServeOptions = { port: number; tls?: TlsListenOptions };
+function serve(opts: ServeOptions): void { console.log(opts.port, opts.tls?.cert); }
+const cert = "CERT";
+const key = "KEY";
+const tls = { cert, key };
+serve({ port: 2, tls });

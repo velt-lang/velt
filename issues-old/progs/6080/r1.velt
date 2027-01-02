@@ -1,0 +1,2 @@
+enum E { A = "x" }
+console.log(Array(3).length, +E.A);

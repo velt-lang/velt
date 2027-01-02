@@ -1,0 +1,2 @@
+p1.velt:1:10: error: `keyof f64[]` is not supported yet (#936): `keyof` works on object types
+exit 1

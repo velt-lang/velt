@@ -1,0 +1,12 @@
+const m = new Map<string, (x: readonly number[]) => number>([["a", (x) => { if (x.length === 0) throw new Error("boom"); return x.length; }]]);
+const v: Map<string, (x: number[]) => number> = m;
+try { v.get("a")!([]); } catch (e) { console.log("caught", (e as Error).message); }
+function mk(): (x: readonly number[]) => number { return (x) => { if (x.length > 0) throw new Error("t2"); return 0; }; }
+async function later(): Promise<(x: readonly number[]) => number> { return mk(); }
+async function main() {
+  const p: Promise<(x: number[]) => number> = later();
+  const f = await p;
+  console.log(f([]));
+  try { f([1]); } catch (e) { console.log("caught", (e as Error).message); }
+}
+main();

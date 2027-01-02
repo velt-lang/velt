@@ -1,0 +1,5 @@
+// A race inside a join. Node: p q s. Velt: q p s.
+const s = step("s", 30); const q = step("q", 10); const p = step("p", 0);
+busy(60);
+await Promise.all([Promise.race([s, q]), p]);
+await s;

@@ -1,0 +1,4 @@
+b7.velt:2:18: error: cannot print a value of type `N extends … ? … : …`
+
+b7.velt:1:1: error: `main` function not found in the root module
+exit 1

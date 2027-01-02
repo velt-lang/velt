@@ -1,0 +1,4 @@
+interface I { [k: string]: number }
+type T = { a: number } & I;
+const t: T = { a: 1, b: 2 } as T;
+console.log(t.a, t["b"]);

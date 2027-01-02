@@ -1,0 +1,2 @@
+function f<A extends { v: number }, B extends A>(a: A, b: B) { return a.v + b.v; }
+console.log(f({ v: 1 }, { v: 2 }));

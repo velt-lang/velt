@@ -1,0 +1,8 @@
+// velt/lang/hooks (internal): whether `console.log`'s line breaking may keep its layout between
+// values (inspect_layout_cache.velt), on WebAssembly: always, as `VELT_RC_STATS` is not read
+// there.
+
+/** May a layout be kept? */
+export function layoutKeepable(): bool {
+  return true;
+}

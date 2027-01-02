@@ -1,0 +1,157 @@
+// velt/lang/proxy (internal): property keys through a proxy and `Reflect`: array indices, symbol
+// keys by name, and keys as Node's messages show them.
+
+import { stdUsed } from "velt/lang/intrinsics";
+import { isHole } from "velt/lang/proxy/holes";
+import { arrayIndex } from "velt/lang/hooks/record";
+import { Reflect } from "velt/lang/proxy/reflect";
+import { Proxy } from "velt/lang/proxy";
+
+/** The array index the string `s` names (canonical decimal, 0 to 2^32 - 2), or -1. */
+export function proxyIndex(s: string): number {
+  return arrayIndex(s) as number;
+}
+
+/**
+ * Is element `i` of the array `a` a hole that an array method running on a proxy made
+ * (velt/lang/proxy/array: Node's holes, which Velt's arrays don't have)?
+ */
+export function arrayHole(a: any, i: number): boolean {
+  // Only a program whose array methods on a proxy keep records has any
+  // (velt/lang/proxy/array's `recordedInvoke`).
+  if (stdUsed("proxyArrayHoles")) {
+    return isHole(a, i as i64);
+  }
+  return false;
+}
+
+/** The element of an array that `key` (a string or a number) names, or -1. */
+export function arrayElement(key: any): number {
+  if (typeof key === "string") {
+    return proxyIndex(key as string);
+  }
+  if (typeof key === "number") {
+    return proxyIndex(`${key as number}`);
+  }
+  return -1;
+}
+
+/** JavaScript's `ToPropertyKey` of a key a trap or a `Reflect` function receives. */
+export function proxyKey(key: any): string | symbol {
+  if (typeof key === "string") {
+    return key;
+  }
+  if (typeof key === "symbol") {
+    return key;
+  }
+  if (typeof key === "number") {
+    return `${key as number}`;
+  }
+  panic("TypeError: this property key is not supported through a proxy yet (#823)");
+}
+
+/**
+ * The member name the symbol `s` keys on a typed value: `[Symbol.iterator]` for a well-known
+ * symbol, else U+FFFF and `Symbol(d)` (velt_sema's `symbols.rs`; of two symbol constants with
+ * one description, the second's name ends in ` #2`, which this doesn't give).
+ */
+export function symbolKeyName(s: symbol): string {
+  const d = String(s);
+  // The well-known symbols, by their whole descriptions: no array (a counted value in every
+  // program that loads `Proxy`) and no string search (the general search's code in every such
+  // program).
+  switch (d) {
+    case "Symbol(Symbol.asyncDispose)":
+    case "Symbol(Symbol.asyncIterator)":
+    case "Symbol(Symbol.dispose)":
+    case "Symbol(Symbol.hasInstance)":
+    case "Symbol(Symbol.isConcatSpreadable)":
+    case "Symbol(Symbol.iterator)":
+    case "Symbol(Symbol.match)":
+    case "Symbol(Symbol.matchAll)":
+    case "Symbol(Symbol.replace)":
+    case "Symbol(Symbol.search)":
+    case "Symbol(Symbol.species)":
+    case "Symbol(Symbol.split)":
+    case "Symbol(Symbol.toPrimitive)":
+    case "Symbol(Symbol.toStringTag)":
+    case "Symbol(Symbol.unscopables)":
+      // `Symbol(Symbol.iterator)` keys `[Symbol.iterator]`.
+      return `[${d.slice(7, -1)}]`;
+  }
+  return `￿${d}`;
+}
+
+/** A key a `Reflect` function passes to a plain (not proxy) value: a symbol by its name. */
+export function plainKey(key: any): any {
+  if (typeof key === "symbol") {
+    return symbolKeyName(key as symbol);
+  }
+  return key;
+}
+
+/** A key as Node's messages show it. */
+export function proxyKeyText(key: string | symbol): string {
+  if (typeof key === "string") {
+    return key;
+  }
+  return String(key);
+}
+
+/** `Reflect.<op>(target, ...)` needs an object (or function) target, as in Node. */
+export function reflectTarget(op: string, target: any): void {
+  if (target === null || (typeof target !== "object" && typeof target !== "function")) {
+    panic(`TypeError: Reflect.${op} called on non-object`);
+  }
+}
+
+/** A callback `f` that is no function as Node's `… is not a function` shows it (`number 3`). */
+export function proxyCallbackText(f: any): string {
+  if (f === undefined) {
+    return "undefined";
+  }
+  if (f === null) {
+    return "object null";
+  }
+  if (typeof f === "number") {
+    return `number ${f as number}`;
+  }
+  if (typeof f === "string") {
+    return `string "${f as string}"`;
+  }
+  if (typeof f === "boolean") {
+    return (f as boolean) ? "boolean true" : "boolean false";
+  }
+  return typeof f;
+}
+
+/** A comparator `f` that is no function as Node's `sort` message shows it after its `: `. */
+export function proxyComparatorText(f: any): string {
+  if (typeof f === "string") {
+    return f as string;
+  }
+  if (typeof f === "symbol") {
+    return String(f);
+  }
+  return proxyNameText(f);
+}
+
+/** A value as Node's "is not a valid property name" message shows it. */
+export function proxyNameText(k: any): string {
+  if (k === undefined) {
+    return "undefined";
+  }
+  if (k === null) {
+    return "null";
+  }
+  if (typeof k === "number") {
+    return `${k as number}`;
+  }
+  if (typeof k === "boolean") {
+    return (k as boolean) ? "true" : "false";
+  }
+  if (Array.isArray(k)) {
+    return "[object Array]";
+  }
+  return "#<Object>";
+}

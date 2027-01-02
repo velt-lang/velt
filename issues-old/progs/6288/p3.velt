@@ -1,0 +1,2 @@
+async function w<R>(x: R): Promise<R> { return x; }
+console.log(await w(Promise.resolve(3)));

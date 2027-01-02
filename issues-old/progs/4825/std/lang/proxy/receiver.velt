@@ -1,0 +1,34 @@
+// velt/lang/proxy (internal): the accessors of an object run on another one, the receiver of
+// `Reflect.get(target, key, receiver)` and `Reflect.set` (velt_vir `lower/any_receiver.rs`).
+
+import { anyAccessor, anyHasAccessor, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
+import { plainKey } from "velt/lang/proxy/keys";
+
+/**
+ * May the property `key` of `target` be a getter (`setter`: a setter)? Asked first: it makes no
+ * function, and in a program without accessors it is no code.
+ */
+export function mayHaveAccessor(target: any, key: any, setter: bool): boolean {
+  noteStdUse("receiver");
+  return stdUsed("accessors") && anyHasAccessor(target, key, setter);
+}
+
+/**
+ * The getter (`setter`: the setter) of the property `key` of `target` as a function of its `this`
+ * (and the value); `undefined` where the property has none, `null` for one that doesn't use
+ * `this`.
+ */
+export function accessorOf(target: any, key: any, setter: bool): any {
+  return anyAccessor(target, plainKey(key), setter);
+}
+
+/**
+ * Is the property `key` of `target` a getter or a setter? Its class's too, which JavaScript doesn't
+ * look at where `Reflect.set` writes a receiver's own property (it defines one on the object).
+ */
+export function accessorOn(target: any, key: any): boolean {
+  return (
+    (mayHaveAccessor(target, key, false) && accessorOf(target, share(key), false) !== undefined) ||
+    (mayHaveAccessor(target, key, true) && accessorOf(target, share(key), true) !== undefined)
+  );
+}

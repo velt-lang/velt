@@ -1,0 +1,3 @@
+interface R { m(): number; v: number } function helper(): R { return Q; } const Q: R = { m() { return helper().v; }, v: 3 }; console.log(Q.m());
+const K: { f(): number } = { f() { class Z { g() { return typeof K === "object" ? 1 : 0; } } return new Z().g(); } }; console.log(K.f());
+try { (() => { const b: number = get(); function get() { return b; } })(); } catch (e) { console.log((e as Error).message); }

@@ -1,0 +1,12 @@
+import { test, expect } from "velt/test";
+import { Row } from "../src/row";
+class Asks implements Row {
+  id = 2;
+  ask: () => number = () => 1;
+  name(): string { return "a"; }
+  toJSON(): number { return this.ask(); }
+}
+test("asks", () => {
+  const r: Row = new Asks();
+  expect(JSON.stringify(r)).toBe("1");
+});

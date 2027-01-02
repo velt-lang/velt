@@ -1,0 +1,4 @@
+p2.velt:1:82: error: method `toString` takes 0 arguments but 1 argument was supplied
+
+p2.velt:1:97: error: method `toString` takes 0 arguments but 1 argument was supplied
+exit 1

@@ -1,0 +1,19 @@
+interface Binding<T = any> {
+  value: T;
+}
+const MARK = Symbol.for("demo.mark");
+interface DefExt<T = any> {}
+interface Def<T = any, El = any> extends DefExt<T> {
+  mounted?(el: El, binding: Binding<T>): void;
+  getSSRProps?(binding: Binding<T>): Record<string, any> | void;
+  [MARK]?: true;
+}
+interface MarkedDef<T = any, El = any> extends Def<T, El> {
+  [MARK]: true;
+}
+function define<T = any, El = any>(definition: Def<T, El>): Def<T, El> {
+  (definition as MarkedDef<T, El>)[MARK] = true;
+  return definition;
+}
+const show = define<boolean, string>({ getSSRProps({ value }) { return undefined; } });
+console.log((show as any)[MARK] === true);

@@ -1,0 +1,4 @@
+b1.velt:6:12: error: this expression is not callable (it has type `T`)
+
+b1.velt:6:14: error: spread arguments (`f(...xs)`) are not supported yet
+exit 1

@@ -1,0 +1,3 @@
+TypeError []
+TypeError [ 'Symbol(Symbol.iterator)' ]
+exit 0

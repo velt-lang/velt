@@ -1,0 +1,4 @@
+b3.velt:1:1: error: cannot find `a` in this scope
+
+b3.velt:2:1: error: cannot find `o` in this scope
+exit 1

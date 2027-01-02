@@ -1,0 +1,15 @@
+import { gpu, gpuCode, GpuCode, vec4f, Vec4f } from "velt/gpu";
+
+@gpu
+function red(by: f32): Vec4f {
+  return vec4f(by, 0.0, 0.0, 1.0);
+}
+
+function named(code: GpuCode<any>): string {
+  return code.name;
+}
+
+console.log(named(gpuCode(red)));
+
+const code = gpuCode(red);
+console.log(named(code));

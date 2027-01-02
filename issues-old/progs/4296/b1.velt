@@ -1,0 +1,6 @@
+class G { v = 1; }
+class H extends G {}
+const g = new G();
+const p = new Proxy<G>(g, {});
+const a: any = p;
+console.log(p instanceof G, p instanceof H, a instanceof G);

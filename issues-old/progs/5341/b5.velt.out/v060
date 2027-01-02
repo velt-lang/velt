@@ -1,0 +1,3 @@
+b5.velt:3:84: error: mismatched types
+  = note: expected Record<string, string | f64> | Record<string, unknown>, found { n: f64; a: f64 }
+exit 1

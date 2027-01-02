@@ -1,0 +1,8 @@
+p2.velt:3:18: error: mismatched types
+  = note: expected Named, found C
+  = note: `Named` has only fields, so it is a data type, like `type Named = { … }`: a class instance is shared by reference and is not one
+  = note: build one from it: `{ n: x.n }`, or give `Named` a method to make it an interface classes implement
+
+p2.velt:4:15: error: no field `constructor` on type `Named`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

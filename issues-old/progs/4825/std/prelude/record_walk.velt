@@ -1,0 +1,106 @@
+// Prelude: the walk of `for (k in r)` over a `Record<string, V>` whose body runs no code of the
+// program and deletes nothing (the compiler's loop, crates/velt_sema/src/body/for_in_record.rs;
+// any other body is the loop over `Object.keys(r)`). A record that is not a view and has no
+// array-index keys is walked live, up to the entries it had when the loop started: no array of
+// its keys, and no key copied or hashed again. A shaped record (which has no map) is walked by
+// its shape's keys, the static strings, in order, unless its shape is its own (made by a delete
+// or an added key). Any other (a view, which the body's reads and writes may change through its
+// source; a record with array-index keys, which JavaScript lists first) walks a list of its keys
+// taken at the start, each tested for presence when reached. Either way, as in JavaScript: a key
+// added during the loop is not visited, and a key deleted before it is reached is skipped.
+//
+// The walk's place is a struct of numbers the loop holds in a local and replaces at each step,
+// and the list of keys (only for a listed walk) a local of its own: a live walk allocates
+// nothing.
+
+import { recordShapedIs, recordShapeKey, recordShapeLen, recordViewIs } from "velt/lang/intrinsics";
+import { recordShapedShape } from "velt/lang/hooks/record_shaped";
+import { RECORD_HAS, RECORD_KEY_AT, RECORD_KEY_STEP, RECORD_KEY_WALK } from "velt/lang/hooks/keys";
+import { mapNextSeq } from "velt/lang/map/order";
+import { mapKeyAtPlace, mapPlace, mapStep, MapPlace } from "velt/lang/map/place";
+
+/**
+ * A `for...in` loop's place in a record's keys (`Record[RECORD_KEY_WALK]`; no global: only the
+ * compiler's loop holds one).
+ */
+struct RecordKeyWalk {
+  // The walk has ended (after a `[RECORD_KEY_STEP]`).
+  done: bool;
+  // The loop walks a list of the keys (`[RECORD_KEY_NAMES]`): `i` is the next one's index.
+  listed: bool;
+  i: usize;
+  // Walked live: the map's place, and the sequence number the walk ends before.
+  place: MapPlace;
+  end: usize;
+  // A record shaped when the loop started: its shape, walked by index (`i`) up to `end` (its key
+  // count; the body deletes nothing, so every key is still there). Else 0.
+  shape: u64;
+}
+
+// These test the record's map for null in place, which takes nothing, and use it once: in a
+// program that counts records, each use of it is a share for the call. Not through a `const` of the
+// map: a narrowed local of a type the program proxies has a slot for a view of null, dropped too.
+
+extend<V> Record<string, V> {
+  /** The start of `for (k in r)` (see the header). */
+  [RECORD_KEY_WALK](): RecordKeyWalk {
+    if (recordShapedIs(this)) {
+      // A shape of the record's own (a delete or an added key made it) is freed if the body turns
+      // the record into a map: such a record walks the list of its keys.
+      const shape = recordShapedShape(this);
+      const own = shape == 0;
+      const end = own ? 0 : recordShapeLen(shape);
+      return { done: false, listed: own, i: 0, place: noPlace(), end, shape };
+    }
+    const listed = recordViewIs(this) || this.unordered;
+    if (!listed && this.entries != null) {
+      return mapWalk(this.entries);
+    }
+    // No map: no entries, and none the body adds is visited (`end`).
+    return { done: false, listed, i: 0, place: noPlace(), end: 0, shape: 0 };
+  }
+
+  /** `w` moved to the next key; `done` at the end. `keys` is the listed walk's list. */
+  [RECORD_KEY_STEP](w: RecordKeyWalk, keys: string[] | null): RecordKeyWalk {
+    if (w.shape != 0) {
+      return { ...w, i: w.i + 1, done: w.i >= w.end };
+    }
+    if (keys == null) {
+      if (this.entries != null) {
+        const place = mapStep(this.entries, w.place);
+        return { ...w, place, done: !place.found || place.next > w.end };
+      }
+      return { ...w, done: true };
+    }
+    let i = w.i;
+    while (i < keys.length) {
+      i++;
+      if (this[RECORD_HAS](keys[i - 1])) {
+        return { ...w, i, done: false };
+      }
+    }
+    return { ...w, i, done: true };
+  }
+
+  /** The key `w` is at (after a `[RECORD_KEY_STEP]` that did not end the walk). */
+  [RECORD_KEY_AT](w: RecordKeyWalk, keys: string[] | null): string {
+    if (w.shape != 0) {
+      return recordShapeKey<string>(w.shape, w.i - 1);
+    }
+    if (keys != null) {
+      return keys[w.i - 1];
+    }
+    // A step that did not end the walk found its key in the map.
+    return this.entries != null ? mapKeyAtPlace(this.entries, w.place) : "";
+  }
+}
+
+/** The walk of a map's live entries (one share of the map, where a call with it is one). */
+function mapWalk<K, V>(m: Map<K, V>): RecordKeyWalk {
+  return { done: false, listed: false, i: 0, place: mapPlace(m), end: mapNextSeq(m), shape: 0 };
+}
+
+/** The place of a walk that reads no map (a shape's keys, a list of keys, or no entries). */
+function noPlace(): MapPlace {
+  return { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false };
+}

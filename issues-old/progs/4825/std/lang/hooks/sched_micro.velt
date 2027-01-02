@@ -1,0 +1,375 @@
+// velt/lang/hooks (internal): a task's microtask queue in the executor in Velt (sched.velt,
+// #2649): the steps of `await` (`schedAwaitTick` / `schedAwaitReady`), the callbacks of `then`,
+// `catch` and `finally` and `queueMicrotask` (`velt_sched_microtask`'s job, std/prelude/promise.velt),
+// first in, first out, drained at every job boundary of the task (sched.velt `drain`). A task
+// that queues nothing has none: the queue is allocated on its first entry.
+//
+// Each entry holds the waker to resume (a reference of its own) and its ticket, from one 64-bit
+// count of the executor's (which never wraps), so tickets rise along every queue and no two
+// entries anywhere share one: a waiter's turn came when its task's queue holds no entry with its
+// ticket (it is past it, or the ticket is another queue's): the first entry in the common case,
+// else at the distance between the tickets when they follow one another, else found by a binary
+// search. The task's await word (generated code reads it at every `await`) counts the queued
+// entries and the synchronous runs under way (a started promise's first run): 0 means nothing
+// could observe a step, so `await` goes straight on.
+//
+// The queue: its entries' buffer (16 bytes each: waker, ticket), their capacity (a power of two:
+// an index wraps with a mask), the index of the first one, how many there are, the ticket of the
+// entry popped last (`ranAfter`), and that ticket again once something took that entry's place
+// or its waiter will check it (`enqueueNext`, used only while that entry's credit is unused, so
+// in its job).
+
+import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+const Q_BUF: usize = 0;
+const Q_CAP: usize = 8;
+const Q_HEAD: usize = 16;
+const Q_LEN: usize = 24;
+const Q_POPPED: usize = 32;
+const Q_TAKEN: usize = 40;
+const Q_BYTES: usize = 48;
+
+/** Task `task`'s queue, made on first use. */
+@inline("always")
+function queue(task: usize): usize {
+  const q = m.ld(task + t.T_MICRO);
+  return q !== 0 ? q : made(task);
+}
+
+@noInline
+function made(task: usize): usize {
+  const q = m.zeroed(Q_BYTES);
+  m.st(q + Q_BUF, m.alloc(16 * 8));
+  m.st(q + Q_CAP, 8);
+  m.st(task + t.T_MICRO, q);
+  return q;
+}
+
+/** Has task `task` microtasks queued? */
+@inline("always")
+export function pending(task: usize): bool {
+  const q = m.ld(task + t.T_MICRO);
+  return q !== 0 && m.ld(q + Q_LEN) !== 0;
+}
+
+/** The bit of an entry's ticket that says it is a waiter's step already (`credit`). */
+const CREDIT: u64 = 1 << 63;
+
+/** Queue `q`, full: unwrapped into a buffer twice the size. */
+@noInline
+function grow(q: usize): void {
+  const cap = m.ld(q + Q_CAP);
+  const len = m.ld(q + Q_LEN);
+  const old = m.ld(q + Q_BUF);
+  const head = m.ld(q + Q_HEAD);
+  const buf = m.alloc(32 * cap);
+  for (let i: usize = 0; i < len; i++) {
+    const from = old + 16 * ((head + i) & (cap - 1));
+    m.st(buf + 16 * i, m.ld(from));
+    m.st(buf + 16 * i + 8, m.ld(from + 8));
+  }
+  m.release(old, 16 * cap);
+  m.st(q + Q_BUF, buf);
+  m.st(q + Q_HEAD, 0);
+  m.st(q + Q_CAP, cap * 2);
+}
+
+/**
+ * Queues waker `w` (a reference the queue takes) on task `task`: its ticket. A `credit` entry is
+ * the waiter's step already (a promise settled by `resolve`, which Node queues at once): the
+ * waiter's next step goes on (`takeCredit`).
+ */
+export function enqueue(task: usize, w: usize, credit: bool): u64 {
+  const q = queue(task);
+  let cap = m.ld(q + Q_CAP);
+  const len = m.ld(q + Q_LEN);
+  if (len === cap) {
+    grow(q);
+    cap = m.ld(q + Q_CAP);
+  }
+  const e = t.exec();
+  const ticket = m.ld(e + t.E_TICKET) + 1;
+  m.st(e + t.E_TICKET, ticket);
+  const at = m.ld(q + Q_BUF) + 16 * ((m.ld(q + Q_HEAD) + len) & (cap - 1));
+  m.st(at, w);
+  m.st(at + 8, credit ? ticket | (CREDIT as usize) : ticket);
+  m.st(q + Q_LEN, len + 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  return ticket as u64;
+}
+
+/**
+ * Queues waker `w` (a reference the queue takes) on task `task` in the place of the entry popped
+ * last, first in the queue, with its ticket (smaller than every queued one; its waiter ran
+ * directly and is past it), as a credit entry: for the awaiter of a promise that settled in that
+ * entry without a step of its own (a promise `resolve` settled, run in the entry that stands for
+ * Node's reaction), which Node queued at the settling. Queued at the back when that place was
+ * taken already. Returns the entry's ticket.
+ */
+export function enqueueNext(task: usize, w: usize): u64 {
+  const q = m.ld(task + t.T_MICRO);
+  const last = q === 0 ? 0 : m.ld(q + Q_POPPED);
+  if (last === 0 || m.ld(q + Q_TAKEN) === last) {
+    return enqueue(task, w, true);
+  }
+  m.st(q + Q_TAKEN, last);
+  let cap = m.ld(q + Q_CAP);
+  const len = m.ld(q + Q_LEN);
+  if (len === cap) {
+    // Room at the back first (the ring unwrapped into a buffer twice the size).
+    grow(q);
+    cap = m.ld(q + Q_CAP);
+  }
+  const head = (m.ld(q + Q_HEAD) + cap - 1) & (cap - 1);
+  const at = m.ld(q + Q_BUF) + 16 * head;
+  m.st(at, w);
+  m.st(at + 8, last | (CREDIT as usize));
+  m.st(q + Q_HEAD, head);
+  m.st(q + Q_LEN, len + 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  return last as u64;
+}
+
+/**
+ * Queues the reaction of waker `w` (a reference the queue takes), the awaiter of a promise that
+ * finished on task `task`, as a credit entry (the waiter's step). Finished in a credited entry
+ * without a step of its own (a promise `resolve` settled, which Node settled when `resolve` queued
+ * that entry), the awaiter takes the entry's place (`enqueueNext`). Returns the entry's ticket.
+ */
+@noInline
+export function enqueueReaction(task: usize, w: usize): u64 {
+  return takeCredit(task) ? enqueueNext(task, w) : enqueue(task, w, true);
+}
+
+/** The ticket of the entry task `task` popped last (0: none yet). */
+export function lastPopped(task: usize): usize {
+  const q = m.ld(task + t.T_MICRO);
+  return q === 0 ? 0 : m.ld(q + Q_POPPED);
+}
+
+/** Has task `task` run an entry queued after the executor's ticket was `mark`? */
+export function ranAfter(task: usize, mark: usize): bool {
+  const q = m.ld(task + t.T_MICRO);
+  return q !== 0 && m.ld(q + Q_POPPED) > mark;
+}
+
+/**
+ * The entry popped last from task `task`'s queue did not run its waiter directly (it woke it):
+ * the waiter checks the entry's ticket when polled, so its place is not free (`enqueueNext`).
+ */
+export function forgetLast(task: usize): void {
+  const q = m.ld(task + t.T_MICRO);
+  if (q !== 0) {
+    m.st(q + Q_TAKEN, m.ld(q + Q_POPPED));
+  }
+}
+
+/**
+ * Has task `task`'s queue reached `ticket`? If not, the entry resumes the waker `w` now (the
+ * one polling: a clone is taken, the old reference given back).
+ */
+export function reached(task: usize, ticket: u64, w: usize): bool {
+  const q = m.ld(task + t.T_MICRO);
+  if (q === 0) {
+    return true;
+  }
+  const len = m.ld(q + Q_LEN);
+  if (len === 0) {
+    return true;
+  }
+  const k = ticket as usize;
+  let at = m.ld(q + Q_BUF) + 16 * m.ld(q + Q_HEAD);
+  const first = m.ld(at + 8) & ~(CREDIT as usize);
+  if (k <= first) {
+    if (k < first) {
+      return true;
+    }
+  } else {
+    at = later(q, len, first, k);
+    if (at === 0) {
+      return true;
+    }
+  }
+  const old = m.ld(at);
+  if (old !== w) {
+    m.st(at, m.wakerClone(w));
+    m.wakerDrop(old);
+  }
+  return false;
+}
+
+/** The entry with ticket `k`, above the first one's, `first`, in queue `q` of `len`; 0: none. */
+@noInline
+function later(q: usize, len: usize, first: usize, k: usize): usize {
+  const buf = m.ld(q + Q_BUF);
+  const head = m.ld(q + Q_HEAD);
+  const mask = m.ld(q + Q_CAP) - 1;
+  // Tickets rise by at least 1 from entry to entry.
+  const far = k - first;
+  let hi = far < len ? far : len - 1;
+  let at = buf + 16 * ((head + hi) & mask);
+  const last = m.ld(at + 8) & ~(CREDIT as usize);
+  if (last <= k) {
+    return last === k ? at : 0;
+  }
+  let lo: usize = 1;
+  while (lo < hi) {
+    const mid = (lo + hi) / 2;
+    at = buf + 16 * ((head + mid) & mask);
+    const other = m.ld(at + 8) & ~(CREDIT as usize);
+    if (other === k) {
+      return at;
+    }
+    if (other < k) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The first entry's waker (the queue's reference, which the caller takes), or 0 when empty. A
+ * credit entry gives the waiter its step while other entries wait (task flag `CREDIT`).
+ */
+export function pop(task: usize): usize {
+  const q = m.ld(task + t.T_MICRO);
+  if (q === 0) {
+    return 0;
+  }
+  const len = m.ld(q + Q_LEN);
+  if (len === 0) {
+    return 0;
+  }
+  const head = m.ld(q + Q_HEAD);
+  const at = m.ld(q + Q_BUF) + 16 * head;
+  const w = m.ld(at);
+  const raw = m.ld(at + 8);
+  const credit = ((raw as u64) & CREDIT) !== 0;
+  m.st(q + Q_POPPED, raw & ~(CREDIT as usize));
+  m.st(q + Q_HEAD, (head + 1) & (m.ld(q + Q_CAP) - 1));
+  m.st(q + Q_LEN, len - 1);
+  const word = m.ld32(task + t.T_WORD) - 1;
+  m.st32(task + t.T_WORD, word);
+  // The credit is for the step the waiter takes on resuming, only while the word is not 0.
+  if (credit && word !== 0) {
+    t.flags(task, t.CREDIT, 0);
+  } else if (t.has(task, t.CREDIT)) {
+    t.flags(task, 0, t.CREDIT);
+  }
+  return w;
+}
+
+/** Frees task `task`'s queue (it is empty: the task is done). */
+export function free(task: usize): void {
+  const q = m.ld(task + t.T_MICRO);
+  if (q !== 0) {
+    m.release(m.ld(q + Q_BUF), 16 * m.ld(q + Q_CAP));
+    m.release(q, Q_BYTES);
+  }
+}
+
+/** Takes task `task`'s credit: true when the waiter's step is taken already. */
+export function takeCredit(task: usize): bool {
+  if (t.has(task, t.CREDIT)) {
+    t.flags(task, 0, t.CREDIT);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * An input of a `Promise.all` compiled in place settled in this poll with `cx`, others being
+ * pending: the place in the queue of the reaction Node queues for it now, a ticket no entry has;
+ * or `place` as it was when the entry running is that reaction (a credit).
+ */
+export function reactionPlace(cx: usize, place: u64): u64 {
+  const e = t.exec();
+  const k = e === 0 ? 0 : wk.taskOf(m.ld(cx + 8));
+  if (k === 0 || t.has(k, t.CREDIT)) {
+    return place;
+  }
+  const ticket = m.ld(e + t.E_TICKET) + 1;
+  m.st(e + t.E_TICKET, ticket);
+  return ticket as u64;
+}
+
+/**
+ * All inputs of that `Promise.all` settled, the last in an entry that is its reaction (a credit):
+ * is the reaction at `place` (`reactionPlace`) still to come? Then it is the last one: `cx`'s waker
+ * is queued there, and the credit is gone.
+ */
+export function reactionAt(cx: usize, place: u64): bool {
+  const w = m.ld(cx + 8);
+  const k = place === 0 || t.exec() === 0 ? 0 : wk.taskOf(w);
+  if (k === 0 || !t.has(k, t.CREDIT) || lastPopped(k) >= (place as usize)) {
+    return false;
+  }
+  t.flags(k, 0, t.CREDIT);
+  insert(k, m.wakerClone(w), place as usize);
+  return true;
+}
+
+/** Queues waker `w` (a reference the queue takes) on `task` before the entries after `ticket`. */
+@noInline
+function insert(task: usize, w: usize, ticket: usize): void {
+  const q = queue(task);
+  const len = m.ld(q + Q_LEN);
+  if (len === m.ld(q + Q_CAP)) {
+    grow(q);
+  }
+  const buf = m.ld(q + Q_BUF);
+  const head = m.ld(q + Q_HEAD);
+  const mask = m.ld(q + Q_CAP) - 1;
+  let i = len;
+  while (i > 0) {
+    const from = buf + 16 * ((head + i - 1) & mask);
+    const raw = m.ld(from + 8);
+    if ((raw & ~(CREDIT as usize)) < ticket) {
+      break;
+    }
+    const to = buf + 16 * ((head + i) & mask);
+    m.st(to, m.ld(from));
+    m.st(to + 8, raw);
+    i--;
+  }
+  const at = buf + 16 * ((head + i) & mask);
+  m.st(at, w);
+  m.st(at + 8, ticket);
+  m.st(q + Q_LEN, len + 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+}
+
+/** `velt_sched_microtask`'s heap future: it completes at its turn in the task's queue. */
+export function future(): usize {
+  const f = m.alloc(24);
+  m.st(f, fnAddress(microPoll));
+  m.st(f + 8, fnAddress(microDrop));
+  m.st(f + 16, 0);
+  return f;
+}
+
+function microPoll(f: usize, cx: usize): u32 {
+  const w = m.ld(cx + 8);
+  const k = t.exec() === 0 ? 0 : wk.taskOf(w);
+  if (k === 0) {
+    return 1;
+  }
+  const ticket = m.ld(f + 16) as u64;
+  if (ticket === 0) {
+    if (takeCredit(k)) {
+      return 1;
+    }
+    m.st(f + 16, enqueue(k, m.wakerClone(w), false) as usize);
+    return 0;
+  }
+  return reached(k, ticket, w) ? 1 : 0;
+}
+
+function microDrop(f: usize): void {
+  m.release(f, 24);
+}

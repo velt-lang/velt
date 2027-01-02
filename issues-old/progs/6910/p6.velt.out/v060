@@ -1,0 +1,3 @@
+p6.velt:2:66: error: mismatched types
+  = note: expected { id: f64 }, found T
+exit 1

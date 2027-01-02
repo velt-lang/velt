@@ -1,0 +1,8 @@
+class View { title = "v"; }
+function main() {
+  const v = new View();
+  const me: weak View | null = v;              // with #3516
+  setTimeout(() => console.log(me?.title ?? "gone"), 10);
+  const wm = new WeakMap<View, number>();
+  setTimeout(() => console.log(wm.has(v)), 10);
+}

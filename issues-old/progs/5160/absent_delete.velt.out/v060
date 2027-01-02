@@ -1,0 +1,3 @@
+absent_delete.velt:8:3: error: cannot `delete` from a value of type `Q`
+  = note: `delete` only removes keys from a `Record<string, V>`
+exit 1

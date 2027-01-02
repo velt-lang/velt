@@ -1,0 +1,3 @@
+const out: number[] = [];
+const f = (s: number) => out.push(s) ?? 0;
+console.log(f(1), f(2));

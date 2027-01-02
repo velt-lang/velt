@@ -1,0 +1,8 @@
+interface Counter { n: number; label?: string; tag?: string }
+const target: Counter = { n: 3, tag: "x" };
+const p: Counter = new Proxy(target, {});
+console.log(Object.keys(p));   // [ 'n', 'tag' ]
+console.log(JSON.stringify(p)); // {"n":3,"tag":"x"}   Velt: TypeError (#823)
+p.label = "y";
+delete p.tag;
+console.log(Object.keys(p));   // [ 'n', 'label' ]    Velt: [ 'n', 'tag', 'label' ]

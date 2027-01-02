@@ -1,0 +1,13 @@
+import { serve } from "velt/net/http/server";
+class App { plugins: string[] = ["a"]; }
+class Box { v: string[] = []; } function fill(b: Box, a: App): Box { b.v = a.plugins; return b; }
+class H { box: Box = new Box(); other: string[] = fill(this.box, shared0).v; }
+const shared0 = new App();
+async function main() {
+  const app = new App();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+const h = new H(); h.box.v.push("s");
+    return new Response("4");
+  });
+  await s.shutdown();
+}

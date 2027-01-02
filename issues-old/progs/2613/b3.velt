@@ -1,0 +1,3 @@
+function park(h: shared<Mutex<Holder>>, r: R) {
+  h.with((x) => x.put(r));   // put sends r on x.ch when busy, else keeps it
+}

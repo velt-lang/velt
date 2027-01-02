@@ -1,0 +1,9 @@
+b2.velt:1:11: error: cannot find `step` in this scope
+
+b2.velt:2:11: error: cannot find `step` in this scope
+
+b2.velt:3:1: error: cannot find `busy` in this scope
+
+b2.velt:4:19: error: cannot infer type parameter `T` of `Promise.race`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

@@ -1,0 +1,25 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on macOS and iOS, which the
+// reactor (reactor_kqueue.velt) and a `Mutex`'s slow path share. `#ulock` has the system's
+// functions for it.
+
+import { waitOn, wakeOne } from "#ulock";
+
+/**
+ * Sleeps while the `u32` at `word` is `expected` (a lock's waiters: sched_module.velt,
+ * mutex_slow.velt); it may return early, so the caller looks again.
+ */
+export function wordWait(word: usize, expected: u32): void {
+  waitOn(word, expected, 0);
+}
+
+/**
+ * `wordWait` for at most `us` microseconds (the stall monitor's nap, cut short by a wake).
+ */
+export function wordWaitFor(word: usize, expected: u32, us: u32): void {
+  waitOn(word, expected, us);
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  wakeOne(word);
+}

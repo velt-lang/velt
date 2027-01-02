@@ -1,0 +1,7 @@
+const h = new Headers({ a: "1" }); const f = new FormData(); f.append("a", "1");
+console.log({ a: { b: { x: h } } });
+console.log({ a: { b: { x: f } } });
+console.log({ a: { b: { x: new Blob(["ab"]) } } });
+console.log({ a: { b: { x: new AbortController() } } });
+console.log({ a: { b: { x: new Event("x") } } });
+console.log({ a: { b: { x: new EventTarget() } } });

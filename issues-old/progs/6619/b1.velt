@@ -1,0 +1,5 @@
+async function ok(n: number): Promise<number> {
+  for (let i = 0; i < n; i++) await null;
+  return n;
+}
+await Promise.race([Promise.all([ok(4), ok(0)]), ok(9).then(() => [1])]);

@@ -1,0 +1,46 @@
+p1.velt:8:50: error: cannot use `l` (`((f64) => string | Promise<string>)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `l` as `((f64) => string | Promise<string>)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `(f64) => string | Promise<string>` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...l]` or `l.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:9:47: error: cannot use `m` (`((f64) => string | Promise<string>)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `m` as `((f64) => string | Promise<string>)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `(f64) => string | Promise<string>` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...m]` or `m.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:10:55: error: cannot use `o` (`(((f64) => string | Promise<string>) | undefined)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `o` as `(((f64) => string | Promise<string>) | undefined)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `((f64) => string | Promise<string>) | undefined` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...o]` or `o.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:11:56: error: cannot use `q` (`(((f64) => string | Promise<string>) | null)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `q` as `(((f64) => string | Promise<string>) | null)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `((f64) => string | Promise<string>) | null` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...q]` or `q.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:12:65: error: cannot use `c` (`((f64) => string | Promise<string>)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `c` as `((f64) => string | Promise<string>)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `(f64) => string | Promise<string>` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...c]` or `c.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:14:36: error: mismatched types
+  = note: expected (((f64) => string | Promise<string>) | null | undefined)[], found ((f64) => string | Promise<string>)[]
+
+p1.velt:15:19: error: cannot spread `(f64) => string | Promise<string>` elements into an array of `(f64) => string | Promise<string>`
+
+p1.velt:15:46: error: cannot use `s` (`((f64) => string | Promise<string>)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `s` as `((f64) => string | Promise<string>)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `(f64) => string | Promise<string>` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...s]` or `s.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:16:18: error: mismatched types
+  = note: expected ((f64) => string | Promise<string>)[], found ((f64) => string | Promise<string>)[]
+
+p1.velt:16:51: error: cannot use `r` (`((f64) => string | Promise<string>)[]`) as `(((f64) => string | Promise<string>) | null | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `r` as `((f64) => string | Promise<string>)[]`: storing a `((f64) => string | Promise<string>) | null | undefined` that is not a `(f64) => string | Promise<string>` into it through the `(((f64) => string | Promise<string>) | null | undefined)[]` would break that
+  = note: convert a copy instead: `[...r]` or `r.map((x): ((f64) => string | Promise<string>) | null | undefined => x)` (a new `(((f64) => string | Promise<string>) | null | undefined)[]`)
+
+p1.velt:6:80: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64) => Promise<string>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `Error`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+
+p1.velt:7:42: error: this function throws `RangeError`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64) => Promise<string>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or write the function type with `throws RangeError`
+exit 1

@@ -1,0 +1,2 @@
+p3.velt:2:27: error: `Object.hasOwn` on a `() => f64` is not supported yet: it tests the own keys of an object, a class instance or a `Record<string, V>`
+exit 1

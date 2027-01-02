@@ -1,0 +1,5 @@
+b1.velt:8:9: warning: no type names its errors any more: the type of the errors written as a type argument here is left out, and in 1 other place of this file
+  = note: write `Promise<i64>`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`). The next version refuses it
+true
+Uncaught IoError: fetch failed: Connection refused (os error 111) at b1.velt:16:13
+exit 1

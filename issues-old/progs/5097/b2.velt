@@ -1,0 +1,4 @@
+// with_abort.velt
+import { ForeignLoop } from "velt/task";
+const s1: string = ForeignLoop.fd();
+const c = new AbortController();

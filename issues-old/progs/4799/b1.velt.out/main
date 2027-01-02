@@ -1,0 +1,2 @@
+b1.velt:3:13: error: cannot print a value of type `{ then: ((f64) => void) => void }`
+exit 1

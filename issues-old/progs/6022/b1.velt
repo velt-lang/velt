@@ -1,0 +1,3 @@
+enum En { A = 1, B, C = 10 }
+const n: number = En.B;   // error: mismatched types: expected f64, found En
+console.log(En.B + 1);    // error: mismatched types: expected En, found f64

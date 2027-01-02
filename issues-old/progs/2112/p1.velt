@@ -1,0 +1,3 @@
+class Base { put<T>(x: T): void { console.log("base"); } }
+class Sub extends Base { put<T>(x: T): void { console.log("sub"); } }
+const b: Base = new Sub(); b.put(1);

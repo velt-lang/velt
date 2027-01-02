@@ -1,0 +1,13 @@
+import { expect } from "velt/test";
+
+class Box { v: number; constructor(v: number) { this.v = v } }
+class A {
+  box: Box;
+  constructor(other: A | null) {
+    if (other !== null) {
+      expect(this).toEqual(other);   // `this.box` isn't assigned yet
+    }
+    this.box = new Box(1);
+  }
+}
+new A(new A(null));

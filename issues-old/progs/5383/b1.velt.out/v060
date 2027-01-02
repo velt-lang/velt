@@ -1,0 +1,6 @@
+b1.velt:3:17: error: indexing an `any` with a `symbol` key is not supported yet (#924)
+  = note: use a `string` or `number` key
+
+b1.velt:4:29: error: indexing an `any` with a `symbol` key is not supported yet (#924)
+  = note: use a `string` or `number` key
+exit 1

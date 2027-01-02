@@ -1,0 +1,21 @@
+interface Base<T> { refresh(): number }
+interface Idle<T> extends Base<T> { readonly state: "idle"; readonly value: null; readonly hasValue: false }
+interface Ready<T> extends Base<T> { readonly state: "ready"; readonly value: T; readonly hasValue: true }
+type Presence<T> = { readonly value: T; readonly hasValue: true } | { readonly value: null; readonly hasValue: false };
+type Errored<T> = Base<T> & { readonly state: "errored"; readonly error: string } & Presence<T>;
+type State<T> = Idle<T> | Ready<T> | Errored<T>;
+type StateName = "idle" | "ready" | "errored";
+interface Impl<T> {
+  readonly state: StateName; readonly value: T | null; readonly hasValue: boolean;
+  readonly error: string | null; refresh(): number;
+}
+function makeCell<T>(st: StateName, v: T | null, err: string | null): State<T> {
+  const impl: Impl<T> = {
+    get state(): StateName { return st; },
+    get value(): T | null { return v; },
+    get hasValue(): boolean { return v !== null; },
+    get error(): string | null { return err; },
+    refresh(): number { return 1; },
+  };
+  return impl as State<T>;
+}

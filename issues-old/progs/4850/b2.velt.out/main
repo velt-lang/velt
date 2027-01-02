@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not an Idle (it is an object) at b2.velt:8:14
+exit 1

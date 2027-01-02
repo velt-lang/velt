@@ -1,0 +1,6 @@
+c1 boom
+c2 Cannot set property y of #<Object> which has only a getter
+false
+c3 Cannot assign to read only property 'z' of object '#<Object>'
+c4 RangeError
+exit 0

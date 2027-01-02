@@ -1,0 +1,3 @@
+p1.velt:3:14: error: mismatched types
+  = note: expected A, found (string | f64 | f64[])[]
+exit 1

@@ -1,0 +1,5 @@
+const stats = [1].map((x) => x);
+enum Color { Red = "r" }
+console.log(Object.values(Color), Object.keys(Color));
+function s<T extends string>(t: T) { return t; }
+console.log(s(Color.Red));

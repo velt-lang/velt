@@ -1,0 +1,7 @@
+q7.velt:3:27: error: `Color` is a type, not a value
+
+q7.velt:3:47: error: `Color` is a type, not a value
+
+q7.velt:5:15: error: the type `Color` does not satisfy the constraint `string`
+  = note: required by `T extends string` of function `s`
+exit 1

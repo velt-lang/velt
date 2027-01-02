@@ -1,0 +1,14 @@
+type KeyJson = string | number | boolean | null;
+type KeyTuple = readonly KeyJson[];
+type KeyValue = string | KeyTuple;
+type Falsy = null | undefined | false | "";
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R;
+  key: string;
+}
+function useData<A extends KeyTuple, R>(key: () => readonly [Ref<A, R>, ...A] | Falsy): R;
+function useData<T, const K extends KeyValue>(key: () => K | Falsy, fetcher: (k: K) => T): T;
+function useData<T>(keyArg: string | (() => KeyValue | Falsy) | Ref<[], unknown>, fetcher?: (k: any) => T): T {
+  return fetcher ? fetcher("x") : (undefined as unknown as T);
+}
+console.log(useData(() => "k", (k) => k.length));

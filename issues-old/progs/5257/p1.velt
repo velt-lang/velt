@@ -1,0 +1,2 @@
+const s = "ab";
+console.log(s.charCodeAt(2), s.charCodeAt(-1), Number.isNaN(s.charCodeAt(5)));

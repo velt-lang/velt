@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): `#thread-name` on Linux: a thread names itself (`pthread_setname_np`
+// on `pthread_self`, the `comm` that `top -H`, `ps -L` and `/proc/<pid>/task/*/comm` show), and
+// reads its name back.
+//
+// `pthread_t` is an `unsigned long` in glibc and a pointer in musl, one 64-bit word either way
+// (native/headers/std_check.rs skips these on musl), declared as stack_linux.velt declares
+// `pthread_self`: one C symbol has one signature in a program.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./sched_mem";
+
+/** Names are bytes (UTF-8), not UTF-16 units. */
+export const WIDE: bool = false;
+
+declare c("c") function pthread_self(): u64;
+declare c("c") function pthread_setname_np(thread: u64, name: Ptr<u8> | null): i32;
+declare c("c") function pthread_getname_np(thread: u64, name: Ptr<u8> | null, len: usize): i32;
+
+/** Names the calling thread `name` (zero-terminated bytes, at most 15 before the zero). */
+export function setName(name: usize): void {
+  // SAFETY: `name` is a zero-terminated string of at most 15 bytes, which Linux takes.
+  unsafe {
+    pthread_setname_np(pthread_self(), m.ptrTo<u8>(name));
+  }
+}
+
+/** Reads the calling thread's name into `buf` (`len` bytes, zero-terminated): whether it could. */
+export function getName(buf: usize, len: usize): bool {
+  // SAFETY: `buf` has room for `len` bytes, at least the 16 Linux writes.
+  return unsafe { pthread_getname_np(pthread_self(), m.ptrTo<u8>(buf), len) } === 0;
+}

@@ -1,0 +1,2 @@
+const r: Record<string, number> = new Proxy({ a: 1 } as Record<string, number>, {});
+console.log({ ...r });

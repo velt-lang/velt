@@ -1,0 +1,9 @@
+class Item { n: i64 = 0; }
+async function bump(o: Item): Promise<i64> { await yieldNow(); o.n += 1; return o.n; }
+class Direct { o: Item; own: Item = new Item();
+  constructor(o: Item) { this.o = o; const p = bump(this.own); } }
+function main() {
+  const m = new Mutex(new Item());
+  m.with((v) => { const s = new Direct(v); });
+  console.log("n 0");
+}

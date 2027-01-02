@@ -1,0 +1,2 @@
+function f<K extends string>(k: K): string { return k; }
+console.log(f("a")); // Node: a

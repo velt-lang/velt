@@ -1,0 +1,3 @@
+function g(a: number[], n: number) { console.log(a.length, n); }
+function main() { let h = { vs: [1, 2, 3] }; g(h.vs, (h.vs = []).length); }
+main();

@@ -1,0 +1,88 @@
+// velt/lang/hooks (internal): the names of the threads the executor in Velt starts (#5082), so
+// that `top -H`, `ps -L`, `perf`, `/proc/<pid>/task/*/comm`, debuggers and crash reports tell them
+// apart: `velt-worker-<n>` (worker `n`, spares too; from 1000 on the `-` gives way, as the
+// number is never cut: `velt-worker1000`), `velt-blocking` (the blocking pool),
+// `velt-native` (the native call pool), `velt-monitor` (the stall monitor), `velt-relay` (a
+// foreign loop's relay) and `velt-sched-dbg` (`VELT_SCHED_DEBUG`'s). The main thread keeps the
+// program's name. Each thread names itself first thing (`#thread-name`: macOS names only the
+// calling thread), in a block of its own outside the block counts, as its start is
+// (thread_posix.velt `startThread`).
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import * as os from "#thread-name";
+import * as m from "./sched_mem";
+
+/** The most bytes of a name: Linux's limit (16 with the zero). */
+export const MAX: usize = 15;
+/** A name's block: `MAX` units of up to 2 bytes, the zero, and room for `st32`'s last store. */
+const ROOM: usize = 2 * MAX + 8;
+
+/** Names the calling thread `name` (ASCII; cut to `MAX` bytes). */
+export function nameThread(name: string): void {
+  named(name, 0, false);
+}
+
+/** Names the calling thread `name` followed by `n` in decimal (`velt-worker-` and 3). */
+export function nameThreadN(name: string, n: usize): void {
+  named(name, n, true);
+}
+
+function named(name: string, n: usize, numbered: bool): void {
+  const a = m.lastingZeroed(ROOM);
+  const k = write(a, name, n, numbered);
+  if (k > 0) {
+    os.setName(a);
+  }
+  m.lastingRelease(a);
+}
+
+/**
+ * Writes `name` (and `n`, if `numbered`) at `a`, zero-terminated, in the OS's units (bytes, or
+ * UTF-16 units: `WIDE`), at most `MAX` of them: how many. `a` is zeroed, `ROOM` bytes.
+ */
+export function write(a: usize, name: string, n: usize, numbered: bool): usize {
+  const unit: usize = os.WIDE ? 2 : 1;
+  const len = strByteLen(name);
+  // The number's digits, which are never cut: the name is, so that two numbers never share a
+  // name (`velt-worker-1234` is `velt-worker1234`, not worker 123's name).
+  let d: usize = 1;
+  let digits: usize = 1;
+  while (numbered && n / d >= 10) {
+    d = d * 10;
+    digits++;
+  }
+  const room = !numbered ? MAX : digits < MAX ? MAX - digits : 0;
+  let k: usize = 0;
+  // Little-endian: each store's low byte (or two) is the unit, the rest zeros the next stores
+  // overwrite, the last ones the terminating zero.
+  while (k < len && k < room) {
+    m.st32(a + k * unit, strByteAt(name, k as u64) as u32);
+    k++;
+  }
+  if (numbered) {
+    while (d > 0 && k < MAX) {
+      m.st32(a + k * unit, (48 + (n / d) % 10) as u32);
+      k++;
+      d = d / 10;
+    }
+  }
+  return k;
+}
+
+/**
+ * Whether the calling thread's name, read back through the OS (`#thread-name` `getName`: one
+ * byte per character), is `name` cut to `MAX` bytes (for the tests).
+ */
+export function currentNameIs(name: string): bool {
+  const got = m.lastingZeroed(ROOM + 64);
+  let same = os.getName(got, ROOM + 60);
+  const len = strByteLen(name);
+  let i: usize = 0;
+  while (same && i < len && i < MAX) {
+    same = (m.ld32(got + i) & 0xff) === (strByteAt(name, i as u64) as u32);
+    i++;
+  }
+  same = same && (m.ld32(got + i) & 0xff) === 0;
+  m.lastingRelease(got);
+  return same;
+}

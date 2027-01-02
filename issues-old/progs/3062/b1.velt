@@ -1,0 +1,2 @@
+function g<T extends string[]>(xs: T): void { const ys: string[] = xs; ys.push("zzz"); }
+function main(): void { const a: ("a" | "b")[] = ["a"]; g(a); console.log(a.length); }

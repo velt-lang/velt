@@ -1,0 +1,7 @@
+interface Reader { get value(): number; }
+let bad = true;
+const lit = { get value(): number { if (bad) throw new TypeError("no"); return 1; }, set value(v: number) {} };
+function read(r: Reader): void {
+  try { console.log(r.value); } catch (e) { console.log("caught:", (e as Error).message); }
+}
+read(lit as Reader);

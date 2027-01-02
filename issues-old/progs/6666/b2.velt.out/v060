@@ -1,0 +1,4 @@
+b2.velt:9:18: error: cannot use `f` (`Firm<(f64) => f64>`) as `Firm<any>`
+  = note: TypeScript allows this, but other code still sees `f` as `Firm<(f64) => f64>`: storing a `any` that is not a `(f64) => f64` into it through the `Firm<any>` would break that
+  = note: create a new `Firm<any>` from its fields instead
+exit 1

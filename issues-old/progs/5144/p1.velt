@@ -1,0 +1,2 @@
+function f(xs: number[] | string): number { return xs.length; }
+console.log(f([1,2]), f("abc"));

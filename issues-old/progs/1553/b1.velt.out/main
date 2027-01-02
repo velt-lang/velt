@@ -1,0 +1,2 @@
+b1.velt:1:7: error: cannot find `mayThrowSyntax` in this scope
+exit 1

@@ -1,0 +1,5 @@
+type First = "zebra" | "apple" | "mango";
+type Second = "mango" | "apple" | "zebra";
+interface R { f: Second }
+const a: First = "apple";
+try { JSON.parse<R>('{"f":"x"}'); } catch (e) { console.log(a, (e as Error).message); }

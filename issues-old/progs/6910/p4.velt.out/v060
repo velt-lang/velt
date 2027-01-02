@@ -1,0 +1,6 @@
+p4.velt:3:3: error: the type `{ log: (string) => void }` does not implement `{ log: (string) => void }`
+  = note: required by `T extends { log: (string) => void }` of function `f`
+
+p4.velt:2:62: error: the type `T` does not implement `{ log: (string) => void }`
+  = note: required by `T extends { log: (string) => void }` of function `g`
+exit 1

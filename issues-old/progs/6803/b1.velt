@@ -1,0 +1,10 @@
+interface Ctx { later(): Promise<number> }
+class Bad implements Ctx { async later(): Promise<number> { throw new Error("no"); } }
+
+// 1. the method itself as a value
+interface P { later?: () => Promise<number> }
+function mk(c: Ctx): P { return { later: c.later }; }
+
+// 2. an arrow, for a Partial of the interface, in a program with a literal of it
+function part(c: Ctx): Partial<Ctx> { return { later: () => c.later() }; }
+const l: Ctx = { async later() { return 6; } };

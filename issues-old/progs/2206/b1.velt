@@ -1,0 +1,10 @@
+interface Ext<T = any> {}
+interface Binding<T = any> { value: T }
+interface Def<T = any> extends Ext<T> { hook?(b: Binding<T>): void }
+function isDef(v: any): v is Def { return v != null; }
+function get(p: any): Def | undefined {
+  let d: Def | undefined;
+  if (isDef(p)) { d = p; }
+  return d;
+}
+get({ hook(b: Binding<number>) { console.log("hook", b.value); } })?.hook?.({ value: 7 });

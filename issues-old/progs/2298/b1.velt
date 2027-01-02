@@ -1,0 +1,1 @@
+function setK(o: any, v: any): void { viaK(o, v); }

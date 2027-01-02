@@ -1,0 +1,194 @@
+// velt/encoding/json (internal): `writeJson<T>`, which appends a value's JSON text to a
+// `StringBuilder`, and `readJson<T>`, which decodes one from a `Reader`; their bodies are
+// generated per type at compile time by velt/encoding/json/generate/write and /read
+// (docs/internals/design/source-generators.md). The code they generate calls the functions
+// imported here. `JSON.stringify` is `writeJson` into a new builder, `JSON.parse` is
+// `parseJsonTop` (std/prelude/json/json.velt).
+
+import { StringBuilder } from "velt/text/string_builder";
+import { JsonKeys } from "velt/encoding/json/key_order";
+import { jsonHeld, recordHasToJSON } from "velt/encoding/json/own_hook";
+import { modifies } from "velt/lang/intrinsics/decorators";
+import {
+  appendJsonBool,
+  appendJsonNumber,
+  appendJsonString,
+  appendJsonUint,
+  appendJsonValue,
+} from "velt/encoding/json/append";
+import {
+  checkJsonTop,
+  jsonGetter,
+  jsonPresent,
+  writeJsonAny,
+  writeJsonMember,
+  writeJsonResult,
+} from "velt/encoding/json/any";
+import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
+import { keepsKeys, noInline, nullAs, recordViewIs, stdUsed } from "velt/lang/intrinsics";
+import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import { Reader } from "velt/encoding/json/reader";
+import {
+  readerFinish,
+  readerReadBool,
+  readerReset,
+  readerSkipLookahead,
+  readerSkipUnknown,
+} from "velt/encoding/json/reader_ops";
+import { JSON_DEPTH, JSON_FAULTED, jsonViewDeep } from "velt/encoding/json/deep";
+import { stackNearlyOut } from "velt/lang/hooks/stack";
+import {
+  JSON_CIRCULAR,
+  JSON_TOO_DEEP,
+  jsonFault,
+  jsonFaulted,
+  jsonThrew,
+  jsonThrow,
+} from "velt/lang/hooks/json_fault";
+import { jsonValueFromReader } from "velt/encoding/json/value_ops";
+import {
+  JsonFail,
+  jsonError,
+  jsonFailed,
+  jsonFailedIn,
+  jsonMissing,
+} from "velt/encoding/json/fail";
+import { readJsonAny } from "velt/encoding/json/read_any";
+import {
+  readJsonAbsent,
+  readJsonBool,
+  readJsonF64,
+  readJsonInt,
+  readJsonNull,
+  readJsonString,
+  readJsonU64,
+  readJsonValue,
+} from "velt/encoding/json/read_scalar";
+import { JSON_FROM_READER, RECORD_JSON_AT, RECORD_JSON_KEYS } from "velt/lang/hooks/keys";
+import { recordFromMap } from "velt/lang/hooks/record";
+
+/** Appends what `JSON.stringify(value)` writes to `w` (one function per type, generated). */
+@modifies("w")
+export declare generated("velt/encoding/json/generate/write") function writeJson<T>(
+  w: StringBuilder,
+  value: T,
+): void;
+
+/**
+ * `writeJson` of the value `JSON.stringify` is given: a dynamic value without a JSON form is a
+ * `TypeError` there, where it is `null` in an array.
+ */
+@modifies("w")
+export declare generated("velt/encoding/json/generate/write") function writeJsonTop<T>(
+  w: StringBuilder,
+  value: T,
+): void;
+
+/**
+ * Nothing at run time: a `T` with no JSON form is the compile error `writeJsonTop<T>` reports
+ * (generated), for a walk of the value as an `any`.
+ */
+export declare generated("velt/encoding/json/generate/write") function checkJsonStringify<T>(): void;
+
+/**
+ * Throws the error that writing a `T` met and kept (std/lang/hooks/json_fault.velt): what a writer
+ * of a whole value ends with. No code where none can be met (generated).
+ */
+export declare generated("velt/encoding/json/generate/fault") function jsonThrowKept<T>(): void;
+
+/**
+ * `writeJson` of a value whose key in its parent is `key`: what a `toJSON(key)` method in it
+ * gets (generated only for the types that reach such a method).
+ */
+export declare generated("velt/encoding/json/generate/write") function writeJsonKeyed<T>(
+  w: StringBuilder,
+  value: T,
+  key: string,
+): void;
+
+/**
+ * What `JSON.parse<T>(text, options)` returns: the `T` that `text` holds, decoded by
+ * `readJson<T>` with the reader's `flags` and nesting limit (`maxDepth`), and nothing but
+ * whitespace after it.
+ */
+export declare generated("velt/encoding/json/generate/read") function parseJsonTop<T>(
+  text: string,
+  flags: i64,
+  maxDepth: i64,
+): T throws JsonError;
+
+/**
+ * Reads one `T` with `r` (one function per type, generated): a `JsonFail` saying what was
+ * expected where, when the value is not a `T`.
+ */
+@modifies("r")
+export declare generated("velt/encoding/json/generate/read") function readJson<T>(
+  r: Reader,
+): T throws JsonFail;
+
+/**
+ * The cycle check (velt/reflect's visits) starts past `JSON_SHALLOW` values that can contain
+ * themselves (`JSON_DEPTH`): a cycle repeats, so it is still found, a few levels deeper, and a
+ * value nested less deep, as most data is, pays for the count only.
+ */
+const JSON_SHALLOW: u64 = 16;
+
+/**
+ * Starts writing a value that can contain itself, whose identity is `id` (0: a value without
+ * one, which is not checked): false when it is being written already or is too deep to write,
+ * which is kept as the error, or an error is kept already (std/lang/hooks/json_fault.velt).
+ */
+export function jsonEnter(id: u64): bool {
+  const d = JSON_DEPTH.get();
+  if (d >= JSON_SHALLOW && !jsonEnterDeep(id)) {
+    return false;
+  }
+  JSON_DEPTH.set(d + 1);
+  return true;
+}
+
+/** `jsonEnter` past `JSON_SHALLOW` values. */
+@noInline
+function jsonEnterDeep(id: u64): bool {
+  if (jsonFaulted()) {
+    return false;
+  }
+  if (stackNearlyOut()) {
+    jsonFault(JSON_TOO_DEEP);
+    return false;
+  }
+  if (id != 0 && !beginVisit(id)) {
+    jsonFault(JSON_CIRCULAR);
+    return false;
+  }
+  return true;
+}
+
+/** Ends what `jsonEnter(id)` started. */
+export function jsonLeave(id: u64): void {
+  const d = JSON_DEPTH.get();
+  if (d == 0) {
+    return;
+  }
+  JSON_DEPTH.set(d - 1);
+  // The values around an error's are ended as they were started.
+  if (((d - 1) & (JSON_FAULTED - 1)) >= JSON_SHALLOW && id != 0) {
+    endVisit();
+  }
+}
+
+/**
+ * Starts writing, as a replacer sees it, a value that can contain itself, whose identity is `id`:
+ * false when it is being written already, or the stack is nearly out (it is then cut as `null`).
+ * A value without an identity (0) is not looked for.
+ */
+export function jsonViewEnter(id: u64): bool {
+  return !jsonViewDeep() && (id == 0 || beginVisit(id));
+}
+
+/** Ends what `jsonViewEnter(id)` started. */
+export function jsonViewLeave(id: u64): void {
+  if (id != 0) {
+    endVisit();
+  }
+}

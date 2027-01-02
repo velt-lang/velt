@@ -1,0 +1,418 @@
+// velt/encoding/json (internal): what the generator of `writeJson` (write.velt) reads off the
+// model: key order and names, which members are left out, which types need the key of a
+// `toJSON(key)`, which can contain themselves, which subclasses can be written.
+
+import { Model, Output, Type, Field } from "velt/generate";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
+
+/** `s` as JSON string text: quoted, with `"`, `\` and control characters escaped. */
+export function jsonQuote(s: string): string {
+  let out = "\"";
+  const n = s.length as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    const c = s.charCodeAt(i);
+    if (c == 34) {
+      out += "\\\"";
+    } else if (c == 92) {
+      out += "\\\\";
+    } else if (c < 32) {
+      out += "\\u" + c.toString(16).padStart(4, "0");
+    } else {
+      out += s.charAt(i);
+    }
+  }
+  return out + "\"";
+}
+
+/** Is `name` an array index (`"0"`, `"404"`, not `"01"`)? JavaScript writes those first. */
+export function isIndex(name: string): bool {
+  const n = name.length as i64;
+  if (n == 0 || n > 10 || (n > 1 && name.charCodeAt(0) == 48)) {
+    return false;
+  }
+  for (let i: i64 = 0; i < n; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 48 || c > 57) {
+      return false;
+    }
+  }
+  return Number(name) < 4294967295;
+}
+
+/**
+ * The fields of `t` in the order its objects' keys are added (`Type.keyOrder`: the order the
+ * program's literals write them in), those an extension adds last.
+ */
+function listed(t: Type): Field[] {
+  const out: Field[] = [];
+  for (const i of t.keyOrder) {
+    out.push(t.fields[i]);
+  }
+  const n = t.fields.length as i64;
+  for (let i = t.keyOrder.length as i64; i < n; i++) {
+    out.push(t.fields[i]);
+  }
+  return out;
+}
+
+/** The fields of `t` in the order JavaScript writes an object's keys: indexes, ascending, first. */
+export function keyOrder(t: Type): Field[] {
+  const idx: Field[] = [];
+  const rest: Field[] = [];
+  for (const f of listed(t)) {
+    if (isIndex(f.name)) {
+      idx.push(f);
+    } else {
+      rest.push(f);
+    }
+  }
+  idx.sort((a, b) => Number(a.name) - Number(b.name));
+  for (const f of rest) {
+    idx.push(f);
+  }
+  return idx;
+}
+
+/** Is `name` written as `v.name` (an identifier), not `v["name"]`? */
+export function isIdentifier(name: string): bool {
+  const n = name.length as i64;
+  if (n == 0) {
+    return false;
+  }
+  for (let i: i64 = 0; i < n; i++) {
+    const c = name.charCodeAt(i);
+    const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+    if (!letter && !(i > 0 && c >= 48 && c <= 57)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The expression reading field `name` of `v`. */
+export function member(out: Output, v: string, name: string): string {
+  return isIdentifier(name) ? `${v}.${name}` : `${v}[${out.literal(name)}]`;
+}
+
+/** Is model type `t` a dynamic value (`any`, `unknown`)? */
+export function isDynamic(t: Type): bool {
+  return t.kind == "any" || t.kind == "unknown";
+}
+
+/** The members of union `t` that are dynamic values (indexes into `arms`). */
+export function dynamicArms(model: Model, t: Type): i64[] {
+  const out: i64[] = [];
+  if (t.kind != "union") {
+    return out;
+  }
+  for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
+    if (isDynamic(model.type(t.arms[i]))) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/** Is the field's key never written: an ES private field (`#x`) or a symbol key? */
+export function hiddenKey(f: Field): bool {
+  return (
+    f.isEsPrivate ||
+    f.name.startsWith("#") ||
+    (f.name.startsWith("[Symbol.") && f.name.endsWith("]")) ||
+    f.name.startsWith("\u{ffff}")
+  );
+}
+
+/**
+ * Is the field left out of every object: an ES private field, a symbol key, a function (one that
+ * may be `null` instead is written then), or a
+ * `never` member (it holds no value, so it is written as an `undefined` is: not at all, as
+ * `console.log` leaves it out; #3121)?
+ */
+export function hidden(model: Model, f: Field): bool {
+  if (hiddenKey(f)) {
+    return true;
+  }
+  const t = model.type(f.type);
+  if (t.kind == "option") {
+    // An option of `never` is the type `null`, and holds it. An optional `never` member
+    // (`n?: never`) is always absent, which JSON leaves out as any absent optional member.
+    return t.literal == "undefined" && unwritten(model.type(t.args[0]));
+  }
+  return unwritten(t) || t.kind == "never";
+}
+
+/**
+ * Is `t` a type whose state is no properties, which JavaScript writes as `{}`: a `Map`, a
+ * `Set`, a `WeakMap`, a `WeakSet`, a `Promise`, an `ArrayBuffer` or a `DataView` (their bytes are
+ * no own properties either)?
+ */
+export function writesEmpty(t: Type): bool {
+  const k = t.kind;
+  if (k == "map" || k == "set" || k == "promise") {
+    return true;
+  }
+  const q = t.qualifiedName;
+  const weak = q == "std/prelude/weak::WeakMap" || q == "std/prelude/weak_set::WeakSet";
+  const bytes =
+    q == "std/lang/typed_array/core::ArrayBuffer" ||
+    q == "std/lang/typed_array/data_view::DataView";
+  return k == "opaque" && (weak || bytes);
+}
+
+/**
+ * Does class `t` extend a collection `writesEmpty` holds? Its inherited fields are the
+ * collection's private state, which JavaScript doesn't write (it has no own properties there):
+ * only its own fields are written.
+ */
+export function extendsCollection(model: Model, t: Type): bool {
+  let b = t.base;
+  for (let n = 0; b >= 0 && n < 64; n++) {
+    const bt = model.type(b);
+    if (writesEmpty(bt)) {
+      return true;
+    }
+    b = bt.base;
+  }
+  return false;
+}
+
+/** Is field `f` of `t` a collection's private state, which a subclass of one leaves out? */
+export function collectionState(model: Model, t: Type, f: Field): bool {
+  return f.stdPrivate && extendsCollection(model, t);
+}
+
+/**
+ * Does class `t` extend `Date`? Its instances are dates to a replacer's view too: their
+ * `toJSON` is `Date`'s signature, so it gives their text.
+ */
+export function extendsDate(model: Model, t: Type): bool {
+  let b = t.base;
+  for (let n = 0; b >= 0 && n < 64; n++) {
+    const bt = model.type(b);
+    if (bt.kind == "date") {
+      return true;
+    }
+    b = bt.base;
+  }
+  return false;
+}
+
+/** The `toJSON` method of `t`, if it has one a generator can call. */
+export function toJsonMethod(t: Type): i64 {
+  for (let i: i64 = 0; i < (t.methods.length as i64); i++) {
+    if (t.methods[i].name == "toJSON") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Can a value of type `id` hold, where a writer reaches it, a value of one of the types
+ * `targets`: through fields (a class's subclasses' too: a field of a class type may hold one),
+ * options, tuples and unions, and with `containers` through array elements and record values
+ * too (`seen`: the types looked at)?
+ */
+export function reaches(
+  model: Model,
+  id: i64,
+  targets: i64[],
+  seen: i64[],
+  containers: bool,
+): bool {
+  if (targets.includes(id)) {
+    return true;
+  }
+  if (seen.includes(id)) {
+    return false;
+  }
+  seen.push(id);
+  const t = model.type(id);
+  const k = t.kind;
+  if (k == "object" || k == "struct" || k == "class") {
+    for (const f of t.fields) {
+      if (reaches(model, f.type, targets, seen, containers)) {
+        return true;
+      }
+    }
+    for (const s of t.subclasses) {
+      if (reaches(model, s, targets, seen, containers)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (k == "option" || (containers && k == "array")) {
+    return reaches(model, t.args[0], targets, seen, containers);
+  }
+  if (containers && k == "record") {
+    return reaches(model, t.args[1], targets, seen, containers);
+  }
+  const parts = k == "tuple" ? t.args : k == "union" ? t.arms : [];
+  for (const a of parts) {
+    if (reaches(model, a, targets, seen, containers)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** `t` and its base classes: what a field of a type that contains `t` may hold it as. */
+function selfTypes(model: Model, t: Type): i64[] {
+  const targets: i64[] = [t.id];
+  for (let b = t.base; b >= 0 && !targets.includes(b); b = model.type(b).base) {
+    targets.push(b);
+  }
+  return targets;
+}
+
+/**
+ * Can a value of type `t` contain itself, through anything a writer follows (`n.next = n`,
+ * `n.kids.push(n)`, `a.push(a)`)? `isRecursive` asks it of an array and a record.
+ */
+export function canContainItself(model: Model, t: Type): bool {
+  const k = t.kind;
+  if (k == "array") {
+    return reaches(model, t.args[0], [t.id], [], true);
+  }
+  if (k == "record") {
+    return reaches(model, t.args[1], [t.id], [], true);
+  }
+  if (k != "object" && k != "struct" && k != "class") {
+    return false;
+  }
+  const targets = selfTypes(model, t);
+  for (const f of t.fields) {
+    if (reaches(model, f.type, targets, [], true)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Does writing a value of type `t` check, by its identity, that it is not being written already
+ * (#3724)? A cycle passes through a value with an identity: an object or class value that holds
+ * itself through fields, options, tuples or unions (a class through a field of a base class's
+ * type too), or an array or record that holds itself (`n.kids.push(n)`: a field-only interface
+ * that holds itself only there is held by value, with no identity of its own). The check
+ * (`jsonEnter`) passes over a value without one.
+ */
+export function isRecursive(model: Model, t: Type): bool {
+  const k = t.kind;
+  if (k == "array" || k == "record") {
+    return canContainItself(model, t);
+  }
+  // A field-only interface is an object type too (the model calls it a struct).
+  if (k != "object" && k != "struct" && k != "class") {
+    return false;
+  }
+  const targets = selfTypes(model, t);
+  for (const f of t.fields) {
+    if (reaches(model, f.type, targets, [], false)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * How `instanceof` names class `t`: its handle, which `instanceof` takes without the type
+ * arguments (narrowing infers them).
+ */
+export function className(t: Type): string {
+  return t.spelling;
+}
+
+/**
+ * The condition under which `v` of class (or `Map`, `Set`) type `t` is an instance of a generic
+ * subclass whose type arguments `t` doesn't give (`class G<T> extends B`), "" when there is none (one
+ * with std's private state is written as the class it is seen as). Its own class tells its fields: it
+ * is written as the `any` it converts to.
+ */
+export function genericTest(model: Model, t: Type, v: string): string {
+  const tests: string[] = [];
+  for (const id of t.genericSubclasses) {
+    const g = model.type(id);
+    if (g.privateField.length == 0) {
+      tests.push(`${v} instanceof ${className(g)}`);
+    }
+  }
+  return tests.join(" || ");
+}
+
+/**
+ * Can a value of type `id` be written (`seen`: the types being looked at)? A subclass that
+ * cannot (std's private state in a field) is written as the class it is seen as. `raw`: written as a replacer sees it, with no `toJSON` called (a value
+ * with one is its fields, or `{}`: always writable).
+ */
+export function writable(model: Model, id: i64, seen: i64[], raw: bool = false): bool {
+  if (seen.includes(id)) {
+    return true;
+  }
+  const t = model.type(id);
+  const k = t.kind;
+  if (k == "number" || k == "boolean" || k == "string" || k == "literal" || k == "enum") {
+    return true;
+  }
+  if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
+    return true;
+  }
+  if (unwritten(t) || isDynamic(t) || k == "interface") {
+    return true;
+  }
+  seen.push(id);
+  if (k == "array" || k == "option") {
+    return writable(model, t.args[0], seen, raw);
+  }
+  if (k == "tuple") {
+    return t.args.every((a) => writable(model, a, seen, raw));
+  }
+  if (k == "union") {
+    return t.arms.every((a) => writable(model, a, seen, raw));
+  }
+  if (k == "record") {
+    return writable(model, t.args[1], seen, raw);
+  }
+  if (writesEmpty(t)) {
+    return true;
+  }
+  const m = toJsonMethod(t);
+  if (raw && (m >= 0 || k == "date")) {
+    return true;
+  }
+  if (m >= 0) {
+    return writable(model, t.methods[m].ret, seen);
+  }
+  return fieldsWritable(model, t, seen, raw);
+}
+
+/**
+ * Does `writeJsonRaw` write a value of `t` with a `toJSON` as `{}`: a `Date` or a std opaque type
+ * (no fields a program sees), or a class whose fields can't be written? A replacer's view of
+ * it then has no members to walk.
+ */
+export function rawEmpty(model: Model, t: Type): bool {
+  if (t.kind == "date" || t.kind == "opaque") {
+    return true;
+  }
+  return !fieldsWritable(model, t, [t.id], true);
+}
+
+/** Can the fields of object, struct or class `t` be written (`writable`'s `seen` and `raw`)? */
+export function fieldsWritable(model: Model, t: Type, seen: i64[], raw: bool): bool {
+  const k = t.kind;
+  if (k == "object" || k == "struct" || k == "class") {
+    for (const f of t.fields) {
+      if (hiddenKey(f) || collectionState(model, t, f)) {
+        continue;
+      }
+      if (!writable(model, f.type, seen, raw)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}

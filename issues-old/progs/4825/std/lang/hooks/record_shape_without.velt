@@ -1,0 +1,246 @@
+// velt/lang/hooks (internal): the shapes that deletes from static shapes, and literal keys added to
+// them, lead to (record_shaped.velt).
+//
+// `const { children, key, ...rest } = props` copies a shaped record and takes `children` and `key`
+// out of the copy, for each record that comes by, and always from the same few shapes. So the shape
+// without them is made once and kept: a table of the program's, keyed by the shape it came from
+// and the keys taken (a shape the compiler makes of a pattern's keys, or for a `delete` the key's
+// place), names it from then on, with the places of the keys it had. Such a shape is as good as a static one: aligned (bit
+// 0 clear), never freed or changed, shared by every record that got it, and itself a shape that a
+// further delete starts from.
+//
+// A key added to a record leads to a kept shape in the same way, where the key is a literal of the
+// program's (`props.children = undefined`): static text, told by its address and length. Of a key
+// made at run time there is no bound, so it gives the record a shape of its own.
+//
+// The table is made at the first such delete or key and holds `PLACES` shapes. A pair that finds no
+// free place in the `TRIES` it may take gets no kept shape (0), and its record a shape of its own:
+// slower, and the same to the program. So a program keeps at most `PLACES` shapes.
+//
+// Threads share the table: a place is set once, from 0 to a finished block, with a compare and
+// swap, and the thread that loses the race for a pair uses the winner's block or the next place.
+// A block that lost is never freed: once per thread racing, at most.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressLoad,
+  addressStore,
+  recordShapeKey,
+  recordShapeLen,
+  recordShapeTag,
+  strByteAt,
+  strByteLen,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { lastingZeroed } from "#mem-lasting";
+
+const PLACES: usize = 512;
+const TRIES: usize = 4;
+
+/** The table's address (0 until the first delete). */
+const TABLE = new Atomic<usize>(0);
+
+function table(): usize {
+  const t = TABLE.load("acquire");
+  if (t != 0) {
+    return t;
+  }
+  const mine = lastingZeroed(PLACES * 8);
+  const won = TABLE.compareExchange(0, mine, "acqrel", "acquire");
+  return won == 0 ? mine : won;
+}
+
+/**
+ * The tag of the key `s` (velt_vir `shape_tag`): its byte length, then its first, last and middle
+ * bytes; 0 for the empty string.
+ */
+export function shapeTag(s: string): u64 {
+  const n = strByteLen(s) as u64;
+  if (n == 0) {
+    return 0;
+  }
+  return n |
+    ((strByteAt(s, 0) as u64) << 32) |
+    ((strByteAt(s, n - 1) as u64) << 40) |
+    ((strByteAt(s, n >> 1) as u64) << 48);
+}
+
+/** The keys of `taken` (a shape) that the shape `from` has: a bit per place in `from`. */
+function keysIn(from: u64, taken: u64): u64 {
+  const n = recordShapeLen(from);
+  const m = recordShapeLen(taken);
+  let mask: u64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    for (let j: usize = 0; j < m; j++) {
+      if (
+        recordShapeTag(from, i) == recordShapeTag(taken, j) &&
+        recordShapeKey<string>(from, i) == recordShapeKey<string>(taken, j)
+      ) {
+        mask |= (1 as u64) << (i as u64);
+      }
+    }
+  }
+  return mask;
+}
+
+/** The number of bits set in `mask`, which has one per key of a shape. */
+function bits(mask: u64): usize {
+  let n: usize = 0;
+  for (let m = mask; m != 0; m &= m - 1) {
+    n++;
+  }
+  return n;
+}
+
+/**
+ * The shape at `from` without the keys whose bits are set in `mask`, which leaves `m` keys, written
+ * at `to`, which has room for it (a count, a tag per key, three words per key). Unsafe: `from` is a
+ * shape, and `to` a block no one else has.
+ */
+export unsafe function writeShapeWithout(from: usize, mask: u64, m: usize, to: usize) {
+  const n = recordShapeLen(from as u64);
+  addressStore<u64>(to, m as u64);
+  let j: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (((mask >> (i as u64)) & 1) == 0) {
+      addressStore<u64>(to + 8 + j * 8, addressLoad<u64>(from + 8 + i * 8));
+      const src = from + 8 + n * 8 + i * 24;
+      const dst = to + 8 + m * 8 + j * 24;
+      addressStore<u64>(dst, addressLoad<u64>(src));
+      addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+      addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+      j++;
+    }
+  }
+}
+
+// A block of the table: the pair, the keys dropped (`keysIn`'s bits) and the address of the shape
+// without them, which is after these words, or `from` itself when it has none of them.
+const DROPPED: usize = 16;
+const RESULT: usize = 24;
+const SHAPE: usize = 32;
+
+/** The bit of a pair's second word that says it is a key added (`addedKey`). */
+const ADDED: u64 = 0x8000000000000000;
+
+/**
+ * The second word of a pair for the added key `key`: its address and length, or 0 when it is not
+ * static text (or longer than 32,767 bytes).
+ */
+function addedKey(key: string): u64 {
+  const len = strByteLen(key) as u64;
+  const at = strWord0(key);
+  if (strWord2(key) != 0 || len == 0 || len > 0x7fff || at >> 48 != 0) {
+    return 0;
+  }
+  return ADDED | (len << 48) | at;
+}
+
+/** The block for the shape `from` (static or kept) with the key `key` after its own. */
+function makeBlockWith(from: u64, added: u64, key: string): usize {
+  const n = recordShapeLen(from);
+  const m = n + 1;
+  const block = lastingZeroed(SHAPE + 8 + m * 32);
+  const s = block + SHAPE;
+  const f = from as usize;
+  // SAFETY: a new block with room for its words and a shape of `m` keys; `from` is a shape of `n`,
+  // whose tags are copied as words and whose keys lie one after another, after the tags.
+  unsafe {
+    addressStore<u64>(block, from);
+    addressStore<u64>(block + 8, added);
+    addressStore<u64>(block + RESULT, s as u64);
+    addressStore<u64>(s, m as u64);
+    for (let i: usize = 0; i < n; i++) {
+      addressStore<u64>(s + 8 + i * 8, addressLoad<u64>(f + 8 + i * 8));
+    }
+    addressStore<u64>(s + 8 + n * 8, shapeTag(key));
+    for (let i: usize = 0; i < n * 3; i++) {
+      addressStore<u64>(s + 8 + m * 8 + i * 8, addressLoad<u64>(f + 8 + n * 8 + i * 8));
+    }
+    const last = s + 8 + m * 8 + n * 24;
+    addressStore<u64>(last, strWord0(key));
+    addressStore<u64>(last + 8, strWord1(key));
+    addressStore<u64>(last + 16, strWord2(key));
+  }
+  return block;
+}
+
+/**
+ * The block for the shape `from` (static or kept) without the keys `taken`: a shape's address, or
+ * below 8 the place of one key in `from`.
+ */
+function makeBlock(from: u64, taken: u64): usize {
+  const mask = taken < 8 ? (1 as u64) << taken : keysIn(from, taken);
+  const m = recordShapeLen(from) - bits(mask);
+  const block = lastingZeroed(SHAPE + 8 + m * 32);
+  // SAFETY: a new block with room for its words and a shape of `m` keys.
+  unsafe {
+    addressStore<u64>(block, from);
+    addressStore<u64>(block + 8, taken);
+    addressStore<u64>(block + DROPPED, mask);
+    addressStore<u64>(block + RESULT, mask == 0 ? from : (block + SHAPE) as u64);
+    writeShapeWithout(from as usize, mask, m, block + SHAPE);
+  }
+  return block;
+}
+
+/** The block of `from` and `taken` (`makeBlock`), made the first time, or 0 (module docs). */
+export function blockWithout(from: u64, taken: u64): usize {
+  return blockOf(from, taken, "");
+}
+
+/** The block of the pair `from` and `taken`, made the first time: `key` is the key a pair adds. */
+function blockOf(from: u64, taken: u64, key: string): usize {
+  const t = table();
+  let at = (((from >> 3) ^ (from >> 12) ^ (taken >> 3) ^ (taken << 4)) as usize) % PLACES;
+  let made: usize = 0;
+  for (let k: usize = 0; k < TRIES; k++) {
+    const place = t + at * 8;
+    // SAFETY: a word of the table, which is never freed.
+    let block = unsafe { addressAtomicLoad<usize>(place, "acquire") };
+    if (block == 0) {
+      if (made == 0) {
+        made = (taken & ADDED) != 0 ? makeBlockWith(from, taken, key) : makeBlock(from, taken);
+      }
+      // SAFETY: as above.
+      block = unsafe { addressAtomicCas<usize>(place, 0, made, "acqrel", "acquire") };
+      if (block == 0) {
+        return made;
+      }
+    }
+    // SAFETY: a finished block, never freed: its first words are its pair.
+    if (unsafe { addressLoad<u64>(block) == from && addressLoad<u64>(block + 8) == taken }) {
+      return block;
+    }
+    at = (at + 1) % PLACES;
+  }
+  return 0;
+}
+
+/** The keys a `block` drops: a bit per place in the shape it is for. */
+export function blockDropped(block: usize): u64 {
+  // SAFETY: a finished block, never freed.
+  return unsafe { addressLoad<u64>(block + DROPPED) };
+}
+
+/** The shape a `block` leads to. */
+export function blockShape(block: usize): u64 {
+  // SAFETY: as `blockDropped`.
+  return unsafe { addressLoad<u64>(block + RESULT) };
+}
+
+/** The kept shape of `from` (static or kept: aligned) without its key `drop`, or 0 (module docs). */
+export function shapeWithout(from: u64, drop: usize): u64 {
+  const block = blockWithout(from, drop as u64);
+  return block == 0 ? 0 : blockShape(block);
+}
+
+/** The kept shape of `from` (static or kept) with `key`, which it lacks, last; or 0 (module docs). */
+export function shapeWith(from: u64, key: string): u64 {
+  const added = addedKey(key);
+  const block = added == 0 ? 0 : blockOf(from, added, key);
+  return block == 0 ? 0 : blockShape(block);
+}

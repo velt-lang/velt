@@ -1,0 +1,18 @@
+class Base {
+  constructor() {
+    this.show();
+  }
+  show(): void {}
+}
+class Sub extends Base {
+  n: number = 5;
+  s: string = "x";
+  b: boolean = true;
+  override show(): void {
+    console.log(typeof this.n, this.n, this.n + 1, this.n === undefined);
+    console.log(typeof this.s, JSON.stringify(this.s), `[${this.s}]`, this.s === undefined);
+    console.log(typeof this.b, this.b, !this.b, this.b === undefined);
+  }
+}
+const o = new Sub();
+console.log(o.n, o.s, o.b);

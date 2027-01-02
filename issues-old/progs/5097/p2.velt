@@ -1,0 +1,3 @@
+const a = BigInt(5);
+const b = BigInt(5);
+const s: string = a.compareTo(b);

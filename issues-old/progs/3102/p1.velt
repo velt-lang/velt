@@ -1,0 +1,5 @@
+class Foo { x = 1; }
+const a: any = Foo;
+console.log(String(a).startsWith("class"));
+const b: any = new Foo();
+console.log(String(b), Object.prototype.toString.call(b));

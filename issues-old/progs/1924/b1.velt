@@ -1,0 +1,5 @@
+extend ((a: number) => string) {
+  exact(): string {
+    return "exact";
+  }
+}

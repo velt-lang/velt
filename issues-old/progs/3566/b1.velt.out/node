@@ -1,0 +1,3 @@
+true none 2
+[ 'b', undefined, index: 0, input: 'b', groups: undefined ]
+exit 0

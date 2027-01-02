@@ -1,0 +1,8 @@
+function* g(xs: number[]): Generator<number> { yield xs[0]; yield xs[1]; }
+const xs = [1, 2];
+[xs[1], xs[0]] = g(xs);           // Node: [ 1, 1 ], Velt: [ 2, 1 ]
+const ys = [1, 2];
+[ys[1], ys[0]] = ys.values();     // Node: [ 1, 1 ], Velt: [ 2, 1 ]
+function f(v: Iterable<number>, zs: number[]): void { [zs[1], zs[0]] = v; }
+const zs = [1, 2];
+f(zs, zs);                        // Node: [ 1, 1 ], Velt: [ 2, 1 ]

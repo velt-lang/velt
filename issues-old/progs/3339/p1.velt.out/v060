@@ -1,0 +1,2 @@
+panic: TypeError: Converting circular structure to JSON at <generated>/std/encoding/json/generated/1.velt:5:1
+exit 101

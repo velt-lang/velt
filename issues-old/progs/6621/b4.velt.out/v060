@@ -1,0 +1,2 @@
+{ back: <ref *1> N { next: { back: [Circular *1] } } }
+exit 0

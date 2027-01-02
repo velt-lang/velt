@@ -1,0 +1,475 @@
+// velt/lang/hooks (internal): a worker's run queue in the executor in Velt (sched.velt, #2649
+// step 3), ported in #2706 from the runtime's executor (its queue.rs; deleted in #2649 D1):
+// input first (tasks woken by I/O, timers or other threads), then output and the work tasks made
+// (writers woken by room to write; spawned, woken while they ran, moved over from another
+// worker), each in the order it came, both linked through the tasks' `T_NEXT`.
+//
+// - A task woken by the task running runs next, from a one-task slot (`pushNext`), as with
+//   tokio's LIFO slot: a chain of request and reply between tasks does not wait behind the whole
+//   queue at each step. At most `NEXT_RUNS` in a row, so two tasks waking each other cannot hold
+//   the worker. Only with other threads at the queues (`pushNext`, `popNextOwn`).
+// - The second queue waits only while input never runs out, and not for long: every `TRICKLE`th
+//   task comes from it, and once it has waited `FAIR` a fair pass runs every task it holds. Its
+//   clock is the worker's reactor turns (`E_NOW`, `tick`): the wait counts from the first turn
+//   that finds both queues holding tasks, so a push or pop reads no clock and stores no time.
+//
+// With more than one thread at the queues (`t.M_SHARED`: other workers borrow input and the
+// monitor rescues a stalled worker's tasks), each queue has a lock (`E_QLOCK`) that its worker
+// takes for each operation and others only try, except for the slot, which the worker fills and
+// empties with a swap (`pushNext`, `popNextOwn`); with one worker and no monitor (`E_MODE` 0),
+// none is taken, and the second queue is not counted either (`E_RLEN`: what the spread and the
+// monitor read): there it counts tasks spawned not yet run, an estimate (sched_tick.velt
+// `interval`), and a fair pass counts the queue when it starts.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as fd from "./sched_feeds";
+import * as gb from "./sched_gather";
+import * as hr from "./sched_node_handed";
+import * as m from "./sched_mem";
+import * as sf from "./sched_spawn_first";
+import * as t from "./sched_task";
+import * as ta from "./sched_turn_ack";
+import * as to from "./sched_turn_order";
+import * as tt from "./sched_turn_transit";
+import * as tw from "./sched_turn_work";
+import * as wk from "./sched_wake";
+
+/** How long the second queue may wait behind the first before a fair pass (nanoseconds). */
+const FAIR: usize = 10000000;
+/** One task in this many comes from the second queue while both hold tasks. */
+const TRICKLE: usize = 61;
+/** Tasks in a row from the slot for the next task, before the queue gets a turn. */
+export const NEXT_RUNS: usize = 3;
+
+/** Takes worker `e`'s queue lock when queues are shared (`mode`: its `E_MODE`). */
+@inline("always")
+export function lock(e: usize, mode: u32): void {
+  if ((mode & t.M_SHARED) !== 0) {
+    lockSlow(e);
+  }
+}
+
+@noInline
+function lockSlow(e: usize): void {
+  m.spinLock(e + t.E_QLOCK);
+}
+
+/** Gives worker `e`'s queue lock back (`mode` as `lock`'s). */
+@inline("always")
+export function unlock(e: usize, mode: u32): void {
+  if ((mode & t.M_SHARED) !== 0) {
+    m.store32(e + t.E_QLOCK, 0);
+  }
+}
+
+/** Takes worker `e`'s queue lock if it is free (another thread's look at it): whether it did. */
+export function tryLock(e: usize): bool {
+  return m.cas32(e + t.E_QLOCK, 0, 1) === 0;
+}
+
+/** Appends task `k` to the second queue (work this worker's tasks made; `mode`: its `E_MODE`). */
+@inline("always")
+export function pushRest(e: usize, k: usize, mode: u32): void {
+  m.st(k + t.T_NEXT, 0);
+  const tail = m.ld(e + t.E_TAIL);
+  if (tail === 0) {
+    m.st(e + t.E_HEAD, k);
+  } else {
+    m.st(tail + t.T_NEXT, k);
+  }
+  m.st(e + t.E_TAIL, k);
+  if (mode !== 0) {
+    t.bump(e + t.E_RLEN, 1);
+  }
+}
+
+/** Appends task `k` to the input queue. */
+@inline("always")
+export function pushIo(e: usize, k: usize): void {
+  m.st(k + t.T_NEXT, 0);
+  const tail = m.ld(e + t.E_ITAIL);
+  if (tail === 0) {
+    m.st(e + t.E_IHEAD, k);
+  } else {
+    m.st(tail + t.T_NEXT, k);
+  }
+  m.st(e + t.E_ITAIL, k);
+  t.bump(e + t.E_ILEN, 1);
+  m.st(e + t.E_QSLOW, 1);
+}
+
+/**
+ * Makes task `k` (woken by the task running) the next to run, unless a task woken before it
+ * holds that slot: `k` then joins the input behind it, so tasks one poll wakes in turn run in
+ * turn, as Node runs the reactions of promises settled in turn (#2968; the later wake took the
+ * slot, and ran first). Both are marked BATCHED: until their poll ends, a task woken in a batch
+ * queues its own wakes behind the input too (sched_task.velt). The task running is marked FEEDS:
+ * until the input runs dry, its later polls' wakes queue behind the earlier ones as well
+ * (sched_feeds.velt, #4488). Only with other threads at the queues (`E_MODE` not 0), where the
+ * slot keeps a wake on the waker's worker: one thread queues a woken task at the end of the
+ * second queue, in the order of the wakes (sched_task.velt `schedule`). With the slot, 64
+ * callers making requests of 4 owner tasks (bench/async/pingpong_pinned.velt) took a step of each
+ * owner per request instead of one per batch (1.71G instructions against 1.34G).
+ *
+ * From worker `e`'s own thread (`mode`: its `E_MODE`), without the queue lock: only this thread
+ * fills the slot, and another takes its task only with a swap (sched_take.velt `takeHalf`), so a
+ * slot read empty stays empty until this thread fills it. The lock is taken only to queue a task
+ * on the input. `E_QSLOW` is set by this thread alone or under the lock, and only this thread
+ * clears it.
+ */
+@inline("always")
+export function pushNext(e: usize, k: usize, mode: u32): void {
+  const before = m.loadRelaxed(e + t.E_NEXT);
+  const cur = m.ld(e + t.E_CURRENT);
+  if (before !== 0) {
+    // (A rescue may have taken `before` meanwhile: its mark is then only an extra wait.)
+    m.or32(before + t.T_FLAGS, t.BATCHED);
+    m.or32(k + t.T_FLAGS, t.BATCHED);
+  } else if (
+    cur === 0 || (m.ld32(cur + t.T_FLAGS) & (t.BATCHED | t.FEEDS)) === 0 || !fd.behind(e, cur)
+  ) {
+    m.swap(e + t.E_NEXT, k);
+    m.st(e + t.E_QSLOW, 1);
+    return;
+  }
+  // Behind the task woken before it; or woken in a batch, the task running sends its own wake
+  // behind the batch's others (a caller answered with others reaches its owner after theirs, so
+  // the owner takes them in one turn); or the running task's earlier wakes wait on the input.
+  fd.feeds(cur);
+  lock(e, mode);
+  pushIo(e, k);
+  sf.inputInPoll(e);
+  unlock(e, mode);
+}
+
+/**
+ * The slot's task, taken by worker `e`'s own thread without the queue lock when `pop` would take
+ * it (0: take the lock and `pop`): no fair pass under way, not fresh (the monitor's watch), and
+ * either fewer than `NEXT_RUNS` in a row or both queues empty (at the limit `popSlow` gives the
+ * queues their turn first; with both empty it takes the slot's task back: the same counts are
+ * left here). Other threads only take tasks away, so what is read here can only have emptied.
+ * The task is looked at only once the swap made it this thread's: a rescue may have taken it
+ * from the slot and run it meanwhile.
+ */
+@inline("always")
+export function popNextOwn(e: usize): usize {
+  if (m.loadRelaxed(e + t.E_NEXT) === 0 || m.ld(e + t.E_FAIR_LEFT) !== 0) {
+    return 0;
+  }
+  const runs = m.ld(e + t.E_NEXT_RUNS);
+  if (runs >= NEXT_RUNS && (m.loadRelaxed(e + t.E_IHEAD) | m.loadRelaxed(e + t.E_HEAD)) !== 0) {
+    return 0;
+  }
+  const k = m.swap(e + t.E_NEXT, 0);
+  if (k === 0) {
+    return 0;
+  }
+  if (t.fresh(k)) {
+    // Its first poll is the monitor's to watch (`pop` under the lock): back in the slot, which
+    // only this thread fills.
+    m.swap(e + t.E_NEXT, k);
+    return 0;
+  }
+  if (runs < NEXT_RUNS) {
+    m.st(e + t.E_NEXT_RUNS, runs + 1);
+    return k;
+  }
+  m.st(e + t.E_NEXT_RUNS, 0);
+  m.st(e + t.E_QSLOW, 0);
+  m.st(e + t.E_SINCE_REST, 0);
+  return k;
+}
+
+/** Takes the first task of the second queue (0: none; `mode` as `pushRest`'s). */
+@inline("always")
+export function popRest(e: usize, mode: u32): usize {
+  const k = m.ld(e + t.E_HEAD);
+  if (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(e + t.E_HEAD, next);
+    if (next === 0) {
+      m.st(e + t.E_TAIL, 0);
+      // Every task it held ran: the fair pass's wait (`tick`) ends (#4459).
+      m.st(e + t.E_FAIR_DUE, 0);
+    }
+    if (mode !== 0) {
+      m.st(e + t.E_RLEN, m.ld(e + t.E_RLEN) - 1);
+    }
+  }
+  return k;
+}
+
+/**
+ * Task `k` left worker `e`'s second queue, taken by another worker or to run out of turn (the
+ * queue locked): when it is the last task spawned, input taken later waits for no spawn
+ * (sched_spawn_first.velt). A task popped to run drops the mark at its first poll (`started`).
+ */
+@inline("always")
+export function left(e: usize, k: usize): void {
+  if (k === m.ld(e + t.E_SPAWNED)) {
+    m.st(e + t.E_SPAWNED, 0);
+  }
+}
+
+/** Takes the first task of the input queue (0: none). */
+@inline("always")
+export function popIo(e: usize): usize {
+  const k = m.ld(e + t.E_IHEAD);
+  if (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(e + t.E_IHEAD, next);
+    if (next === 0) {
+      m.st(e + t.E_ITAIL, 0);
+      // The input ran out: the second queue runs next, and the fair pass's wait (`tick`) ends.
+      m.st(e + t.E_FAIR_DUE, 0);
+    }
+    m.st(e + t.E_ILEN, m.ld(e + t.E_ILEN) - 1);
+  }
+  return k;
+}
+
+/** The next task to run (the queue locked; `mode`: its `E_MODE`), 0 when there is none. */
+@inline("always")
+export function pop(e: usize, mode: u32): usize {
+  if (m.ld(e + t.E_QSLOW) !== 0) {
+    return popSlow(e, mode);
+  }
+  // Only the second queue holds tasks (its count since the last is 0 then).
+  return popRest(e, mode);
+}
+
+/**
+ * Does a decision wait with an unclaimed rejection listed, so that pops take the turn's work first
+ * (sched_turn_order.velt)? Two relaxed loads, on the slow path only.
+ */
+@inline("always")
+function ordered(): bool {
+  return stdUsed("handedRejections") && tw.waiting() && hr.unclaimed();
+}
+
+/** The fair pass on worker `e`, with `left` tasks to go, takes one; the next waits `FAIR` again. */
+@inline("always")
+export function passTook(e: usize, left: usize): void {
+  m.st(e + t.E_FAIR_LEFT, left - 1);
+  if (left === 1) {
+    m.st(e + t.E_FAIR_DUE, m.ld(e + t.E_NOW) + FAIR);
+  }
+}
+
+/** The next task of the two queues: input, but every `TRICKLE`th from the second. */
+@inline("always")
+function popPlain(e: usize, mode: u32): usize {
+  if (m.ld(e + t.E_IHEAD) === 0 || m.ld(e + t.E_SINCE_REST) >= TRICKLE) {
+    const k = popRest(e, mode);
+    if (k !== 0) {
+      m.st(e + t.E_SINCE_REST, 0);
+      return k;
+    }
+  }
+  const k = popIo(e);
+  if (k !== 0) {
+    t.bump(e + t.E_SINCE_REST, 1);
+  }
+  return k;
+}
+
+/**
+ * `pop` with input queued, a fair pass under way, a task in the slot or the slot's run count to
+ * reset.
+ */
+@noInline
+function popSlow(e: usize, mode: u32): usize {
+  if (ordered()) {
+    // The turn's work first (sched_turn_order.velt).
+    const old = to.oldFirst(e, mode);
+    if (old !== 0) {
+      return old;
+    }
+  }
+  const left = m.ld(e + t.E_FAIR_LEFT);
+  if (left > 0) {
+    passTook(e, left);
+    const k = popRest(e, mode);
+    if (k !== 0) {
+      return k;
+    }
+    m.st(e + t.E_FAIR_LEFT, 0);
+  }
+  // Plain: the worker's own thread under its queue lock. Other threads take the slot only under
+  // that lock (sched_take.velt `takeHalf`, `takeAll`), and its lock-free writers (`pushNext`,
+  // `popNextOwn`) are this thread.
+  const next = m.ld(e + t.E_NEXT);
+  if (next !== 0) {
+    m.st(e + t.E_NEXT, 0);
+    const runs = to.slotRuns(m.ld(e + t.E_NEXT_RUNS), NEXT_RUNS);
+    if (runs < NEXT_RUNS) {
+      m.st(e + t.E_NEXT_RUNS, runs + 1);
+      return next;
+    }
+  }
+  m.st(e + t.E_NEXT_RUNS, 0);
+  // The queues' turn (after `NEXT_RUNS` from the slot), then the slot's task behind the input: two
+  // tasks waking each other through the slot give a task of the second queue its turn too. (When
+  // the slot's task went through the input queue and was taken back at once, a task spawned on
+  // the worker never ran while they did: input came first, and the count since the second queue
+  // started over each time.)
+  let k = popPlain(e, mode);
+  if (next !== 0) {
+    if (k === 0) {
+      k = next;
+    } else {
+      pushIo(e, next);
+    }
+  }
+  if (m.ld(e + t.E_IHEAD) === 0 && m.ld(e + t.E_FAIR_LEFT) === 0 && !ordered()) {
+    // Back to the fast path: nothing in the slot, no input, no fair pass, nothing to order.
+    m.st(e + t.E_QSLOW, 0);
+    m.st(e + t.E_SINCE_REST, 0);
+  }
+  return k;
+}
+
+/**
+ * At each reactor turn (its time in `E_NOW`): the second queue's wait starts when the turn finds
+ * both queues holding tasks, ends when the second empties (`popRest`) or the turn finds it empty,
+ * and once it reached `FAIR` a fair pass starts. (A wait the queue's emptying between two turns
+ * did not end gave a yield queued just now a pass ahead of the timers due: #4459.)
+ */
+export function tick(e: usize, mode: u32): void {
+  if (m.ld(e + t.E_HEAD) === 0) {
+    m.st(e + t.E_FAIR_DUE, 0);
+    return;
+  }
+  if (m.ld(e + t.E_FAIR_LEFT) !== 0 || m.ld(e + t.E_IHEAD) === 0) {
+    return;
+  }
+  const due = m.ld(e + t.E_FAIR_DUE);
+  const now = m.ld(e + t.E_NOW);
+  if (due === 0) {
+    m.st(e + t.E_FAIR_DUE, now + FAIR);
+  } else if (now >= due) {
+    m.st(e + t.E_FAIR_LEFT, mode !== 0 ? m.ld(e + t.E_RLEN) : sf.countRest(e));
+    m.st(e + t.E_QSLOW, 1);
+  }
+}
+
+/** Tasks queued on worker `e` (its queue locked; with other threads at the executor). */
+@inline("always")
+export function len(e: usize): usize {
+  return m.ld(e + t.E_ILEN) + m.ld(e + t.E_RLEN) + (m.ld(e + t.E_NEXT) !== 0 ? 1 : 0);
+}
+
+/** Input waiting on worker `e` (the input queue and the slot). */
+@inline("always")
+export function input(e: usize): usize {
+  return m.ld(e + t.E_ILEN) + (m.ld(e + t.E_NEXT) !== 0 ? 1 : 0);
+}
+
+/**
+ * Are worker `e`'s queues empty, read by its own thread without the lock? Only that thread
+ * queues tasks there (other threads use its inbox), and other threads only take them away, so
+ * empty stays empty until it queues one (a task put back by another thread's take was queued).
+ * The three words are read one by one: a rescue that moves the slot's task to the input queue
+ * between the reads (sched_take.velt `takeHalf`) and leaves a pinned task there can make it read
+ * empty. That task is not lost: the next I/O tick's step takes it (`IO_INTERVAL` polls at most).
+ */
+@inline("always")
+export function ownEmpty(e: usize): bool {
+  return (
+    (m.loadRelaxed(e + t.E_HEAD) | m.loadRelaxed(e + t.E_IHEAD) | m.loadRelaxed(e + t.E_NEXT)) === 0
+  );
+}
+
+/** Has worker `e` a task queued (read from any thread: a hint)? */
+@inline("always")
+export function any(e: usize): bool {
+  return (m.load(e + t.E_HEAD) | m.load(e + t.E_IHEAD) | m.load(e + t.E_NEXT)) !== 0;
+}
+
+/**
+ * Moves the inbox (tasks woken or moved here from other threads), in the order they came, to the
+ * input queue (the queue locked).
+ */
+export function takeInbox(e: usize): void {
+  // The turn's work (sched_turn_work.velt).
+  tw.takingInbox(e);
+  let k = m.takeStack(e + t.E_INBOX);
+  // The stack is last in first out.
+  let rev: usize = 0;
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(k + t.T_NEXT, rev);
+    rev = k;
+    k = next;
+  }
+  if (rev === 0) {
+    return;
+  }
+  if (m.ld(e + t.E_SPAWNED) !== 0) {
+    // After the tasks spawned before it (#4455).
+    sf.spawnsFirst(e);
+  }
+  // The run of takes that each found the worker with nothing else queued (sched_gather.velt).
+  m.st(e + t.E_IDLE_RUN, ownEmpty(e) ? m.ld(e + t.E_IDLE_RUN) + 1 : 0);
+  const g = m.ld(e + t.E_MAIN);
+  if (e !== g && gb.gathers(e, g)) {
+    gather(e, g, rev);
+    return;
+  }
+  while (rev !== 0) {
+    const next = m.ld(rev + t.T_NEXT);
+    pushIo(e, rev);
+    rev = next;
+  }
+}
+
+/** `takeInbox` on idle worker `e`: the tasks of chain `k` that may go back to worker 0 (`g`) go. */
+@noInline
+function gather(e: usize, g: usize, k: usize): void {
+  // The turn's work (sched_turn_ack.velt): its own inbox, so its acknowledgement can't change.
+  const moving = ta.leaving();
+  let gave = false;
+  k = tt.away(tt.taking(e), k);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    if (gb.give(e, g, k, moving)) {
+      gave = true;
+    } else {
+      tt.kept(k);
+      pushIo(e, k);
+    }
+    k = next;
+  }
+  ta.landed(moving);
+  if (gave) {
+    wk.unpark(g);
+  }
+}
+
+/**
+ * Counts worker `e`'s queues again (the queue locked), as the shared mode keeps them, when a
+ * lazy worker 0 takes it on (sched_loop.velt `adopt`): the slow path takes the next pop.
+ */
+export function recount(e: usize): void {
+  let n: usize = 0;
+  let k = m.ld(e + t.E_IHEAD);
+  while (k !== 0) {
+    n++;
+    k = m.ld(k + t.T_NEXT);
+  }
+  m.st(e + t.E_ILEN, n);
+  m.st(e + t.E_RLEN, sf.countRest(e));
+  m.st(e + t.E_QSLOW, 1);
+}
+
+/** Reverses a chain of tasks linked through `T_NEXT`: its new first. */
+export function reverse(k: usize): usize {
+  let rev: usize = 0;
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(k + t.T_NEXT, rev);
+    rev = k;
+    k = next;
+  }
+  return rev;
+}

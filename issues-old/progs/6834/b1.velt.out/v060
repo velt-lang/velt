@@ -1,0 +1,2 @@
+b1.velt:7:16: error: expected `:` or `(`, found `!`
+exit 1

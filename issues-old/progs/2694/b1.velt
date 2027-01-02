@@ -1,0 +1,17 @@
+type S = { value: number };
+const rec: Record<string, S> = { a: { value: 1 } };
+function id<T>(x: T): T { return x; }
+function first<T>(xs: T[]): T { return xs[0]; }
+function sum(a: S[]): number { return a.length; }
+const k = (s: string) => s;
+console.log(Object.keys(rec).map((key) => rec[key])[0].value); // a common shape
+const get = (key: string) => rec[key];
+console.log(get("a").value);
+function get2(key: string) { return rec[key]; }
+console.log(get2("a").value);
+console.log(id(rec[k("a")]).value);
+console.log(first([rec[k("a")]]).value);
+const xs = [rec[k("a")]];
+console.log(sum(xs));
+const c = true;
+console.log((c ? rec["a"] : rec["a"]).value);

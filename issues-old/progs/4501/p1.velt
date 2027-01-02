@@ -1,0 +1,4 @@
+const a: any = [1, "a"];
+const t = a as [number, string];
+(a as any[]).push(3);
+console.log(t.length);

@@ -1,0 +1,4 @@
+class A { m?(): number; }
+class B extends A { m(): number { return 1; } }
+const b: A = new B();
+console.log(b.m ? b.m() : 0);

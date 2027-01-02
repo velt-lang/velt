@@ -1,0 +1,2 @@
+type Det<E, N extends keyof E> = E[N] extends Def<infer D> ? D : never;
+const f: Emit<S> = <N extends Names<S>>(n: N) => { const v = null as unknown as Det<S, N>; };

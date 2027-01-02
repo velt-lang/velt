@@ -1,0 +1,2 @@
+p3.velt:1:13: error: the property name "[Symbol.toStringTag]" is not supported in an object type: Velt uses names starting with `#` and `[Symbol.` for private names and symbol keys (a `Record<string, V>` may hold it)
+exit 1

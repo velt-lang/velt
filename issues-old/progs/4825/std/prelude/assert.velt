@@ -1,0 +1,64 @@
+// Prelude: assertions for tests and invariants. A failed one throws an `AssertionError`, as
+// Node's `assert` does: `velt test` reports it as the test's failure and runs the next test;
+// elsewhere it is an uncaught error like any other (exit code 1).
+
+import { inspect } from "velt/lang/intrinsics";
+import { ERROR_NAME } from "velt/lang/hooks/error";
+import { equalByContent } from "velt/lang/equal/generated";
+
+/** What a failed `assert`, `assertEq` or `assertThrows` throws (Node's `AssertionError`). */
+export class AssertionError extends Error {
+  /** An `AssertionError` with `message`, named `"AssertionError"`. */
+  constructor(message: string) {
+    super(message);
+    // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
+    // the accessor a subclass may override.
+    this[ERROR_NAME]("AssertionError");
+  }
+}
+
+/** Throws an `AssertionError` with `msg` unless `cond` is true. */
+export function assert(cond: bool, msg: string = "assertion failed") {
+  if (!cond) {
+    throw new AssertionError(msg);
+  }
+}
+
+/**
+ * Deep equality (`deepEqual`: contents, not identity). On failure throws an `AssertionError`
+ * whose message shows both values, as Node's `util.inspect` writes them (`'a'`, `[ 1, 2 ]`).
+ */
+export function assertEq<T>(left: T, right: T, msg: string = "assertEq failed") {
+  if (!equalByContent(left, right)) {
+    const l = inspect(left);
+    const r = inspect(right);
+    throw new AssertionError(`${msg}\n  left: ${l}\n right: ${r}`);
+  }
+}
+
+/**
+ * Deep (structural) equality, like Node's `util.isDeepStrictEqual`: arrays, structs, object
+ * literals and class instances compare their contents, recursively (objects of two classes
+ * differ); `Map`, `Set` and `Record` their entries in any order; a `Date` its time, a typed array
+ * its elements, a bigint its value; numbers with `Object.is` (`0` doesn't equal `-0`). A proxy
+ * compares through its traps, as in Node: one with no traps equals its target. A trap that throws
+ * ends the program with its error (Node passes it to the caller; `deepEqual` declares none). `==`
+ * compares every object by identity, like JS.
+ */
+export function deepEqual<T>(a: T, b: T): bool {
+  return equalByContent(a, b);
+}
+
+/**
+ * Calls `f` and returns the error it throws, so a test can check it
+ * (`assertEq(assertThrows(() => parse("x")).message, "bad input")`); throws an
+ * `AssertionError` if `f` returns normally.
+ */
+export function assertThrows<R>(f: () => R, msg: string = "expected an error"): Error {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  throw new AssertionError(msg);
+}

@@ -1,0 +1,7 @@
+const f = (a: number, b: number) => a + b; function g(x: string) {}
+console.log(f.length, f.name, g.length, g.name);
+class X { static tag = "t"; }
+try { (X as any)(); } catch (e) { console.log((e as Error).message); }
+const u: unknown = new Error("s"); console.log(typeof (u as { stack?: string }).stack);
+const r: any = Object.create(null); console.log(r.toString, r.hasOwnProperty);
+const x: any = new X(); console.log(x.constructor.tag, Symbol("q").toString());

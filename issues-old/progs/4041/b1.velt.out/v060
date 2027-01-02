@@ -1,0 +1,6 @@
+b1.velt:3:21: error: cannot find class `f` in this scope
+
+b1.velt:5:23: error: cannot find class `fe` in this scope
+
+b1.velt:7:23: error: cannot find class `M` in this scope
+exit 1

@@ -1,0 +1,5 @@
+eval g
+eval h
+inspect
+I 2
+exit 0

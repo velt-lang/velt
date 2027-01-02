@@ -1,0 +1,37 @@
+// velt/lang/hooks (tests): a blocking pool thread that read an `RwLock` gives its block of reader
+// slots back when it ends (sched_blocking.velt, rw_self.velt `releaseThread`), run by
+// `velt test std/`. It waits for the thread's keep-alive (10 s).
+import { describe, expect, it } from "velt/test";
+import * as pool from "velt/lang/hooks/sched_blocking";
+import { rwRead, rwReadUnlock, WORDS } from "velt/lang/hooks/rw_read";
+import * as h from "velt/lang/hooks/rw_reader";
+import * as mr from "velt/lang/hooks/mem_raw";
+import { K_USED } from "velt/lang/hooks/rw_self";
+
+describe("a pool thread that read", () => {
+  it("gives its block back when it ends", async () => {
+    if (!pool.supported()) {
+      return;
+    }
+    const p = mr.lastingZeroed(WORDS * 8);
+    const block = await pool.run(() => {
+      const how = rwRead(p, 0);
+      rwReadUnlock(p, how);
+      return h.slot0(h.reader());
+    });
+    expect(mr.ld(block + K_USED)).toBe(1);
+    // The thread ends after its keep-alive; once it has, its block is free (another thread may
+    // claim it at once after).
+    const start = performance.now();
+    let woken = false;
+    while (mr.ld(block + K_USED) !== 0 && performance.now() - start < 15000) {
+      if (!woken && performance.now() - start > 8000) {
+        // A wake with no job leaves the keep-alive as it is.
+        woken = true;
+        pool.wakeIdle();
+      }
+      await yieldNow();
+    }
+    expect(mr.ld(block + K_USED)).toBe(0);
+  });
+});

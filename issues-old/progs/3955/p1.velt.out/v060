@@ -1,0 +1,2 @@
+panic: TypeError: o.ob is not a function
+exit 101

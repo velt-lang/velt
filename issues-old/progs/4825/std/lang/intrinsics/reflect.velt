@@ -1,0 +1,61 @@
+// velt/lang/intrinsics (internal): what a dynamic value holds at run time, read from its type
+// descriptor's reflection slot (velt_vir `any_reflect.rs`), and the identity of a value. The
+// public API over them is velt/reflect.
+
+import { intrinsic } from "./decorators";
+
+/**
+ * What `value` holds, as `kind|repr|name|hooks` (`hooks` comma-separated), then `|own` for a
+ * class with a text of its own (a `toString` or `[Symbol.toPrimitive]` no JavaScript built-in
+ * declares, for `console.log`'s `%s`), then `|state` (after an empty `own` field without one)
+ * for a class whose entries leave out what it holds (a `DataView`, an `ArrayBuffer`, a weak
+ * collection, a subclass of those or of a `Map` or a `Set`, for `deepEqual`): the text
+ * velt/reflect's `typeOf` splits.
+ */
+@intrinsic
+export declare function anyReflectInfo(value: any): string;
+
+/** How many entries `value` lists, or -1 when it cannot list them (velt/reflect `entryCount`). */
+@intrinsic
+export declare function anyReflectCount(value: any): i64;
+
+/** The name of entry `index` of `value`: a field's or a key's, `""` for an element. */
+@intrinsic
+export declare function anyReflectName(value: any, index: i64): string;
+
+/** Whether entry `index` of `value` is a field that may be absent (an object type's `a?: T`). */
+@intrinsic
+export declare function anyReflectOptional(value: any, index: i64): bool;
+
+/** The value of entry `index` of `value`, `undefined` when it has none. */
+@intrinsic
+export declare function anyReflectValue(value: any, index: i64): any;
+
+/** What the `toJSON(key)` method of the class instance `value` holds returns, or `undefined`. */
+@intrinsic
+export declare function anyReflectHook(value: any, key: string): any;
+
+/**
+ * The identity of `value`: the same number for the same object, array or function (an `any`
+ * holding one included), 0 for a value without one.
+ */
+@intrinsic
+export declare function identity<T>(value: T): u64;
+
+/** Whether `value`, of a class or object type, is a typed `Proxy` (false for other types). */
+@intrinsic
+export declare function isTypedProxy<T>(value: T): bool;
+
+/**
+ * Whether the object `value` has keys its type lacks, kept from the object it was converted from
+ * (std/lang/hooks/extra_keys.velt; false for a type whose objects keep none).
+ */
+@intrinsic
+export declare function keepsKeys<T>(value: T): bool;
+
+/**
+ * A share of `value` as an `any`, boxed when it runs (a typed proxy as the proxy), without a
+ * conversion's effect on the checks of `T` (velt/reflect `dynamicOf`).
+ */
+@intrinsic
+export declare function toAny<T>(value: T): any;

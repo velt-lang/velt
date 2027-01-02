@@ -1,0 +1,125 @@
+// velt/lang/hooks (internal): the compiler's hooks for errors (std-layout.md §10b): the first
+// line of Node's report of an error nothing catches (velt_vir `entry.rs`), the
+// `Error.prototype.toString` text the prelude's `Error` shares with it, the key of the method
+// std's error classes set their `name` with, and `message` as JavaScript reads it in a program
+// whose class extending `Error` declares `get message()` (velt_sema `error_message.rs`).
+
+import { ERROR_MESSAGE } from "velt/lang/hooks/keys";
+import {
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics/string";
+import { symbolAddress } from "velt/lang/intrinsics/symbol";
+import { Symbol } from "velt/lang/symbol";
+
+/** `Error.prototype.toString` of an error with `name` and `message`. */
+export function errorText(name: string, message: string): string {
+  if (name == "") {
+    return message;
+  }
+  if (message == "") {
+    return name;
+  }
+  return `${name}: ${message}`;
+}
+
+/**
+ * The first line of Node's report of the error `e` when nothing catches it, for a value of class
+ * `cls`: `toString()`'s text as `Error`'s writes it, with the class in front when its `name`
+ * ends in `Error` and is not the class's own name (`E [TypeError]: m`; `MyTypeError: m` when the
+ * class's name contains it).
+ */
+export function uncaughtHeader(e: Error, cls: string): string {
+  const name = e.name;
+  const message = e.message;
+  if (!endsWithError(name) || name == cls) {
+    return errorText(name, message);
+  }
+  // What `errorText` writes after the (non-empty) name.
+  const rest = message == "" ? "" : `: ${message}`;
+  if (containsBytes(cls, name)) {
+    return `${cls}${rest}`;
+  }
+  return `${cls} [${name}]${rest}`;
+}
+
+// The two tests below compare bytes, not `endsWith` / `includes`: every program that can throw
+// uncaught carries this header, and those would link the whole general string search (two-way
+// search, code-unit positions) into it for a look at a class name (#4664).
+
+/** Does `s` end with `Error`? */
+export function endsWithError(s: string): bool {
+  const n = strByteLen(s);
+  if (n < 5) {
+    return false;
+  }
+  const at = (n - 5) as u64;
+  return strByteAt(s, at) == 69 &&
+    strByteAt(s, at + 1) == 114 &&
+    strByteAt(s, at + 2) == 114 &&
+    strByteAt(s, at + 3) == 111 &&
+    strByteAt(s, at + 4) == 114;
+}
+
+/** Does `hay` contain `needle` (bytes, so UTF-8 text as `includes` finds it)? */
+export function containsBytes(hay: string, needle: string): bool {
+  const h = strByteLen(hay) as u64;
+  const n = strByteLen(needle) as u64;
+  if (n > h) {
+    return false;
+  }
+  for (let i: u64 = 0; i + n <= h; i++) {
+    let j: u64 = 0;
+    while (j < n && strByteAt(hay, i + j) == strByteAt(needle, j)) {
+      j++;
+    }
+    if (j == n) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The key of `Error`'s method that writes its name without the `name` accessor, which a
+ * program's subclass may override: std's error classes (`TypeError`, `AggregateError`, …) set
+ * their name with it in their constructors, as JavaScript has it on their prototypes (#3792).
+ * Programs never see the symbol, so they cannot override the method.
+ */
+export const ERROR_NAME = Symbol("errorName");
+
+/** The key of `Error`'s getter that tells whether it has a cause, and how that prints. */
+export const ERROR_CAUSE_KIND = Symbol("errorCauseKind");
+
+// `noMessage()` points at this symbol's record: no string starts there, so an empty string at it is
+// told from every other. A string literal would not do: its text may be at several addresses.
+const NO_MESSAGE = Symbol("noMessage");
+
+/**
+ * The message `Error`'s constructor and the built-in error classes' (`TypeError`, …) default to,
+ * in a program where a class extending `Error` declares `get message()`: an empty string at an
+ * address of its own, which means "made without a message" (`errorMessage`). JavaScript's error
+ * then has no own `message`, and reading it reaches the getter. Everywhere else the compiler
+ * places `""` for the call instead, so other programs compile as if it were not there.
+ */
+export function noMessage(): string {
+  // SAFETY: the record lives as long as the process, and none of its bytes are read.
+  return unsafe { strBorrowedWords(symbolAddress(NO_MESSAGE) as u64, 0) };
+}
+
+/**
+ * `e.message` as JavaScript reads it in a program where a class extending `Error` declares
+ * `get message()`: the error's own message when it was given one (`""` included), else
+ * `Error.prototype.message` as the class has it (its `get message()`, or `""`). The compiler
+ * reads every `message` of an error through this in such a program.
+ */
+export function errorMessage(e: Error): string {
+  const own = e.message;
+  // SAFETY: the two addresses are compared, not read.
+  if (own.length != 0 || unsafe { strDataAddress(own) != symbolAddress(NO_MESSAGE) }) {
+    return own;
+  }
+  return e[ERROR_MESSAGE];
+}

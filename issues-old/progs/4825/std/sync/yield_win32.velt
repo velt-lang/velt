@@ -1,0 +1,12 @@
+// velt/sync (internal): `#thread-yield`, letting another thread run, for `Backoff.snooze`.
+// Windows: `SwitchToThread` (kernel32; the UCRT has no `sched_yield`).
+
+declare c("c") function SwitchToThread$backoff(): i32;
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldThread(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    SwitchToThread$backoff();
+  }
+}

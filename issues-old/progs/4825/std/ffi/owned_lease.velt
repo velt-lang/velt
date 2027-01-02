@@ -1,0 +1,79 @@
+// velt/ffi (internal): `OwnedLease<T>` and `lendOwned`, a `PinnedBuffer<T>` lent to native code
+// past the function that lends it, e.g. kept in a field while C uses the memory across calls
+// (#2187 step 6, docs/internals/design/c-ffi.md "Buffers C keeps").
+
+import { addressAtomicRmw } from "velt/lang/intrinsics/address";
+import { Lease } from "./lease";
+import { PinnedBuffer } from "./pinned_buffer";
+import { Ptr } from "./ptr";
+import { blockData, blockReturn, blockUnlend } from "./pinned_block";
+
+/**
+ * A `PinnedBuffer<T>` lent to native code until `end()`: `lendOwned(buf)` makes one, taking the
+ * buffer, and `end()` gives it back. Meanwhile `lease` is what C functions taking `Lease<T>` are
+ * passed, and a view of the buffer made before stops the program if it is touched. Ending it
+ * twice, or using `lease` after `end()`, stops the program too. Dropped without `end()`, it
+ * frees the elements once nothing else holds them.
+ */
+export class OwnedLease<T> {
+  // The block (pinned_block.velt), one of whose holders and leases out this is; 0 once ended.
+  #block: usize;
+
+  constructor(block: usize) {
+    this.#block = block;
+  }
+
+  #live(what: string): usize {
+    if (this.#block == 0) {
+      panic(`${what} of a lease that already ended: the buffer was given back by \`end()\``);
+    }
+    return this.#block;
+  }
+
+  /** The elements' address, for C functions taking `Lease<T>`. */
+  get lease(): Lease<T> {
+    const b = this.#live("`lease`");
+    // SAFETY: a block's data is never 0, and holds its `T`s.
+    return { ptr: unsafe { Ptr.at<T>(blockData(b)) } } as Lease<T>;
+  }
+
+  /** Whether `end()` was called. */
+  get ended(): bool {
+    return this.#block == 0;
+  }
+
+  /**
+   * Ends the lease and gives the buffer back: C must be done with the memory. Calling it again
+   * stops the program.
+   */
+  end(): PinnedBuffer<T> {
+    const b = this.#live("`end()`");
+    this.#block = 0;
+    // The holder this lease had goes to the buffer.
+    blockUnlend(b);
+    return PinnedBuffer.ofBlock<T>(b);
+  }
+
+  [Symbol.dispose](): void {
+    if (this.#block != 0) {
+      blockReturn(this.#block);
+      this.#block = 0;
+    }
+  }
+}
+
+/**
+ * Lends `buf` to native code past this function: the lease takes the buffer, whose elements C
+ * may read and write until the lease's `end()`, which gives it back. Using `buf` afterwards is
+ * an error (the program stops if another reference to it touches it). Unsafe: C must be done
+ * with the memory when `end()` is called.
+ */
+export unsafe function lendOwned<T>(buf: PinnedBuffer<T>): OwnedLease<T> {
+  const b = PinnedBuffer.takeBlock<T>(buf);
+  // SAFETY: a live block's count of leases out, changed only atomically; the buffer's holder
+  // goes to the lease.
+  unsafe {
+    addressAtomicRmw<u64>(b + 8, "add", 1, "acqrel");
+  }
+  return new OwnedLease<T>(b);
+}

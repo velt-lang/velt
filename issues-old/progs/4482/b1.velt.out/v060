@@ -1,0 +1,4 @@
+{ id: 1, name: 'n' } { id: 2, name: 'm' }
+{ a: 2, b: '2' } { a: 1, b: 'x' }
+panic: TypeError: an object built with `{} as` a type has its keys in another order than the type's fields, or keys the type lacks
+exit 101

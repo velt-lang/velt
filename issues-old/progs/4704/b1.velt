@@ -1,0 +1,5 @@
+async function main() {
+  const f: () => Promise<string> = async (x?: number) => "async " + x;
+  console.log(await (f as any)(3)); // Velt: async undefined; Node: async 3
+}
+main();

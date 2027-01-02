@@ -1,0 +1,4 @@
+interface Run { run(): string }
+const o = { run: (() => "r") as (() => string) | undefined };
+const r = o as unknown as Run;
+console.log(typeof r.run, r.run());

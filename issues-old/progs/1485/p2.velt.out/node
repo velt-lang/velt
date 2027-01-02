@@ -1,0 +1,5 @@
+true false null
+["a",1,[2,"b"]]
+null q 1
+t
+exit 0

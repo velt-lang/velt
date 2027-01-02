@@ -1,0 +1,8 @@
+interface Loud { cry(): string }
+interface Pt { n: number }
+class A implements Loud { n = 4; cry(): string { return "a"; } }
+const vs: (Loud | Pt)[] = [new A(), { n: 1 }];
+const x = vs[0]!;
+console.log((x as Pt).n > 3);            // true, as in Node
+console.log((x as Pt).n === undefined);  // false, as in Node
+console.log((x as Pt).n === 4);          // Node: true. TypeError: type assertion failed: the value is not of type `Pt`

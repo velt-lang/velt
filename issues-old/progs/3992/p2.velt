@@ -1,0 +1,3 @@
+const o: { inner?: { deep?: string } } = { inner: { deep: "x" } };
+const u: { inner?: unknown } = o;
+console.log(u);

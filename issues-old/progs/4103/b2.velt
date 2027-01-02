@@ -1,0 +1,19 @@
+class Neg extends Error {}
+function check(x: number): number {
+  if (x < 0) {
+    throw new Neg("neg");
+  }
+  return x;
+}
+const held: any = check;
+const p = new Promise<number>((res, rej) => {
+  try {
+    res(held(-2));
+  } catch (e) {
+    rej(e);
+  }
+});
+p.then(
+  (v) => console.log("resolved", v),
+  (e) => console.log("rejected", e instanceof Neg),
+);

@@ -1,0 +1,12 @@
+interface Res { chunks: AsyncGenerator<string>; shell: Promise<string> }
+interface R { render(f: any): { chunks: AsyncGenerator<string>; shell: Promise<string> }; }
+const r: R = {
+  render(f: any) {
+    async function* c(): AsyncGenerator<string> { f(); yield "a"; }
+    async function s(): Promise<string> { f(); return "s"; }
+    return { chunks: c(), shell: s() };
+  },
+};
+const o = r.render(() => {});
+for await (const s of o.chunks) console.log(s);
+console.log(await o.shell);

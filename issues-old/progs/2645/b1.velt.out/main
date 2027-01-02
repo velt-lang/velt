@@ -1,0 +1,10 @@
+b1.velt:1:22: error: cannot find type `A` in this scope
+
+b1.velt:1:26: error: cannot find type `B` in this scope
+
+b1.velt:1:54: error: cannot find type `A` in this scope
+
+b1.velt:1:58: error: cannot find type `B` in this scope
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

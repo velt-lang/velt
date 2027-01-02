@@ -1,0 +1,5 @@
+// d10
+type X = [number, string];
+const e: X = [1, "t"];
+const v: readonly (readonly (number | string)[] | readonly unknown[] | X)[] = [e];
+console.log((v[0] as readonly (number | string)[]).length);

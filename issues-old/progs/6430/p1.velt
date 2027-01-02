@@ -1,0 +1,6 @@
+interface Ctx { name: string; run(): number }
+function mk(name: string): Ctx { return { name, run() { return 1; } }; }
+type Link = { next?: Ctx };
+const c = mk("c");
+(c as unknown as Link).next = mk("d");
+console.log((c as unknown as Link).next?.name);

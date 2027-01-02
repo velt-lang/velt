@@ -1,0 +1,4 @@
+const o: any = { rank: (x: number): number => { if (x > 0) throw new Error("rank"); return x; } };
+try { const a = new Float64Array([2, 1]); a.sort((x, y) => (o.rank(x) as number) - y); } catch (e) { console.log("caught", (e as Error).message); }
+const rows = [2, 1];
+try { rows.sort((x: number, y: number) => (o.rank(x) as number) - y); } catch (e) { console.log("caught", (e as Error).message); }

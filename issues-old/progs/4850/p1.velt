@@ -1,0 +1,6 @@
+interface Greeter { hello(name: string): string }
+class English { hello(name: string): string { return "hi " + name; } }
+const services = new Map<string, any>();
+services.set("g", new English());
+const g = services.get("g") as Greeter;
+console.log(g.hello("bob"));

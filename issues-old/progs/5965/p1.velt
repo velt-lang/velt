@@ -1,0 +1,8 @@
+const wait = async (n: number): Promise<number> => { if (n > 2) throw new Error("x"); return n; };
+const a: Promise<number>[] = [wait(1), wait(2)];
+const b: readonly Promise<number>[] = [wait(1), wait(3)];
+const c: readonly Promise<number>[] = a;
+const d: { ps: readonly Promise<number>[] } = { ps: [wait(3)] };
+try { await Promise.all(b); } catch (e) { console.log((e as Error).message); }
+console.log((await Promise.all(c)).length);
+try { await Promise.all(d.ps); } catch (e) { console.log((e as Error).message); }

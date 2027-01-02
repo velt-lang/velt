@@ -1,0 +1,6 @@
+p4.velt:2:68: error: mismatched types
+  = note: expected (f64 | A)[], found (f64 | R)[]
+
+p4.velt:3:36: error: mismatched types
+  = note: expected Map<string, f64 | A>, found Map<string, f64 | R>
+exit 1

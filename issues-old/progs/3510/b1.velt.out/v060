@@ -1,0 +1,8 @@
+b1.velt:9:17: error: expected `;`, found `N`
+
+b1.velt:14:17: error: expected `;`, found `N`
+
+b1.velt:19:17: error: expected `;`, found `N`
+
+b1.velt:25:17: error: expected `;`, found `N`
+exit 1

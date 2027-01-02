@@ -1,0 +1,5 @@
+function f(): string { throw new Error("x"); }
+const m: any = { a: f };
+const r = m as Record<string, () => string>;
+try { console.log(r["a"]!()); } catch (e) { console.log((e as Error).message); } // Node: x
+// velt: panic: TypeError: the value is not a () => string throws never (…)

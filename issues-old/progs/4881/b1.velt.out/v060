@@ -1,0 +1,3 @@
+b1.velt:6:11: error: converting an `any` to `A | B | C` is not supported yet (#924): no run-time test for `C`
+  = note: test the value first (`typeof`, `instanceof`) and convert it to that member
+exit 1

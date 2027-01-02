@@ -1,0 +1,83 @@
+// velt/text (internal): the string methods that take a regex (`s.replace(re, …)`, `match`,
+// `matchAll`, `search`, `split`, `replaceAll`), as in JS: compiler hooks (velt_common
+// `std_hooks.rs`) taking the string first, loaded with `RegExp` (velt/text/regex/regexp imports
+// this module).
+//
+// As JavaScript's, they call the regex's `[Symbol.match]`, `[Symbol.matchAll]`,
+// `[Symbol.replace]`, `[Symbol.search]` and `[Symbol.split]`, which a class that extends `RegExp`
+// may declare to change a method wholesale (#3823). `RegExp`'s own call the regex's `exec` for a
+// class that declares one, as the specification's steps do (exec_calls.velt).
+
+import { REPLACE_CALLING } from "velt/text/regex/keys";
+import { RegExp } from "velt/text/regex/regexp";
+import { RegExpMatch } from "velt/text/regex/regexp_match";
+
+/** `s.replace(re, replacement)`: the regex's `[Symbol.replace]`. */
+export function replaceRegExp(s: string, re: RegExp, replacement: string): string {
+  return re[Symbol.replace](s, replacement);
+}
+
+/** `s.replace(re, (match, p1, …, offset, s) => …)` (the compiler adapts the function). */
+export function replaceRegExpCalling(
+  s: string,
+  re: RegExp,
+  f: (m: RegExpMatch, s: string) => string,
+): string {
+  return re[REPLACE_CALLING](s, f);
+}
+
+/** `s.replaceAll(re, replacement)`: `re` must have the `g` flag. */
+export function replaceAllRegExp(s: string, re: RegExp, replacement: string): string {
+  if (!re.global) {
+    panic("TypeError: String.prototype.replaceAll called with a non-global RegExp argument");
+  }
+  return re[Symbol.replace](s, replacement);
+}
+
+/** `s.replaceAll(re, (match, …) => …)`: `re` must have the `g` flag. */
+export function replaceAllRegExpCalling(
+  s: string,
+  re: RegExp,
+  f: (m: RegExpMatch, s: string) => string,
+): string {
+  if (!re.global) {
+    panic("TypeError: String.prototype.replaceAll called with a non-global RegExp argument");
+  }
+  return re[REPLACE_CALLING](s, f);
+}
+
+/** `s.match(re)`: the regex's `[Symbol.match]`, a class's own when it declares one. */
+export function matchRegExp(s: string, re: RegExp): string[] | null {
+  return re[Symbol.match](s);
+}
+
+/** `s.matchAll(re)`: `re` must have the `g` flag. */
+export function matchAllRegExp(s: string, re: RegExp): RegExpMatch[] {
+  // As in JavaScript, before a class's own `[Symbol.matchAll]` is called (#3823).
+  if (!re.global) {
+    panic("TypeError: String.prototype.matchAll called with a non-global RegExp argument");
+  }
+  return re[Symbol.matchAll](s);
+}
+
+/** `s.search(re)`: a position, as std's are, for a regex no class's own `[Symbol.search]` may
+ * answer for (the compiler knows, velt_sema `regex_overrides.rs`). */
+export function searchRegExp(s: string, re: RegExp): i64 {
+  return re[Symbol.search](s) as i64;
+}
+
+/** `s.search(re)` for a regex whose class may declare its own `[Symbol.search]`: what that
+ * returns, as it is. */
+export function searchRegExpValue(s: string, re: RegExp): number {
+  return re[Symbol.search](s);
+}
+
+/** `s.split(re, limit)` */
+export function splitRegExp(s: string, re: RegExp, limit?: number): string[] {
+  // Without a limit, the call leaves it out, so a class's own `[Symbol.split]` applies its own
+  // default, as in JavaScript.
+  if (limit == undefined) {
+    return re[Symbol.split](s);
+  }
+  return re[Symbol.split](s, limit);
+}

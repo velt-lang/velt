@@ -1,0 +1,6 @@
+get push
+arg 4
+get length
+get nope
+caught
+exit 0

@@ -1,0 +1,5 @@
+class Box { v: number; constructor(v: number) { this.v = v } }
+function show(a: A): void { console.log(a) }
+class A { box: Box; constructor() { show(this); this.box = new Box(1) } }
+class B extends A { c: Box; constructor() { super(); this.c = new Box(2) } }
+new B();

@@ -1,0 +1,3 @@
+function one(a: any): any { return a; }
+const f: any = one;
+console.log(f.apply(null, [1])); // Node: 1. Velt: calling 'apply' through `any` is not supported for this value yet (#924)

@@ -1,0 +1,5 @@
+const s: any = "x";
+const m: any = Symbol("m");
+for (const f of [() => s.padEnd(3, m), () => s.includes(m), () => s.indexOf(m), () => s.startsWith(m)]) {
+  try { console.log(f()); } catch (e) { console.log("caught", e instanceof TypeError); }
+}

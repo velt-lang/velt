@@ -1,0 +1,12 @@
+b4.velt:2:33: error: mismatched types
+  = note: expected N, found string
+
+b4.velt:3:25: error: no method named `toUpperCase` found for type `N`
+
+b4.velt:4:38: error: mismatched types
+  = note: expected "s", found N
+
+b4.velt:6:23: error: cannot index a value of type `{ s: f64 }`
+
+b4.velt:1:1: error: `main` function not found in the root module
+exit 1

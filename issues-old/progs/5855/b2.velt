@@ -1,0 +1,8 @@
+interface A { n: number }
+class C implements A { n: number = 2; }
+const ok: A = new C();
+const xs: A[] = [ok];
+class H { a: A = xs[0]; b: A = ok; }
+const h = new H();
+const o = { ...h };
+console.log(o.b.n);

@@ -1,0 +1,10 @@
+const r: readonly number[] = [1, 2];
+const w = r as number[];
+w[0] = 7;
+w.push(3);
+console.log(r.join(","));
+function get(): readonly number[] { return [1, 2]; }
+const q = get();
+q.push(3);
+q[0] = 9;
+console.log(q.join(","));

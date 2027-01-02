@@ -1,0 +1,12 @@
+class Path {
+  n: f64 = 0.0;
+  to(x: f64): Path {
+    this.n += x;
+    return this;
+  }
+}
+
+const seen: any = new Proxy({ a: 1.0 }, {});
+console.log(seen.a);
+const p = new Path().to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0).to(1.0);
+console.log(p.n);

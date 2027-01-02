@@ -1,0 +1,3 @@
+const t: [number, any] = [1, null];
+t[1] = t;
+console.log(t);

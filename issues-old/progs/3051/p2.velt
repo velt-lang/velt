@@ -1,0 +1,8 @@
+async function fail(m: string): Promise<number> { await new Promise<void>((r) => setTimeout(r, 1)); throw new Error(m); }
+async function main() {
+  const a = fail("first");
+  const b = fail("second");
+  await new Promise<void>((r) => setTimeout(r, 20));
+  console.log("end");
+}
+main();

@@ -1,0 +1,7 @@
+function park(c: Conn) {          // class Conn { input: R | null = new R(); }
+  const r = c.input;
+  if (r != null) {
+    c.input = null;
+    h.with((v) => v.put(r));
+  }
+}

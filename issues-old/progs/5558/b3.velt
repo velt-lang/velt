@@ -1,0 +1,2 @@
+const p: [string | null, number] = ["a", 1];
+console.log(p[0] === null ? "none" : p[0].length);

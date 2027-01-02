@@ -1,0 +1,3 @@
+function mix<T extends new (...a: any[]) => { v: number }>(Base: T) { return class extends Base { twice(): number { return this.v * 2; } }; }
+class A { v: number = 2; }
+const M = mix(A); console.log(new M().twice());

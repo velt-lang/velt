@@ -1,0 +1,27 @@
+b2.velt:2:39: error: only an `Error` can be thrown, not a `Er`
+  = note: write `throw new Error(...)`, or a class of your own that extends `Error`
+
+b2.velt:6:33: error: this `instanceof` test is always false: no `Error` value is a `Er`
+  = note: `Error` values are instances of `Error` or of its subclasses, and `Er` is neither
+  = note: a thrown value that is no `Error` is itself only in `catch (e: unknown)`
+
+b2.velt:6:54: error: no field `list` on type `Error`
+  = note: a caught error is an `Error`: test its class before reading more, `if (e instanceof MyError) { e.list }`
+
+b2.velt:8:36: error: this `instanceof` test is always false: no `Error` value is a `Er`
+  = note: `Error` values are instances of `Error` or of its subclasses, and `Er` is neither
+  = note: a thrown value that is no `Error` is itself only in `catch (e: unknown)`
+
+b2.velt:8:57: error: no field `list` on type `Error`
+  = note: a caught error is an `Error`: test its class before reading more, `if (e instanceof MyError) { e.list }`
+
+b2.velt:10:85: error: this `instanceof` test is always false: no `Error` value is a `Er`
+  = note: `Error` values are instances of `Error` or of its subclasses, and `Er` is neither
+  = note: a thrown value that is no `Error` is itself only in `catch (e: unknown)`
+
+b2.velt:10:106: error: no field `list` on type `Error`
+  = note: a caught error is an `Error`: test its class before reading more, `if (e instanceof MyError) { e.list }`
+
+b2.velt:3:39: error: the error type here is not known yet: it is `Er`, found through a recursive call
+  = note: add a `throws` clause to the functions in the recursion (`function f(): T throws E`)
+exit 1

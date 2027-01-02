@@ -1,0 +1,4 @@
+interface Greeter { hello(name: string): string }
+class English { hello(name: string): string { return "hi " + name; } }
+function use(x: any) { const g: Greeter = x; console.log(g.hello("bob")); }
+use(new English());

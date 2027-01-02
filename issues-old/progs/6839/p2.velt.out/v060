@@ -1,0 +1,4 @@
+p2.velt:4:88: error: this expression is not callable (it has type `T`)
+
+p2.velt:4:90: error: spread arguments (`f(...xs)`) are not supported yet
+exit 1

@@ -1,0 +1,2 @@
+class Bag { data: any; more: unknown; constructor() {} }
+console.log(new Bag().data, new Bag().more);

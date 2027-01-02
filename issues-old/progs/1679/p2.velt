@@ -1,0 +1,4 @@
+extend u64 { static readonly TOP: u64 = 7; static mk(a: u64): u64 { return a + 1; } }
+extend string { static twice(s: string): string { return s + s; } }
+extend i32 { static parse(s: string): i32 { return Number(s) as i32; } }
+console.log(u64.mk(4), string.twice("ab"), i32.parse("12"), u64.TOP);

@@ -1,0 +1,5 @@
+let h = { vs: [1, 2, 3] };
+function g(a: number[], n: number) { console.log(a.length, n); }
+g(h.vs, (h.vs = []).length);
+const hs = [{ vs: [1, 2] }];
+for (const x of hs) g(x.vs, (x.vs = []).length);

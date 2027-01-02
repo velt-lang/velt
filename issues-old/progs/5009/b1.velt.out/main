@@ -1,0 +1,20 @@
+b1.velt:2:11: error: cannot find type `Lease` in this scope
+
+b1.velt:4:52: error: parameter `buf` of C function `read$a` has type `_`, which cannot cross to C
+  = note: a C function takes integers (`i8` … `u64`, `isize`, `usize`), `f32`, `f64`, `bool`, `Ptr<T>` and `Ptr<T> | null` (velt/ffi), a `@repr("transparent")` struct of one of them, and for a parameter `null`, `StrBytes`, `CString`, `Out<T>` of a number, `bool`, `Ptr<T> | null` or a C struct (velt/ffi), arrays of numbers (`u8[]`, `readonly f64[]`) and arrays of C structs (`readonly S[]`, `S[]`)
+
+b1.velt:2:11: error: cannot find type `Lease` in this scope
+
+b1.velt:5:31: error: `buf` holds a lease: it can only be passed to C functions
+  = note: a lease borrows its buffer for the calls it is passed to: bind it to a `const` and pass it to C functions, or to a Velt function (neither async nor a generator) whose parameter is a `Lease<T>` or `ReadonlyLease<T>`; `lendOwned(buf)` lends a buffer past the function
+
+b1.velt:1:1: error: `main` function not found in the root module
+
+b1.velt:1:10: error: `Lease` of `velt/ffi` is raw native API
+  = note: only std and packages with native code that the program allows (`allowNative`) may use it
+  = note: put the native binding in a package with C libraries in its package.velt (`native: { c: … }`), which the program allows with `allowNative`, and call its safe API
+
+b1.velt:1:1: error: `nativeCall` of `velt/ffi/native_call` is raw native API
+  = note: only std and packages with native code that the program allows (`allowNative`) may use it
+  = note: put the native binding in a package with C libraries in its package.velt (`native: { c: … }`), which the program allows with `allowNative`, and call its safe API
+exit 1

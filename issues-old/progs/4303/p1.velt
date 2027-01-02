@@ -1,0 +1,2 @@
+const c = process.argv.length > 99;
+const h = c ? (a: number = 10) => a : (a: number = 20) => {}; h(); console.log("ok1");

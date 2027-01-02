@@ -1,0 +1,17 @@
+b2.velt:2:22: error: cannot find module `./kit/jsx-runtime`
+  = note: tried `kit/jsx-runtime.velt`
+  = note: tried `kit/jsx-runtime.ts`
+  = note: tried `kit/jsx-runtime.tsx`
+  = note: tried `kit/jsx-runtime/index.velt`
+  = note: tried `kit/jsx-runtime/index.ts`
+  = note: tried `kit/jsx-runtime/index.tsx`
+
+b2.velt:7:5: error: cannot find module `./kit/jsx-runtime`
+  = note: tried `kit/jsx-runtime.velt`
+  = note: tried `kit/jsx-runtime.ts`
+  = note: tried `kit/jsx-runtime.tsx`
+  = note: tried `kit/jsx-runtime/index.velt`
+  = note: tried `kit/jsx-runtime/index.ts`
+  = note: tried `kit/jsx-runtime/index.tsx`
+  = note: this module contains JSX: its runtime is `./kit/jsx-runtime`, from its `// @jsxImportSource` comment
+exit 1

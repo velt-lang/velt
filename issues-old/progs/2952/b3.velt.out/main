@@ -1,0 +1,8 @@
+b3.velt:20:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  --> b3.velt:8:10: but it is sent on a channel here
+  = note: the task receiving it runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+
+b3.velt:15:41: error: cannot use argument 1 here: this call may modify argument 2 through another argument
+  --> b3.velt:15:41: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

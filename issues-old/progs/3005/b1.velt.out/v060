@@ -1,0 +1,11 @@
+b1.velt:3:9: error: mismatched types
+  = note: expected string, found { code: string }
+
+b1.velt:4:66: error: mismatched types
+  = note: expected AbortError, found { code: string }
+
+b1.velt:5:7: error: cannot find `url` in this scope
+
+b1.velt:5:65: error: mismatched types
+  = note: expected AbortError | IoError, found { code: string }
+exit 1

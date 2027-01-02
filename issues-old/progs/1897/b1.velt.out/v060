@@ -1,0 +1,4 @@
+b1.velt:7:1: error: cannot find `expect` in this scope
+
+b1.velt:8:1: error: cannot find `expect` in this scope
+exit 1

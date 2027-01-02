@@ -1,0 +1,3 @@
+function f(t: { id: number }) { return t.id; }
+function g<T extends { id: number; n: string }>(t: T) { return f(t); }
+console.log(g({ id: 5, n: "z" }));

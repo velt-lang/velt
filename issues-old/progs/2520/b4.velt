@@ -1,0 +1,6 @@
+type F = <N extends "s">(n: N) => void;
+const a: F = (n) => { if (n === "s") console.log("x"); }; // mismatched types, expected N, found string
+const b: F = (n) => { n.toUpperCase(); }; // no method named `toUpperCase` found for type `N`
+const c: F = (n) => { const x: "s" = n; }; // mismatched types, expected "s", found N
+const t = { s: 1 };
+const d: F = (n) => { t[n]; }; // cannot index a value of type `{ s: f64 }`

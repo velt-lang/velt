@@ -1,0 +1,2 @@
+const v: ArrayBufferView = new Uint8Array([5, 6]);
+console.log(JSON.stringify(v));

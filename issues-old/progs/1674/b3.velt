@@ -1,0 +1,2 @@
+const handlers: { [k: string]: (n: number) => number } = { a: (n) => n + 1 };
+console.log(handlers.a(1)); // Node: 2

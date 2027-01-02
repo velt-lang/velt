@@ -1,0 +1,2 @@
+console.log(new Array<number>(1, 2, 3));
+console.log(new AggregateError([], "m").message);

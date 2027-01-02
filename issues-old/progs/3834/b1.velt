@@ -1,0 +1,42 @@
+function chain(log: string[], n: number): Promise<void> {
+  let p = Promise.resolve();
+  for (let i = 0; i < n; i++) {
+    const k = i;
+    p = p.then(() => {
+      log.push("t" + k);
+    });
+  }
+  return p;
+}
+async function* steps(log: string[]): AsyncGenerator<number> {
+  log.push("body 1");
+  yield 1;
+  log.push("body 2");
+  await null;
+  log.push("body 2b");
+  yield 2;
+  log.push("body 3");
+}
+async function main(): Promise<void> {
+  const log: string[] = [];
+  const t = chain(log, 8);
+  const g = steps(log);
+  const a = g.next();
+  log.push("called 1");
+  const b = g.next();
+  log.push("called 2");
+  const c = g.next();
+  log.push("called 3");
+  a.then((r) => {
+    log.push("a " + r.value);
+  });
+  b.then((r) => {
+    log.push("b " + r.value);
+  });
+  c.then((r) => {
+    log.push("c done " + r.done);
+  });
+  await t;
+  console.log(log.join(" | "));
+}
+main();

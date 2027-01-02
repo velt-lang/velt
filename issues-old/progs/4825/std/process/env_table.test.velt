@@ -1,0 +1,80 @@
+// velt/process (tests): the variables of a C environment table (env_table.velt `tablePairs`),
+// built by hand in the C library's memory, run on every OS by `velt test std/`: entries without
+// "=", with "=" first (`==`, `=a=b`: no name, left out as the C library and Node do), with "="
+// in the value, an empty value, a name that isn't ASCII, and a long entry before short ones (the
+// buffer reused across entries grows).
+import { describe, expect, it } from "velt/test";
+import { Ptr } from "velt/ffi";
+import { tablePairs } from "velt/process/env_table";
+import { addressStore } from "velt/lang/intrinsics";
+
+declare c("c") function malloc(n: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8> | null): void;
+
+/** A table of `entries` as C strings, and every block it took (to free). */
+function table(entries: string[]): [usize, usize[]] {
+  const blocks: usize[] = [];
+  // SAFETY: room for the entries' pointers and the null after them.
+  const t = Ptr.addressOf(unsafe { malloc(8 * (entries.length + 1)) }!);
+  blocks.push(t);
+  for (let i: usize = 0; i < entries.length; i++) {
+    const bytes = Buffer.from(entries[i]);
+    // SAFETY: room for the bytes and a NUL.
+    const s = Ptr.addressOf(unsafe { malloc(bytes.length + 1) }!);
+    blocks.push(s);
+    for (let k: usize = 0; k < bytes.length; k++) {
+      // SAFETY: inside the block just allocated.
+      unsafe {
+        addressStore<u8>(s + k, bytes[k]);
+      }
+    }
+    // SAFETY: the block's last byte; then the table's entry `i`.
+    unsafe {
+      addressStore<u8>(s + bytes.length, 0);
+      addressStore<usize>(t + 8 * i, s);
+    }
+  }
+  // SAFETY: the table's last word.
+  unsafe {
+    addressStore<usize>(t + 8 * entries.length, 0);
+  }
+  return [t, blocks];
+}
+
+function pairs(entries: string[]): string {
+  const [t, blocks] = table(entries);
+  // SAFETY: a NULL-terminated table of NUL-terminated strings, freed only below.
+  const out = unsafe { tablePairs(t, 8) };
+  for (const b of blocks) {
+    // SAFETY: each from malloc above, freed once.
+    unsafe {
+      free(Ptr.orNull<u8>(b));
+    }
+  }
+  return JSON.stringify(out);
+}
+
+describe("tablePairs", () => {
+  it("leaves out entries without a name or without =", () => {
+    expect(pairs(["P_A=1", "==", "=a=b", "=", "NOEQ", "=leading", "P_Z=2"])).toBe(
+      '["P_A","1","P_Z","2"]',
+    );
+  });
+
+  it("splits at the first = and keeps the rest of the value", () => {
+    expect(pairs(["a=", "a==b", "P_EQ=a=b=c", "ä=ö=ü"])).toBe(
+      '["a","","a","=b","P_EQ","a=b=c","ä","ö=ü"]',
+    );
+  });
+
+  it("reads entries after a longer one without its bytes", () => {
+    const long = `L=${"x".repeat(300)}`;
+    expect(pairs([long, "S=s", "T=tt"])).toBe(`["L","${"x".repeat(300)}","S","s","T","tt"]`);
+  });
+
+  it("gives nothing for an empty table", () => {
+    expect(pairs([])).toBe("[]");
+    // SAFETY: no table.
+    expect(JSON.stringify(unsafe { tablePairs(0, 8) })).toBe("[]");
+  });
+});

@@ -1,0 +1,2 @@
+b1.velt:5:18: error: cannot cast `f64 | Promise<never, Error> | Promise<never, string>` as `Promise<never>`
+exit 1

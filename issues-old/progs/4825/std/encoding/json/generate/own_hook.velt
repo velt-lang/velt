@@ -1,0 +1,88 @@
+// velt/encoding/json (internal): which types' values `JSON.stringify` calls a `toJSON(key)` of, for its
+// generators (write.velt, replace.velt): a class's method, and a member of an object's or a record's own
+// that may be a function, found as the program runs (velt/encoding/json/own_hook).
+
+import { Model, Type } from "velt/generate";
+import { dynamicArms, isDynamic, toJsonMethod } from "velt/encoding/json/generate/facts";
+import { maybeUnwritten } from "velt/encoding/json/generate/unwritten";
+
+/**
+ * May a value of object, struct or class type `t` have a member `toJSON` of its own (its
+ * subclasses' too) that is a function, which JavaScript calls? Such a type is written as the
+ * `any` it converts to, which finds out (velt/encoding/json/own_hook, #5873).
+ */
+export function ownToJson(model: Model, t: Type): bool {
+  for (const f of t.fields) {
+    if (f.name == "toJSON" && !f.isEsPrivate) {
+      const ft = model.type(f.type);
+      if (isDynamic(ft) || maybeUnwritten(model, ft) || dynamicArms(model, ft).length > 0) {
+        return true;
+      }
+    }
+  }
+  return t.subclasses.some((s) => ownToJson(model, model.type(s)));
+}
+
+/** May a record of type `t` hold a function `toJSON` ([`ownToJson`], `ownRecordTest`)? */
+export function ownRecordHook(model: Model, t: Type): bool {
+  if (t.kind != "record") {
+    return false;
+  }
+  const e = model.type(t.args[1]);
+  return isDynamic(e) || maybeUnwritten(model, e) || dynamicArms(model, e).length > 0;
+}
+
+/**
+ * In generated code, whether the record `v` has a function `toJSON`, compiled only in a program
+ * that may give one that member.
+ */
+export function ownRecordTest(v: string): string {
+  return `stdUsed("ownToJSON") && !recordViewIs(${v}) && recordHasToJSON(jsonHeld(${v}))`;
+}
+
+/** Does writing a value of type `id` call a `toJSON(key)`, so that its writer needs the key? */
+export function needsKey(model: Model, id: i64, seen: i64[]): bool {
+  if (seen.includes(id)) {
+    return false;
+  }
+  seen.push(id);
+  const t = model.type(id);
+  if (t.kind == "option" || t.kind == "shared") {
+    return needsKey(model, t.args[0], seen);
+  }
+  if (t.kind == "union") {
+    for (const a of t.arms) {
+      if (needsKey(model, a, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // A record with dynamic values may be a view, written as its source, whose `toJSON(key)`
+  // gets the key it is written under (write.velt).
+  if (t.kind == "record") {
+    return ownRecordHook(model, t);
+  }
+  if (ownToJson(model, t)) {
+    return true;
+  }
+  // A `Map` or `Set` value may be a subclass's instance, written as that class.
+  if (t.kind != "class" && t.kind != "map" && t.kind != "set") {
+    return false;
+  }
+  if (keyedHook(t)) {
+    return true;
+  }
+  for (const s of t.subclasses.concat(t.genericSubclasses)) {
+    if (keyedHook(model.type(s))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Has class `t` a `toJSON` that takes the key? */
+export function keyedHook(t: Type): bool {
+  const m = toJsonMethod(t);
+  return m >= 0 && t.methods[m].params > 0;
+}

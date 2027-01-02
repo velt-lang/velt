@@ -1,0 +1,7 @@
+function log(s: string): number { console.log(s); return 1; }
+async function g(s: string): Promise<number> { log("start " + s); return 2; }
+async function main() {
+  const r = await Promise.all([g("a"), log("b"), g("c")]);
+  console.log(r);
+}
+main();

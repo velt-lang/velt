@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot add property age, object is not extensible at p1.velt:4:1
+exit 1

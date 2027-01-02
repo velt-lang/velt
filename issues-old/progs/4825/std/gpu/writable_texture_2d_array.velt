@@ -1,0 +1,64 @@
+// velt/gpu (internal): images of one size a `@gpu` function writes.
+
+import { Texture2DArray } from "velt/gpu/texture_2d_array";
+import { vec2i } from "velt/gpu/vec2i";
+import type { Vec2i } from "velt/gpu/vec2i";
+import { Vec4f } from "velt/gpu/vec4f";
+
+/**
+ * Images of colours of one size, its layers, that a `@gpu` function takes as a parameter and only
+ * writes, pixel by pixel, in a loop over the layers, the rows and the columns: the faces of a cube map
+ * in one go. On the graphics card it is a texture of the library's, which keeps the nearest colour its
+ * format has; this value keeps the `f32`s for the processor.
+ */
+export class WritableTexture2DArray {
+  private constructor(
+    private readonly width: i32,
+    private readonly height: i32,
+    private readonly images: Vec4f[][],
+  ) {}
+
+  /** Images without a colour, all zeros. Throws a `RangeError` for a size or number below 1. */
+  static of(width: i32, height: i32, layers: i32): WritableTexture2DArray {
+    if (width < 1 || height < 1 || layers < 1) {
+      throw new RangeError(`${width} x ${height} x ${layers} pixels are none`);
+    }
+    const images: Vec4f[][] = [];
+    for (let k = 0; k < layers; k++) {
+      const pixels: Vec4f[] = [];
+      for (let left = (width as i64) * (height as i64); left > 0; left--) {
+        pixels.push(Vec4f.splat(0));
+      }
+      images.push(pixels);
+    }
+    return new WritableTexture2DArray(width, height, images);
+  }
+
+  /** The width and height in pixels of each layer. */
+  size(): Vec2i {
+    return vec2i(this.width, this.height);
+  }
+
+  /** The number of layers. */
+  layers(): i32 {
+    return this.images.length as i32;
+  }
+
+  /**
+   * Gives the pixel at `at`, column and row from 0, of `layer` the colour `color`. One outside stops
+   * the program on the processor; on the graphics card nothing is written.
+   */
+  store(at: Vec2i, layer: i32, color: Vec4f): void {
+    const { x, y } = at;
+    const there = x >= 0 && x < this.width && y >= 0 && y < this.height;
+    if (!there || layer < 0 || layer >= this.layers()) {
+      panic(`RangeError: the texture has no pixel ${x}, ${y} in layer ${layer}`);
+    }
+    this.images[layer as usize][y * this.width + x] = color;
+  }
+
+  /** What was written, as images that are read; later writes don't change them. */
+  texture(): Texture2DArray {
+    return Texture2DArray.of(this.width, this.height, this.images.map((pixels) => pixels.slice()));
+  }
+}

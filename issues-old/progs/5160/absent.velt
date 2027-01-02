@@ -1,0 +1,15 @@
+// One object has every field of the view's type, another lacks an optional one that the program
+// writes: it makes no views.
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; x?: number }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const p = { h: { isServer: false, ctx: { url: "/" } } };
+  const u: unknown = o;
+  const v: unknown = p;
+  const c = u as Q;
+  const d = v as Q;
+  d.x = 5;
+  console.log(c.x, d.x, d.h.isServer);
+}
+main();

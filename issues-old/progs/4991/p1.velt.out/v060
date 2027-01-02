@@ -1,0 +1,6 @@
+p1.velt:4:22: error: mismatched types
+  = note: expected { (f64): string; Item: (f64) => string }, found (f64) => string
+
+p1.velt:6:20: error: a function given properties by `Object.assign` is used again after the call: not supported yet (#921)
+  = note: Velt's `Object.assign(fn, { … })` makes a new function with properties, while JavaScript adds them to `fn` itself; use the result of the call instead of `fn`
+exit 1

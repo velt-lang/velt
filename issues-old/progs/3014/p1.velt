@@ -1,0 +1,12 @@
+const o = new AbortController();
+const s = AbortSignal.any([o.signal]);
+o.abort({ why: 1 });
+console.log(typeof s.reason, s.reason?.why);
+const n = new AbortController();
+const s2 = AbortSignal.any([n.signal]);
+n.abort(42);
+console.log(typeof s2.reason, s2.reason);
+const e = new AbortController();
+const s3 = AbortSignal.any([e.signal]);
+e.abort(new Error("boom"));
+console.log(s3.reason instanceof Error);

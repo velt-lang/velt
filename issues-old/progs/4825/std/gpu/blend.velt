@@ -1,0 +1,24 @@
+// velt/gpu (internal): functions of numbers that graphics cards have and `Math` doesn't. In the text
+// they are the card's own, which are defined by the same formulas.
+
+/**
+ * `x` between `low` and `high`; `high` where `low` is above it. (There a card may give the one of the
+ * three in the middle, unless the compiler knows both.)
+ */
+export function clamp(x: f32, low: f32, high: f32): f32 {
+  return Math.min(Math.max(x, low), high);
+}
+
+/** From `a`, for a `t` of 0, to `b`, for 1: `a * (1 - t) + b * t`. */
+export function mix(a: f32, b: f32, t: f32): f32 {
+  return a * (1 - t) + b * t;
+}
+
+/**
+ * 0 for an `x` up to `low`, 1 from `high` on, and a smooth curve between them. With `low` above `high`
+ * it falls from 1 to 0. The two can't be the same.
+ */
+export function smoothstep(low: f32, high: f32, x: f32): f32 {
+  const t = clamp((x - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
+}

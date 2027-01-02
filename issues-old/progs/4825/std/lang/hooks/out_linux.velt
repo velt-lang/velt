@@ -1,0 +1,63 @@
+// velt/lang/hooks (internal): the thread key of standard output's writer and its monotonic clock on
+// Linux (`#out-libc`, out_posix.velt's): the C library's, whose `pthread_key_t` and clock
+// numbers differ between the two.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import { timespec } from "./c_timespec";
+import { HEADER, freeBlock, newBlock } from "./stdout_block";
+
+/** A thread's sleep at the writer's lock, and its wake (stdout_lock.velt). */
+export { wordWait, wordWake } from "./futex_linux";
+
+// `end`: a function pointer (`Ptr<void>` until `CFunction`).
+declare c("c") function pthread_key_create$out(key: Ptr<u32> | null, end: Ptr<void> | null): i32;
+declare c("c") function pthread_setspecific$out(key: u32, value: Ptr<void> | null): i32;
+declare c("c") function clock_gettime$out(clock: i32, ts: Ptr<timespec> | null): i32;
+
+/** `CLOCK_MONOTONIC`. */
+const MONOTONIC: i32 = 1;
+
+/**
+ * A new thread key (`unsigned int` here) plus one, whose values the C function at `end`, of C type
+ * `void end(void *)`, gets as their threads end; 0 when there is none left.
+ */
+export function newKey(end: usize): u64 {
+  const cell = newBlock(8);
+  if (cell === 0) {
+    return 0;
+  }
+  const at = cell + HEADER;
+  // SAFETY: the cell has room for a key; `end` is a C function taking a `void *`.
+  const failed = unsafe { pthread_key_create$out(Ptr.orNull<u32>(at), Ptr.orNull<void>(end)) };
+  // SAFETY: the key a successful call wrote.
+  const k = failed === 0 ? unsafe { addressLoad<u32>(at) } as u64 + 1 : 0;
+  freeBlock(cell);
+  return k;
+}
+
+/** Sets this thread's value of the key whose number plus one is `key`. */
+export function setKey(key: u64, value: usize): void {
+  // SAFETY: a key `newKey` made; without memory for the value the call fails.
+  unsafe {
+    pthread_setspecific$out((key - 1) as u32, Ptr.orNull<void>(value));
+  }
+}
+
+/** The monotonic clock in milliseconds (0 when the allocator has no room). */
+export function nowMs(): u64 {
+  const cell = newBlock(16);
+  if (cell === 0) {
+    return 0;
+  }
+  // SAFETY: the cell has room for a `struct timespec`.
+  unsafe {
+    clock_gettime$out(MONOTONIC, Ptr.orNull<timespec>(cell + HEADER));
+  }
+  // SAFETY: inside the cell, which clock_gettime filled.
+  const secs = unsafe { addressLoad<u64>(cell + HEADER) };
+  // SAFETY: as above.
+  const nanos = unsafe { addressLoad<u64>(cell + HEADER + 8) };
+  freeBlock(cell);
+  return secs * 1000 + nanos / 1000000;
+}

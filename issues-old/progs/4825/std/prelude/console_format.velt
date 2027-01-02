@@ -1,0 +1,112 @@
+// Prelude: what the compiler calls for the arguments of a literal `console.log` format string
+// (#3662), as Node's `util.format` writes them (`formatWithOptionsInternal` in
+// lib/internal/util/inspect.js): `%s` and `%d` of an `any` (`consoleString`, `consoleNumber`),
+// `%i` and `%f` of a number (`consoleInteger`, `consoleFloat`). The compiler splits the literal
+// and converts the other arguments itself (velt_sema `console_format.rs`).
+
+import { anyString } from "velt/lang/hooks/any_text";
+import {
+  anyReflectInfo,
+  hookCall,
+  inspectNested,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
+
+/** A number as Node's `%s` writes it: `String(n)`, but `-0` for negative zero. */
+function numberText(n: number): string {
+  return n == 0 && 1 / n < 0 ? "-0" : String(n);
+}
+
+/**
+ * `%s` of `v`: a number as `numberText` writes it, another primitive as `String(v)` does, an
+ * object with a `toString()` of its own by it, and any other object (and `null`) inspected at
+ * depth 0. (No `===` of the `any`: a program comparing `any` values pays for their identity.)
+ */
+function consoleString(v: any): string {
+  const t = typeof v;
+  if (t === "number") {
+    return numberText(v as number);
+  }
+  if (t !== "object") {
+    return anyString(v, "");
+  }
+  if (ownToString(v)) {
+    return anyString(v, "");
+  }
+  let b: string = hookCall("strbuf_new", 64);
+  // Node's depth 0: the value's own entries, the objects in it as `[Object]`.
+  inspectNested(b, v, 2);
+  // Broken across lines as Node breaks it (std/lang/hooks/inspect_layout.velt), loaded only by
+  // the programs whose live code formats an object with `%s`.
+  hookCall("inspect_layout", b, 0);
+  let s: string = hookCall("strbuf_finish", b);
+  return s;
+}
+
+/**
+ * `%i` of a number: `parseInt(String(n))` without parsing, `n` without its fraction (`0` for
+ * `-0`); a number `String` writes with an exponent (`1e+21`, `5e-7`) gives the digit before it.
+ */
+function consoleInteger(n: number): number {
+  const a = Math.abs(n);
+  if (n != n || a == Infinity) {
+    return NaN;
+  }
+  if (a >= 1e21 || (a < 1e-6 && a != 0)) {
+    const lead = (strByteAt(String(a), 0) - 48) as number;
+    return n < 0 ? -lead : lead;
+  }
+  return n == 0 ? 0 : Math.trunc(n);
+}
+
+/** `%f` of a number: `parseFloat(String(n))`, which is `n`, but `0` for `-0`. */
+function consoleFloat(n: number): number {
+  return n == 0 ? 0 : n;
+}
+
+/** `%d` of `v`: `Number(v)`, but `NaN` for a symbol (which `Number` would throw for). */
+function consoleNumber(v: any): number {
+  return typeof v === "symbol" ? NaN : Number(v);
+}
+
+/**
+ * Has the object `v` a `toString()` that is not a built-in's (Node's `hasBuiltInToString` is
+ * false): an object literal's own, or one a class declares that is not a JavaScript built-in
+ * (the `own` field of its runtime type, velt_vir `any_reflect.rs`: an `Error` subclass
+ * without one of its own has `Error`'s).
+ */
+function ownToString(v: any): boolean {
+  // `kind|repr|name|hooks|own`, read where it is (no split: `%s` of an object asks per value).
+  const info = anyReflectInfo(v);
+  const kind = fieldEnd(info, 0);
+  if (kind == 6 && info.startsWith("object")) {
+    return Object.keys(v).includes("toString") && typeof v.toString === "function";
+  }
+  if (!((kind == 5 && info.startsWith("class")) || (kind == 6 && info.startsWith("struct")))) {
+    return false;
+  }
+  // Field 4 is `own`: the text after the fourth `|`, up to the next or the end.
+  const n = strByteLen(info) as u64;
+  let at = kind;
+  for (let f = 1; f < 4 && at < n; f++) {
+    at = fieldEnd(info, at + 1);
+  }
+  if (at >= n || fieldEnd(info, at + 1) != at + 4) {
+    return false;
+  }
+  // `o`, `w`, `n`.
+  return strByteAt(info, at + 1) == 111 &&
+    strByteAt(info, at + 2) == 119 &&
+    strByteAt(info, at + 3) == 110;
+}
+
+/** The byte where the field of `info` starting at byte `from` ends: its `|`, or the end. */
+function fieldEnd(info: string, from: u64): u64 {
+  const n = strByteLen(info) as u64;
+  let i = from;
+  while (i < n && strByteAt(info, i) != 124) {
+    i += 1;
+  }
+  return i;
+}

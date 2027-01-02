@@ -1,0 +1,4 @@
+interface Named { n: string; }
+class C implements Named { n = "c"; }
+const i: Named = new C();
+console.log(i.constructor.name);

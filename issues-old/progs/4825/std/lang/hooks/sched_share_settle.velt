@@ -1,0 +1,128 @@
+// velt/lang/hooks (internal): a shared promise of the executor in Velt settles (sched_share.velt):
+// its node's result moves into the hub, and the waiting holders are queued in the task's
+// microtask queue in the order they started waiting, as Node queues a promise's reactions when it
+// settles. On the node's own task that happens as the node finishes there (sched_node.velt `run`,
+// `settled`); a hub on another task settles as its first waiting holder polls (sched_share.velt
+// `pollHolder`, sched_share_away.velt).
+
+import { fnAddress, inline, statePoll } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
+import * as sh from "./sched_share";
+import * as al from "./sched_share_alias";
+import * as sd from "./sched_share_drop";
+import * as sw from "./sched_share_watch";
+import * as ls from "./sched_share_listed";
+import * as t from "./sched_task";
+import * as wt from "./sched_share_wait";
+import * as wk from "./sched_wake";
+
+/**
+ * The flags of a started converted promise (sched_share_alias.velt) that is shared too, so that its
+ * own holders wait for it.
+ */
+const CONVERTED: u32 = al.ALIASED | sh.HUB_HERE;
+
+/**
+ * The node of hub `h` finished (on task `task`): its result moves into the hub, and every waiting
+ * holder but `me` is queued in the task's microtask queue in the order they started waiting (a
+ * waker of another task is woken). Each keeps its entry with its ticket until it takes the result.
+ */
+export function settle(h: usize, task: usize, me: usize): void {
+  if ((m.load32(h + sh.H_FLAGS) & sh.DONE) !== 0) {
+    return;
+  }
+  const n = m.ld(h + sh.H_NODE);
+  if ((m.load32(n + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    const size = m.ld(h + sh.H_SIZE);
+    const r = m.alloc(size > 0 ? size : 1);
+    m.copy(r, n + nd.N_HEAD + 16, size);
+    m.st(h + sh.H_RESULT, r);
+    nd.setFlags(n, nd.DELIVERED);
+    // The hub took the node's result: a converted node's claim (the runtime's `deliver_unadopted`).
+    al.claimed(n);
+  }
+  m.or32(h + sh.H_FLAGS, sh.DONE);
+  let len = m.ld(h + sh.H_WLEN);
+  let i: usize = 0;
+  while (i < len) {
+    const at = wt.entry(h, i);
+    // Its node finished, so it is listed no more: every entry holds a reference again.
+    const w = ls.wakerOf(at);
+    let ticket: u64 = 0;
+    if (m.ld(at) === me) {
+      ticket = 0;
+    } else if (task !== 0 && wk.taskOf(w) === task) {
+      if (w !== task && (m.load32(w + nd.N_FLAGS) & CONVERTED) === CONVERTED) {
+        // A converted promise with several handlers of its own: the same promise in JS, whose
+        // handlers are queued here, among this one's.
+        m.st(at + 16, 0);
+        // By its address: `run`, whose finish settles hubs, is inlined where promises start.
+        // SAFETY: `runConverted`, which takes a node and its task.
+        unsafe {
+          statePoll(fnAddress(runConverted), w, task);
+        }
+        const left = m.ld(h + sh.H_WLEN);
+        if (left === len) {
+          i++;
+        }
+        // (Else it took the result: its entry is gone.)
+        len = left;
+        continue;
+      }
+      ticket =
+        len === 1 && nextInPlace(task)
+          ? micro.enqueueNext(task, m.wakerClone(w))
+          : micro.enqueue(task, m.wakerClone(w), true);
+    } else {
+      m.wakeByRef(w);
+    }
+    m.st(at + 16, ticket as usize);
+    i++;
+  }
+}
+
+/** Runs converted node `n` of task `task` where the promise it stands for settles. */
+function runConverted(n: usize, task: usize): u32 {
+  const held = m.wakerClone(n);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  nd.run(task, n, false, 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  m.wakerDrop(held);
+  return 1;
+}
+
+/**
+ * Does the one holder waiting on a hub that settles on task `task` take the place of the entry
+ * running now (sched_micro.velt `enqueueNext`)? When the node finished in that entry's job without
+ * a step of its own (a promise `resolve` settled), as Node queued the holder's reaction at the
+ * settling. More holders are queued at the back, in their order.
+ */
+function nextInPlace(task: usize): bool {
+  const e = t.here();
+  return e !== 0 && m.ld(e + t.E_CURRENT) === task && micro.takeCredit(task);
+}
+
+/**
+ * Node `n` of task `task` finished (sched_node.velt `run`, `prev` its flags before FINISHED): if
+ * it is shared on this task, its hub settles (the waiting holders are queued) and true; false
+ * for any other node, whose awaiter is woken (a hub on another task's, sched_share_away.velt).
+ */
+@inline("always")
+export function settled(n: usize, task: usize, prev: u32): bool {
+  if ((prev & sh.HUB_HERE) === 0) {
+    return false;
+  }
+  const h = m.ld(n + sh.N_HUB);
+  const idle = m.ld(h + sh.H_WLEN) === 0;
+  settle(h, task, 0);
+  if ((m.and32(n + nd.N_FLAGS, ~sh.HUB_HERE) & sh.HUB_HERE) === 0) {
+    // The original, handed to another task, was dropped there meanwhile (`holderDrop`).
+    sd.free(h);
+  } else if (idle && (prev & nd.REJECTING) !== 0) {
+    // No holder waits for it: a rejection is watched as Node watches one (sched_share_watch.velt).
+    sw.watch(h, n, task);
+  }
+  return true;
+}

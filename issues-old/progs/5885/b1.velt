@@ -1,0 +1,16 @@
+class An { name = "an"; }
+class Dog extends An { bark = 1; }
+
+abstract class Shelter {
+  abstract get(): An;
+  find(): string | null { return null; }
+}
+class Kennel extends Shelter {
+  get(): Dog { return new Dog(); }                   // refused
+  override find(): string { return "rex"; }          // refused
+}
+
+class Bag<T> implements Iterable<T> {
+  xs: T[] = [];
+  *[Symbol.iterator](): Generator<T> { yield* this.xs; } // refused; `Iterator<T>` is accepted
+}

@@ -1,0 +1,2 @@
+class S { stats = { done: 0 }; fn = (x: number) => x + 1; x = Math.max(1, 2); }
+console.log(new S().x);

@@ -1,0 +1,2 @@
+async function f() { await new Promise<void>((r) => setTimeout(r, 0)); console.log("ok"); }
+f(); // ok. Velt: mismatched types, expected () => Promise<void>, found (void) => void

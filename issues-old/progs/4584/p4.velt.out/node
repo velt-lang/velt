@@ -1,0 +1,7 @@
+<ref *1> [Function: named] {
+  [length]: 2,
+  [name]: 'named',
+  [prototype]: { [constructor]: [Circular *1] }
+}
+[Function (anonymous)] { [length]: 0, [name]: '' }
+exit 0

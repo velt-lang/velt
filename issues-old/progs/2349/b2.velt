@@ -1,0 +1,2 @@
+const fn: Function = function (): void {};
+console.log(typeof new Proxy(fn, {})); // Node: function

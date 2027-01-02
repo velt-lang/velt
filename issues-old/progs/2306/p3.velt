@@ -1,0 +1,3 @@
+function pick(s: string, i: number): string { return s + i; }
+console.log(["a"].map(pick));
+console.log([1,2].map((x, i, arr) => arr.length));

@@ -1,0 +1,6 @@
+p2.velt:4:27: error: `keyof Point` is not supported yet (#936): `keyof` works on object types
+
+p2.velt:2:10: error: `keyof Point` is not supported yet (#936): `keyof` works on object types
+
+p2.velt:3:10: error: `keyof Point` is not supported yet (#936): `keyof` works on object types
+exit 1

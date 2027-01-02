@@ -1,0 +1,2 @@
+caught TypeError: 'set' on proxy: trap returned falsish for property '3'
+exit 0

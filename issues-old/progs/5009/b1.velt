@@ -1,0 +1,5 @@
+import { Lease as Ls, PinnedBuffer } from "velt/ffi";
+type L8 = Lease<u8>;
+
+declare c("c") async function read$a(fd: i32, buf: L8, n: usize): isize;   // refused
+declare c("c") async function read$b(fd: i32, buf: Ls<u8>, n: usize): isize; // refused

@@ -1,0 +1,2 @@
+function f<K extends 1 | "x" | null>(k: K) { return k; }
+console.log(f(1));

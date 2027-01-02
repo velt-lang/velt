@@ -1,0 +1,160 @@
+// velt/fs (internal): whole files, stat, lstat and exists, shared by native and WebAssembly
+// builds. Directory operations live in rt_dirs.velt.
+// Each async form runs as a job of the executor's blocking pool, which on WebAssembly's
+// one thread runs it at once and gives its result at the task's next poll.
+
+import { Stats } from "velt/fs/stats";
+import { hookCall } from "velt/lang/intrinsics";
+import { checkPathArg, holdsNul } from "velt/fs/path_arg";
+import {
+  cBytes,
+  existsAt,
+  openName,
+  readBytes as wholeBytes,
+  readText as wholeText,
+  statOf,
+  writeRange,
+} from "#fs-whole";
+import { Done, take } from "velt/fs/whole/done";
+import { ELSEWHERE, FAILED, READ, failure, fileText, kernelText, went } from "velt/fs/whole/ready";
+import { kernelFileBytes } from "#fs-pseudo";
+import { utf8Encode } from "velt/encoding/utf8";
+import { ViewBytes } from "velt/lang/bytes/view_bytes";
+import { VIEW_RANGE } from "velt/lang/hooks/keys";
+
+// Whole files (`#fs-whole`), the async forms on the blocking pool. The path is checked on the
+// calling thread, so the work on the pool only returns: a 0 in it is Node's
+// `ERR_INVALID_ARG_VALUE` (velt/fs/path_arg.velt), thrown here and nowhere before for these
+// functions. A file of Linux's procfs or cgroup file systems is read on the calling thread
+// instead (`#fs-pseudo`, std/fs/whole/pseudo_linux.velt): its read never waits for a device, and
+// a hop to the pool costs more than the read (#5066). Its result still comes at the task's next
+// poll after a wake, as a pool's does (an I/O event, after the reactions of the promises settled
+// by then, #2820), through the pool's `ready`, called by role like `run`: a program that reads no
+// file asynchronously loads none of the executor. It does not wait for a yield's turn, which
+// comes only after the tasks queued before it (a busy task's whole turn, every read).
+
+/** `path` as C bytes (its UTF-8 and a 0); Node's `ERR_INVALID_ARG_VALUE` if it holds a 0. */
+function cOf(path: string): u8[] {
+  checkPathArg(path);
+  return bytesOf(path);
+}
+
+/** `path` as `#fs-whole` takes it (the caller has checked it holds no 0). */
+function bytesOf(path: string): u8[] {
+  return cBytes(path);
+}
+
+export function readTextSync(path: string): string {
+  return take(wholeText(cOf(path), path));
+}
+
+/** What a call of `ready.velt` gave, with how it went. */
+struct Text {
+  text: string;
+  went: u64;
+}
+
+/** The text in `t`; throws its error if the call failed. */
+function textOf(t: Text): string {
+  if (t.went === FAILED) {
+    throw failure(t.text);
+  }
+  if (t.went !== READ) {
+    panic("ICE: velt/fs: a read that doesn't say how it went");
+  }
+  return t.text;
+}
+
+export async function readText(path: string): Promise<string> {
+  checkPathArg(path);
+  const text = kernelText(path);
+  const now: Text = { text: text, went: went() };
+  if (now.went !== ELSEWHERE) {
+    return textOf(await hookCall<Text>("sched_blocking_ready", () => now));
+  }
+  return textOf(
+    await hookCall<Text>("sched_blocking_run", () => {
+      const text = fileText(openName(path));
+      return { text: text, went: went() };
+    }),
+  );
+}
+
+export function readBytesSync(path: string): u8[] {
+  return take(wholeBytes(cOf(path), path));
+}
+
+export async function readBytes(path: string): Promise<u8[]> {
+  const c = cOf(path);
+  const now = kernelFileBytes(c, path);
+  if (now !== null) {
+    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now));
+  }
+  return take(await hookCall<Done<u8[]>>("sched_blocking_run", () => wholeBytes(c, path)));
+}
+
+/**
+ * Writes `data` (truncating, or `append`ing), creating the file if missing: a string as UTF-8,
+ * bytes and what a view views from their own memory.
+ */
+export function writeSync(path: string, data: string | (readonly u8[]) | ViewBytes, append: bool) {
+  const c = cOf(path);
+  if (data instanceof ViewBytes) {
+    const r = data[VIEW_RANGE]();
+    take(writeRange(c, path, r.bytes, r.start, r.end, append));
+    return;
+  }
+  const bytes = typeof data == "string" ? utf8Encode(data) : data;
+  take(writeRange(c, path, bytes, 0, bytes.length as usize, append));
+}
+
+export async function write(
+  path: string,
+  data: string | (readonly u8[]) | ViewBytes,
+  append: bool,
+): Promise<void> {
+  const c = cOf(path);
+  const bytes = ownBytes(data);
+  const end = bytes.length as usize;
+  take(
+    await hookCall<Done<bool>>(
+      "sched_blocking_run",
+      () => writeRange(c, path, bytes, 0, end, append),
+    ),
+  );
+}
+
+/** The bytes to write in a new array, which the caller can't change while the pool writes it. */
+function ownBytes(data: string | (readonly u8[]) | ViewBytes): u8[] {
+  if (typeof data == "string") {
+    return utf8Encode(data);
+  }
+  if (data instanceof ViewBytes) {
+    const r = data[VIEW_RANGE]();
+    return r.bytes.slice(r.start as i64, r.end as i64);
+  }
+  return data.slice(0);
+}
+
+/** `stat` (`follow`) or `lstat`. */
+export function statSync(path: string, follow: bool): Stats {
+  return take(statOf(cOf(path), path, follow));
+}
+
+export async function stat(path: string, follow: bool): Promise<Stats> {
+  const c = cOf(path);
+  return take(await hookCall<Done<Stats>>("sched_blocking_run", () => statOf(c, path, follow)));
+}
+
+/** Whether anything is at `path` (Node's `existsSync`: false, not an error, for a 0 in it). */
+export function existsSync(path: string): bool {
+  return !holdsNul(path) && existsAt(bytesOf(path), path);
+}
+
+export async function exists(path: string): Promise<bool> {
+  if (holdsNul(path)) {
+    return false;
+  }
+  const c = bytesOf(path);
+  return await hookCall<bool>("sched_blocking_run", () => existsAt(c, path));
+}

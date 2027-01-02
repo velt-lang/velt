@@ -1,0 +1,4 @@
+b1.velt:5:24: error: mismatched types
+  = note: expected f64, found i64
+  = note: `i64` converts to `number` only with `as number` (not every value is exact)
+exit 1

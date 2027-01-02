@@ -1,0 +1,3 @@
+class A { hi(x: number = 0): string { return "h"; } }
+class B extends A { c(x: string = super.hi()): string { return x; } }
+console.log(new B().c());

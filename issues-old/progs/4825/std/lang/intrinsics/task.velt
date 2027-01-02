@@ -1,0 +1,43 @@
+// velt/lang/intrinsics (internal): tasks and promises below velt/task and the prelude's
+// `Promise` statics.
+
+import { intrinsic } from "./decorators";
+import type { Owned } from "./modes";
+
+/**
+ * `spawn(p)` whose rejection the caller handles itself (a `taskScope` child): a dropped handle
+ * never reports it.
+ */
+@intrinsic
+export declare function spawnHandled<T>(p: Owned<Promise<T>>): Promise<T>;
+
+/**
+ * Whether the program has module state (module-level `let`s and stored constants, or functions
+ * given properties through `any`), whose tasks take the process-wide module lock: a constant.
+ */
+@intrinsic
+export declare function moduleStateUsed(): bool;
+
+/**
+ * The first of `ps` to fulfill, or the last rejection when all reject (the prelude's
+ * `promiseAny`, behind `Promise.any`).
+ */
+@intrinsic
+export declare function firstFulfilled<T>(ps: Owned<Promise<T>[]>): Promise<T>;
+
+/**
+ * Promise `p` as `await` takes it: a call of an async function or function value gives its
+ * promise unstarted (its body has not run), and anything else is `p` as it is. Storing the
+ * result doesn't start it either: whoever holds it polls it, or drops it (`catchPanic`,
+ * std/task/panic.velt, polls an async body's promise itself).
+ */
+@intrinsic
+export declare function lazyPromise<T>(p: Owned<Promise<T>>): Promise<T>;
+
+/**
+ * The promises of `ps` are a combinator's inputs, which stay in the array: a rejection of one that
+ * nobody takes is dropped quietly, not reported as uncaught, as `firstFulfilled` has it for its own
+ * (`Promise.any` races a promise around each, velt/lang/promise/any).
+ */
+@intrinsic
+export declare function promisesHandled<T>(ps: Promise<T>[]): void;

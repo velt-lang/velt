@@ -1,0 +1,19 @@
+function probe(x: H): void {
+  const l = x.f;
+  console.log(l?.length);            // Node: undefined. Velt stops: Cannot read properties of undefined (reading 'length')
+  console.log(l && l.length > 0);    // Node: undefined. Velt stops: Cannot read properties of undefined (reading 'length')
+  const n: number[] | undefined = l;
+  console.log(n === undefined);      // Node: true. Velt: false (and n ?? [4] gives undefined)
+  console.log(same(x.f) === undefined); // a call's result, not a path: Node true, Velt false
+}
+class H {
+  f: number[];
+  constructor() {
+    probe(this);
+    this.f = [1];
+  }
+}
+function same(a: number[]): number[] {
+  return a;
+}
+new H();

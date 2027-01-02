@@ -1,0 +1,26 @@
+// velt/lang/hooks (internal): any_own.velt's `hasOwnProperty` and `propertyIsEnumerable` in a program
+// with `Proxy`, whose `getOwnPropertyDescriptor` trap answers for one (velt_vir
+// `any_object_proto.rs`, #6581). Loaded with `Proxy`, and live in a program that calls one.
+
+import { anyHasOwn, anyOwnEnumerable } from "velt/lang/hooks/any_object";
+import { anyOwnKey } from "velt/lang/hooks/any_own";
+import { PROXY_TARGET } from "velt/lang/hooks/keys";
+import { anyHasOwnProxy } from "velt/lang/hooks/proxy";
+import { share } from "velt/lang/intrinsics";
+import { Proxy } from "velt/lang/proxy";
+
+/** Has the target of the proxy `o` a member `name` of its own? A call of that name calls it then. */
+export function anyOwnShadowed(o: any, name: string): boolean {
+  return o instanceof Proxy && anyHasOwn(o[PROXY_TARGET](), name);
+}
+
+/** `o.hasOwnProperty(k)`. */
+export function anyOwnHasProxy(o: any, args: any[]): any {
+  // That function takes what it is given, and `o` is lent.
+  return anyHasOwnProxy(share(o), anyOwnKey(args));
+}
+
+/** `o.propertyIsEnumerable(k)`. */
+export function anyOwnListedProxy(o: any, args: any[]): any {
+  return anyOwnEnumerable(o, anyOwnKey(args));
+}

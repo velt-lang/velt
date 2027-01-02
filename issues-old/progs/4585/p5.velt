@@ -1,0 +1,2 @@
+let [even, odd] = [(n: number) => n == 0 ? true : odd(n - 1), (n: number) => n == 0 ? false : even(n - 1)];
+console.log(even(4));

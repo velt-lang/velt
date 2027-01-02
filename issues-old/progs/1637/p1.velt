@@ -1,0 +1,9 @@
+const a: any = { get x(): number { throw new Error("boom"); } };
+try { console.log(a.x); } catch (e) { console.log("c1", (e as Error).message); }
+const b: any = { get y() { return 1; } };
+try { b.y = 2; } catch (e) { console.log("c2", (e as Error).message); }
+console.log(Reflect.set(b, "y", 3));
+const f: any = Object.freeze({ z: 1 });
+try { f.z = 2; } catch (e) { console.log("c3", (e as Error).message); }
+const p: any = new Proxy({}, { get() { throw new RangeError("trap"); } });
+try { p.q; } catch (e) { console.log("c4", (e as Error).name); }

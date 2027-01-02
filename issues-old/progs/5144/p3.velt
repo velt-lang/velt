@@ -1,0 +1,2 @@
+function r(xs: number[] | string[]) { const v: readonly (number | string)[] = xs; return "" + v[3]; }
+console.log(r([2]));

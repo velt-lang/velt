@@ -1,0 +1,6 @@
+p3.velt:6:27: error: method `make` does not have the same signature as the base class method it overrides
+
+p3.velt:3:14: error: mismatched types
+  = note: expected S, found K
+  = note: `K` does not declare `implements S`
+exit 1

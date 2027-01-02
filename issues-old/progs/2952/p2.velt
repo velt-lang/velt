@@ -1,0 +1,19 @@
+type Load<T> = (key: string) => Promise<T, Error>;
+function effect(fn: () => void): void {}
+class State<T> {
+  point(key: string, load: Load<T> | null): void {}
+}
+function useData<T>(key: string | (() => string | null), fetch: Load<T>): State<T> {
+  const state = new State<T>();
+  effect(() => {
+    const wanted = typeof key === "string" ? key : key();
+    state.point(wanted ?? "", wanted === null ? null : fetch);
+  });
+  return state;
+}
+async function main() {
+  let n = 0;
+  useData<number>("k", async (k: string) => { n++; return n; });
+  console.log(`ok ${n}`);
+}
+main();

@@ -1,0 +1,3 @@
+true
+Uncaught TypeError: reading 'constructor' through `any` is not supported for this value yet (#924) at p1.velt:6:13
+exit 1

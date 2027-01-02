@@ -1,0 +1,3 @@
+class Base { render(): string { return "base"; } }
+class Sub extends Base { render(): string { return "sub"; } }
+const b: Base = new Sub(); console.log(b.render());

@@ -1,0 +1,6 @@
+p3.velt:1:19: error: cannot infer the type of field `stats` from its initializer; write `stats: T = ...`
+
+p3.velt:1:37: error: cannot infer the type of field `fn` from its initializer; write `fn: T = ...`
+
+p3.velt:1:63: error: cannot infer the type of field `x` from its initializer; write `x: T = ...`
+exit 1

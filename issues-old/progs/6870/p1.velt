@@ -1,0 +1,5 @@
+function main2(): void {
+  class F { static readonly up = (s: string): string => s.toUpperCase(); static readonly n = 5; }
+  console.log(F.n, F.up("x"));
+}
+main2();

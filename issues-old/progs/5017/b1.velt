@@ -1,0 +1,6 @@
+interface Named { name: string }
+function k(x: string): string;
+function k<T extends Named>(x: string | T[]): string | T {
+  return typeof x === "string" ? x : x[0];
+}
+console.log(k("hi"));

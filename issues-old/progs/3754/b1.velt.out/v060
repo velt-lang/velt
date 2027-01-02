@@ -1,0 +1,4 @@
+b1.velt:3:10: error: mismatched types
+  = note: expected "a" | 5, found string | f64
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

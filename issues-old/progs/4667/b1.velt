@@ -1,0 +1,23 @@
+class Sq {
+  s: number;
+  constructor(s: number) {
+    this.s = s;
+  }
+}
+let calls = 0;
+function getH(h: H): H {
+  calls++;
+  return h;
+}
+function probe(x: H): void {
+  const c = (calls < 100 ? getH(x).f : x.f) ?? { a: new Sq(9), b: [1].map((q) => q + 1)[0] };
+  console.log(c.b);
+}
+class H {
+  f: { a: Sq; b: number };
+  constructor() {
+    probe(this);
+    this.f = { a: new Sq(1), b: 2 };
+  }
+}
+new H();

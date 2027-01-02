@@ -1,0 +1,50 @@
+// velt/ffi (tests): where a `NativeCallback` was made, as its slot keeps it (callback_sites.velt),
+// white-box, run by `velt test std/`. The compiler's sites are static strings; an inline one (a
+// short string made at run time) keeps its third word too, and a stale generation names none.
+import { addressAtomicStore, rawAlloc, rawFree, strWord2 } from "velt/lang/intrinsics";
+import { describe, expect, it } from "velt/test";
+import { madeAt, recordSite } from "./callback_sites";
+
+/** A slot's 128 bytes, apart from any table. */
+const SLOT: usize = 128;
+
+describe("velt/ffi callback sites", () => {
+  it("names a static site for its own generation only", () => {
+    const s = rawAlloc(SLOT);
+    recordSite(s, 7, "/home/someone/project/src/main.velt:12:5");
+    expect(madeAt(s, 7)).toBe(
+      " (the NativeCallback made at /home/someone/project/src/main.velt:12:5)",
+    );
+    expect(madeAt(s, 6)).toBe("");
+    expect(madeAt(s, 8)).toBe("");
+    // SAFETY: the block from `rawAlloc` above, freed once.
+    unsafe {
+      rawFree(s, SLOT);
+    }
+  });
+
+  it("keeps an inline site's third word, and a static one after it reads none of it", () => {
+    const s = rawAlloc(SLOT);
+    // The third word an empty inline string has, where the site's third word goes: a site that
+    // didn't store its own reads as "".
+    // SAFETY: a word of the block from `rawAlloc` above.
+    unsafe {
+      addressAtomicStore<u64>(s + 80, (0x80 as u64) << 56, "relaxed");
+    }
+    const line = 4 + Math.floor(Math.random() * 1);
+    // Made at run time and short: an inline string, whose length is in its third word.
+    const short = "src/m.velt:" + String(line);
+    expect(strWord2(short) >> 63).toBe(1);
+    recordSite(s, 1, short);
+    expect(madeAt(s, 1)).toBe(" (the NativeCallback made at src/m.velt:4)");
+    recordSite(s, 2, "/home/someone/project/src/other.velt:3:9");
+    expect(madeAt(s, 2)).toBe(
+      " (the NativeCallback made at /home/someone/project/src/other.velt:3:9)",
+    );
+    expect(madeAt(s, 1)).toBe("");
+    // SAFETY: the block from `rawAlloc` above, freed once.
+    unsafe {
+      rawFree(s, SLOT);
+    }
+  });
+});

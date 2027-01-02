@@ -1,0 +1,2 @@
+true 'deleteProperty' on proxy: trap returned falsish for property 'q'
+exit 0

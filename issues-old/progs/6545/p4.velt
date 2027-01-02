@@ -1,0 +1,3 @@
+class A { x: number | undefined = undefined; get v() { return this.x; } set v(n: number | undefined) { this.x = n; } }
+class B extends A { override get v() { return super.v; } override set v(n: number | undefined) { super.v = n; } f() { super.v ??= 4; super.v ||= 9; super.v &&= 6; return super.v; } }
+console.log(new B().f());

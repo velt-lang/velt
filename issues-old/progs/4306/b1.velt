@@ -1,0 +1,6 @@
+class Tagged extends Uint8Array {
+  tag: string = "";
+}
+const t = new Tagged([4, 5]);
+t.tag = "a";
+console.log(JSON.stringify(t));

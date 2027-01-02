@@ -1,0 +1,4 @@
+type P = { t: "b"; u: { t: "a" } | null };
+const f = (p: P): string => (p.u === null ? "n" : p.u.t);
+const v = { t: "b" as const, u: { t: "a" as const } };
+console.log(f(v));

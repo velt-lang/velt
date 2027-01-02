@@ -1,0 +1,2 @@
+class MyURL extends URL {}
+console.log(new MyURL("https://a/"));

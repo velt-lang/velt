@@ -1,0 +1,38 @@
+2623	DONE	Object.isFrozen before and after a freeze, another object of the type still writable, a write to the frozen one throws a TypeError that a catch takes: as Node	2623/p1.velt
+1637	DONE	throwing getters and setters, getter-only and frozen writes, proxy traps (get, set, has, deleteProperty), Reflect.get/set: all taken by catch, as Node	1637/p1.velt 1637/p2.velt
+1439	MUST	a == b of number | string values compares as ===: "1" == 1 is false without a word (find by id == params.id gives undefined); Node true	1439/p1.velt 1439/p4.velt
+1550	MUST	a member that a function held as any doesn't have stops the program (v.default ?? v, f.displayName), Node undefined; numbers, strings, booleans are right now	1550/p7.velt 1550/p9.velt
+1653	MUST	o[k] of an any with k = "constructor" stops a word count; Node goes on. Items 1 and 3 work	1653/p4.velt 1653/p3.velt
+1450	OWNER	const x = await ... at top level, read in a function, is refused (v0.6.0 too): an everyday program; the rest is rare	1450/p4.velt 1450/p1.velt
+1496	NICE	new WeakMap(entries), new WeakSet(values) refused	1496/p1.velt
+2160	NICE	number.toLocaleString() refused: no such method	2160/p1.velt
+2176	NICE	JSON.stringify of a value that may be undefined refused	2176/p1.velt
+1701	NICE	the cycle error is caught, without Node's path lines	1701/p1.velt
+2169	NICE	toString() works, toString(radix) of f16 and bf16 refused	2169/p2.velt
+2051	LATER	cause works; "cause" in e is refused	2051/p1.velt
+1444	LATER	new this.ctor(n), instanceof this.ctor, new (f())() are parse errors, v0.6.0 too	1444/p1.velt
+2120	LATER	3n literals refused with a message; BigInt("3") works	2120/p1.velt 2120/p2.velt
+1795	LATER	quoted names work; non-ASCII identifiers refused	1795/p2.velt 1795/p3.velt
+1485	LATER	items 1-6 and 8 work; narrowing after p && q is false is missing	1485/p2.velt
+1467	LATER	items 1, 3, 4 work; typeof of a union with a brand, and readonly in containers of unions, refused	1467/p1.velt 1467/p4.velt
+1526	LATER	appending at length and RwLock field work; xs.entries().next() refused	1526/p1.velt 1526/p2.velt
+1522	LATER	class bounds, keyof casts, generator values work; extends Array and branded bounds refused	1522/p1.velt 1522/p2.velt
+1501	LATER	this in field initializers, static blocks work; an arrow default without a type refused	1501/p1.velt
+1588	LATER	all but Object.assign onto a type parameter work	1588/p1.velt 1588/p4.velt
+1563	LATER	items 1 and 2 work; extension methods through any, and two messages in the docs	1563/p3.velt
+1679	LATER	static methods of primitives work; constants in extend blocks don't	1679/p1.velt 1679/p2.velt
+1666	LATER	reviver, comments and trailing commas work; a replacer with an any value is refused	1666/p1.velt 1666/p2.velt
+1630	LATER	array lengths are caught; Buffer.alloc of a huge size still stops	1630/p1.velt
+1468	LATER	all but two async callbacks of then of different types work	1468/p1.velt
+1510	LATER	a literal with a getter to a field-only type refused	1510/p1.velt
+1642	LATER	symbol keys work; a generic key with a symbol refused	1642/p1.velt
+1542	LATER	the late reads work; a class in a constant's method can't see it	1542/p1.velt
+2323	LATER	default exports work; mitt still refused (keyof of a keyof parameter)	2323/p1.velt
+2297	LATER	e! of a missing value stops the program, by design	2297/p1.velt
+2403	LATER	mul(x, x, x) refused with a message	2403/p1.velt
+2484	LATER	no TransformStream, WritableStream	2484/p1.velt
+2611	LATER	undefined! in a T | null slot reads null; rare	2611/p1.velt
+2692	LATER	r[key] of Record<string, T> is T | undefined, refused with a message	2692/p1.velt
+2834	LATER	literal unions through conditionals widen, refused with a message	2834/p1.velt
+3014	LATER	abort(reason) takes a string only	3014/p1.velt
+3133	LATER	a write through any works; through a type parameter, and a class field as a method, refused	3133/p2.velt 3133/p4.velt

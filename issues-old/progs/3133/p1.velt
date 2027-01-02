@@ -1,0 +1,4 @@
+interface Ctx { update(): void; }
+const c: Ctx = { update: () => console.log("old") };
+(c as any).update = () => console.log("new");
+c.update();

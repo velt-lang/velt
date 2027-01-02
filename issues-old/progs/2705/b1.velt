@@ -1,0 +1,5 @@
+type L = () => void;
+const v: any = 5;
+const f = v as L;
+const g = v as L;
+console.log(f === g); // Node: true; Velt: false

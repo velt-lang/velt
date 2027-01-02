@@ -1,0 +1,39 @@
+// velt/jsx (internal): HTML escaping of text and attributes (docs/internals/contracts/jsx.md
+// "Escaping").
+//
+// Text and attribute values escape `&`, `<`, `>`, `"` and `'` as react-dom does: like `escapeHtml`
+// (velt/text, std/text/html.velt), but `'` is `&#x27;`. The compiler escapes static text and
+// attributes of precompiled templates the same way, and leaves those with a `'` to
+// `jsxEscape`/`jsxAttr`, so both lowerings render the same bytes.
+
+import type { AttrValue } from "velt/jsx/node";
+import { renderStyle } from "velt/jsx/style";
+import { escapeHtmlHexApos } from "velt/text/html";
+
+/**
+ * `s` with `&`, `<`, `>`, `"` and `'` replaced by `&amp;`, `&lt;`, `&gt;`, `&quot;` and
+ * `&#x27;`, as react-dom writes them.
+ */
+export function escapeText(s: string): string {
+  return escapeHtmlHexApos(s);
+}
+
+/**
+ * One attribute as it appears in a start tag: ` name="escaped value"`, ` name` for `true`, and
+ * nothing for `false` and `null`.
+ */
+export function renderAttr(name: string, value: AttrValue): string {
+  if (value == null) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return ` ${name}="${escapeText(value)}"`;
+  }
+  if (typeof value === "boolean") {
+    return value ? ` ${name}` : "";
+  }
+  if (typeof value === "object") {
+    return ` ${name}="${escapeText(renderStyle(value))}"`;
+  }
+  return ` ${name}="${value}"`;
+}

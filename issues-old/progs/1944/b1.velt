@@ -1,0 +1,7 @@
+function main() {
+  const m = shared(new Mutex<number>(0));
+  const add = () => 2;
+  const o = { get: () => 10 };
+  m.with((v) => { v += add(); v += o.get(); });
+  console.log(m.with((v) => v));
+}

@@ -1,0 +1,12 @@
+p2.velt:2:14: error: mismatched types
+  = note: expected F, found f64
+
+p2.velt:6:13: error: only an `Error` can be thrown, not a `f64`
+  = note: write `throw new Error(...)`, or a class of your own that extends `Error`
+
+p2.velt:6:34: warning: `typeof` compared with "number" tells nothing here: a caught error is always an `Error`
+  = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
+
+p2.velt:8:47: error: mismatched types
+  = note: expected f64[], found En[]
+exit 1

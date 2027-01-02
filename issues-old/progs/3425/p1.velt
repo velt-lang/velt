@@ -1,0 +1,11 @@
+async function later(n: number): Promise<number> {
+  await Promise.resolve();
+  return n;
+}
+
+async function main(): Promise<void> {
+  const u: unknown = later(2);
+  console.log(await Promise.resolve(u));                          // Node: 2
+  console.log(await Promise.resolve(1).then((): unknown => later(4))); // Node: 4
+}
+main();

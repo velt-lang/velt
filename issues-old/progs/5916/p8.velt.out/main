@@ -1,0 +1,3 @@
+p8.velt:2:15: error: the type `{ u: any }` does not implement `{ u?: f64 | null }`
+  = note: required by `T extends { u?: f64 | null }` of function `f`
+exit 1

@@ -1,0 +1,3 @@
+p6.velt:4:17: error: mismatched types
+  = note: expected Promise<f64>, found f64
+exit 1

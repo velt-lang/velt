@@ -1,0 +1,9 @@
+p1.velt:4:13: error: cannot print a value of type `() => f64`
+
+p1.velt:5:13: error: cannot print a value of type `{ f: () => void }`
+
+p1.velt:5:28: error: class `P` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => P = P;` (#943)
+
+p1.velt:5:32: error: cannot print a value of type `() => void`
+exit 1

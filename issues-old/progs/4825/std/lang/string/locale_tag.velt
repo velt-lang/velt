@@ -1,0 +1,279 @@
+// velt/lang/string (internal): the language whose case mappings `toLocaleUpperCase` and
+// `toLocaleLowerCase` (std/lang/string/case_locale.velt) use, from their `locales` argument, as
+// Node reads it: only the first tag counts, it must be a well-formed BCP 47 tag (a RangeError
+// otherwise, with V8's two messages), and only its language subtag, after Intl's aliases
+// (`tur` is `tr`), picks the mappings: Turkish and Azeri, Lithuanian, Greek, or the default.
+//
+// V8 checks a tag twice: its structure first (a language subtag, then an optional script, an
+// optional region and variants, up to the first extension; "Incorrect locale information
+// provided"), then ICU parses it all (an empty subtag, an extension without subtags, a subtag
+// too long, a variant or extension given twice; "Invalid language tag: <tag>").
+//
+// Its subtags are read where they are, a byte at a time (std/lang/string/locale_subtags.velt): no
+// allocation, and none of the string search code is pulled in for this rare path. The `u` and `t`
+// extensions' grammar: std/lang/string/locale_extension.velt.
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { LANG_ALIASES } from "velt/lang/string/case_locale_table";
+import { transformed, unicodeExtension } from "velt/lang/string/locale_extension";
+import {
+  allOf,
+  isLanguage,
+  isRegion,
+  isScript,
+  isSingleton,
+  isVariant,
+  low,
+  repeats,
+  same,
+  subEnd,
+} from "velt/lang/string/locale_subtags";
+
+/** No language-sensitive mappings: `toUpperCase` / `toLowerCase`. */
+export const CASE_DEFAULT: u32 = 0;
+/** Turkish and Azeri (`tr`, `az`). */
+export const CASE_TR: u32 = 1;
+/** Lithuanian (`lt`). */
+export const CASE_LT: u32 = 2;
+/** Greek (`el`). */
+export const CASE_EL: u32 = 3;
+
+/** What `tagCode` gives for a tag that isn't structurally valid ("Incorrect locale information"). */
+export const TAG_INCORRECT: u32 = 100;
+/** What `tagCode` gives for a tag ICU refuses ("Invalid language tag"). */
+export const TAG_INVALID: u32 = 101;
+
+const DASH: u32 = 0x2d;
+
+/** The RangeError message of `code` (`TAG_INCORRECT` or `TAG_INVALID`) for the tag `tag`. */
+export function tagError(code: u32, tag: string): string {
+  return code == TAG_INCORRECT
+    ? "Incorrect locale information provided"
+    : `Invalid language tag: ${icuTagText(tag)}`;
+}
+
+/**
+ * The tag as the error names it: in lower case when it is all ASCII; otherwise its UTF-8 bytes as
+ * they are, each as the character of that number (as Latin-1 reads them: `ı` is `Ä±`). A NUL is
+ * a space either way.
+ */
+function icuTagText(tag: string): string {
+  const n = strByteLen(tag) as u64;
+  let ascii = true;
+  for (let i: u64 = 0; i < n; i++) {
+    if (strByteAt(tag, i) >= 0x80) {
+      ascii = false;
+    }
+  }
+  let out = "";
+  for (let i: u64 = 0; i < n; i++) {
+    const b = strByteAt(tag, i) as u32;
+    const c = b == 0 ? 0x20 : ascii && b >= 0x41 && b <= 0x5a ? b | 0x20 : b;
+    out += String.fromCharCode(c as f64);
+  }
+  return out;
+}
+
+/** The letter `c` (a code unit) in lower case, or 0 when it is no ASCII letter. */
+function letter(c: u32): u32 {
+  const l = c | 0x20;
+  return l >= 0x61 && l <= 0x7a ? l : 0;
+}
+
+/** The case language of a two-letter language subtag `a` `b` (lowercase letters). */
+function twoLetters(a: u32, b: u32): u32 {
+  if ((a == 0x74 && b == 0x72) || (a == 0x61 && b == 0x7a)) {
+    return CASE_TR;
+  }
+  if (a == 0x6c && b == 0x74) {
+    return CASE_LT;
+  }
+  return a == 0x65 && b == 0x6c ? CASE_EL : CASE_DEFAULT;
+}
+
+/**
+ * The case language of the tag `tag`, or a RangeError as Node's: a language of two letters, alone
+ * or with a region of two (`tr`, `tr-TR`), read as it is (no alias has two letters); every other
+ * tag parsed in full.
+ */
+export function tagLanguage(tag: string): u32 {
+  const code = tagCode(tag);
+  if (code >= TAG_INCORRECT) {
+    throw new RangeError(tagError(code, tag));
+  }
+  return code;
+}
+
+/** The case language of the tag `tag`, or `TAG_INCORRECT` / `TAG_INVALID` (it throws nothing). */
+export function tagCode(tag: string): u32 {
+  // Its bytes: an ASCII letter is a byte, and any other text fails the test.
+  const n = strByteLen(tag);
+  if (n == 2 || (n == 5 && strByteAt(tag, 2) == 0x2d)) {
+    const a = letter(strByteAt(tag, 0) as u32);
+    const b = letter(strByteAt(tag, 1) as u32);
+    if (
+      a != 0 &&
+      b != 0 &&
+      (n == 2 || (letter(strByteAt(tag, 3) as u32) != 0 && letter(strByteAt(tag, 4) as u32) != 0))
+    ) {
+      return twoLetters(a, b);
+    }
+  }
+  return parsedLanguage(tag, n);
+}
+
+/** The case language of the tag `tag` (`n` bytes), parsed, or an error's code (`tagCode`). */
+function parsedLanguage(tag: string, n: usize): u32 {
+  if (n == 0) {
+    return TAG_INCORRECT;
+  }
+  // A byte outside ASCII is no letter or digit: before the first singleton the structure check
+  // refuses it ("Incorrect locale information"), after it ICU's parse ("Invalid language tag").
+  // V8 reads the subtags as C++'s `getline` does: a `-` at the end ends the last one.
+  const m = (strByteAt(tag, (n - 1) as u64) as u32) == DASH ? n - 1 : n;
+  if (!structural(tag, m)) {
+    return TAG_INCORRECT;
+  }
+  if (!wellFormed(tag, n)) {
+    return TAG_INVALID;
+  }
+  const end = subEnd(tag, 0, n);
+  return languageCase(tag, 0, end);
+}
+
+/** V8's structure check of the subtags of `t` up to byte `n`. */
+function structural(t: string, n: usize): bool {
+  let e = subEnd(t, 0, n);
+  if (!isLanguage(t, 0, e)) {
+    return false;
+  }
+  if (e >= n) {
+    return true;
+  }
+  let s = e + 1;
+  e = subEnd(t, s, n);
+  if (isSingleton(t, s, e)) {
+    return true;
+  }
+  if (isScript(t, s, e)) {
+    if (e >= n) {
+      return true;
+    }
+    s = e + 1;
+    e = subEnd(t, s, n);
+  }
+  if (isRegion(t, s, e)) {
+    if (e >= n) {
+      return true;
+    }
+    s = e + 1;
+    e = subEnd(t, s, n);
+  }
+  while (true) {
+    if (isSingleton(t, s, e)) {
+      return true;
+    }
+    if (!isVariant(t, s, e)) {
+      return false;
+    }
+    if (e >= n) {
+      return true;
+    }
+    s = e + 1;
+    e = subEnd(t, s, n);
+  }
+  return true;
+}
+
+/**
+ * ICU's parse of the whole tag `t` (`n` bytes; its structure up to the extensions checked
+ * already): no variant twice, then extensions, each a singleton given once with subtags of 2-8
+ * letters or digits (`u` and `t` with their own grammar), and a private use part (`x`) last.
+ */
+function wellFormed(t: string, n: usize): bool {
+  let e = subEnd(t, 0, n);
+  if (e >= n) {
+    return true;
+  }
+  let s = e + 1;
+  e = subEnd(t, s, n);
+  // `has`: there is a subtag at `s`..`e`.
+  let has = true;
+  if (isScript(t, s, e)) {
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+  }
+  if (has && isRegion(t, s, e)) {
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+  }
+  const variants = s;
+  while (has && isVariant(t, s, e)) {
+    if (repeats(t, variants, s, e)) {
+      return false;
+    }
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+  }
+  // A subtag of one letter or digit from here on is a singleton (an extension's are longer).
+  const singletons = s;
+  while (has) {
+    if (!isSingleton(t, s, e) || repeats(t, singletons, s, e)) {
+      return false;
+    }
+    const kind = low(t, s);
+    const priv = kind == 0x78;
+    has = e < n;
+    s = e + 1;
+    e = has ? subEnd(t, s, n) : n;
+    const from = s;
+    let count: usize = 0;
+    while (has && (priv || !isSingleton(t, s, e))) {
+      if (e - s > 8 || e - s < (priv ? 1 : 2) || !allOf(t, s, e, true)) {
+        return false;
+      }
+      count++;
+      has = e < n;
+      s = e + 1;
+      e = has ? subEnd(t, s, n) : n;
+    }
+    if (count == 0) {
+      return false;
+    }
+    if (priv) {
+      return true;
+    }
+    // The extension's subtags end before the next singleton's `-`, or at the end.
+    const to = has ? s - 1 : n;
+    if (
+      (kind == 0x75 && !unicodeExtension(t, from, to)) ||
+      (kind == 0x74 && !transformed(t, from, to))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The case language of the language subtag `a`..`b` of `t`, after Intl's aliases (`LANG_ALIASES`:
+ * `from-to` pairs, each `to` of two letters, between spaces), read where they are.
+ */
+function languageCase(t: string, a: usize, b: usize): u32 {
+  if (b - a == 2) {
+    return twoLetters(low(t, a), low(t, a + 1));
+  }
+  const m = strByteLen(LANG_ALIASES);
+  let p: usize = 0;
+  while (p < m) {
+    const q = subEnd(LANG_ALIASES, p, m);
+    if (same(t, a, b, LANG_ALIASES, p, q)) {
+      return twoLetters(low(LANG_ALIASES, q + 1), low(LANG_ALIASES, q + 2));
+    }
+    p = q + 4;
+  }
+  return CASE_DEFAULT;
+}

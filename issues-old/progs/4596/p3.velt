@@ -1,0 +1,2 @@
+const f = <T>(a: T, b: number = 1) => b;
+console.log([5, 6].map(f).join(","));

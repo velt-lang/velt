@@ -1,0 +1,2 @@
+const x = 1;
+const f = () => { (x as any) = 2; };

@@ -1,0 +1,2 @@
+'set' on proxy: trap returned falsish for property 'b'
+exit 0

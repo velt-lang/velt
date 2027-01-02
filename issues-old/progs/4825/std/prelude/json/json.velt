@@ -1,0 +1,89 @@
+// Prelude, loaded on use: `JSON`, `JsonError` and `JsonValue` (`JsonValue`
+// is in json_value.velt, `JsonError` in json_error.velt, the replacer and `space` of
+// `JSON.stringify` in layout.velt). A
+// program loads this module when one of its modules names one of them (the global
+// std/prelude/global/json.velt) or imports a std module that uses them.
+//
+// `JSON.stringify<T>` / `JSON.parse<T>` are generated per type at compile time by the source
+// generators of velt/encoding/json (a string builder for stringify, a pull-reader decoder for
+// parse); parse failures throw a `SyntaxError` `JsonError` ("expected string at $.name"). The
+// generated code writes a `JsonValue` (at any depth) with its `[JSON_WRITE](b)`, decodes one with
+// `JsonValue[JSON_FROM_READER](r)`, and `console.log` prints one with its
+// `[JSON_INSPECT](b, top, depth)`; the keys are std/lang/hooks/keys.velt's, which no program can
+// name.
+//
+// `JSON.parseValue` gives a `JsonValue` for data of unknown shape: a position on a tape (one
+// flat array per document, velt/encoding/json/tape), which its children share. A value built or
+// edited here is a tree of nodes (velt/encoding/json/tree); an edit turns a tape value into such a
+// tree first. Values have value semantics: `set`/`delete`/`push`/`setAt` copy a node another value
+// may reach before changing it (copy-on-write), so an edit never shows through a clone, a parent
+// or a child.
+
+import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
+import { StringBuilder } from "velt/text/string_builder";
+import { jsonThrowKept, parseJsonTop, writeJsonTop } from "velt/encoding/json/generated";
+import { JsonValue } from "velt/prelude/json/json_value";
+import { JsonParseOptions } from "velt/prelude/json/json_error";
+
+// Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
+
+// The pull reader under every `JSON.parse<T>` decoder (Velt code; the compiler's glue calls it).
+// `options` as the reader's flags and nesting limit.
+// What `JSON.stringify<T>` writes for numbers and strings (Velt code; the glue calls it).
+import "velt/encoding/json/writer";
+
+// `JSON.stringify<T>`: the writer generated per type, and the check of a dynamic value at the top.
+// `JSON.parseValue`'s documents: one flat tape each (Velt code).
+
+/**
+ * Converts values to and from the JavaScript Object Notation (JSON) format. Unlike JS, it is
+ * typed: `stringify` and `parse` are generated for the static type at compile time, `parse<T>`
+ * checks the text against `T` and throws `JsonError`. Where nothing says the type, or it is `any`
+ * or `unknown`, `parse` gives the value the text holds, as JavaScript does, and so does
+ * `JSON.parse(text, reviver)`. `stringify` takes JS's `replacer` (an array of
+ * keys, `null`, or a `JsonReplacer` function) and its `space`. `parseValue` reads a document
+ * of any shape.
+ */
+export class JSON {
+  /**
+   * JS `JSON.stringify`: no whitespace, fields in declaration order, null optional fields omitted.
+   * What JS throws for a value (a circular structure, a bigint, an error of its `toJSON` or a
+   * getter), a `catch` in the calling function takes; elsewhere it ends the program. What a
+   * proxy's trap throws leaves the calling function, as from a read of the proxy.
+   */
+  static stringify<T>(value: T): string {
+    const w = new StringBuilder();
+    writeJsonTop<T>(w, value);
+    jsonThrowKept<T>();
+    return w.take();
+  }
+  // `JSON.stringify(value, replacer, space)` is written by the compiler: the text above, laid
+  // out again by `jsonRelayout` (below).
+
+  /**
+   * Decodes `text` into a `T` (throws `JsonError`); unknown object keys are skipped unless
+   * `options.unknownKeys` is "reject".
+   */
+  static parse<T = any>(text: string, options: JsonParseOptions | null = null): T {
+    return parseJsonTop<T>(text, jsonFlags(options, 0), jsonMaxDepth(options));
+  }
+
+  // `JSON.parse(text)` with its type from the context (`as T`) is the compiler's hook
+  // `jsonParseFromContext` (std/lang/hooks/json.velt).
+
+  /**
+   * Parses any JSON document (throws `JsonError`); the options are `maxDepth`, `comments` and
+   * `trailingCommas`.
+   */
+  static parseValue(text: string, options: JsonParseOptions | null = null): JsonValue {
+    return JsonValue.parse(text, options);
+  }
+}
+
+/**
+ * `JSON.stringify(value)`, called by the compiler for a `%j` in a `console.log` format string
+ * (velt_sema `console_format.rs`): by its path, so a program's own `JSON` does not hide it.
+ */
+function jsonText<T>(value: T): string {
+  return JSON.stringify(value);
+}

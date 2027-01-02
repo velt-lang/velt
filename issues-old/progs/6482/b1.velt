@@ -1,0 +1,33 @@
+// A task on another thread that reads a module's variable, and what the first thread sees of it.
+import { workerCount } from "velt/task";
+let factor: i64 = 3;
+let turns: i64 = 0;
+function busy(ms: f64): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+async function given(f: i64): Promise<i64> { busy(1000.0); return f; }
+async function reads(): Promise<i64> { const f = factor; busy(1000.0); return f; }
+async function readsAndWaits(): Promise<i64> { const f = factor; await yieldNow(); busy(1000.0); return f; }
+/** The longest time between two turns of the first thread, which touches a module's variable in each. */
+async function longest(work: Promise<i64>): Promise<f64> {
+  let [done, last, most] = [false, performance.now(), 0.0];
+  const waits = async () => { const _ = await work; done = true; };
+  const p = waits();
+  while (!done) {
+    await sleep(1);
+    turns += 1;
+    const now = performance.now();
+    most = Math.max(most, now - last);
+    last = now;
+  }
+  await p;
+  return most;
+}
+async function main() {
+  const worker = workerCount() - 1;
+  const say = (what: string, ms: f64) => console.log(what, `longest turn of the first thread: ${Math.round(ms)} ms`);
+  say("the value passed in:", await longest(spawn(given(factor), { worker })));
+  say("reads a variable:", await longest(spawn(reads(), { worker })));
+  say("reads it, awaits, computes:", await longest(spawn(readsAndWaits(), { worker })));
+}

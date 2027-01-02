@@ -1,0 +1,4 @@
+p5.velt:1:51: error: cannot find `odd` in this scope
+
+p5.velt:1:95: error: cannot find `even` in this scope
+exit 1

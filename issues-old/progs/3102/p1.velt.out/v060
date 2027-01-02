@@ -1,0 +1,2 @@
+panic: TypeError: `String` of a function through `any` is not supported yet (#924) at p1.velt:3:20
+exit 101

@@ -1,0 +1,6 @@
+type T = { n: number; tag?: string };
+const v = { tag: "c", n: 3 } as unknown as T;   // same fields: not a view
+const a = ((x: T) => ({ ...x, n: 9 }))(v);
+console.log(Object.keys(a).join(","));          // Velt: n,tag   Node: tag,n
+const b = [v].map((x) => ({ ...x, n: x.n * 10 }))[0];
+console.log(Object.keys(b).join(","));          // Velt: n,tag   Node: tag,n

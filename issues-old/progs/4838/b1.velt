@@ -1,0 +1,7 @@
+class Tagged { get [Symbol.toStringTag](): string { return "Tagged"; } }
+class Fld { [Symbol.toStringTag] = "Fld"; }
+const t = new Tagged(), f = new Fld();
+console.log(String(t), `${f}`);          // [object Tagged] [object Fld]  (as Node)
+console.log([t, f].join(), `${[t]}`, "" + [t]);
+// Velt: [object Object],[object Object] [object Object] [object Object]
+// Node: [object Tagged],[object Fld] [object Tagged] [object Tagged]

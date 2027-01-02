@@ -1,0 +1,317 @@
+// velt/encoding/json (internal): the code the generator of `readJson` (read.velt) writes to read
+// one value into a local: scalars inline, options, values chosen from a fixed set, and a call
+// of the decoder of any other type.
+
+import { Model, Output, Type } from "velt/generate";
+import { Choice, choices, choicesExpected } from "velt/encoding/json/generate/choice";
+import { isDynamic } from "velt/encoding/json/generate/facts";
+
+/** The prelude's dynamic JSON value, decoded by its `[JSON_FROM_READER]`. */
+const JSON_VALUE = "std/prelude/json/json_value::JsonValue";
+
+/** Is `t` a `JsonValue`? */
+export function isJsonValue(t: Type): bool {
+  return t.kind == "opaque" && t.qualifiedName == JSON_VALUE;
+}
+
+/**
+ * The range an integer type checks, as `[min, max]` source text ("" for no bound); empty for
+ * a type that is not one read as an `i64` (`u64` is read by `readJsonU64`).
+ */
+export function intRange(repr: string): string[] {
+  if (repr == "i8") {
+    return ["-128", "127"];
+  }
+  if (repr == "i16") {
+    return ["-32768", "32767"];
+  }
+  if (repr == "i32") {
+    return ["-2147483648", "2147483647"];
+  }
+  if (repr == "i64" || repr == "isize") {
+    return ["", ""];
+  }
+  if (repr == "u8") {
+    return ["0", "255"];
+  }
+  if (repr == "u16") {
+    return ["0", "65535"];
+  }
+  if (repr == "u32") {
+    return ["0", "4294967295"];
+  }
+  if (repr == "u64" || repr == "usize") {
+    return ["0", ""];
+  }
+  return [];
+}
+
+/**
+ * The expression that reads a value of type `id`, throwing the decoder's failure for it: a call
+ * of a reader of scalars (velt/encoding/json/read_scalar), or of the decoder generated for the
+ * type. Empty for the types whose code is statements (options, values of a fixed set).
+ */
+export function readExpr(out: Output, model: Model, id: i64): string {
+  const t = model.type(id);
+  const k = t.kind;
+  if (k == "number") {
+    const repr = t.repr;
+    if (repr == "f64") {
+      return "readJsonF64(r)";
+    }
+    if (repr == "f32") {
+      return "readJsonF64(r) as f32";
+    }
+    if (repr == "u64") {
+      return "readJsonU64(r)";
+    }
+    const [min, max] = intRange(repr);
+    const from = min.length > 0 ? min : "-0x7fffffffffffffff - 1";
+    const to = max.length > 0 ? max : "0x7fffffffffffffff";
+    // Every integer but a `u64` through one reader, the `i64` too: two inlined into one object's
+    // reader cost it 8% (bench/json/optional_fields.velt, `integers`).
+    const read = `readJsonInt(r, ${from}, ${to}, ${out.literal(repr)})`;
+    return repr == "i64" ? read : `${read} as ${repr}`;
+  }
+  if (k == "string") {
+    return "readJsonString(r)";
+  }
+  if (k == "boolean") {
+    return "readJsonBool(r)";
+  }
+  if (isJsonValue(t)) {
+    // A tape over the reader's text, or a rows driver's value parsed from its row text.
+    return "readJsonValue(r)";
+  }
+  if (isDynamic(t)) {
+    return "readJsonAny(r)";
+  }
+  if (k == "option" || isChoice(model, t)) {
+    return "";
+  }
+  return `${out.instance("readJson", [id])}(r)`;
+}
+
+/** Is `t` read as one of a fixed set of values (`readChoice`)? */
+function isChoice(model: Model, t: Type): bool {
+  const k = t.kind;
+  return k == "literal" || k == "enum" || (k == "union" && choices(model, t).length > 0);
+}
+
+/**
+ * Writes the code that reads a value of type `id` into a new local `name`, throwing a
+ * `JsonFail` for the value itself (the code around it adds the value's path segment).
+ */
+export function readInto(out: Output, model: Model, id: i64, name: string): void {
+  const read = readExpr(out, model, id);
+  if (read.length > 0) {
+    out.line(`const ${name} = ${read};`);
+    return;
+  }
+  const t = model.type(id);
+  if (t.kind == "option") {
+    readOption(out, model, t, name);
+  } else {
+    readChoice(out, model, t, name);
+  }
+}
+
+/**
+ * An option: JSON `null` is the option's nothing, anything else its value. For `a?: T` (a
+ * `T | undefined`), `null` leaves the field absent, unless the reader says no (`JSON.parse(text)
+ * as T`: then the value is read as a `T`, which fails); for `T | null | undefined` it is `null`.
+ */
+export function readOption(out: Output, model: Model, t: Type, name: string): void {
+  readNullable(out, model, t.args[0], t.literal == "undefined", out.typeName(t.id), name);
+}
+
+/**
+ * The expression that reads a value of type `id` or JSON `null`: `null` is `undefined` when
+ * `absent` (unless the reader says no: then the value is read as an `id`), else `null`. Empty
+ * when `id` has no `readExpr`.
+ */
+export function nullableExpr(out: Output, model: Model, id: i64, absent: bool): string {
+  const read = readExpr(out, model, id);
+  if (read.length == 0) {
+    return "";
+  }
+  return absent ? `readJsonAbsent(r) ? undefined : ${read}` : `readJsonNull(r) ? null : ${read}`;
+}
+
+/** `nullableExpr` into a new local `name` of type `spelled`, for any `id`. */
+export function readNullable(
+  out: Output,
+  model: Model,
+  id: i64,
+  absent: bool,
+  spelled: string,
+  name: string,
+): void {
+  const read = nullableExpr(out, model, id, absent);
+  if (read.length > 0) {
+    out.line(`const ${name}: ${spelled} = ${read};`);
+    return;
+  }
+  out.line(`let ${name}: ${spelled} = ${absent ? "undefined" : "null"};`);
+  out.line(`if (!${absent ? "readJsonAbsent" : "readJsonNull"}(r)) {`);
+  const x = out.fresh("x");
+  readInto(out, model, id, x);
+  out.line(`${name} = ${x};`);
+  out.line(`}`);
+}
+
+/**
+ * A value chosen from a fixed set (a literal type, an enum, a union of literal types) into a
+ * new local `name`.
+ */
+export function readChoice(out: Output, model: Model, t: Type, name: string): void {
+  const cs = choices(model, t);
+  const tn = out.typeName(t.id);
+  const values: string[] = [];
+  for (const c of cs) {
+    values.push(c.member >= 0 ? `__member<${tn}>(${c.member})` : c.source);
+  }
+  out.line(`let ${name}: ${tn};`);
+  const fail = `jsonFailed(${out.literal(choicesExpected(cs))})`;
+  matchChoices(out, cs, values, name, fail);
+}
+
+/**
+ * Reads a JSON scalar and sets `target` to `values[i]` for the choice `cs[i]` it is: the next
+ * token's kind picks the choices to compare with (a string in place in the reader, a number as
+ * an `f64`); anything else throws `fail` (another kind of value is skipped first, so a
+ * malformed one fails as such).
+ */
+export function matchChoices(
+  out: Output,
+  cs: Choice[],
+  values: string[],
+  target: string,
+  fail: string,
+): void {
+  const tok = out.fresh("tok");
+  out.line(`const ${tok} = r.peek();`);
+  let first = true;
+  for (const kind of ["string", "number", "boolean"]) {
+    const of: i64[] = [];
+    for (let i: i64 = 0; i < (cs.length as i64); i++) {
+      if (cs[i].kind == kind) {
+        of.push(i);
+      }
+    }
+    if (of.length == 0) {
+      continue;
+    }
+    const test =
+      kind == "string"
+        ? `${tok} == 5`
+        : kind == "number" ? `${tok} == 4` : `(${tok} == 2 || ${tok} == 3)`;
+    out.line(`${first ? "" : "} else "}if (${test}) {`);
+    first = false;
+    const read =
+      kind == "string" ? "r.readString()" : kind == "number" ? "r.readF64()" : "readerReadBool(r)";
+    out.line(`if (!${read}) { throw ${fail}; }`);
+    const tests: string[] = [];
+    const picked: string[] = [];
+    for (const i of of) {
+      const c = cs[i];
+      tests.push(
+        kind == "string"
+          ? `r.textIs(${c.source})`
+          : kind == "number"
+            ? `r.lastF64() == ${c.source}`
+            : `r.lastI64() ${c.source == "true" ? "!=" : "=="} 0`,
+      );
+      picked.push(values[i]);
+    }
+    if ((tests.length as i64) > MAX_CHAIN) {
+      matchMany(out, tests, picked, target, fail);
+      continue;
+    }
+    for (let j: i64 = 0; j < (tests.length as i64); j++) {
+      out.line(`${j == 0 ? "" : "} else "}if (${tests[j]}) {`);
+      out.line(`${target} = ${picked[j]};`);
+    }
+    out.line(`} else {`);
+    out.line(`throw ${fail};`);
+    out.line(`}`);
+  }
+  out.line(`} else {`);
+  out.line(`r.skipValue();`);
+  out.line(`throw ${fail};`);
+  out.line(`}`);
+}
+
+/** The most choices one `else if` chain tests: each is a level deeper for the parser. */
+const MAX_CHAIN: i64 = 64;
+
+/**
+ * Sets `target` to `values[i]` for the first of `tests` that holds, or throws `fail`, for more
+ * choices than one chain takes: groups of tests one after the other find `i`, and a tree of
+ * comparisons picks the value.
+ */
+function matchMany(
+  out: Output,
+  tests: string[],
+  values: string[],
+  target: string,
+  fail: string,
+): void {
+  const n = tests.length as i64;
+  const at = out.fresh("at");
+  out.line(`let ${at}: i64 = -1;`);
+  for (let from: i64 = 0; from < n; from += MAX_CHAIN) {
+    out.line(`if (${at} < 0) {`);
+    const to = from + MAX_CHAIN < n ? from + MAX_CHAIN : n;
+    for (let j = from; j < to; j++) {
+      out.line(`${j == from ? "" : "} else "}if (${tests[j]}) {`);
+      out.line(`${at} = ${j};`);
+    }
+    out.line(`}`);
+    out.line(`}`);
+  }
+  out.line(`if (${at} < 0) { throw ${fail}; }`);
+  pickValue(out, values, at, target, 0, n);
+}
+
+/** Sets `target` to `values[at]`, where `at` is at least `from` and below `to`. */
+function pickValue(
+  out: Output,
+  values: string[],
+  at: string,
+  target: string,
+  from: i64,
+  to: i64,
+): void {
+  if (to - from == 1) {
+    out.line(`${target} = ${values[from]};`);
+    return;
+  }
+  const middle = (from + to) / 2;
+  out.line(`if (${at} < ${middle}) {`);
+  pickValue(out, values, at, target, from, middle);
+  out.line(`} else {`);
+  pickValue(out, values, at, target, middle, to);
+  out.line(`}`);
+}
+
+/** The length of `s` in UTF-8 bytes. */
+export function utf8Length(s: string): i64 {
+  let n: i64 = 0;
+  const units = s.length as i64;
+  for (let i: i64 = 0; i < units; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) {
+      n += 1;
+    } else if (c < 0x800) {
+      n += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < units) {
+      // A surrogate pair: one code point of 4 bytes.
+      n += 4;
+      i++;
+    } else {
+      n += 3;
+    }
+  }
+  return n;
+}

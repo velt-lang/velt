@@ -1,0 +1,15 @@
+p1.velt:8:65: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of class `Store` (it has no constructor)
+
+p1.velt:8:55: error: mismatched types
+  = note: expected Store<T>, found Store<_>
+
+p1.velt:2:67: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of function `id`
+
+p1.velt:5:68: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of function `ids`
+
+p1.velt:8:101: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of method `add`
+exit 1

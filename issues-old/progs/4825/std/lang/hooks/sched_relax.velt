@@ -1,0 +1,416 @@
+// velt/lang/hooks (internal): the way back to the lazy mode of the only worker (sched.velt,
+// #2649 step 3). With `VELT_THREADS=1` and the rescue on, worker 0 starts lazy (sched_task.velt
+// `E_LAZY`: no lock, no count, no publish per poll); the monitor's rescue of a stalled poll makes
+// its queue shared, turns the latch and join locks on (sched_lock.velt) and hands tasks to spares
+// (sched_monitor_lazy.velt). Once the spares are idle again, with worker 0 not stalled in a
+// poll (`stuck`), for `CALM_TICKS` ticks, the monitor takes that back:
+//
+// 1. It asks each spare to retire (`E_RETIRED` `R_ASKED`, and a wake). A spare answers at its
+//    park. Its pending sleeps go with their tasks to worker 0 when the tasks may move
+//    (sched_sleep_carry.velt `carryHome`); it declines when its timer block still holds anything
+//    (tasks anchored to it for good, or a sleep fired or due, wait for those timers), or its list
+//    a wait for I/O with a time limit (`timedWaits`), else it retires (`R_RETIRED`). A retired
+//    spare runs no task: it hands its inbox and queue to worker 0, which becomes the tasks' home,
+//    and sleeps in its reactor, whose events (sockets registered there) it still delivers, the
+//    woken tasks going to worker 0 the same way.
+// 2. With every spare retired it asks worker 0 to relax (`E_RELAX`); worker 0 does so between two
+//    polls (`relax`): the locks back to lazy, its queue its own again, lazy (`LAZY_WATCH`).
+//
+// Why that is safe: a retired spare has answered after its last poll (its compare-and-swap
+// releases what it did, which worker 0 reads before it turns the locks off), and runs none until
+// the monitor clears `E_RETIRED`, which it does only on the way to a rescue, after it turned the
+// locks on again (`unretireAll`). Worker 0 relaxes between polls, holding nothing. While worker 0
+// relaxes (`RELAX_DOING`) the monitor does nothing; while it is asked, the monitor takes the
+// request back (a compare-and-swap) before it rescues. A task homed on a retired spare that wakes
+// goes to the spare (its inbox, or its queue from its own reactor), which hands it on; one woken on
+// lazy worker 0 is homed there at once (sched_wake.velt `schedule`); a task never follows a
+// socket to a retired spare (sched_io_table.velt `join`).
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as pr from "./process";
+import * as ex from "./sched_exit";
+import * as io from "./sched_io";
+import * as w from "./sched_io_write";
+import * as lk from "./sched_lock";
+import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
+import * as mon from "./sched_monitor";
+import * as ow from "./sched_order_wait";
+import * as q from "./sched_queue";
+import * as sl from "./sched_sleep";
+import * as sc from "./sched_sleep_carry";
+import * as mv from "./sched_sleep_move";
+import * as st from "./sched_stats";
+import * as tq from "./sched_take";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
+
+/**
+ * Ticks the spares stay idle, worker 0 not stalled in a poll, before the monitor takes the rescue
+ * back.
+ */
+export const CALM_TICKS: usize = 10;
+
+/**
+ * The monitor's tick `now` for worker 0 (`g`) leaving the shared mode the rescue gave it (module
+ * docs): whether the monitor does nothing else this tick (a request under way).
+ */
+export function relaxDuties(g: usize, now: usize): bool {
+  const n = m.load(g + t.E_STARTED);
+  if (m.ld(g + t.E_COUNT) !== 1 || m.ld(g + t.E_SPLIT) === 0 || n < 2) {
+    return false;
+  }
+  if (m.load(g + t.E_LAZY) !== 0) {
+    // Lazy, or the rescue is under way.
+    m.st(g + t.E_CALM, 0);
+    return false;
+  }
+  // The relax's own states: an exit due (sched_exit.velt `EXIT_DUE`) leaves them as they are.
+  const relax = m.load32(g + t.E_RELAX) & ~ex.EXIT_DUE;
+  if (relax === t.RELAX_DOING) {
+    return true;
+  }
+  // The task worker 0 polls (0: none), read once for this tick's look and its count.
+  const cur = m.load(g + t.E_CURRENT);
+  if (relax === t.RELAX_ASKED) {
+    if (!stuck(g, now, cur)) {
+      return true;
+    }
+    // Stalled in a poll before it relaxed: the request is taken back, and the spares come back
+    // for the rescue (unless worker 0 began meanwhile).
+    if (m.cas32(g + t.E_RELAX, t.RELAX_ASKED, 0) !== t.RELAX_ASKED) {
+      return true;
+    }
+    st.tookBack(sl.clock());
+    st.tookForStalled(cur);
+    unretireAll(g);
+    m.st(g + t.E_CALM, 0);
+    return false;
+  }
+  if (!calm(g, n, now, cur)) {
+    unretireAll(g);
+    m.st(g + t.E_CALM, 0);
+    return false;
+  }
+  let retired: usize = 0;
+  for (let i: usize = 1; i < n; i++) {
+    if (m.load32(t.worker(i) + t.E_RETIRED) === t.R_RETIRED) {
+      retired++;
+    }
+  }
+  if (retired === n - 1) {
+    m.or32(g + t.E_RELAX, t.RELAX_ASKED);
+    st.askedToRelax(sl.clock());
+    return true;
+  }
+  const ticks = m.ld(g + t.E_CALM) + 1;
+  m.st(g + t.E_CALM, ticks);
+  if (ticks >= CALM_TICKS) {
+    ask(g, n);
+  }
+  return false;
+}
+
+/**
+ * Worker 0 (`g`) stalled at tick `now` in a poll, which a spare may have to rescue. Awake in no
+ * poll, it relaxes before it starts one (sched_loop.velt `turnShared`), however long the OS takes
+ * to run its thread: one woken from its park (by a carried sleep, or its own timer) and not run
+ * yet was taken for stalled two ticks after the wake, and the request was taken back just before
+ * it relaxed. Worker 0 then ran on shared, and the spares were woken over and over (#3134).
+ * `cur`: the task it polls (`E_CURRENT`, 0: none). Each request taken back for it is counted
+ * with `cur` (sched_stats.velt `tookForStalled`): one taken from a worker 0 in no poll is this
+ * mistake, which std_scheduler_rescue.rs checks for.
+ */
+function stuck(g: usize, now: usize, cur: usize): bool {
+  return mon.stalled(g, now) && cur !== 0;
+}
+
+/** Asks the spares (of `n` started workers) that have not answered yet to retire. */
+function ask(g: usize, n: usize): void {
+  for (let i: usize = 1; i < n; i++) {
+    const s = t.worker(i);
+    if (m.load32(s + t.E_RETIRED) === 0) {
+      m.store32(s + t.E_RETIRED, t.R_ASKED);
+      wk.unpark(s);
+    }
+  }
+}
+
+/**
+ * Every worker is asleep (the monitor is about to sleep too, `g` worker 0's block): calm without
+ * the ticks' wait. Asks the spares to retire, or, all retired, worker 0 to relax at its next step.
+ * Whether the monitor stays awake for the spares' answers.
+ */
+export function idleDuties(g: usize): bool {
+  const n = m.load(g + t.E_STARTED);
+  if (
+    m.ld(g + t.E_COUNT) !== 1 ||
+    m.ld(g + t.E_SPLIT) === 0 ||
+    n < 2 ||
+    m.load(g + t.E_LAZY) !== 0 ||
+    (m.load32(g + t.E_RELAX) & ~ex.EXIT_DUE) !== 0 ||
+    m.load(g + t.E_MOVING) !== 0
+  ) {
+    return false;
+  }
+  let retired: usize = 0;
+  let open: usize = 0;
+  for (let i: usize = 1; i < n; i++) {
+    const s = t.worker(i);
+    const r = m.load32(s + t.E_RETIRED);
+    if (r === t.R_RETIRED) {
+      retired++;
+    } else if (r === t.R_DECLINED) {
+      // Keeps its tasks (a timer of its own): asked again once something ran.
+      return false;
+    } else if (r === 0 && (m.load(s + t.E_INBOX) | m.load(s + t.E_OFFER)) === 0 && !q.any(s)) {
+      open++;
+    } else if (r === 0) {
+      return false;
+    }
+  }
+  if (retired === n - 1) {
+    m.or32(g + t.E_RELAX, t.RELAX_ASKED);
+    st.askedToRelax(sl.clock());
+    return false;
+  }
+  if (open > 0) {
+    ask(g, n);
+  }
+  return true;
+}
+
+/**
+ * Nothing for a spare to do, and worker 0 (`g`, polling `cur`) not stalled in a poll at tick
+ * `now` (`stuck`): every spare (`n` started workers) asleep with nothing queued, no task between
+ * two workers, nothing offered.
+ * A spare asked to retire, or retired, and in no poll counts as asleep while awake: the ask's
+ * own wake (`ask`) gets it up to answer (`retiredLook`), and a retired one hands on what reaches
+ * it. Taken for busy, the request was taken back before the answer whenever the OS was slow to
+ * run the spare's thread (a tick, on a loaded machine), the ask came again `CALM_TICKS` later, and
+ * worker 0 stayed shared, its workers woken over and over (#3500).
+ */
+function calm(g: usize, n: usize, now: usize, cur: usize): bool {
+  if (m.load(g + t.E_MOVING) !== 0) {
+    return false;
+  }
+  if (stuck(g, now, cur)) {
+    st.tookForStalled(cur);
+    return false;
+  }
+  for (let i: usize = 1; i < n; i++) {
+    const s = t.worker(i);
+    if (
+      (
+        m.load32(s + t.E_PARK) !== 1 &&
+        ((m.load32(s + t.E_RETIRED) & t.R_AWAY) === 0 || m.load(s + t.E_CURRENT) !== 0)
+      ) ||
+      m.load(s + t.E_INBOX) !== 0 ||
+      m.load(s + t.E_OFFER) !== 0 ||
+      q.any(s)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Takes back every spare's retirement or the request for it (the monitor, before it rescues
+ * worker 0 again; the locks are on again by then). A retired spare asleep is a parked worker
+ * again; one awake sees it at its next look.
+ */
+export function unretireAll(g: usize): void {
+  const n = m.load(g + t.E_STARTED);
+  for (let i: usize = 1; i < n; i++) {
+    const s = t.worker(i);
+    if (m.load32(s + t.E_RETIRED) !== 0) {
+      // A request it has not answered yet is a compare-and-swap that fails now.
+      m.store32(s + t.E_RETIRED, 0);
+    }
+  }
+}
+
+/** Spare `e` leaves its park (its park word down): a request to retire, or retired (module docs). */
+@noInline
+export function retiredLook(e: usize): void {
+  const g = m.ld(e + t.E_MAIN);
+  while (true) {
+    const s = m.load32(e + t.E_RETIRED);
+    if ((s & t.R_AWAY) === 0) {
+      return;
+    }
+    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+      // A sleep another worker asked this one for or dropped (sched_sleep_move.velt): served
+      // here too, or its asker would wait for ever and the program's end for the request.
+      mv.serve(e);
+    }
+    if (s === t.R_ASKED) {
+      // Pending sleeps go with their tasks to worker 0 when they can (#3117). A request for one
+      // that comes meanwhile, or waits here for a sleep an offered task carries, may wait on a
+      // retired spare: the loop serves its list on every pass and never sleeps on it, and the
+      // request goes on to the sleep's worker once one holds it (sched_sleep_move.velt `one`).
+      if (timedWaits(e) || (keeps(e) && (m.ld(e + t.E_UNREF) !== 0 || !sc.carryHome(e, g)))) {
+        m.cas32(e + t.E_RETIRED, t.R_ASKED, t.R_DECLINED);
+        continue;
+      }
+      if (m.cas32(e + t.E_RETIRED, t.R_ASKED, t.R_RETIRED) !== t.R_ASKED) {
+        continue;
+      }
+    }
+    handOn(e, g);
+    // Asleep as any parked worker, for the wakes and the end's scan: a task pushed to the inbox
+    // after the look below wakes it (the push comes before its wake's look at the park word).
+    m.store32(e + t.E_PARK, 1);
+    if (
+      m.load(e + t.E_INBOX) !== 0 ||
+      m.load(e + t.E_SLEEP_ASKS) !== 0 ||
+      q.any(e) ||
+      m.load32(e + t.E_RETIRED) !== t.R_RETIRED
+    ) {
+      wk.awake(e);
+      continue;
+    }
+    if (stdUsed("nodeTimers")) {
+      // It waits without a time: when no worker waits for Node's timers (this one was the
+      // waiter until its wake, or a worker woken to take that on was asked to retire since),
+      // one that sleeps wakes to (#3060).
+      ow.handOffAsleep(e);
+    }
+    const b = m.ld(e + t.E_IO);
+    m.st32(e + t.E_DISPATCH, t.D_INPUT);
+    if (io.anyDue(b)) {
+      w.flushDue(b);
+    }
+    io.park(b, -1, e + t.E_PARK, e + t.E_UNPARKS);
+    m.store32(e + t.E_PARK, 0);
+    if (io.anyDue(b)) {
+      w.flushDue(b);
+    }
+    m.st32(e + t.E_DISPATCH, 0);
+  }
+}
+
+/**
+ * Does spare `e` hold a wait for I/O with a time limit? It is in this worker's timer list, which no
+ * other worker may touch: its task, anchored here for good, has to end the wait here.
+ */
+@inline("always")
+function timedWaits(e: usize): bool {
+  return m.ld(m.ld(e + t.E_IO) + io.IO_TIMERS) !== 0;
+}
+
+/**
+ * Does spare `e` keep its tasks: a sleep of its block still to come (Node's timers are the
+ * process's: sched_order.velt), or a sleep that fired and waits on its task's due list or for its
+ * leaf to see it (that task's poll reads them from this worker's block)?
+ */
+function keeps(e: usize): bool {
+  const b = m.ld(e + t.E_TIMERS);
+  if (m.ld(e + t.E_UNREF) !== 0) {
+    return true;
+  }
+  if (b === 0) {
+    return false;
+  }
+  return sl.pending(b) || (m.ld(b + sl.TM_DUE) | m.ld(b + sl.TM_UNSEEN)) !== 0;
+}
+
+/**
+ * Retired spare `e` hands what reached it (its inbox, offers, queue) to worker 0 (`g`), their home
+ * from now on, in the order they came.
+ */
+export function handOn(e: usize, g: usize): void {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
+  const mode = modeOf(e);
+  q.lock(e, mode);
+  let k = tq.takeAll(e);
+  q.unlock(e, mode);
+  k = q.reverse(k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_OFFER)), k);
+  k = chain(q.reverse(tt.takeAway(e, t.E_INBOX)), k);
+  if (k === 0) {
+    return;
+  }
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(k + t.T_HOME, g);
+    ta.carried(moving, k, g);
+    m.pushStack(g + t.E_INBOX, k, t.T_NEXT);
+    k = next;
+  }
+  ta.landed(moving);
+  wk.unpark(g);
+}
+
+/** Chain `a` followed by chain `b` (both linked through `T_NEXT`). */
+function chain(a: usize, b: usize): usize {
+  if (a === 0) {
+    return b;
+  }
+  let last = a;
+  while (m.ld(last + t.T_NEXT) !== 0) {
+    last = m.ld(last + t.T_NEXT);
+  }
+  m.st(last + t.T_NEXT, b);
+  return a;
+}
+
+/**
+ * Worker 0 (`g`, between two polls, shared) leaves the shared mode when the monitor asked
+ * (`E_RELAX`; every spare retired then): whether it did. Its queued tasks are homed on it, the
+ * locks are lazy again, and it is lazy (sched_loop.velt `turnLazy` from its next step).
+ */
+@noInline
+export function relax(g: usize): bool {
+  if (m.cas32(g + t.E_RELAX, t.RELAX_ASKED, t.RELAX_DOING) !== t.RELAX_ASKED) {
+    return false;
+  }
+  const n = m.load(g + t.E_STARTED);
+  for (let i: usize = 1; i < n; i++) {
+    if (m.load32(t.worker(i) + t.E_RETIRED) !== t.R_RETIRED) {
+      m.and32(g + t.E_RELAX, ex.EXIT_DUE);
+      return false;
+    }
+  }
+  const mode = modeOf(g);
+  q.lock(g, mode);
+  const next = m.ld(g + t.E_NEXT);
+  if (next !== 0) {
+    m.st(next + t.T_HOME, g);
+  }
+  // The task its last poll left to run next (sched_run.velt `again`), run first when lazy.
+  const again = m.ld(g + t.E_AGAIN);
+  if (again !== 0) {
+    m.st(again + t.T_HOME, g);
+  }
+  homeAll(g, m.ld(g + t.E_IHEAD));
+  homeAll(g, m.ld(g + t.E_HEAD));
+  m.swap(g + t.E_WATCH, 0);
+  // A skip of the fair pass's clock reads set while shared ends: lazy, no tick would end it
+  // (sched_tick.velt `fairLook`).
+  m.st(g + t.E_FAIR_SKIP, 0);
+  m.st(g + t.E_SEEN_CUR, 0);
+  m.st(g + t.E_SEEN_CPU, 0);
+  // The spares' last operations were released by their retirement, read above.
+  lk.setMode(lk.LK_LAZY);
+  m.swap(g + t.E_LAZY, t.LAZY_WATCH);
+  m.store32(g + t.E_MODE, 0);
+  // Its writes to stdout mark its polls again (process.velt `stdoutWritten`).
+  pr.setLazyWorker(g + t.E_PANY);
+  q.unlock(g, mode);
+  m.and32(g + t.E_RELAX, ex.EXIT_DUE);
+  st.relaxed();
+  return true;
+}
+
+/** Makes worker `g` the home of the tasks of the chain from `k` (a queue of its own). */
+function homeAll(g: usize, k: usize): void {
+  while (k !== 0) {
+    m.st(k + t.T_HOME, g);
+    k = m.ld(k + t.T_NEXT);
+  }
+}

@@ -1,0 +1,25 @@
+// velt/lang/hooks (internal): a foreign event loop hosting the executor on the first thread
+// (sched_foreign_loop.velt, #2187 step 9) where this std has no wakes or relay for it yet:
+// `ForeignLoop.run` refuses.
+
+/** Has this OS the foreign loop's wakes and relay? */
+export const SUPPORTED: bool = false;
+
+/** No descriptor to poll. */
+export function fd(rb: usize): i32 {
+  return -1;
+}
+
+/** Nothing to wake. */
+export function post(fd: i32): void {}
+
+/** Nothing to prepare: refused. */
+export function prepare(rb: usize, thread: bool): bool {
+  return false;
+}
+
+/** No relay. */
+export function arm(ms: i64): void {}
+
+/** No relay. */
+export function disarm(): void {}

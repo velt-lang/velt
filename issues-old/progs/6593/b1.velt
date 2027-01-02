@@ -1,0 +1,5 @@
+function* g(): Generator<number> { yield 1; yield 2; }
+console.log((g() as any).toArray());                                  // Node: [ 1, 2 ]
+console.log((g() as any).map((x: number) => x + 1).next().value);     // Node: 2
+console.log([...(g() as any).take(1)]);                               // Node: [ 1 ]
+console.log((g().map((x) => x) as any).map((x: number) => x * 2).toArray()); // Node: [ 2, 4 ]

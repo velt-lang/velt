@@ -1,0 +1,4 @@
+class A { x = 1; y = this.x + 1; z: number = this.y * 2; } console.log(new A());
+function f(a: number, b = a * 2, c = () => a + b) { return b + c(); } console.log(f(1), f(1, 5));
+class S { static n = 1; static { S.n = 7; } } console.log(S.n);
+class M { step = 2; go(n: number, by = this.step) { return n + by; } } interface G { go(n: number, by?: number): number } const g: G = new M(); console.log(g.go(1), g.go(1, 5));

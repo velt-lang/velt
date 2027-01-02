@@ -1,0 +1,3 @@
+type Id = string & { __brand: "Id" };
+function f(x: Id | string | number): string { switch (typeof x) { case "string": return "S" + x.length; default: return "N" + x; } }
+console.log(f("ab" as Id), f("abc"), f(4)); function g(x: Id | string) { return "a" + x; } console.log(g("q" as Id));

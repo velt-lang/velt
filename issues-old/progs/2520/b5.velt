@@ -1,0 +1,6 @@
+const ys: Emit<S>[] = [a];
+const zs: Emit<T>[] = ys;
+const o: { f: Emit<S> } = { f: a };
+const p: { f: Emit<T> } = o;
+const m1 = new Map<string, Emit<S>>();
+const m2: Map<string, Emit<T>> = m1;

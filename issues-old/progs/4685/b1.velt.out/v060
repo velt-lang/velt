@@ -1,0 +1,7 @@
+arg 4
+get push
+get length
+arg 5
+get nope
+Uncaught Error: no at b1.velt:7:7
+exit 1

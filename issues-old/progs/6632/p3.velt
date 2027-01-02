@@ -1,0 +1,4 @@
+interface P { a: string; list: (string | null)[] }
+const o: any = { a: "x", list: ["p", "q"], e: 0 };
+const p = o as P; p.a = "y";
+console.log(JSON.stringify(o), p.list.length);

@@ -1,0 +1,5 @@
+function f(s: string | string[] | null) { console.log(`${s}`); } f(["k", "l"]); f(null);
+type J = string | number | boolean | null; const a: string[] = ["a", "b"]; const w = a as J[]; console.log(w);
+const kids: any = ["a", 1]; console.log((kids as J[]).length);
+let cur: { n(): number } | null = null; function set() { cur = { n: () => 4 }; } set(); if (cur) console.log((cur as { n(): number }).n());
+const r: unknown = Promise.resolve(3); console.log(await (r as Promise<number>), typeof (r as any).then);

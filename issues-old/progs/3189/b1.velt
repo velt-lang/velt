@@ -1,0 +1,154 @@
+// #3180 round 2: joins whose child panics: position (first, middle, last), a child that already
+// finished (its result a Held), nested joins, race/any/allSettled, a heap child (function value)
+import { catchPanic, PanicError } from "velt/task";
+
+class Held {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose]() {
+    console.log("  freed " + this.name);
+  }
+}
+
+function fail(why: string): number {
+  panic(why);
+}
+
+async function dies(tag: string, turns: number): Promise<number> {
+  const h = new Held(tag + ".dies");
+  for (let i = 0; i < turns; i++) await yieldNow();
+  return fail(tag) + h.name.length;
+}
+
+async function waits(tag: string, turns: number): Promise<number> {
+  const h = new Held(tag + ".waits");
+  for (let i = 0; i < turns; i++) await yieldNow();
+  return h.name.length;
+}
+
+async function makes(tag: string, turns: number): Promise<Held> {
+  const h = new Held(tag + ".local");
+  for (let i = 0; i < turns; i++) await yieldNow();
+  return new Held(tag + ".result" + h.name.length);
+}
+
+async function diesH(tag: string, turns: number): Promise<Held> {
+  const h = new Held(tag + ".diesH");
+  for (let i = 0; i < turns; i++) await yieldNow();
+  if (fail(tag) > 0) return h;
+  return new Held("never");
+}
+
+async function first(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([dies(tag + "1", 1), waits(tag + "2", 3), waits(tag + "3", 3)]);
+  return rs[0] + rs[1] + rs[2] + h.name.length;
+}
+
+async function middle(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([waits(tag + "1", 3), dies(tag + "2", 1), waits(tag + "3", 3)]);
+  return rs[0] + rs[1] + rs[2] + h.name.length;
+}
+
+async function last(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([waits(tag + "1", 3), waits(tag + "2", 3), dies(tag + "3", 1)]);
+  return rs[0] + rs[1] + rs[2] + h.name.length;
+}
+
+async function immediate(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([waits(tag + "1", 2), dies(tag + "2", 0)]);
+  return rs[0] + rs[1] + h.name.length;
+}
+
+// Two children finished (results are Held) before the third panics.
+async function finished(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([makes(tag + "1", 0), makes(tag + "2", 1), diesH(tag + "3", 3)]);
+  return rs[0].name.length + rs[1].name.length + rs[2].name.length + h.name.length;
+}
+
+// All children finish: every result freed once, at the end.
+async function allOk(tag: string): Promise<number> {
+  const h = new Held(tag + ".all");
+  const rs = await Promise.all([makes(tag + "1", 0), makes(tag + "2", 2)]);
+  return rs[0].name.length + rs[1].name.length + h.name.length;
+}
+
+async function innerAll(tag: string): Promise<number> {
+  const h = new Held(tag + ".inner");
+  const rs = await Promise.all([waits(tag + "a", 3), dies(tag + "b", 1)]);
+  return rs[0] + rs[1] + h.name.length;
+}
+
+async function nested(tag: string): Promise<number> {
+  const h = new Held(tag + ".outer");
+  const rs = await Promise.all([innerAll(tag + "i"), waits(tag + "s", 4)]);
+  return rs[0] + rs[1] + h.name.length;
+}
+
+async function nestedInline(tag: string): Promise<number> {
+  const h = new Held(tag + ".outer");
+  const rs = await Promise.all([
+    Promise.all([waits(tag + "a", 3), dies(tag + "b", 1)]),
+    Promise.all([waits(tag + "c", 4), waits(tag + "d", 4)]),
+  ]);
+  return rs[0][0] + rs[1][1] + h.name.length;
+}
+
+async function race(tag: string): Promise<number> {
+  const h = new Held(tag + ".race");
+  const r = await Promise.race([waits(tag + "1", 3), dies(tag + "2", 1), waits(tag + "3", 3)]);
+  return r + h.name.length;
+}
+
+async function any(tag: string): Promise<number> {
+  const h = new Held(tag + ".any");
+  const r = await Promise.any([waits(tag + "1", 3), dies(tag + "2", 1)]);
+  return r + h.name.length;
+}
+
+async function settled(tag: string): Promise<number> {
+  const h = new Held(tag + ".settled");
+  const rs = await Promise.allSettled([waits(tag + "1", 3), dies(tag + "2", 1)]);
+  return rs.length + h.name.length;
+}
+
+async function viaValue(tag: string): Promise<number> {
+  const h = new Held(tag + ".value");
+  const d: (t: string, n: number) => Promise<number> = dies;
+  const w: (t: string, n: number) => Promise<number> = waits;
+  const rs = await Promise.all([w(tag + "1", 3), d(tag + "2", 1)]);
+  return rs[0] + rs[1] + h.name.length;
+}
+
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try {
+    console.log("  result", await catchPanic(run));
+  } catch (e) {
+    console.log("  caught", e instanceof PanicError);
+  }
+  for (let i = 0; i < 6; i++) await yieldNow();
+}
+
+async function main() {
+  await attempt("first", () => first("f"));
+  await attempt("middle", () => middle("m"));
+  await attempt("last", () => last("l"));
+  await attempt("finished", () => finished("d"));
+  await attempt("all ok", () => allOk("k"));
+  await attempt("nested", () => nested("n"));
+  await attempt("nested inline", () => nestedInline("ni"));
+  await attempt("race", () => race("r"));
+  await attempt("any", () => any("y"));
+  await attempt("allSettled", () => settled("s"));
+  await attempt("function values", () => viaValue("v"));
+  console.log("done");
+  // Last: on base and head a child panicking in the join's first pass escapes catchPanic.
+  await attempt("immediate", () => immediate("i"));
+}

@@ -1,0 +1,66 @@
+// velt/lang/record (internal): what `Reflect` and `Object.getOwnPropertyDescriptor` do to a
+// record's symbol keys and accessors (velt/lang/record/symbols). `Reflect`, given a record as an
+// `any`, calls the `anyRec_` functions through `any` with the keys of std/lang/hooks/keys.velt
+// (`r[RECORD_SYM_GET](s)`: velt_vir `any_builtin.rs`), which reach the
+// record's own methods at its value type (its symbol keys' are in ./any_syms.velt). Loaded by
+// std/prelude/global/record_reflect.velt.
+
+import "velt/lang/record/symbols";
+import {
+  RECORD_ACCESSOR,
+  RECORD_DESCRIPTOR,
+  RECORD_GET_KEYED,
+  RECORD_HAS_KEYED,
+  RECORD_OWN_KEYS,
+} from "velt/lang/hooks/keys";
+
+/**
+ * A property's attributes as `Object.getOwnPropertyDescriptor` gives them for a record (the
+ * fields of `PropertyDescriptor`, in the order Node prints them): a data property has `value`
+ * and `writable`, an accessor property `get` and `set`.
+ */
+export type RecordDescriptor = {
+  value?: any;
+  writable?: boolean;
+  get?: any;
+  set?: any;
+  enumerable?: boolean;
+  configurable?: boolean;
+};
+
+extend<K, V> Record<K, V> {
+  /** `Object.getOwnPropertyDescriptor(r, key)`: the property `key`, or `undefined`. */
+  [RECORD_DESCRIPTOR](key: K | symbol): RecordDescriptor | undefined {
+    const a = this[RECORD_ACCESSOR](key);
+    if (a != null) {
+      const g = a[0];
+      const s = a[1];
+      if (a[3] && g != null) {
+        const v: any = g();
+        return { value: v, writable: s != null, enumerable: false, configurable: a[2] };
+      }
+      const get: any = g == null ? undefined : g;
+      const set: any = s == null ? undefined : s;
+      return { get: get, set: set, enumerable: false, configurable: a[2] };
+    }
+    if (!this[RECORD_HAS_KEYED](key)) {
+      return undefined;
+    }
+    const v: any = this[RECORD_GET_KEYED](key);
+    return { value: v, writable: true, enumerable: true, configurable: true };
+  }
+}
+
+/** `Reflect.ownKeys(r)` of a record: its string keys, then its symbol keys. */
+export function anyRec_ownKeys<V>(r: Record<string, V>, args: any[]): any {
+  return r[RECORD_OWN_KEYS]();
+}
+
+/** `Reflect.getOwnPropertyDescriptor(r, k)` of a record. */
+export function anyRec_descriptor<V>(r: Record<string, V>, args: any[]): any {
+  const k = args[0];
+  if (typeof k === "symbol") {
+    return r[RECORD_DESCRIPTOR](k as symbol);
+  }
+  return r[RECORD_DESCRIPTOR](`${k}`);
+}

@@ -1,0 +1,6 @@
+type Extra = { tag?: string };
+const c = mk("c");
+const x = c as unknown as Extra;
+x.tag = "t";
+const s = { ...x, more: 1 };
+console.log(s.tag, (c as unknown as Extra).tag); // Node: t t, Velt: t undefined

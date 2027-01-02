@@ -1,0 +1,5 @@
+interface Pair<T> { a: T; b: T }
+interface Box<T> { inner: Pair<T>; show(): string }
+const o = { inner: { a: { a: 1, b: 2 }, b: { a: 3, b: 4 } }, show: () => "w" };
+const b = o as unknown as Box<Pair<number>>;
+console.log(b.show(), b.inner.a.b);

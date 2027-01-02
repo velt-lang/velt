@@ -1,0 +1,2 @@
+function isThenable(v: any): boolean { return v != null && typeof v.then === "function"; }
+console.log(isThenable(5), isThenable("s"), isThenable(true), isThenable(Promise.resolve(1)));

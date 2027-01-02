@@ -1,0 +1,12 @@
+/** @jsxImportSource ./kit */
+import { Vec3 } from "./kit/jsx-runtime";
+
+function main() {
+  const at: Vec3 = { x: 1.0, y: 2.0, z: 3.0 };
+  const page = (
+    <view style={{ width: 20.0, height: 4.0 }} label="one of many" value={3.0} onPress={() => {}} />
+  );
+  const mesh = <mesh position={() => at} />;
+  console.log(page.text);
+  console.log(mesh.text);
+}

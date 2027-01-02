@@ -1,0 +1,12 @@
+interface Two { (x: number): number; (x: string): string; }
+function impl(x: any): any { return typeof x === "number" ? x * 2 : x + "!"; }
+const a = impl as Two;
+console.log((a as unknown) === (impl as unknown));   // Node: true
+console.log((a as unknown) === (a as unknown));      // Node: true
+
+function f(x: number): number;
+function f(x: string): string;
+function f(x: any): any { return x; }
+const s: typeof f = f;
+const t: typeof f = f;
+console.log((s as unknown) === (t as unknown));      // Node: true

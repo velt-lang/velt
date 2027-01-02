@@ -1,0 +1,5 @@
+// d4b
+type X = [number, string];
+const e: X = [1, "t"];
+const v: readonly (Iterable<number | string> | readonly (number | string)[] | X)[] = [e];
+console.log([...(v[0] as Iterable<number | string>)].length);

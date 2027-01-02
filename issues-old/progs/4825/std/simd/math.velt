@@ -1,0 +1,153 @@
+// velt/simd (internal): the functions of `Math` with an algorithm for `f32`s as methods of `f32x4`
+// (#3375; those of `f32x8` are in f32x8.velt). Each lane is what `Math` calls for an `f32`, so it has its bits: those
+// of `Math.fround(Math.f(x))` in JavaScript, on every CPU. The scalar functions
+// (std/lang/hooks/math_f32_exp.velt) have no branches, so LLVM makes one vector computation of the
+// calls: 2 lanes at a time in `f64`, 4 with AVX. `sin`, `cos` and `tan` have one, for lanes past
+// 800,000: asked once for the vector, whose lanes are then computed without it, or one at a time
+// when one is.
+
+import { coshF32, expF32, expm1F32, sinhF32, tanhF32 } from "velt/lang/hooks/math_f32_exp";
+import { log10F32, log2F32, logF32 } from "velt/lang/hooks/math_f32_log";
+import {
+  LARGE,
+  cosF32,
+  cosSmall,
+  sinF32,
+  sinSmall,
+  tanF32,
+  tanSmall,
+} from "velt/lang/hooks/math_f32_trig";
+import { inline } from "velt/lang/intrinsics";
+
+extend f32x4 {
+  /** `e` to the power of each lane: `Math.exp(x)` lane by lane, the same bits. */
+  @inline("always")
+  exp(): f32x4 {
+    return f32x4
+      .splat(expF32(this.lane(0)))
+      .withLane(1, expF32(this.lane(1)))
+      .withLane(2, expF32(this.lane(2)))
+      .withLane(3, expF32(this.lane(3)));
+  }
+
+  /** `e` to the power of each lane, minus 1: `Math.expm1(x)` lane by lane, the same bits. */
+  @inline("always")
+  expm1(): f32x4 {
+    return f32x4
+      .splat(expm1F32(this.lane(0)))
+      .withLane(1, expm1F32(this.lane(1)))
+      .withLane(2, expm1F32(this.lane(2)))
+      .withLane(3, expm1F32(this.lane(3)));
+  }
+
+  /** The natural logarithm of each lane: `Math.log(x)` lane by lane, the same bits. */
+  @inline("always")
+  log(): f32x4 {
+    return f32x4
+      .splat(logF32(this.lane(0)))
+      .withLane(1, logF32(this.lane(1)))
+      .withLane(2, logF32(this.lane(2)))
+      .withLane(3, logF32(this.lane(3)));
+  }
+
+  /** The base 2 logarithm of each lane: `Math.log2(x)` lane by lane, the same bits. */
+  @inline("always")
+  log2(): f32x4 {
+    return f32x4
+      .splat(log2F32(this.lane(0)))
+      .withLane(1, log2F32(this.lane(1)))
+      .withLane(2, log2F32(this.lane(2)))
+      .withLane(3, log2F32(this.lane(3)));
+  }
+
+  /** The base 10 logarithm of each lane: `Math.log10(x)` lane by lane, the same bits. */
+  @inline("always")
+  log10(): f32x4 {
+    return f32x4
+      .splat(log10F32(this.lane(0)))
+      .withLane(1, log10F32(this.lane(1)))
+      .withLane(2, log10F32(this.lane(2)))
+      .withLane(3, log10F32(this.lane(3)));
+  }
+
+  /** The sine of each lane, in radians: `Math.sin(x)` lane by lane, the same bits. */
+  @inline("always")
+  sin(): f32x4 {
+    if (this.abs().lt(f32x4.splat(LARGE)).all()) {
+      return f32x4
+        .splat(sinSmall(this.lane(0)))
+        .withLane(1, sinSmall(this.lane(1)))
+        .withLane(2, sinSmall(this.lane(2)))
+        .withLane(3, sinSmall(this.lane(3)));
+    }
+    return f32x4
+      .splat(sinF32(this.lane(0)))
+      .withLane(1, sinF32(this.lane(1)))
+      .withLane(2, sinF32(this.lane(2)))
+      .withLane(3, sinF32(this.lane(3)));
+  }
+
+  /** The cosine of each lane, in radians: `Math.cos(x)` lane by lane, the same bits. */
+  @inline("always")
+  cos(): f32x4 {
+    if (this.abs().lt(f32x4.splat(LARGE)).all()) {
+      return f32x4
+        .splat(cosSmall(this.lane(0)))
+        .withLane(1, cosSmall(this.lane(1)))
+        .withLane(2, cosSmall(this.lane(2)))
+        .withLane(3, cosSmall(this.lane(3)));
+    }
+    return f32x4
+      .splat(cosF32(this.lane(0)))
+      .withLane(1, cosF32(this.lane(1)))
+      .withLane(2, cosF32(this.lane(2)))
+      .withLane(3, cosF32(this.lane(3)));
+  }
+
+  /** The tangent of each lane, in radians: `Math.tan(x)` lane by lane, the same bits. */
+  @inline("always")
+  tan(): f32x4 {
+    if (this.abs().lt(f32x4.splat(LARGE)).all()) {
+      return f32x4
+        .splat(tanSmall(this.lane(0)))
+        .withLane(1, tanSmall(this.lane(1)))
+        .withLane(2, tanSmall(this.lane(2)))
+        .withLane(3, tanSmall(this.lane(3)));
+    }
+    return f32x4
+      .splat(tanF32(this.lane(0)))
+      .withLane(1, tanF32(this.lane(1)))
+      .withLane(2, tanF32(this.lane(2)))
+      .withLane(3, tanF32(this.lane(3)));
+  }
+
+  /** The hyperbolic sine of each lane: `Math.sinh(x)` lane by lane, the same bits. */
+  @inline("always")
+  sinh(): f32x4 {
+    return f32x4
+      .splat(sinhF32(this.lane(0)))
+      .withLane(1, sinhF32(this.lane(1)))
+      .withLane(2, sinhF32(this.lane(2)))
+      .withLane(3, sinhF32(this.lane(3)));
+  }
+
+  /** The hyperbolic cosine of each lane: `Math.cosh(x)` lane by lane, the same bits. */
+  @inline("always")
+  cosh(): f32x4 {
+    return f32x4
+      .splat(coshF32(this.lane(0)))
+      .withLane(1, coshF32(this.lane(1)))
+      .withLane(2, coshF32(this.lane(2)))
+      .withLane(3, coshF32(this.lane(3)));
+  }
+
+  /** The hyperbolic tangent of each lane: `Math.tanh(x)` lane by lane, the same bits. */
+  @inline("always")
+  tanh(): f32x4 {
+    return f32x4
+      .splat(tanhF32(this.lane(0)))
+      .withLane(1, tanhF32(this.lane(1)))
+      .withLane(2, tanhF32(this.lane(2)))
+      .withLane(3, tanhF32(this.lane(3)));
+  }
+}

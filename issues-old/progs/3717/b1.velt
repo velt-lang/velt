@@ -1,0 +1,13 @@
+async function* numbers(log: string[]): AsyncGenerator<number> {
+  try { yield 1; yield 2; } finally { log.push("finally"); }
+}
+const log: string[] = [];
+const r = ReadableStream.from(numbers(log)).getReader();
+log.push("read " + (await r.read()).value);
+let p0 = Promise.resolve();
+for (let i = 0; i < 8; i++) { const k = i; p0 = p0.then(() => { log.push("t" + k); }); }
+r.closed.then(() => { log.push("closed"); });
+log.push("cancel");
+const settled = r.cancel("x").then(() => { log.push("cancel resolved"); });
+await p0; await settled;
+console.log(log.join(" "));

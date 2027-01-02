@@ -1,0 +1,3 @@
+b1.velt:8:20: error: mismatched types
+  = note: expected (string) => string, found (string) => void
+exit 1

@@ -1,0 +1,3 @@
+interface E {}
+const e: E = { a: 1 };
+console.log(JSON.stringify(e));

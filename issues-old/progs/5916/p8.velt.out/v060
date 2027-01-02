@@ -1,0 +1,6 @@
+p8.velt:2:20: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+
+p8.velt:2:15: error: the type `{ u: _ }` does not implement `{ u?: f64 | null }`
+  = note: required by `T extends { u?: f64 | null }` of function `f`
+exit 1

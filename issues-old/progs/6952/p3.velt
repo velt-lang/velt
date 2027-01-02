@@ -1,0 +1,2 @@
+console.log(new TextDecoder("latin1").decode(new Uint8Array([0xe9])));
+console.log(new TextDecoder("windows-1252").decode(new Uint8Array([0x80])));

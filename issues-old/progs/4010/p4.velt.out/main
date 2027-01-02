@@ -1,0 +1,10 @@
+p4.velt:2:7: error: `D` must have a field `p: Fluent | null` to implement `Fluent`
+
+p4.velt:2:57: error: mismatched types
+  = note: expected (() => Fluent | null) | undefined, found () => D
+
+p4.velt:3:19: error: mismatched types
+  = note: expected Fluent, found D
+  = note: `Fluent` has only fields, so it is a data type, like `type Fluent = { … }`: a class instance is shared by reference and is not one
+  = note: build one from it: `{ p: x.p, o: x.o }`, or give `Fluent` a method to make it an interface classes implement
+exit 1

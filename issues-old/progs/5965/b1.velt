@@ -1,0 +1,5 @@
+const wait = async (n: number): Promise<number> => { if (n > 2) throw new Error("x"); return n; };
+const a: Promise<number>[] = [wait(1), wait(2)];          // fine
+const b: readonly Promise<number>[] = [wait(1), wait(2)]; // error: mismatched types; expected Promise<f64>, found Promise<f64, Error>
+const c: readonly Promise<number>[] = a;                  // the same
+console.log((await Promise.all(b)).length);               // Node: 2

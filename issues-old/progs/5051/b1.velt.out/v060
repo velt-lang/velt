@@ -1,0 +1,3 @@
+b1.velt:1:17: error: intersections of function types (overloads) are not supported
+  = note: declare one function type with the parameter types every call needs
+exit 1

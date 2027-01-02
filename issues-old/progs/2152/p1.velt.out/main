@@ -1,0 +1,4 @@
+p1.velt:5:3: error: cannot use `t` (the tuple `[f64, string]`) as the mutable array `any[]`
+  = note: the array would be the same value as the tuple, as in JavaScript, and a tuple's length is fixed: a `push` or `pop` through the array could not change it
+  = note: copy it: `[...t]`, or take a `readonly any[]`, which the tuple converts to
+exit 1

@@ -1,0 +1,2 @@
+p7.velt:3:21: error: cannot assign twice to const `total`
+exit 1

@@ -1,0 +1,5 @@
+class Greeter { name = "g"; greet(): string { return this.name; } }
+class Box { f: () => string; constructor(g: Greeter) { this.f = g.greet; } }
+const box = new Box(new Greeter());
+const o = { name: "o", run: box.f };
+console.log(o.run());

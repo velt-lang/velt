@@ -1,0 +1,11 @@
+class G {
+  get x(): number { return 1; }
+  set x(v: number) { console.log("set", v); }
+  twice(): number { return this.x * 2; }
+}
+class H extends G { x = 5; }
+const h = new H();
+const g: G = h;
+console.log(h.x, g.x, h.twice());
+g.x = 8;
+console.log(h.x, g.x);

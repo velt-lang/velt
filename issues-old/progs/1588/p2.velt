@@ -1,0 +1,2 @@
+class E extends Error { get stack(): string { return "mine"; } }
+console.log(new E("x").stack);

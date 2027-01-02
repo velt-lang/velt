@@ -1,0 +1,5 @@
+// d5b
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+const e: number[] = [1, 2];
+const v: readonly (Iterable<number> | Json | number[])[] = [e];
+console.log(JSON.stringify(v[0] as Json));

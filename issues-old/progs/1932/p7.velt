@@ -1,0 +1,6 @@
+function main() {
+  const total = 0;
+  [1, 2, 3].forEach((n) => { total += n; });
+  console.log(total);
+}
+main();

@@ -1,0 +1,4 @@
+function wrap<E>(g: () => number throws E): () => number {
+  return g; // error: mismatched types: expected () => f64, found () => f64 throws E
+}
+console.log(wrap(() => 1)());

@@ -1,0 +1,89 @@
+// velt/lang/bytes (internal): white-box tests of utf8_text.velt (#2196), run by `velt test std/`:
+// `strictText` gives valid UTF-8 back as the same string and null for every kind of invalid byte
+// sequence, a surrogate's encoding included, wherever it is: in and past the paths for short,
+// medium and long ASCII, and inside and around the sixteen-byte blocks.
+import { describe, expect, it } from "velt/test";
+import { strIsWellFormed } from "velt/lang/string/well_formed";
+import { rangeText } from "velt/lang/bytes/range_text";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { asciiText, storedBytes, strictShortText, strictText } from "velt/lang/bytes/utf8_text";
+
+function invalid(): u8[][] {
+  return [
+    // A lone continuation byte, a lone lead, overlong forms, a surrogate's encoding, past U+10FFFF,
+    // a byte that never occurs, and sequences cut at the end.
+    [0x80],
+    [0xc3],
+    [0xc0, 0xaf],
+    [0xe0, 0x80, 0x80],
+    [0xed, 0xa0, 0x80],
+    [0xf4, 0x90, 0x80, 0x80],
+    [0xff],
+    [0xe6, 0x97],
+    [0xf0, 0x9f, 0x98],
+  ];
+}
+
+describe("strictText", () => {
+  it("gives valid UTF-8 back as its string", () => {
+    for (const s of ["", "a", "hello, world", "héllo", "日本語のテキスト", "a😀b", "x".repeat(100)]) {
+      expect(strictText(utf8Bytes(s))).toBe(s);
+      expect((strictText(utf8Bytes(s)) ?? "refused").length).toBe(s.length);
+    }
+  });
+
+  it("gives every length of mixed text back", () => {
+    const mixed = "ab日é😀 text, все вместе 12345678901234567890 ".repeat(4);
+    for (let n: i64 = 0; n <= (mixed.length as i64); n++) {
+      // Cut inside a surrogate pair, the bytes hold U+FFFD for the half.
+      const b = utf8Bytes(mixed.slice(0, n));
+      const want = rangeText(b, 0, b.length);
+      const strict = strictText(b) ?? "refused";
+      const short = strictShortText(b) ?? "refused";
+      expect(strict).toBe(want);
+      expect(short).toBe(want);
+      // The UTF-16 length is counted on the way (equal strings have equal bytes, whatever it is).
+      expect(strict.length).toBe(want.length);
+      expect(short.length).toBe(want.length);
+    }
+  });
+
+  it("refuses an invalid sequence at every place of ASCII and other text", () => {
+    for (const unit of ["a", "é", "日"]) {
+      for (const bad of invalid()) {
+        for (let before: i64 = 0; before <= 70; before++) {
+          for (const after of [0, 1, 20] as i64[]) {
+            const b = utf8Bytes(unit.repeat(before));
+            for (const x of bad) {
+              b.push(x);
+            }
+            for (const x of utf8Bytes("z".repeat(after))) {
+              b.push(x);
+            }
+            if (strictText(b) != null || strictShortText(b) != null) {
+              expect(`${unit} ${bad.join(",")} ${before} ${after}`).toBe("refused");
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("asciiText, storedBytes", () => {
+  it("gives every length back, and the bytes of text that is not ASCII", () => {
+    for (let n: i64 = 0; n <= 100; n++) {
+      const s = "0123456789abcdef".repeat(7).slice(0, n);
+      expect(asciiText(storedBytes(s))).toBe(s);
+      expect(asciiText(storedBytes(s)).length).toBe(s.length);
+      const wide = "aé日😀".repeat(20).slice(0, n);
+      expect(storedBytes(wide).length >= (n as usize)).toBe(true);
+      if (strIsWellFormed(wide)) {
+        expect(strictText(storedBytes(wide))).toBe(wide);
+      } else {
+        // A half of a surrogate pair is kept as its three bytes, which are no valid UTF-8.
+        expect(strictText(storedBytes(wide))).toBe(null);
+      }
+    }
+  });
+});

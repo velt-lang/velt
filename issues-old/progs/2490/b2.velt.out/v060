@@ -1,0 +1,4 @@
+b2.velt:1:85: error: cannot use `this` here: this call may modify it through another argument
+  --> b2.velt:1:102: `this` is modified by this closure
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

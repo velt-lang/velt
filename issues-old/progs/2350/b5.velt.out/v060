@@ -1,0 +1,5 @@
+b5.velt:3:13: error: cannot convert to or from JSON: `E` has no JSON form
+  = note: JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, `Map<string, T>`, structs, classes and object literals of those, and `JsonValue`
+
+b5.velt:2:16: error: `E` has no member `a`: an object literal implementing it may only give its members
+exit 1

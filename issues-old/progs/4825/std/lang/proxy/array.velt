@@ -1,0 +1,432 @@
+// velt/lang/proxy (internal): the array methods called on a proxy of an array (`push`, `pop`,
+// `shift`, `unshift`, `splice`, `map`, `filter`, `forEach`, `some`, `every`, `find`, `includes`,
+// `indexOf`, `lastIndexOf`, `join`, `slice`, `reverse`, `sort`; issue #823,
+// https://veltlang.com/docs/reference/types/ "Proxy and Reflect").
+//
+// `p.push(x)` on a proxy reads `push` through the `get` trap. When the trap forwards to an array
+// (`Reflect.get(target, key, receiver)`), the method it reads is an `ArrayMethod`, and the call
+// runs the method's generic algorithm from the ECMAScript specification with the proxy as `this`
+// (`Proxy[PROXY_ARRAY_CALL]`, which velt_vir's proxy call slot calls): every read of `length` or of an
+// element, every write, `in` test and delete goes through the traps, in Node's order.
+
+import { Proxy } from "velt/lang/proxy";
+import { anyMethodCalled, inline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { cutHoles, methodBegin, methodEnd, trapBegin, trapEnd } from "velt/lang/proxy/holes";
+import {
+  PROXY_DELETE_PROPERTY,
+  PROXY_GET,
+  PROXY_HAS,
+  PROXY_SET,
+  PROXY_TARGET,
+  THIS_FN_APPLY,
+  THIS_FN_BIND,
+} from "velt/lang/hooks/keys";
+import { anyArgList } from "velt/lang/hooks/any_ops";
+import { anyString } from "velt/lang/hooks/any_text";
+import { proxyCallbackText } from "velt/lang/proxy/keys";
+import { proxyReverse, proxySort } from "velt/lang/proxy/array_order";
+import { arrayMethodApply } from "velt/lang/proxy/array_apply";
+import { arrayMethodName, concatArgs } from "velt/lang/proxy/array_names";
+import { proxySearch } from "velt/lang/proxy/array_search";
+import { collectionApply } from "velt/lang/proxy/collection";
+import { proxyArrayVisit, proxyFind } from "velt/lang/proxy/array_visit";
+
+/**
+ * An array method read through a proxy (`Reflect.get(array, "push")`) or from `Array.prototype`
+ * through `any`, or `constructor` (`Array`): calling it on a proxy runs the method on the proxy.
+ * `typeof` and `console.log` show it as the function it stands for (velt_vir's
+ * `is_array_method`); `apply`, `call` and `bind` run it on the `this` they pass
+ * (array_apply.velt), and a plain call runs a bound one. Each read makes a new one (the standard
+ * library keeps no module state), so two reads of a method are not `===`.
+ */
+export class ArrayMethod {
+  name: string;
+  // The class of a `Map`'s or a `Set`'s method (collection.velt), `""` for an array's.
+  #of: string;
+  // `bind`'s `this` and leading arguments (`null`: not bound).
+  #self: any;
+  #bound: any[] | null;
+
+  constructor(name: string, of: string = "") {
+    // Lowering tests a function read through `any` for one only where one is made.
+    noteStdUse("arrayMethod");
+    this.name = name;
+    this.#of = of;
+    this.#self = undefined;
+    this.#bound = null;
+  }
+
+  /** `m.apply(self, args)`: `null` or `undefined` passes no arguments. */
+  apply(self: any, args?: any): any {
+    if (args == null) {
+      return this[THIS_FN_APPLY](self, []);
+    }
+    return this[THIS_FN_APPLY](self, anyArgList(args));
+  }
+
+  /**
+   * `m.call(self, ...args)` (velt_vir's `this_fn_call_keys` packs the arguments), and a plain
+   * call `m(...args)` with `self` `undefined`: the method on `self`, or a bound one's.
+   */
+  [THIS_FN_APPLY](self: any, args: any[]): any {
+    const b = this.#bound;
+    const on = b == null ? self : this.#self;
+    const all = b == null ? args : concatArgs(b, args);
+    if (stdUsed("fnMethods") && this.#of !== "") {
+      return collectionApply(this.#of, this.name, on, all);
+    }
+    return arrayMethodApply(this.name, on, all);
+  }
+
+  /** Does it run on another `this` than the proxy it is called on: bound, or a collection's? */
+  get apart(): boolean {
+    return this.#bound != null || this.#of !== "";
+  }
+
+  /** `m.bind(self, ...bound)`: the method on `self`, its arguments after `bound`. */
+  [THIS_FN_BIND](self: any, bound: any[]): Function {
+    const m = new ArrayMethod(this.name, this.#of);
+    const b = this.#bound;
+    if (b == null) {
+      m.#self = self;
+      m.#bound = bound;
+    } else {
+      m.#self = this.#self;
+      m.#bound = concatArgs(b, bound);
+    }
+    const f: any = m;
+    return f;
+  }
+}
+
+/** Is `key` an array method a proxy runs generically (`ArrayMethod`)? */
+export function proxyArrayMethod(key: string): boolean {
+  return arrayMethodName(key);
+}
+
+/** JavaScript's `ToIntegerOrInfinity` of an argument (a number; anything else is 0). */
+export function arrayInt(v: any): number {
+  if (typeof v !== "number") {
+    return 0;
+  }
+  const n = v as number;
+  if (n !== n) {
+    return 0;
+  }
+  return n < 0 ? -Math.floor(-n) : Math.floor(n);
+}
+
+/** `Set(O, key, v, true)` through the proxy `p`: a trap answering `false` is Node's `TypeError`. */
+@inline("always")
+export function arraySet(p: Proxy, o: any, key: string, v: any): void {
+  if (!trapSet(p, key, v, o)) {
+    throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
+  }
+}
+
+/**
+ * The array behind the proxy `p` (through proxies of proxies): the target a running method's
+ * holes are recorded in (velt/lang/proxy/holes).
+ */
+@inline("always")
+function arrayTarget(p: Proxy): any {
+  let t = p[PROXY_TARGET]();
+  while (t instanceof Proxy) {
+    t = t[PROXY_TARGET]();
+  }
+  return t;
+}
+
+/**
+ * The traps the generic algorithms below call on the proxy `p`, each a trap call of the method
+ * on `p`'s target: holes are recorded in the target (velt/lang/proxy/holes) only during one,
+ * not during the user callbacks the algorithm calls between them.
+ */
+@inline("always")
+export function trapGet(p: Proxy, key: string, o: any): any {
+  const t = arrayTarget(p);
+  trapBegin(t);
+  try {
+    return p[PROXY_GET](key, o);
+  } finally {
+    trapEnd();
+  }
+}
+
+/** `p[PROXY_SET](key, v, o)` (see `trapGet`). */
+@inline("always")
+function trapSet(p: Proxy, key: string, v: any, o: any): boolean {
+  const t = arrayTarget(p);
+  trapBegin(t);
+  try {
+    return p[PROXY_SET](key, v, o);
+  } finally {
+    trapEnd();
+  }
+}
+
+/** `p[PROXY_HAS](key)` (see `trapGet`). */
+@inline("always")
+export function trapHas(p: Proxy, key: string): boolean {
+  const t = arrayTarget(p);
+  trapBegin(t);
+  try {
+    return p[PROXY_HAS](key);
+  } finally {
+    trapEnd();
+  }
+}
+
+/** `DeletePropertyOrThrow(O, key)` through `p` (see `trapGet`): `false` is Node's `TypeError`. */
+@inline("always")
+export function trapDelete(p: Proxy, key: string): void {
+  const t = arrayTarget(p);
+  trapBegin(t);
+  let gone = true;
+  try {
+    gone = p[PROXY_DELETE_PROPERTY](key);
+  } finally {
+    trapEnd();
+  }
+  if (!gone) {
+    throw new TypeError(`'deleteProperty' on proxy: trap returned falsish for property '${key}'`);
+  }
+}
+
+/** Moves element `from` to `to` (`has`, then `get` and `set`, or `deleteProperty`). */
+function arrayMove(p: Proxy, o: any, from: number, to: number): void {
+  const f = `${from}`;
+  const t = `${to}`;
+  if (trapHas(p, f)) {
+    const v = trapGet(p, f, o);
+    arraySet(p, o, t, v);
+  } else {
+    trapDelete(p, t);
+  }
+}
+
+/**
+ * `Array.prototype[name].apply(o, args)` for the proxy `p` of an array, `o` its receiver: each
+ * method is the steps of `splice` that its own algorithm takes in the same order.
+ */
+export function proxyArrayInvoke(p: Proxy, name: string, args: any[], o: any): any {
+  // Holes are made only in the trap calls of the algorithms below, each compiled only for a
+  // program that can call its method (`anyMethodCalled`): one that can call none keeps no
+  // records, and `Reflect` reads none (`stdUsed("proxyArrayHoles")`, velt/lang/proxy/keys). A
+  // new algorithm's method is named here too.
+  if (
+    anyMethodCalled("push") ||
+    anyMethodCalled("unshift") ||
+    anyMethodCalled("pop") ||
+    anyMethodCalled("shift") ||
+    anyMethodCalled("splice") ||
+    anyMethodCalled("find") ||
+    anyMethodCalled("includes") ||
+    anyMethodCalled("indexOf") ||
+    anyMethodCalled("lastIndexOf") ||
+    anyMethodCalled("join") ||
+    anyMethodCalled("reverse") ||
+    anyMethodCalled("sort") ||
+    anyMethodCalled("map") ||
+    anyMethodCalled("filter") ||
+    anyMethodCalled("forEach") ||
+    anyMethodCalled("some") ||
+    anyMethodCalled("every") ||
+    anyMethodCalled("slice")
+  ) {
+    return recordedInvoke(p, name, args, o);
+  }
+  return callArrayMethod(p, name, args, o);
+}
+
+/** `proxyArrayInvoke` of a program that can call an algorithm, which may make holes. */
+function recordedInvoke(p: Proxy, name: string, args: any[], o: any): any {
+  noteStdUse("proxyArrayHoles");
+  // While it runs, `Reflect` records the holes Node's algorithm makes in the target during the
+  // algorithm's trap calls (`trapGet`), and reports them: velt/lang/proxy/holes.
+  const t = arrayTarget(p);
+  methodBegin(t);
+  let r: any = undefined;
+  let h: i64 = -1;
+  try {
+    r = callArrayMethod(p, name, args, o);
+    // A shorter length written another way than `Reflect.set` (`t[k] = v` in a trap) cuts the
+    // holes off too.
+    if (Array.isArray(t)) {
+      cutHoles(t, (t.length as number) as i64);
+    }
+  } finally {
+    // Also when a trap or callback throws: the next method starts from a clean state.
+    h = methodEnd(t);
+  }
+  if (h >= 0) {
+    // A trap didn't write the shorter length after a delete, or the gap before an element
+    // written past the end: Node keeps the holes.
+    panic(
+      `TypeError: an array method on a proxy left a hole at ${h} (#823): Velt's arrays have no holes`,
+    );
+  }
+  return r;
+}
+
+function callArrayMethod(p: Proxy, name: string, args: any[], o: any): any {
+  const n = arrayInt(trapGet(p, "length", o));
+  const len = n < 0 ? 0 : n;
+  const none: any[] = [];
+  // A program pays only for the algorithms of the methods it can call (`anyMethodCalled`).
+  if (anyMethodCalled("push") && name === "push") {
+    proxySplice(p, o, len, len, 0, args, 0, false);
+    return len + (args.length as number);
+  }
+  if (anyMethodCalled("unshift") && name === "unshift") {
+    proxySplice(p, o, len, 0, 0, args, 0, false);
+    return len + (args.length as number);
+  }
+  if (anyMethodCalled("pop") && name === "pop") {
+    const at = len > 0 ? len - 1 : 0;
+    const removed = proxySplice(p, o, len, at, len > 0 ? 1 : 0, none, 0, false);
+    return len > 0 ? removed[0] : undefined;
+  }
+  if (anyMethodCalled("shift") && name === "shift") {
+    const removed = proxySplice(p, o, len, 0, len > 0 ? 1 : 0, none, 0, false);
+    return len > 0 ? removed[0] : undefined;
+  }
+  if (name === "Array") {
+    panic(
+      "TypeError: calling an array's `constructor` through a proxy is not supported yet (#823)",
+    );
+  }
+  if (anyMethodCalled("splice") && name === "splice") {
+    const argc = args.length as number;
+    const rel = argc > 0 ? arrayInt(args[0]) : 0;
+    const start = rel < 0 ? Math.max(len + rel, 0) : Math.min(rel, len);
+    let count = argc == 1 ? len - start : 0;
+    if (argc > 1) {
+      count = Math.min(Math.max(arrayInt(args[1]), 0), len - start);
+    }
+    return proxySplice(p, o, len, start, count, args, 2, true);
+  }
+  return proxyArrayRead(p, name, args, o, len);
+}
+
+/**
+ * Removes `count` elements at `start` from the proxy `p` (length `len`) and inserts
+ * `items[from..]` there, through the traps; the removed elements. `splice` reads the
+ * constructor (ArraySpeciesCreate) and tests each removed element with `has` first.
+ */
+function proxySplice(
+  p: Proxy,
+  o: any,
+  len: number,
+  start: number,
+  count: number,
+  items: any[],
+  from: number,
+  splice: boolean,
+): any[] {
+  const n = (items.length as number) > from ? (items.length as number) - from : 0;
+  if (splice) {
+    trapGet(p, "constructor", o);
+  }
+  const removed: any[] = [];
+  for (let k = 0; k < count; k++) {
+    const key = `${start + k}`;
+    removed.push(!splice || trapHas(p, key) ? trapGet(p, key, o) : undefined);
+  }
+  if (n < count) {
+    for (let k = start; k < len - count; k++) {
+      arrayMove(p, o, k + count, k + n);
+    }
+    for (let k = len; k > len - count + n; k--) {
+      trapDelete(p, `${k - 1}`);
+    }
+  }
+  for (let k = len - count; k > start && n > count; k--) {
+    arrayMove(p, o, k + count - 1, k + n - 1);
+  }
+  for (let i = 0; i < n; i++) {
+    arraySet(p, o, `${start + i}`, items[i + from]);
+  }
+  arraySet(p, o, "length", len - count + n);
+  return removed;
+}
+
+/** Argument `i` of a call, or `undefined`. */
+export function arrayArg(args: any[], i: i64): any {
+  return (args.length as i64) > i ? args[i] : undefined;
+}
+
+/** The position a relative index `v` (an argument; `undefined`: `dflt`) names in `0..len`. */
+export function arrayRel(v: any, len: number, dflt: number): number {
+  if (v === undefined) {
+    return dflt;
+  }
+  const rel = arrayInt(v);
+  return rel < 0 ? Math.max(len + rel, 0) : Math.min(rel, len);
+}
+
+/** A callback argument, or Node's `TypeError`. */
+export function arrayCallback(f: any): any {
+  if (typeof f !== "function") {
+    throw new TypeError(`${proxyCallbackText(f)} is not a function`);
+  }
+  return f;
+}
+
+/**
+ * The other methods of `proxyArrayMethod` on the proxy `p` (length `len`), each the steps of
+ * its algorithm in the specification: `map`, `filter`, `forEach`, `some`, `every` and `find`
+ * call the callback with the element, its index and the proxy (`thisArg` is not passed on);
+ * `map`, `filter` and `slice` read `constructor` (ArraySpeciesCreate) and give a new array.
+ */
+function proxyArrayRead(p: Proxy, name: string, args: any[], o: any, len: number): any {
+  const a0 = arrayArg(args, 0);
+  if (anyMethodCalled("find") && name === "find") {
+    return proxyFind(p, a0, o, len);
+  }
+  if (anyMethodCalled("includes") && name === "includes") {
+    return proxySearch(p, name, args, o, len);
+  }
+  if (anyMethodCalled("indexOf") && name === "indexOf") {
+    return proxySearch(p, name, args, o, len);
+  }
+  if (anyMethodCalled("lastIndexOf") && name === "lastIndexOf") {
+    return proxySearch(p, name, args, o, len);
+  }
+  if (anyMethodCalled("join") && name === "join") {
+    const sep = a0 === undefined ? "," : anyString(a0, "");
+    let out = "";
+    for (let k = 0; k < len; k++) {
+      const v = trapGet(p, `${k}`, o);
+      out += (k > 0 ? sep : "") + (v === undefined || v === null ? "" : anyString(v, ""));
+    }
+    return out;
+  }
+  if (anyMethodCalled("reverse") && name === "reverse") {
+    proxyReverse(p, o, len);
+    return o;
+  }
+  if (anyMethodCalled("sort") && name === "sort") {
+    return proxySort(p, o, len, a0);
+  }
+  if (
+    anyMethodCalled("map") ||
+    anyMethodCalled("filter") ||
+    anyMethodCalled("forEach") ||
+    anyMethodCalled("some") ||
+    anyMethodCalled("every") ||
+    anyMethodCalled("slice")
+  ) {
+    if (
+      name === "map" ||
+      name === "filter" ||
+      name === "forEach" ||
+      name === "some" ||
+      name === "every" ||
+      name === "slice"
+    ) {
+      return proxyArrayVisit(p, name, args, o, len, a0);
+    }
+  }
+  panic(`ICE: the array method ${name} runs on a proxy in a program that doesn't call it`);
+}

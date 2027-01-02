@@ -1,0 +1,6 @@
+// velt/lang/hooks (internal): the `#heap-guard` variant of a target without std's checking
+// allocator (WebAssembly): nothing is reserved.
+
+export function reserve(s: usize, size: usize): usize {
+  return 0;
+}

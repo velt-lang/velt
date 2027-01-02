@@ -1,0 +1,17 @@
+// velt/process (internal): the working directory on macOS and Linux (`#cwd-sys`' native variant,
+// std/imports.velt), through the C library's `getcwd` and `chdir` (std/process/cwd_libc.velt).
+
+import { changeDirTo, cwd as libcCwd } from "./cwd_libc";
+
+/** The current working directory; throws `IoError` (Node's `uv_cwd` error) when it's gone. */
+export function cwd(): string {
+  return libcCwd();
+}
+
+/**
+ * Changes the working directory of the whole process to `path`; throws `IoError` with Node's
+ * message (`ENOENT: no such file or directory, chdir '<from>' -> '<path>'`).
+ */
+export function changeDir(path: string) {
+  changeDirTo(path, path);
+}

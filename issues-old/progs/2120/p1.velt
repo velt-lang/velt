@@ -1,0 +1,3 @@
+const a = 3n; const b = 0x1fn; const c = -5n;
+console.log(a + b * c, typeof a, String(a), a === 3n, 7n / 2n, 2n ** 70n);
+try { JSON.stringify({ a }); } catch (e) { console.log((e as Error).name); }

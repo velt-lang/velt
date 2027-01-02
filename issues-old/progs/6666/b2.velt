@@ -1,0 +1,9 @@
+struct Firm<F> {
+  readonly call: F;
+}
+function firm(x: Firm<any>): string {
+  return typeof x.call;
+}
+const add = (n: f64): f64 => n;
+const f: Firm<(n: f64) => f64> = { call: add };
+console.log(firm(f));

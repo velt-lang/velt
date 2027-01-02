@@ -1,0 +1,446 @@
+// velt/lang/hooks (internal): waits on a source of the executor's reactor (sched_io.velt, #2649
+// step 2): heap futures (rt_abi_async.md §1: poll, drop) that complete once their source is ready
+// for what they wait for, or their deadline passed. The result (`promiseAt<i64>`; ignored by
+// `promiseAt<void>`) is how a wait for bytes to go out (`K_WRITTEN`, `K_DRAINED`) ended
+// (sched_io_waiter.velt `W_OUTCOME`): such a wait of a stream closed while its bytes are still to
+// send stays linked to the source, which still sends them, and ends with them. The waiters' layout
+// and their wakes are in sched_io_waiter.velt. A pending wait is linked into
+// its source (any number per source; dropped, it leaves in constant time) and, with a deadline,
+// into the I/O block's timer list, sorted by deadline, which the worker's wait looks at. The
+// block counts the linked waits: pending I/O keeps the process alive (sched_end.velt), but for an
+// idle wait (`waitIdle`), as an unref'd Node socket.
+//
+// Workers (#2649 step 3): a wait's links into its source and its waker belong to the source's
+// lock (the source's events may be delivered on another worker than the one polling the wait);
+// the wait remembers its source (`W_SRC`) for good, to take that lock. A wait with a deadline
+// anchors its task to its worker (sched_task.velt `anchor`): its place in the timer list is
+// that worker's.
+
+import { Ptr } from "velt/ffi/ptr";
+import { futDrop, futPoll, inline, noInline } from "velt/lang/intrinsics";
+import * as os from "#sched-os";
+import * as r from "#reactor";
+import * as bd from "./sched_budget";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as tb from "./sched_io_table";
+import * as sp from "./sched_spread";
+import * as t from "./sched_task";
+import {
+  keepWaker,
+  link,
+  NOT_OUT,
+  OUT,
+  outcome,
+  READY,
+  stillLinked,
+  W_ALSO,
+  W_ARG,
+  W_DEADLINE,
+  W_EXPIRED,
+  W_IDLE,
+  W_KIND,
+  W_LINKED,
+  W_NEXT,
+  W_OUTCOME,
+  W_PREV,
+  W_RESULT,
+  W_SIZE,
+  W_SOURCE,
+  W_SRC,
+  W_TIMED,
+  W_TNEXT,
+  W_TPREV,
+  W_WAKER,
+  waiting,
+} from "./sched_io_waiter";
+
+/**
+ * A wait on the source of `handle` for `kind` with `arg`, until `deadline` (monotonic
+ * nanoseconds, `now()`; 0: none): a heap future, for `promiseAt<void>`, or `promiseAt<i64>` for
+ * how the bytes a `K_WRITTEN` or `K_DRAINED` wait is for stood when it ended (`W_OUTCOME`). It
+ * finds the source again by its handle on each poll, so a closed one completes it, but for a wait
+ * for bytes to go out still linked (`waitLinked`).
+ */
+export function waitFor(handle: u64, kind: u32, arg: u64, deadline: u64): usize {
+  const b = io.io();
+  if (deadline !== 0) {
+    // Its place in the timer list is this worker's.
+    sp.anchorFixed();
+  }
+  const f = m.alloc(W_SIZE);
+  m.st(f, m.ld(b + io.IO_WAIT_POLL));
+  m.st(f + 8, m.ld(b + io.IO_WAIT_DROP));
+  m.st(f + W_SOURCE, handle as usize);
+  m.st32(f + W_KIND, kind);
+  m.st(f + W_ARG, arg as usize);
+  m.st(f + W_PREV, 0);
+  m.st(f + W_NEXT, 0);
+  m.st(f + W_WAKER, 0);
+  m.st(f + W_LINKED, 0);
+  m.st(f + W_DEADLINE, deadline as usize);
+  m.st(f + W_TIMED, 0);
+  m.st(f + W_EXPIRED, 0);
+  m.st(f + W_SRC, 0);
+  m.st(f + W_ALSO, 0);
+  m.st(f + W_IDLE, 0);
+  m.st(f + W_OUTCOME, NOT_OUT as usize);
+  return f;
+}
+
+/**
+ * `waitFor` of a wait for bytes to go out of source `s` (locked, of `handle`), linked at once: a
+ * close by another task before its first poll finds it on the source, so it waits for its bytes,
+ * which the close still sends (sched_io_waiter.velt `wakeReady`).
+ */
+export function waitLinked(s: usize, handle: u64, kind: u32, arg: u64, deadline: u64 = 0): usize {
+  const f = waitFor(handle, kind, arg, deadline);
+  link(f, s);
+  return f;
+}
+
+/** The idle waits (`waitIdle`) not yet dropped, process-wide. */
+const IDLE_WAITS = new Atomic<u64>(0);
+/** 1 once a counted run ended (`endIdle`): every idle wait's deadline has passed then. */
+const IDLE_END = new Atomic<u64>(0);
+
+/**
+ * `waitFor` that does not keep the process alive (it is not counted: sched_end.velt `ioWaits`):
+ * an idle connection's wait for what its server sends unasked (an HTTP/2 client session without
+ * streams, which Node unrefs), given up with the tasks left when nothing else can happen. It has
+ * a deadline (not 0), by which a counted run's end completes it (`endIdle`).
+ */
+export function waitIdle(handle: u64, kind: u32, arg: u64, deadline: u64): usize {
+  if (deadline === 0) {
+    panic("ICE: an idle wait without a deadline");
+  }
+  const f = waitFor(handle, kind, arg, deadline);
+  m.st(f + W_IDLE, 1);
+  IDLE_WAITS.add(1);
+  return f;
+}
+
+/**
+ * A counted run (the debug runtime's block counters, sched_wake.velt `counting`) found nothing
+ * that keeps it alive, as sched_order_give.velt's timers: from now on every idle wait expires at
+ * its worker's next look at its deadlines (`expire`), so its task ends and gives back what it
+ * holds before the counters are read. True while there are idle waits: the end is looked for
+ * again once their tasks are done. Without the counters the program just ends.
+ */
+export function endIdle(): bool {
+  if (IDLE_WAITS.load("acquire") === 0) {
+    return false;
+  }
+  IDLE_END.store(1, "release");
+  return true;
+}
+
+/** Has a counted run's end given the idle waits back (`endIdle`)? */
+export function idleEnded(): bool {
+  return IDLE_END.load("acquire") !== 0;
+}
+
+/**
+ * `waitFor` that also ends once heap future `also` completes (it owns `also`, polled after the
+ * source with the same context and dropped with the wait): a wait for input that an abort signal
+ * ends too (std/net/tcp_sched.velt `tcpReadableUntil`), with no race of two promises around it.
+ * `also` with `ALSO_FLAG` set is the address of a word (8-aligned, living as long as the wait)
+ * instead, checked after the source in each poll: the wait ends once it is nonzero (an abort
+ * signal's flag, the signal's wake reaching the source's waiters some other way:
+ * std/net/fd_abort.velt).
+ */
+export function waitAlso(handle: u64, kind: u32, arg: u64, deadline: u64, also: usize): usize {
+  const f = waitFor(handle, kind, arg, deadline);
+  m.st(f + W_ALSO, also);
+  return f;
+}
+
+/** `waitAlso`'s `also` with this bit set: a flag's address, not a future. */
+export const ALSO_FLAG: usize = 1;
+
+/** Drops waiter `f`'s other future (`waitAlso`), if it has one. */
+@inline("always")
+function dropAlso(f: usize): void {
+  const a = m.ld(f + W_ALSO);
+  if (a !== 0 && (a & ALSO_FLAG) === 0) {
+    m.st(f + W_ALSO, 0);
+    // SAFETY: the waiter's own heap future, not used after.
+    unsafe {
+      futDrop(a);
+    }
+  }
+}
+
+/** Does `s` satisfy a wait for `kind` with `arg`? An error or abort ends every wait. */
+export function satisfied(s: usize, kind: u32, arg: usize): bool {
+  if (m.ld32(s + io.S_ERR) !== 0 || (m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
+    return true;
+  }
+  const rd = m.ld32(s + io.S_READY);
+  if (kind === io.K_READ) {
+    return (rd & (io.READ | io.HUP | io.ERR)) !== 0;
+  }
+  if (kind === io.K_WRITE) {
+    return (rd & (io.WRITE | io.HUP | io.ERR)) !== 0;
+  }
+  if (kind === io.K_WRITTEN) {
+    return m.ld(s + io.S_WRITTEN) >= arg;
+  }
+  return m.ld(s + io.S_QUEUED) - m.ld(s + io.S_WRITTEN) <= arg;
+}
+
+export function waitPoll(f: usize, cx: usize): u32 {
+  const s = tb.enter(m.ld(f + W_SOURCE) as u64);
+  if (s === 0) {
+    if (m.ld32(f + W_KIND) >= io.K_WRITTEN && stillLinked(f, cx)) {
+      return 0;
+    }
+    unlink(f);
+    untime(f);
+    dropAlso(f);
+    // Closed: how its bytes stood when it was woken (`wakeSome`).
+    m.st(f + W_RESULT, m.ld(f + W_OUTCOME));
+    return 1;
+  }
+  const kind = m.ld32(f + W_KIND);
+  const sat = satisfied(s, kind, m.ld(f + W_ARG));
+  if (sat || expired(f)) {
+    let out = sat ? READY : NOT_OUT;
+    if (kind >= io.K_WRITTEN) {
+      // Out when it was woken: an abort or an error since then is not of these bytes.
+      const was = m.ld(f + W_OUTCOME) as i64;
+      out = sat && was === OUT ? OUT : outcome(s, kind, m.ld(f + W_ARG));
+    }
+    unlinkLocked(f);
+    tb.leave(s);
+    if (kind === io.K_READ && bd.spent()) {
+      // Readable, but the poll's budget is spent (sched_budget.velt): the task runs again
+      // behind what is queued, and this wait completes in its next poll.
+      m.wakeByRef(m.ld(cx + 8));
+      return 0;
+    }
+    untime(f);
+    dropAlso(f);
+    m.st(f + W_RESULT, out as usize);
+    return 1;
+  }
+  keepWaker(f, cx);
+  if (m.ld(f + W_LINKED) === 0) {
+    // It waits on: how it stood when it was woken before is over.
+    m.st(f + W_OUTCOME, NOT_OUT as usize);
+    link(f, s);
+  }
+  tb.leave(s);
+  const also = m.ld(f + W_ALSO);
+  const flag = (also & ALSO_FLAG) !== 0;
+  // SAFETY: the waiter's own heap future, not completed (dropped when it completes).
+  if (also !== 0 && (flag ? m.load(also - ALSO_FLAG) !== 0 : unsafe { futPoll(also, cx) } === 1)) {
+    unlink(f);
+    untime(f);
+    dropAlso(f);
+    m.st(f + W_RESULT, NOT_OUT as usize);
+    return 1;
+  }
+  if (m.ld(f + W_DEADLINE) !== 0 && m.ld(f + W_TIMED) === 0) {
+    time(f);
+  }
+  return 0;
+}
+
+/** Takes waiter `f` out of its source's list, under the source's lock. */
+function unlink(f: usize): void {
+  const s = m.ld(f + W_SRC);
+  if (s === 0) {
+    return;
+  }
+  tb.lock(s);
+  unlinkLocked(f);
+  tb.unlock(s);
+}
+
+/** Takes waiter `f` out of its source's list (constant time; the source is locked). */
+function unlinkLocked(f: usize): void {
+  if (detach(f)) {
+    waiting(-1);
+  }
+}
+
+/**
+ * `unlinkLocked` without the count: whether `f` was linked and counted (the caller counts it out;
+ * an idle wait is not counted).
+ */
+function detach(f: usize): bool {
+  const s = m.ld(f + W_LINKED);
+  if (s === 0) {
+    return false;
+  }
+  const prev = m.ld(f + W_PREV);
+  const next = m.ld(f + W_NEXT);
+  if (prev === 0) {
+    m.st(s + io.S_WAITERS, next);
+  } else {
+    m.st(prev + W_NEXT, next);
+  }
+  if (next !== 0) {
+    m.st(next + W_PREV, prev);
+  }
+  m.st(f + W_LINKED, 0);
+  return m.ld(f + W_IDLE) === 0;
+}
+
+export function waitDrop(f: usize): void {
+  unlink(f);
+  untime(f);
+  // Unlinked: nothing else reaches its waker now.
+  const k = m.ld(f + W_WAKER);
+  if (k !== 0) {
+    m.wakerDrop(k);
+  }
+  dropAlso(f);
+  if (m.ld(f + W_IDLE) !== 0) {
+    IDLE_WAITS.sub(1);
+  }
+  m.release(f, W_SIZE);
+}
+
+// ---- Deadlines. ----
+
+/** The monotonic clock, in nanoseconds. */
+export function now(): u64 {
+  return os.monotonicNs(r.MONOTONIC);
+}
+
+/** Has waiter `f`'s deadline passed (the timer list said so, or the clock does now)? */
+@inline("always")
+function expired(f: usize): bool {
+  const d = m.ld(f + W_DEADLINE);
+  if (d === 0) {
+    return false;
+  }
+  return m.ld(f + W_EXPIRED) !== 0 ||
+    now() >= (d as u64) ||
+    (m.ld(f + W_IDLE) !== 0 && IDLE_END.load("acquire") !== 0);
+}
+
+/** Puts waiter `f` in the timer list, sorted by deadline (the first is the soonest). */
+@noInline
+function time(f: usize): void {
+  const b = io.io();
+  const d = m.ld(f + W_DEADLINE);
+  let prev: usize = 0;
+  let at = m.ld(b + io.IO_TIMERS);
+  while (at !== 0 && m.ld(at + W_DEADLINE) <= d) {
+    prev = at;
+    at = m.ld(at + W_TNEXT);
+  }
+  m.st(f + W_TPREV, prev);
+  m.st(f + W_TNEXT, at);
+  if (prev === 0) {
+    m.st(b + io.IO_TIMERS, f);
+  } else {
+    m.st(prev + W_TNEXT, f);
+  }
+  if (at !== 0) {
+    m.st(at + W_TPREV, f);
+  }
+  m.st(f + W_TIMED, b);
+}
+
+/**
+ * Takes waiter `f` out of the timer list, which has to be this worker's: from another worker the
+ * list would be changed under its own, or go on naming `f` when its wait is over.
+ */
+@inline("always")
+function untime(f: usize): void {
+  const list = m.ld(f + W_TIMED);
+  if (list === 0) {
+    return;
+  }
+  const b = io.io();
+  if (list !== b) {
+    panic(
+      "ICE: internal error in the scheduler: a wait with a time limit ended on another worker than its own",
+    );
+  }
+  const prev = m.ld(f + W_TPREV);
+  const next = m.ld(f + W_TNEXT);
+  if (prev === 0) {
+    m.st(b + io.IO_TIMERS, next);
+  } else {
+    m.st(prev + W_TNEXT, next);
+  }
+  if (next !== 0) {
+    m.st(next + W_TPREV, prev);
+  }
+  m.st(f + W_TIMED, 0);
+}
+
+/**
+ * The milliseconds until the first deadline (rounded up), wakes the waiters whose deadline
+ * passed first; -1 when there is none.
+ */
+export function expire(b: usize): i64 {
+  let f = m.ld(b + io.IO_TIMERS);
+  if (f === 0) {
+    return -1;
+  }
+  if (IDLE_END.load("acquire") !== 0) {
+    expireIdle(b);
+    f = m.ld(b + io.IO_TIMERS);
+    if (f === 0) {
+      return -1;
+    }
+  }
+  const t = now();
+  while (f !== 0 && (m.ld(f + W_DEADLINE) as u64) <= t) {
+    const next = m.ld(f + W_TNEXT);
+    untime(f);
+    m.st(f + W_EXPIRED, 1);
+    // A timed wait was linked when it went on the list: its source is known.
+    const s = m.ld(f + W_SRC);
+    tb.lock(s);
+    const linked = detach(f);
+    const k = m.ld(f + W_WAKER);
+    m.st(f + W_WAKER, 0);
+    tb.unlock(s);
+    if (k !== 0) {
+      m.wakeOwned(k);
+    }
+    // Counted out after the wake, as `wakeAll`'s: a worker about to park expires waits with its
+    // park word up (sched_io.velt `park`, before it waits).
+    if (linked) {
+      waiting(-1);
+    }
+    f = next;
+  }
+  if (f === 0) {
+    return -1;
+  }
+  return ((((m.ld(f + W_DEADLINE) as u64) - t) + 999999) / 1000000) as i64;
+}
+
+/**
+ * A counted run ended (`endIdle`): the idle waits in I/O block `b`'s timer list expire now, their
+ * tasks woken (not counted: nothing to count out).
+ */
+@noInline
+function expireIdle(b: usize): void {
+  let f = m.ld(b + io.IO_TIMERS);
+  while (f !== 0) {
+    const next = m.ld(f + W_TNEXT);
+    if (m.ld(f + W_IDLE) !== 0) {
+      untime(f);
+      m.st(f + W_EXPIRED, 1);
+      const src = m.ld(f + W_SRC);
+      tb.lock(src);
+      detach(f);
+      const waker = m.ld(f + W_WAKER);
+      m.st(f + W_WAKER, 0);
+      tb.unlock(src);
+      if (waker !== 0) {
+        m.wakeOwned(waker);
+      }
+    }
+    f = next;
+  }
+}

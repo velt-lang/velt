@@ -1,0 +1,3 @@
+const o = { n: 1, f: (): number => o.n };
+const c = o.clone();
+console.log(c.f());

@@ -1,0 +1,4 @@
+let n = 0;
+const f: any = async (x: any) => { n += x; };
+f(2);
+console.log(n); // Node: 2

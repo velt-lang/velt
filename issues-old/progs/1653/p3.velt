@@ -1,0 +1,1 @@
+const o: any = { a: 1, b: 2 }; for (const k of ["a", "constructor", "b"]) { const v = o[k]; console.log(k, typeof v); }

@@ -1,0 +1,3 @@
+p1.velt:6:1: error: cannot `delete` from a value of type `Counter`
+  = note: `delete` only removes keys from a `Record<string, V>`
+exit 1

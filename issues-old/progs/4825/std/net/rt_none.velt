@@ -1,0 +1,194 @@
+// velt/net (internal): `#net-tcp`'s default variant (std/imports.velt), which WebAssembly builds
+// take. A WebAssembly program runs on the executor in Velt (#3905) and has no sockets: so nothing
+// here calls out. Connecting
+// and listening fail with `ENOTSUP`, and as no stream or listener ever exists, an operation on one
+// finds none (`EBADF`, as for a closed handle). The names and signatures are
+// std/net/tcp_sched.velt's.
+
+import { IoError } from "velt/io/error";
+import { ioError } from "velt/native/error";
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+
+const UNSUPPORTED: i32 = 12;
+const BAD_HANDLE: i32 = 16;
+
+function noNetwork<T>(value: T): IoResult<T> {
+  return {
+    code: UNSUPPORTED,
+    message: "fetch failed: WebAssembly programs have no network access",
+    value: value,
+  };
+}
+
+function noStream<T>(value: T): IoResult<T> {
+  return { code: BAD_HANDLE, message: "handle is closed", value: value };
+}
+
+function noStreamStatus(): IoStatus {
+  return { code: BAD_HANDLE, message: "handle is closed" };
+}
+
+/** No supervisor hands a socket over here: fails with `ENOTSUP`. */
+export async function tcpListen(
+  addr: string,
+  reusePort: bool = false,
+  exclusive: bool = false,
+): Promise<IoResult<u64>> {
+  return noNetwork<u64>(0);
+}
+
+/** No listener exists in this build, so none shares a port. */
+export function reusePortSpreads(): bool {
+  return false;
+}
+
+/** No listener exists in this build. */
+export function tcpListenerPort(l: u64): u32 {
+  return 0;
+}
+
+/** Nothing to close: no listener in this build. */
+export function tcpListenerClose(l: u64) {}
+
+/** Fails with `ENOTSUP`: no listener in this build. */
+export async function tcpAccept(l: u64): Promise<IoResult<u64>> {
+  return { code: UNSUPPORTED, message: "accept: no sockets on this OS", value: 0 };
+}
+
+export async function tcpConnect(addr: string): Promise<IoResult<u64>> {
+  return noNetwork<u64>(0);
+}
+
+export async function tcpRead(s: u64, max: u64): Promise<IoResult<u8[]>> {
+  return noStream<u8[]>([]);
+}
+
+export async function tcpReadString(s: u64, max: u64): Promise<IoResult<string>> {
+  return noStream<string>("");
+}
+
+export async function tcpWrite(s: u64, data: string): Promise<IoStatus> {
+  return noStreamStatus();
+}
+
+export async function tcpWriteBytes(s: u64, data: u8[]): Promise<IoStatus> {
+  return noStreamStatus();
+}
+
+/** Writes nothing (the next `write` reports the error). */
+export function tcpTryWrite(s: u64, data: u8[]): u64 {
+  return 0;
+}
+
+export function tcpTryReadInto(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+  return noStream<i64>(0);
+}
+
+export async function tcpReadable(s: u64): Promise<IoStatus> {
+  return noStreamStatus();
+}
+
+export function tcpWriteLater(s: u64, data: string): IoResult<u64> {
+  return noStream<u64>(0);
+}
+
+export function tcpWriteLaterRange(s: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
+  return noStream<u64>(0);
+}
+
+export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
+  return noStreamStatus();
+}
+
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return noStream<u8>(0);
+}
+
+export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
+  return noStream<u8>(0);
+}
+
+/** No stream exists in this build: none is TLS. */
+export function tcpIsTls(s: u64): bool {
+  return false;
+}
+
+/** No stream exists in this build: throws `EBADF`. */
+export async function tcpReadableUntil(h: u64, signal: u64): Promise<bool> throws IoError {
+  throw ioError(16, "handle is closed");
+}
+
+export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
+  return noStreamStatus();
+}
+
+/** Writes nothing (the next `write` reports the error). */
+export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
+  return 0;
+}
+
+export function tcpShutdown(s: u64): IoStatus {
+  return noStreamStatus();
+}
+
+export function tcpPeerAddr(s: u64): string {
+  return "";
+}
+
+export function tcpAbort(s: u64) {}
+
+export function tcpClose(s: u64) {}
+
+export function tcpCloseLingering(s: u64) {}
+
+export function tcpLingers(s: u64): bool {
+  return false;
+}
+
+export function tcpLingering(): u64[] {
+  return [];
+}
+
+export function tcpEndLingering(s: u64) {}
+
+export function tcpPark(s: u64, key: string) {}
+
+export function tcpUnpark(key: string, settled: u32): u64 {
+  return 0;
+}
+
+/** Fails as the listener does: no sockets, so no TLS either. */
+export async function tcpListenTls(
+  addr: string,
+  cert: string,
+  key: string,
+  alpn: string,
+): Promise<IoResult<u64>> {
+  return noNetwork<u64>(0);
+}
+
+/** The protocol ALPN chose: none, as no stream of this build is TLS. */
+export async function tcpAlpn(s: u64): Promise<IoResult<string>> {
+  return { code: 0, message: "", value: "" };
+}
+
+/** Fails as the connection does: no sockets, so no TLS either. */
+export async function tcpConnectTls(
+  addr: string,
+  serverName: string,
+  ca: string,
+  alpn: string,
+): Promise<IoResult<u64>> {
+  return noNetwork<u64>(0);
+}
+
+/** One worker serves a listener's connections: WASI runs on one thread. */
+export function listenerWorkers(l: u64): u64 {
+  return 1;
+}
+
+/** May a server spread its connections over the workers? There is one. */
+export function connectionsSpread(): bool {
+  return false;
+}

@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): `#clock-buffer` where threads run (std/imports.velt): the clock is
+// read into the thread's scratch buffer (mem_raw.velt `scratch`), from the C library and outside
+// the block counts, so a read that the program's end overlaps leaves nothing counted (#3268).
+
+import * as m from "./mem_raw";
+
+/** 16 bytes for one read of the clock, this thread's until `clockBufferDone`. */
+export function clockBuffer(): usize {
+  return m.scratch();
+}
+
+/** The read is over: the scratch buffer stays the thread's. */
+export function clockBufferDone(p: usize): void {}

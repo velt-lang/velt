@@ -1,0 +1,540 @@
+// velt/lang/hooks (internal): the blocks of module state (module-level `let`s and stored constants,
+// rt_abi.md "Module state"), as the runtime made them (#2196 9c): one block per descriptor, made
+// by the thread that reaches it first (`newBlock`): zeroed, with the descriptor's size and
+// alignment, its entry recorded before the initializers run (they read the slots written before
+// them and report each slot done, `ready`), then `init`, and `rest` too for a block that is not
+// the program's first (code `velt dev` swaps in with a state of its own: the root file's slots,
+// whose `main` does not run again). Normally one block; `velt dev` brings a descriptor for each
+// version whose initializers changed, which takes over the running block (`takeOver`).
+// A slot read before its initializer ran is the runtime's uncaught `ReferenceError`.
+//
+// The caller holds the module lock, or no other thread can reach module state yet: the executor
+// in Velt's lock (sched_module.velt) on its workers, or a program without the executor (one
+// thread). At a normal end with the debug counters on, the blocks go (`dropAll`).
+//
+// Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once
+// into an object of the build cache, and a native program with module state calls its entry
+// points (`velt_hook_module_*`) as it called the runtime's, without loading it. The state below
+// (`DESC` … `CAP`) is this module's own, so nothing else imports it: lowering and the executor's
+// lock reach it through the hooks alone. Where the cache has no object, the program loads it,
+// so it imports little (its own words and C allocation, below): that is such a program's compile
+// time.
+
+import { addressLoad, addressStore, atomicFence, inline, noInline } from "velt/lang/intrinsics";
+// `init`, `rest` and `drop` take the block and return nothing: called as `stateDrop` calls (a
+// pointer in, nothing out), which is their signature on every target (wasm32 checks it).
+import { stateDrop } from "velt/lang/intrinsics/future";
+import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+
+// The blocks' memory and the environment: the C library's, or the runtime's on a JS host.
+import { blockFree, blockZeroed, statsAsked } from "#mem-lasting";
+import { endProcess } from "./exit";
+
+/**
+ * Are the debug runtime's block counters on (`VELT_RC_STATS=1`)? Read from the C library and not
+ * through velt/process, whose lock around the environment is state a program shares: this
+ * module's object keeps none but its own. Asked once, when a program without tasks ends.
+ */
+function counting(): bool {
+  return statsAsked();
+}
+
+/** The word at `a`: a word of a block's table entry or of a descriptor. */
+@inline("always")
+function ld(a: usize): usize {
+  // SAFETY: as the doc says (module docs: the lock, or one thread).
+  return unsafe { addressLoad<usize>(a) };
+}
+
+@inline("always")
+function st(a: usize, v: usize): void {
+  // SAFETY: as `ld`'s.
+  unsafe {
+    addressStore<usize>(a, v);
+  }
+}
+
+/** Copies the `n` bytes (whole words) at `src` to `dst`. */
+function copyWords(dst: usize, src: usize, n: usize): void {
+  for (let i: usize = 0; i < n; i += 8) {
+    st(dst + i, ld(src + i));
+  }
+}
+
+/**
+ * Stops the program with `message`, as the runtime's allocator does when it has no memory
+ * (heap.velt `outOfMemory`): written and exited with a panic's code, and not a panic, which
+ * would make this module's entry points take their callers' locations (velt_vir
+ * `track_caller.rs`), and an entry point of the module's object takes none (design/std-object.md
+ * "Prebuilt hook modules").
+ */
+@noInline
+function stop(message: string): never {
+  flushForExit();
+  writeStrCold(STDERR_NOW, message);
+  endProcess(101);
+}
+
+/** `n` bytes set to 0, aligned to 16 (`#mem-lasting`); freed with `release`. */
+function zeroed(n: usize): usize {
+  const p = blockZeroed(n);
+  if (p === 0) {
+    stop("panic: memory allocation of a module state block failed\n");
+  }
+  return p;
+}
+
+/** Frees what `zeroed` gave. */
+function release(p: usize): void {
+  blockFree(p);
+}
+
+/**
+ * The block last reached: its descriptor, its address, and the slots initialized. Changed with
+ * the lock held, or before any worker runs.
+ */
+const DESC = new Atomic<u64>(0);
+const BLOCK = new Atomic<u64>(0);
+const READY = new Atomic<u64>(0);
+
+/**
+ * Every block reached: `TABLE` holds `COUNT` entries of `ENTRY` bytes (descriptor, block, slots
+ * initialized), room for `CAP`; from the C library, as this code runs below module state.
+ */
+const TABLE = new Atomic<u64>(0);
+const COUNT = new Atomic<u64>(0);
+const CAP = new Atomic<u64>(0);
+const ENTRY: usize = 24;
+
+/**
+ * The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `init`, `drop`, `rest`,
+ * and in `velt dev` the address of the word that holds the last reload's record, and after it
+ * (`DESC_REFRESH + 8`) that of the keys: what each of the names' slots is asked for by, a `u64` each (in any other
+ * program its number).
+ */
+const DESC_SIZE: usize = 0;
+const DESC_ALIGN: usize = 8;
+const DESC_INIT: usize = 16;
+const DESC_DROP: usize = 24;
+/** Each slot's name, NUL-terminated, in slot order. */
+const DESC_NAMES: usize = 32;
+const DESC_REST: usize = 40;
+const DESC_REFRESH: usize = 48;
+
+/**
+ * A reload's record (velt_codegen_cl `dev/refresh.rs` makes it, before any code reaches the new
+ * descriptor): the record before it, the new version's descriptor and the one whose block it takes
+ * over, whether its initializers run now, whether the one that ran threw (the initializer says so:
+ * velt_vir `module_state.rs` `exit_initializer`), and the initializers to run: how many, then for
+ * each its slot, its function, and what became of it (0: not run yet). Before them, the
+ * function that waits until all of the version's are in place, and a word of its own.
+ */
+const R_PREV: usize = 0;
+const R_DESC: usize = 8;
+const R_FROM: usize = 16;
+const R_RUNNING: usize = 24;
+const R_THREW: usize = 32;
+const R_COUNT: usize = 40;
+const R_WAIT: usize = 48;
+const R_RUNS: usize = 64;
+const RUN: usize = 24;
+const RAN: usize = 1;
+const THREW: usize = 2;
+
+/**
+ * How many of a block's slots are initialized, in the word this far before it as in its entry: a
+ * function that looked the block up reads it there, so as not to ask for each further slot
+ * (rt_abi.md "Module state"; velt_opt's `module_state` pass).
+ */
+const READY_BEFORE: usize = 8;
+
+/** A block's `ready` count once its last slot is initialized (lowering reports it). */
+const ALL_READY: usize = 0xffff_ffff_ffff_ffff;
+
+/**
+ * `velt_module_state` in a program without the executor (velt_common std_hooks.rs
+ * `module_state`): one thread, so no lock; the executor's workers go through sched_module.velt.
+ * Kept a call, as the runtime's entry was: velt_opt's `module_state` pass (#1571), which runs
+ * after inlining, makes the accesses of one function call ask once by finding this call.
+ */
+@noInline
+export function moduleState(desc: usize, slot: u64): usize {
+  return state(desc, slot);
+}
+
+/** `velt_module_block` in a program without the executor. */
+export function moduleBlock(desc: usize): usize {
+  return block(desc);
+}
+
+/** `velt_module_ready` in a program without the executor. */
+export function moduleReady(state: usize, n: u64): void {
+  ready(state, n);
+}
+
+/**
+ * The end of a program without the executor, `main` done with exit code `code` (1 after an
+ * uncaught error): with the debug counters on (`VELT_RC_STATS=1`), the blocks go (`dropAll`), as
+ * the runtime's drop at exit did, whatever the code (#3878); else they are kept to the end, as in
+ * Node.
+ */
+export function moduleExit(code: i32): void {
+  if (counting()) {
+    dropAll();
+  }
+}
+
+/**
+ * The blocks go (`dropAll`): the executor's normal end with the debug counters on
+ * (sched_module.velt `dropAtExit`, which holds the lock).
+ */
+export function moduleDrop(): void {
+  dropAll();
+}
+
+/**
+ * How many slots of the block of `desc` are initialized (`u64::MAX`: all; 0: no block yet): for
+ * the snapshot of the workers' isolates (sched_isolate.velt, #5224), the lock held.
+ */
+export function moduleReadyOf(desc: usize): u64 {
+  const at = entryOf(desc);
+  return at === 0 ? 0 : (ld(at + 16) as u64);
+}
+
+/** The block of the program's descriptor `desc`, to reach slot `slot` (made on first use). */
+@inline("always")
+function state(desc: usize, slot: u64): usize {
+  if (DESC.load("acquire") as usize === desc && slot < READY.load("acquire")) {
+    return BLOCK.load("relaxed") as usize;
+  }
+  return slow(desc, slot);
+}
+
+/** The block of `desc` without the slot check (the root file's `main`), made on first use. */
+function block(desc: usize): usize {
+  if (DESC.load("acquire") as usize === desc) {
+    return BLOCK.load("relaxed") as usize;
+  }
+  const at = entryOf(desc);
+  return at !== 0 ? use(at) : newBlock(desc);
+}
+
+/** The slots of block `state` below `n` are initialized. */
+function ready(state: usize, n: u64): void {
+  // One entry, or in `velt dev` one of each descriptor that took the block over.
+  const table = TABLE.load("relaxed") as usize;
+  const count = COUNT.load("relaxed") as usize;
+  let at: usize = 0;
+  for (let i: usize = 0; i < count; i++) {
+    const e = table + i * ENTRY;
+    if (ld(e + 8) === state) {
+      st(e + 16, n as usize);
+      at = e;
+    }
+  }
+  if (at === 0) {
+    // Every block has its entry before its initializers run (`newBlock`).
+    return;
+  }
+  st(state - READY_BEFORE, n as usize);
+  BLOCK.store(state as u64, "relaxed");
+  READY.store(n, "relaxed");
+  DESC.store(ld(at) as u64, "release");
+}
+
+/**
+ * The program ends normally with the debug counters on: every block whose slots are all
+ * initialized is dropped and freed, in the order they were made, as the runtime did, so the
+ * counters see what module state held as freed. The caller holds the lock and keeps it.
+ *
+ * A dispose that runs then reaches the slots not dropped yet, in the block they are in: `drop`
+ * says which they are (`ready`; velt_vir `weak_globals.rs` `build_module_drop`). The blocks are
+ * freed after all of them are dropped.
+ *
+ * A program that stops before its root file's statements reached each declaration leaves slots
+ * that hold nothing to drop. A block taken over goes with its last descriptor. The blocks made
+ * while these drop aren't among them; an entry may move meanwhile (`addEntry`).
+ */
+function dropAll(): void {
+  const n = COUNT.load("relaxed") as usize;
+  for (let i: usize = 0; i < n; i++) {
+    const table = TABLE.load("relaxed") as usize;
+    const at = table + i * ENTRY;
+    const p = ld(at + 8);
+    if (ld(at + 16) !== ALL_READY || takenOver(table, i, n)) {
+      continue;
+    }
+    // SAFETY: the descriptor's `drop` drops the block it initialized, once.
+    unsafe {
+      stateDrop(ld(ld(at) + DESC_DROP), p);
+    }
+    ready(p, 0);
+  }
+  const table = TABLE.load("relaxed") as usize;
+  TABLE.store(0, "relaxed");
+  COUNT.store(0, "relaxed");
+  CAP.store(0, "relaxed");
+  DESC.store(0, "relaxed");
+  READY.store(0, "relaxed");
+  for (let i: usize = 0; i < n; i++) {
+    const at = table + i * ENTRY;
+    // Dropped above: none of its slots may be read any more.
+    if (ld(at + 16) === 0 && !takenOver(table, i, n)) {
+      freeBlock(ld(at), ld(at + 8));
+    }
+  }
+  if (table !== 0) {
+    release(table);
+  }
+}
+
+/** Makes entry `at` the block reached now (`DESC`, `BLOCK`, `READY`): its address. */
+function use(at: usize): usize {
+  const p = ld(at + 8);
+  BLOCK.store(p as u64, "relaxed");
+  READY.store(ld(at + 16) as u64, "relaxed");
+  DESC.store(ld(at) as u64, "release");
+  return p;
+}
+
+/** The entry of descriptor `desc`, or 0. */
+function entryOf(desc: usize): usize {
+  const table = TABLE.load("relaxed") as usize;
+  const n = COUNT.load("relaxed") as usize;
+  for (let i: usize = 0; i < n; i++) {
+    if (ld(table + i * ENTRY) === desc) {
+      return table + i * ENTRY;
+    }
+  }
+  return 0;
+}
+
+/** Has an entry of `table` (of `n`) after the one at `i` the same block? */
+function takenOver(table: usize, i: usize, n: usize): bool {
+  const p = ld(table + i * ENTRY + 8);
+  for (let k = i + 1; k < n; k++) {
+    if (ld(table + k * ENTRY + 8) === p) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A new entry for `desc`'s block `p`, its slots below `done` initialized: its address. */
+function addEntry(desc: usize, p: usize, done: usize): usize {
+  let table = TABLE.load("relaxed") as usize;
+  const n = COUNT.load("relaxed") as usize;
+  const cap = CAP.load("relaxed") as usize;
+  if (n === cap) {
+    // Room for twice as many; the old table goes, as nothing holds an entry across the lock.
+    const more = cap === 0 ? 4 : cap * 2;
+    const bigger = zeroed(more * ENTRY);
+    if (n !== 0) {
+      copyWords(bigger, table, n * ENTRY);
+      release(table);
+    }
+    table = bigger;
+    TABLE.store(table as u64, "relaxed");
+    CAP.store(more as u64, "relaxed");
+  }
+  const at = table + n * ENTRY;
+  st(at, desc);
+  st(at + 8, p);
+  st(at + 16, done);
+  COUNT.store((n + 1) as u64, "relaxed");
+  return at;
+}
+
+/**
+ * Not cached yet, or slot `slot` not initialized: the block of `desc`, made if no thread made it
+ * yet (`newBlock`); a slot not initialized is the runtime's `ReferenceError`.
+ */
+@noInline
+function slow(desc: usize, slot: u64): usize {
+  let at = entryOf(desc);
+  if (at === 0) {
+    newBlock(desc);
+    at = entryOf(desc);
+  }
+  if (at === 0 || slot >= (ld(at + 16) as u64)) {
+    notReady(desc, slot);
+  }
+  return use(at);
+}
+
+/** The size (`DESC_SIZE`) or alignment (`DESC_ALIGN`) of `desc`'s block: at least 1, as the runtime's layout. */
+function layoutOf(desc: usize, field: usize): usize {
+  const n = ld(desc + field);
+  return n === 0 ? 1 : n;
+}
+
+/**
+ * A zeroed block of `desc`'s size and alignment, from the C library, as the runtime took its
+ * blocks from its own allocator: outside the leak counters' blocks, which count what the
+ * program's values hold (a block a program leaves without dropping, as one stopped by an uncaught
+ * error in an initializer, is no leak of its values). It starts 16 bytes into what the C library
+ * gives, after its count (`READY_BEFORE`, 0). The C library aligns to 16; a block aligned beyond
+ * that (a module variable of an `@align(32)` struct) starts at the next multiple of its alignment
+ * in a larger one, whose address is kept in the word before the count for `freeBlock`.
+ */
+function allocBlock(desc: usize): usize {
+  const align = layoutOf(desc, DESC_ALIGN);
+  if (align <= C_ALIGN) {
+    return zeroed(layoutOf(desc, DESC_SIZE) + C_ALIGN) + C_ALIGN;
+  }
+  const raw = zeroed(layoutOf(desc, DESC_SIZE) + align);
+  const p = alignedBlock(raw, align);
+  st(p - C_ALIGN, raw);
+  return p;
+}
+
+/**
+ * Where a block aligned to `align` (beyond the C library's 16) starts in the larger block at `raw`
+ * (16-aligned, `align` bytes longer): past two words, `raw`'s address and the count of slots, at
+ * the next multiple of `align`, so it ends within the larger block.
+ */
+export function alignedBlock(raw: usize, align: usize): usize {
+  return (raw + C_ALIGN + align - 1) & ~(align - 1);
+}
+
+/** Gives back block `p` of `desc`, which `allocBlock` made and nothing uses any more. */
+function freeBlock(desc: usize, p: usize): void {
+  release(layoutOf(desc, DESC_ALIGN) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
+}
+
+/** The alignment of the C library's blocks (`calloc`). */
+const C_ALIGN: usize = 16;
+
+/**
+ * The block of `desc`, which no thread made yet, made as the runtime made it (module docs): zeroed,
+ * with the descriptor's size and alignment, its entry added before the initializers run, then
+ * `init`, and `rest` too when it is not the program's first block. Its address.
+ *
+ * A reload puts its functions in place one after the other, and running code may reach the new
+ * descriptor through the first before the last is there. An initializer run then would call an old
+ * one, and the value it made of it would stay: so the last version's record is waited for.
+ * (The fence: code entered through a function's slot sees the word that was stored before it.)
+ */
+function newBlock(desc: usize): usize {
+  const word = ld(desc + DESC_REFRESH);
+  atomicFence(1);
+  if (word !== 0 && ld(word) !== 0) {
+    const newest = ld(word);
+    // SAFETY: the host's function, which takes the record and returns once they are in place.
+    unsafe {
+      stateDrop(ld(newest + R_WAIT), newest);
+    }
+    const r = recordOf(newest, desc);
+    if (r !== 0) {
+      return takeOver(desc, r, newerEntry(newest, r));
+    }
+  }
+  const p = allocBlock(desc);
+  const first = COUNT.load("relaxed") === 0;
+  use(addEntry(desc, p, 0));
+  // SAFETY: the descriptor's `init` and `rest` take the block they initialize; `p` is a zeroed
+  // block of its size and alignment.
+  unsafe {
+    stateDrop(ld(desc + DESC_INIT), p);
+    const rest = ld(desc + DESC_REST);
+    if (rest !== 0 && !first) {
+      stateDrop(rest, p);
+    }
+  }
+  return p;
+}
+
+/**
+ * The record of a reload that gave `desc` the block of a descriptor reached before, from `r` back,
+ * or 0.
+ */
+function recordOf(r: usize, desc: usize): usize {
+  for (let at = r; at !== 0; at = ld(at + R_PREV)) {
+    if (ld(at + R_DESC) === desc) {
+      return entryOf(ld(at + R_FROM)) === 0 ? 0 : at;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The entry of a version after the one of record `r` that took the block over already, or 0;
+ * `newest`: the last version's record. Code of the version of `r` reached module state only now, and
+ * the initializers ran since, as they are in the later one.
+ */
+function newerEntry(newest: usize, r: usize): usize {
+  for (let at = newest; at !== r; at = ld(at + R_PREV)) {
+    const e = entryOf(ld(at + R_DESC));
+    if (e !== 0) {
+      return e;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The block of the version before for `desc`, a reload's version whose layout is the same and whose
+ * changed initializers `r` lists: they run over the values in the block, every other slot stays as
+ * it is. A value replaced is not dropped: code that runs since before the reload may hold it
+ * uncounted, as nothing assigns a module `const`. An initializer that throws reports the error and
+ * leaves its slot alone. A slot the root file's `main` has not reached yet is initialized there.
+ * With a `newer` entry (`newerEntry`) none runs.
+ */
+@noInline
+function takeOver(desc: usize, r: usize, newer: usize): usize {
+  const before = newer !== 0 ? newer : entryOf(ld(r + R_FROM));
+  const p = ld(before + 8);
+  const done = ld(before + 16);
+  use(addEntry(desc, p, done));
+  if (newer !== 0) {
+    return p;
+  }
+  st(r + R_RUNNING, 1);
+  const n = ld(r + R_COUNT);
+  for (let i: usize = 0; i < n; i++) {
+    const run = r + R_RUNS + i * RUN;
+    st(r + R_THREW, 0);
+    if (ld(run) < done) {
+      // SAFETY: the function is the initializer of that slot of the block's layout.
+      unsafe {
+        stateDrop(ld(run + 8), p);
+      }
+    }
+    st(run + 16, ld(r + R_THREW) === 0 ? RAN : THREW);
+  }
+  st(r + R_RUNNING, 0);
+  return p;
+}
+
+/**
+ * A slot read before its initializer ran: the runtime's uncaught `ReferenceError`, written and
+ * exited as the runtime did (stdout flushed first, exit code 1). A call, cold, small: every
+ * program with module state compiles it.
+ */
+@noInline
+function notReady(desc: usize, slot: u64): never {
+  let at = ld(desc + DESC_NAMES);
+  flushForExit();
+  writeStrCold(STDERR_NOW, "Uncaught ReferenceError: Cannot access '");
+  if (at !== 0) {
+    const keys = ld(desc + DESC_REFRESH) === 0 ? 0 : ld(desc + DESC_REFRESH + 8);
+    for (let i: usize = 0; (keys === 0 ? i : ld(keys + i * 8)) !== (slot as usize); i++) {
+      while (byte(at) !== 0) {
+        at++;
+      }
+      at++;
+    }
+    // Names are identifiers: ASCII, one byte a write (the error ends the program).
+    while (byte(at) !== 0) {
+      writeStrCold(STDERR_NOW, String.fromCharCode(byte(at) as number));
+      at++;
+    }
+  }
+  writeStrCold(STDERR_NOW, "' before initialization\n");
+  endProcess(1);
+}
+
+function byte(a: usize): u8 {
+  // SAFETY: inside the descriptor's names, a static string, or a C string of the environment.
+  return unsafe { addressLoad<u8>(a) };
+}

@@ -1,0 +1,2 @@
+b1.velt:2:21: error: `m` is both a field and a method
+exit 1

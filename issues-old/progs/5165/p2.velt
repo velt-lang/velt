@@ -1,0 +1,5 @@
+class Point { x = 1; private z = 0; norm(): number { return this.x; } }
+const a: keyof Point = "x";
+const b: keyof Point = "norm";
+function get(p: Point, k: keyof Point) { return k; }
+console.log(a, b, get(new Point(), "norm"));

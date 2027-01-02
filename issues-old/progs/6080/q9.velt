@@ -1,0 +1,2 @@
+function f<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> { return Object.fromEntries(ks.map((k) => [k, o[k]])) as Pick<T, K>; }
+console.log(f({ a: 1, b: 2 }, ["a"]));

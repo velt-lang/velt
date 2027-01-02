@@ -1,0 +1,119 @@
+// velt/lang/hooks (internal): the waiters of an off-task hub (share_off.velt): its list of
+// `(holder, waker)` pairs in the order they started waiting, three words in the hub
+// (`[pairs][count][capacity]`, at `wl`), and the wakers' entries. The hub's lock is held around
+// every change of the list; a waker is woken or given back once it is let go.
+
+import { addressCall, stateDrop } from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+
+/** One more reference to waker `w` (rt_abi_async.md §1: its table's `clone`, entry 0). */
+function wakerClone(w: usize): usize {
+  // SAFETY: `w` is a waker header from a `cx`; its table's first entry is `clone`.
+  return unsafe { addressCall(m.ld(m.ld(w)), w) };
+}
+
+/** Wakes waker `w`, giving its reference back (entry 1, `wake`). */
+function wakeOwned(w: usize): void {
+  // SAFETY: as `wakerClone`.
+  unsafe {
+    stateDrop(m.ld(m.ld(w) + 8), w);
+  }
+}
+
+/** Gives waker `w`'s reference back (entry 3, `drop`). */
+export function wakerDrop(w: usize): void {
+  // SAFETY: as `wakerClone`.
+  unsafe {
+    stateDrop(m.ld(m.ld(w) + 24), w);
+  }
+}
+
+/** The index of holder `f`'s waiter pair in list `wl`, or the count when it has none. */
+export function index(wl: usize, f: usize): usize {
+  const len = m.ld(wl + 8);
+  const buf = m.ld(wl);
+  for (let i: usize = 0; i < len; i++) {
+    if (m.ld(buf + 16 * i) === f) {
+      return i;
+    }
+  }
+  return len;
+}
+
+/**
+ * Holder `f` of list `wl` (its hub locked) waits with waker `w`: its pair is added at the end, or its waker
+ * replaced. A replaced waker is given back by the caller once the lock is let go: returns it (0
+ * for none).
+ */
+export function wait(wl: usize, f: usize, w: usize): usize {
+  const len = m.ld(wl + 8);
+  const i = index(wl, f);
+  if (i < len) {
+    const at = m.ld(wl) + 16 * i + 8;
+    const old = m.ld(at);
+    if (old === w) {
+      return 0;
+    }
+    m.st(at, wakerClone(w));
+    return old;
+  }
+  const cap = m.ld(wl + 16);
+  if (len === cap) {
+    const grown = cap === 0 ? 4 : 2 * cap;
+    const buf = m.alloc(16 * grown);
+    if (cap !== 0) {
+      m.copy(buf, m.ld(wl), 16 * len);
+      m.release(m.ld(wl), 16 * cap);
+    }
+    m.st(wl, buf);
+    m.st(wl + 16, grown);
+  }
+  const at = m.ld(wl) + 16 * len;
+  m.st(at, f);
+  m.st(at + 8, wakerClone(w));
+  m.st(wl + 8, len + 1);
+  return 0;
+}
+
+/** Removes waiter pair `i` of list `wl` (its hub locked); returns its waker for the caller to give back. */
+export function removeWaiter(wl: usize, i: usize): usize {
+  const len = m.ld(wl + 8);
+  const buf = m.ld(wl);
+  const w = m.ld(buf + 16 * i + 8);
+  if (i + 1 < len) {
+    m.copy(buf + 16 * i, buf + 16 * (i + 1), 16 * (len - i - 1));
+  }
+  m.st(wl + 8, len - 1);
+  return w;
+}
+
+/**
+ * The wakers of list `wl`'s waiters (its hub locked), taken out of it: a block of `[count][wakers…]` for
+ * [`wakeTaken`] once the lock is let go, or 0 for none.
+ */
+export function takeWaiters(wl: usize): usize {
+  const len = m.ld(wl + 8);
+  if (len === 0) {
+    return 0;
+  }
+  const out = m.alloc(8 + 8 * len);
+  m.st(out, len);
+  const buf = m.ld(wl);
+  for (let i: usize = 0; i < len; i++) {
+    m.st(out + 8 + 8 * i, m.ld(buf + 16 * i + 8));
+  }
+  m.st(wl + 8, 0);
+  return out;
+}
+
+/** Wakes the wakers [`takeWaiters`] took, in their order, and frees the block. */
+export function wakeTaken(out: usize): void {
+  if (out === 0) {
+    return;
+  }
+  const len = m.ld(out);
+  for (let i: usize = 0; i < len; i++) {
+    wakeOwned(m.ld(out + 8 + 8 * i));
+  }
+  m.release(out, 8 + 8 * len);
+}

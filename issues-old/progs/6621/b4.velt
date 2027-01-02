@@ -1,0 +1,4 @@
+class N { next: any = null; }
+const k = new N();
+k.next = { back: k };
+console.log(k.next);

@@ -1,0 +1,9 @@
+b1.velt:3:40: error: mismatched types
+  = note: expected Promise<f64>, found Promise<f64, Error>
+
+b1.velt:3:49: error: mismatched types
+  = note: expected Promise<f64>, found Promise<f64, Error>
+
+b1.velt:4:39: error: mismatched types
+  = note: expected Promise<f64>[], found Promise<f64, Error>[]
+exit 1

@@ -1,0 +1,2 @@
+read 1 cancel t0 closed finally t1 t2 t3 t4 cancel resolved t5 t6 t7
+exit 0

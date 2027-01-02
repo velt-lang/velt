@@ -1,0 +1,4 @@
+same true
+throwIfAborted same true
+any same true
+exit 0

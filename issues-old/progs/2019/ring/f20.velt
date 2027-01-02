@@ -1,0 +1,3 @@
+export * from "./f21";
+export * from "./f22";
+export const n20 = 20;

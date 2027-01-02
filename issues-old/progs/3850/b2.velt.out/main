@@ -1,0 +1,2 @@
+b2.velt:1:26: error: package `early` is not a dependency, and no npm package of that name was found (add it with `velt add early`, or install it into `node_modules`)
+exit 1

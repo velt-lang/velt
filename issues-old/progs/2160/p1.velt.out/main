@@ -1,0 +1,10 @@
+p1.velt:1:22: error: no method named `toLocaleString` found for type `f64`
+
+p1.velt:1:47: error: no method named `toLocaleString` found for type `f64`
+
+p1.velt:1:82: error: no method named `toLocaleString` found for type `f64`
+
+p1.velt:1:110: error: no method named `toLocaleString` found for type `f64`
+
+p1.velt:1:132: error: no method named `toLocaleString` found for type `f64`
+exit 1

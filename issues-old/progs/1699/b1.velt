@@ -1,0 +1,2 @@
+// in std, b is the builder held as a string
+velt_rt_strbuf_push(b, f(x));    // the append lands in a copy of b

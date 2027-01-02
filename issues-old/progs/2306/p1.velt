@@ -1,0 +1,4 @@
+function e<B>(g: (b: B) => number): number { return g([] as any); }
+console.log(e<string[]>((b) => b.length));
+function f<B>(x: any): B { return x; }
+console.log(f<string[]>([]).length);

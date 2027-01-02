@@ -1,0 +1,10 @@
+// velt/encoding (internal): the `TypeError` of input a `fatal` `TextDecoder` can't decode.
+
+/**
+ * A `TypeError` with Node's `code` (`ERR_ENCODING_INVALID_ENCODED_DATA`), which its text leaves out:
+ * Node makes this one outside of its own error classes.
+ */
+export class InvalidInputError extends TypeError {
+  /** Node's code of the error. */
+  readonly code: string = "ERR_ENCODING_INVALID_ENCODED_DATA";
+}

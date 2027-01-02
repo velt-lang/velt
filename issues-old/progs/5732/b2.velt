@@ -1,0 +1,6 @@
+type B = { b?: string };
+const os: B[] = [{ b: "x" }];
+if (os[0].b) {
+  os[0].b = os[0].b;
+  console.log(os[0].b.length); // may be undefined
+}

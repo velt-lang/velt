@@ -1,0 +1,15 @@
+// src/lib.velt
+import { Ptr, export as cExport } from "velt/ffi";
+
+declare c("early") function early_run(): i64;
+
+@cExport("early_worker")
+function worker(arg: Ptr<void> | null): Ptr<void> | null {
+  panic("on the C thread");
+  return arg;
+}
+
+export function runEarly(): i64 {
+  // SAFETY: it starts a thread on `early_worker` and joins it.
+  return unsafe { early_run() };
+}

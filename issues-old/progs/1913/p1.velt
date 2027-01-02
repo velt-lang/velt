@@ -1,0 +1,11 @@
+type V = { kind: "v"; props: number; name: string };
+type W = { kind: "w" };
+type U = V | W;
+const c: U = { kind: "w" };
+let n = 1;
+n -= (c as V).props; console.log(n);
+console.log(-(c as V).props > 0);
+console.log((c as V).name < "m");
+const arr: (U | null)[] = [null];
+console.log((arr[0] as V)?.kind);
+switch ((c as V).kind) { case "v": console.log("v"); break; default: console.log("other"); }

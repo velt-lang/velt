@@ -1,0 +1,4 @@
+async function a(): Promise<void> {} async function b(): Promise<number> { return 1; }
+const ps: (Promise<void> | Promise<number>)[] = [a(), b()];
+async function main() { console.log(await Promise.all(ps)); }
+main();

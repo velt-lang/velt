@@ -1,0 +1,6 @@
+function f(x: number): number;
+function f(x: string): string;
+function f(x: any): any { return x; }
+const s: typeof f = f;
+const a: any = { g: s };
+console.log(JSON.stringify(a), typeof a.g, typeof (s as unknown));

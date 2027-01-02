@@ -1,0 +1,2 @@
+const enum E { A }
+console.log(E.A, new Error("top", { cause: 1 }).message);

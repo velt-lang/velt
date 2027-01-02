@@ -1,0 +1,3 @@
+if (process.env.HOME !== undefined) {
+  console.log(process.env.HOME.length);
+}

@@ -1,0 +1,145 @@
+// velt/lang/map (internal): the prelude `Map`'s insertion order once entries were renumbered
+// (std/prelude/map.velt): the sequence numbers and segments that give the order back.
+
+import { arrayTruncate } from "velt/lang/intrinsics";
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
+import { MAX_ENTRIES } from "velt/lang/map/layout";
+
+/** The sequence number the next appended entry gets. */
+export function mapNextSeq<K, V>(m: Map<K, V>): usize {
+  const seqOff = m.seqOff;
+  return m.entryKeys.length + (seqOff === null ? 0 : seqOff[seqOff.length - 1]);
+}
+
+/**
+ * After renumbering left `len` entries: entries appended from position `len` on get sequence
+ * numbers from `next` on (none is reused).
+ */
+export function mapSeqTail<K, V>(m: Map<K, V>, len: usize, next: usize) {
+  const off = next - len;
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
+    if (off == 0) {
+      return;
+    }
+    const pos: usize[] = [];
+    const offs: usize[] = [];
+    if (len > 0) {
+      pos.push(0);
+      offs.push(0);
+    }
+    pos.push(len);
+    offs.push(off);
+    m.seqPos = pos;
+    m.seqOff = offs;
+    return;
+  }
+  let n = seqPos.length;
+  while (n > 0 && seqPos[n - 1] >= len) {
+    n--;
+  }
+  if (n == 0 && off == 0) {
+    // No breakpoint is left or needed: back to none.
+    m.seqPos = null;
+    m.seqOff = null;
+    return;
+  }
+  arrayTruncate(seqPos, n);
+  arrayTruncate(seqOff, n);
+  if (off == (n == 0 ? 0 : seqOff[n - 1])) {
+    return;
+  }
+  if (n == 0 && len > 0) {
+    seqPos.push(0);
+    seqOff.push(0);
+  }
+  seqPos.push(len);
+  seqOff.push(off);
+}
+
+/**
+ * The breakpoint whose segment holds position `e` (the last one at or before it), or -1 when
+ * there are none.
+ */
+export function mapSegmentOf<K, V>(m: Map<K, V>, e: usize): i64 {
+  const seqPos = m.seqPos;
+  if (seqPos === null) {
+    return -1;
+  }
+  const n = seqPos.length;
+  let lo: usize = 0;
+  let hi = n;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2;
+    if (seqPos[mid] <= e) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo as i64;
+}
+
+/** Segment `k`'s offset (`segmentOf`'s result). */
+export function mapSegmentOff<K, V>(m: Map<K, V>, k: i64): usize {
+  const seqOff = m.seqOff;
+  return k < 0 || seqOff === null ? 0 : seqOff[k as usize];
+}
+
+/** Where segment `k` ends: the next breakpoint, or past every position. */
+export function mapSegmentEnd<K, V>(m: Map<K, V>, k: i64): usize {
+  const seqPos = m.seqPos;
+  if (k < 0 || seqPos === null) {
+    return MAX_ENTRIES;
+  }
+  const n = (k + 1) as usize;
+  return n < seqPos.length ? seqPos[n] : MAX_ENTRIES;
+}
+
+/** A segment of the entries: the offset of its sequence numbers, and where it ends. */
+export struct MapSegment {
+  off: usize;
+  end: usize;
+}
+
+/** The segment that holds position `e`, in a map that has segments. */
+@noInline
+export function mapSegmentAt<K, V>(m: Map<K, V>, e: usize): MapSegment {
+  // Locals, not `m.seqPos!`: a frozen map's arrays are read without taking a count.
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
+    return { off: 0, end: MAX_ENTRIES };
+  }
+  const k = mapSegmentOf(m, e) as usize;
+  const next = k + 1;
+  return { off: seqOff[k], end: next < seqPos.length ? seqPos[next] : MAX_ENTRIES };
+}
+
+/** The first position whose entry's sequence number is at least `seq` (past the end if none). */
+@cold
+export function mapPositionOfSeq<K, V>(m: Map<K, V>, seq: usize): usize {
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
+    return seq;
+  }
+  const n = seqPos.length;
+  if (seqOff[0] > seq) {
+    return 0;
+  }
+  // The last segment starting at a sequence number <= `seq`.
+  let lo: usize = 0;
+  let hi = n;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2;
+    if (seqPos[mid] + seqOff[mid] <= seq) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const p = seq - seqOff[lo];
+  return lo + 1 < n && p > seqPos[lo + 1] ? seqPos[lo + 1] : p;
+}

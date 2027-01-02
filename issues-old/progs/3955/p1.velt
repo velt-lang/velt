@@ -1,0 +1,3 @@
+const o: any = { ob: 5 };
+async function main() { const p = (async () => { o.ob(); })(); try { await p; } catch (e) { console.log("caught", (e as Error).message); } }
+main();

@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a Greeter (it is an object) at p1.velt:5:11
+exit 1

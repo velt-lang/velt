@@ -1,0 +1,4 @@
+b1.velt:20:10: error: cannot cast `Impl<T>` as `Base<T> & { state: "errored"; error: string } & { value: T; hasValue: true } | Base<T> & { state: "errored"; error: string } & { value: null; hasValue: false } | Idle<T> | Ready<T>`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

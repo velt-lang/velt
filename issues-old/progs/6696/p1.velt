@@ -1,0 +1,4 @@
+interface T { k: number }
+const v: any = { k: 1, a: 2, b: 3 };
+const x = { ...(v as T), z: 1 };
+console.log(x);

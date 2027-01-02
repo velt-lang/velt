@@ -1,0 +1,4 @@
+one
+two
+Uncaught Error: boom at p1.velt:1:56
+exit 1

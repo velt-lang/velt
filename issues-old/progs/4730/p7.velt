@@ -1,0 +1,5 @@
+interface P { a: number }
+const o = { a: 1, z: 2 };
+const p = new Proxy(o, {}) as P;
+const s = { ...p };
+console.log(Object.keys(s), s);

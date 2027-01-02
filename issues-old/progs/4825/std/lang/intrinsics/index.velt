@@ -1,0 +1,213 @@
+// velt/lang/intrinsics: the compiler's intrinsics, declared (docs/internals/design/std-layout.md
+// §10): operations the compiler emits inline, such as a bounds-checked swap, a byte of a string
+// or a per-type equality, which no Velt code can express. Each file of this folder declares an
+// area's with `@intrinsic export declare function`; the declaration is the signature calls are
+// checked against (modes.velt says how arguments are passed), and the compiler's table
+// (`crates/velt_sema/src/body/expr/intrinsics.rs`) maps each name to the operation, a test
+// checking that the two name the same set. std code imports them like any function; programs
+// and packages cannot (`velt/lang` is internal), so they use the public APIs instead.
+
+export {
+  addressAtomicCas,
+  addressAtomicCasWeak,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressAtomicStore,
+  addressArray,
+  addressArrayOwned,
+  addressLoad,
+  addressStore,
+  addressCopy,
+  exportedAddress,
+  ptrFromAddress,
+  ptrToAddress,
+} from "velt/lang/intrinsics/address";
+export {
+  anyDelete,
+  anyBytes,
+  anyIsBuffer,
+  anyIsList,
+  anyAccessor,
+  anyHasAccessor,
+  anyProxyTarget,
+  anyRecordSymbols,
+  anyZeroSign,
+  anyIsPromise,
+  anyMethodCalled,
+  anyPromise,
+  anyToKept,
+  anyToPrimitive,
+  anyTrySet,
+  holdsDynamic,
+  noteStdUse,
+  stdUsed,
+} from "velt/lang/intrinsics/any";
+export {
+  arrayByteLength,
+  arrayBytesWritten,
+  arrayClearPair,
+  arrayCopyBytes,
+  arrayDataAddress,
+  arrayMove,
+  arrayPrefetch,
+  arrayReadAddress,
+  arrayRemove,
+  arrayReserve,
+  arrayRotateLeft,
+  arrayRotateRight,
+  arraySetLen,
+  arraySwap,
+  arraySwapNested,
+  arrayTake,
+  arrayTruncate,
+  arrayWithCapacity,
+  arrayZeroed,
+} from "velt/lang/intrinsics/array";
+export {
+  atomicAddress,
+  atomicCas,
+  atomicCasWeak,
+  atomicFence,
+  atomicLoad,
+  atomicRmw,
+  atomicSpinHint,
+  atomicStore,
+} from "velt/lang/intrinsics/atomic";
+export {
+  hash,
+  hashBySecret,
+  holdsString,
+  ownHashBySecret,
+  includesEq,
+  keyEq,
+  keyOf,
+} from "velt/lang/intrinsics/compare";
+export {
+  addressCall,
+  addressCall3,
+  addressCallWord,
+  fnAddress,
+  futDrop,
+  futPoll,
+  stateDrop,
+  statePoll,
+} from "velt/lang/intrinsics/future";
+export {
+  promiseAt,
+  rawAlloc,
+  rawFree,
+  rawRealloc,
+  slotForget,
+  slotPut,
+  promiseRejectsOfFirst,
+  slotSize,
+  slotStore,
+  slotTake,
+  slotTransfer,
+} from "velt/lang/intrinsics/slot";
+export {
+  asyncGeneratorDispose,
+  asyncGeneratorResume,
+  asyncGeneratorReturn,
+  asyncGeneratorValue,
+  generatorClosing,
+  generatorDispose,
+  generatorResume,
+  generatorResumeWith,
+  generatorReturn,
+  generatorThrow,
+  generatorValue,
+} from "velt/lang/intrinsics/generator";
+export { inline, intrinsic, noInline, targetFeature } from "velt/lang/intrinsics/decorators";
+export { abs, ceil, floor, round, sqrt, trunc } from "velt/lang/intrinsics/math";
+export { isUnique, share, transfer, workerInstall } from "velt/lang/intrinsics/ownership";
+export {
+  anyReflectCount,
+  anyReflectHook,
+  anyReflectInfo,
+  anyReflectName,
+  anyReflectOptional,
+  anyReflectValue,
+  identity,
+  isTypedProxy,
+  keepsKeys,
+  toAny,
+} from "velt/lang/intrinsics/reflect";
+export { hookCall } from "velt/lang/intrinsics/hook_call";
+export { nativeThreads } from "velt/lang/intrinsics/native";
+export { errorText, inspect, inspectNested, throwLoc, uncaught } from "velt/lang/intrinsics/report";
+export { strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics/simd";
+export {
+  strAsciiWords,
+  strAt,
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strbufPushAsciiWord,
+  strbufPushAsciiWords,
+  strCharCodeAt,
+  strDataAddress,
+  strFromWords,
+  strLen,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics/string";
+export {
+  recordViewDelete,
+  recordViewGet,
+  recordViewHas,
+  recordViewIn,
+  recordViewIs,
+  recordViewKeys,
+  recordViewProxy,
+  recordViewSet,
+  recordViewSync,
+} from "velt/lang/intrinsics/record_view";
+export {
+  recordShapeKey,
+  recordShapeKeyStr,
+  recordShapeLen,
+  recordShapeTag,
+  recordShapedClear,
+  recordShapedIs,
+  recordShapedOf,
+  recordShapedPut,
+} from "velt/lang/intrinsics/record_shaped";
+export { frameAddress } from "velt/lang/intrinsics/stack";
+export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang/intrinsics/symbol";
+export {
+  firstFulfilled,
+  lazyPromise,
+  promisesHandled,
+  moduleStateUsed,
+  spawnHandled,
+} from "velt/lang/intrinsics/task";
+export { threadLocalGet, threadLocalSet } from "velt/lang/intrinsics/thread_local";
+export { contextEnter, contextFrame, contextLeave } from "velt/lang/intrinsics/async_context";
+export {
+  dropMayDispose,
+  fieldLeftUnset,
+  fnCapturesNothing,
+  fnMayThrow,
+  holdsNull,
+  isExactClass,
+  isObject,
+  mayAlias,
+  needsDrop,
+  needsTransfer,
+  nullAs,
+  speciesNew,
+} from "velt/lang/intrinsics/types";
+export {
+  weakMapDelete,
+  weakMapDrop,
+  weakMapGet,
+  weakMapHas,
+  weakMapSet,
+  weakMapValue,
+  weakRefDeref,
+  weakRefDrop,
+  weakRefNew,
+} from "velt/lang/intrinsics/weak";

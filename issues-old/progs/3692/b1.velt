@@ -1,0 +1,14 @@
+async function* gen(): AsyncGenerator<number, void, void> {
+  console.log("gen 1");
+  yield 1;
+  console.log("gen 2");
+  yield 2;
+}
+async function main(): Promise<void> {
+  const g = gen();
+  let p = Promise.resolve();
+  for (let i = 0; i < 8; i++) { const k = i; p = p.then(() => { console.log("t" + k); }); }
+  g.next().then((r) => console.log("next0 " + r.value));
+  g.next().then((r) => console.log("next1 " + r.value));
+}
+main();

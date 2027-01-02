@@ -1,0 +1,10 @@
+// Global (loaded when a module names one of these): Node's `URL` and `URLSearchParams`, and the
+// URI functions (https://veltlang.com/docs/std/net/url/).
+export {
+  URL,
+  URLSearchParams,
+  encodeURIComponent,
+  encodeURI,
+  decodeURIComponent,
+  decodeURI,
+} from "velt/net/url";

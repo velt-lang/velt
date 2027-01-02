@@ -1,0 +1,4 @@
+function* g() { yield 1; yield 12; }
+const h: any = g();
+const [, f = () => c, c = 12] = h;
+console.log(c);

@@ -1,0 +1,2 @@
+p1.velt:2:34: error: cannot infer the type of field `up` from its initializer; write `up: T = ...`
+exit 1

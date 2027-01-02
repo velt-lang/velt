@@ -1,0 +1,2 @@
+console.log(Float64Array.of(1,2,3).reduce((a, b) => a + b));
+console.log(Float64Array.of(1,2,3).reduceRight((a, b) => a - b));

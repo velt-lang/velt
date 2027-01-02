@@ -1,0 +1,13 @@
+// The result of a call through a function value put in an array literal, then spawned: `[f()]`.
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const job: Job = async () => {
+    n++;
+  };
+  const f = (): Job => job;
+  const jobs = [f()];
+  spawn(jobs[0]());
+  await sleep(10);
+  console.log(`n ${n}`);
+}

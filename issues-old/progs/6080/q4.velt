@@ -1,0 +1,2 @@
+const UNITS = [["h", 3600], ["m", 60]] as const;
+for (const [unit, size] of UNITS) { const s: string = unit; console.log(s, size * 2); }

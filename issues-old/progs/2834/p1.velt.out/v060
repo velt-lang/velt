@@ -1,0 +1,10 @@
+p1.velt:2:28: error: mismatched types
+  = note: expected "x" | "y" | "z", found string
+
+p1.velt:4:24: error: the type `{ m: string }` does not implement `{ m: "x" | "y" | "z" }`
+  = note: required by `T extends { m: "x" | "y" | "z" }` of function `f`
+
+p1.velt:6:22: error: array index must be an integer, found `1`
+
+p1.velt:6:26: error: cannot apply unary operator `-` to type `1`
+exit 1

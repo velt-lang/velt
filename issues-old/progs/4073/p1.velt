@@ -1,0 +1,2 @@
+const rw = shared(new RwLock<number[]>([1]));
+rw.read((v) => { setTimeout(() => console.log(v.length), 1); });

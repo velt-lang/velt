@@ -1,0 +1,12 @@
+async function fail(): Promise<void> { await sleep(30); throw new Error("boom"); }
+function busy(ms: number): void { const end = Date.now() + ms; while (Date.now() < end) {} }
+async function main() {
+  spawn(fail());
+  busy(5);
+  console.log("one");
+  console.log("two");
+  busy(100);
+  console.log("three");
+  await sleep(10);
+}
+main();

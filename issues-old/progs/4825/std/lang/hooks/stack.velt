@@ -1,0 +1,51 @@
+// velt/lang/hooks (internal): whether this thread's native stack is nearly out, for std's code
+// that calls itself once per level of a value (the writers of `JSON.stringify`, and the walks of
+// its replacer and of `JSON.parse`'s reviver, which run a program's code at each level): near the
+// end of the stack it stops with Node's error instead of overflowing it (#4040). How much stack a
+// level takes depends on how the program was compiled, so it measures the stack itself, not only
+// counts levels. The thread's stack bounds come from the OS (`#stack-bounds`); where they are not
+// known (WebAssembly) the depth counts alone stop it.
+
+import { frameAddress, noInline } from "velt/lang/intrinsics";
+import { STACK_BOUNDS, stackLowest } from "#stack-bounds";
+
+/**
+ * The stack left below the last check for what runs past it: the program's code at the deepest
+ * level (a replacer, a `toJSON`), the error and its way up. A level the program's code nests in
+ * turn (a `JSON.stringify` inside a `toJSON`) is checked again. On a thread with a small stack
+ * (one another library started) at most half of what is left at its first check.
+ */
+const STACK_RESERVE: usize = 262144;
+
+// The address below which this thread's stack is nearly out (its lowest address plus
+// `STACK_RESERVE`): 0 until read, 1 when the OS doesn't say (no address is below it).
+const STACK_FLOOR = new ThreadLocal<usize>(0);
+
+/** Whether threads' stack bounds are known on this platform (else `stackNearlyOut` is false). */
+export const STACK_MEASURED: bool = STACK_BOUNDS;
+
+/** Whether the calling function's frame is in the last `STACK_RESERVE` bytes of the stack. */
+export function stackNearlyOut(): bool {
+  if (!STACK_BOUNDS) {
+    return false;
+  }
+  let floor = STACK_FLOOR.get();
+  if (floor == 0) {
+    floor = stackFloor();
+  }
+  return frameAddress() < floor;
+}
+
+// This thread's floor, read once (`STACK_FLOOR`).
+@noInline
+function stackFloor(): usize {
+  const low = stackLowest();
+  const here = frameAddress();
+  let floor: usize = 1;
+  if (low != 0 && here > low) {
+    const half = (here - low) / 2;
+    floor = low + (half < STACK_RESERVE ? half : STACK_RESERVE);
+  }
+  STACK_FLOOR.set(floor);
+  return floor;
+}

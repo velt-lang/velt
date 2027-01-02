@@ -1,0 +1,13 @@
+b1.velt:1:25: error: cannot find type `Handler` in this scope
+
+b1.velt:1:35: error: cannot find type `Handler` in this scope
+
+b1.velt:3:11: error: type annotations needed for parameter `req`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+b1.velt:5:1: error: cannot find `serve` in this scope
+
+b1.velt:5:7: error: cannot find `opts` in this scope
+
+b1.velt:5:22: error: cannot find `ok` in this scope
+exit 1

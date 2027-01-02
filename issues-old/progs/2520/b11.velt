@@ -1,0 +1,1 @@
+const r: <A extends any[]>(...args: A) => A = (...args) => args;

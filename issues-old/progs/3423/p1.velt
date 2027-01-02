@@ -1,0 +1,4 @@
+const v: any = ["9", true, null, " 12 ", "0x1f", "abc"];
+console.log(Buffer.from(v).join(","));
+const w: any = ["9", true, null];
+console.log(new Uint8Array(w).join(","));

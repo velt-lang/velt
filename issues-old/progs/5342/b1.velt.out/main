@@ -1,0 +1,11 @@
+b1.velt:15:3: error: request handlers change `items`, but each worker would have its own copy of it
+  --> b1.velt:7:1: `items` is declared here
+  --> b1.velt:15:3: `c[…].count` is written here, in code that runs on every worker
+  --> b1.velt:9:14: the handler is installed on the workers here
+  = note: Node keeps one copy for the whole process: a change made on one worker would not be seen on the others
+  = note: help: keep one copy for the process, as Node does: list the file of `items` in `workers.process` in package.velt (requests take turns on it)
+  = note: help: or hold it in a value made for threads: `shared(new Mutex(...))` around what `items` holds
+  = note: help: or, if each worker may keep its own (a cache), list the file in `workers.perWorker` in package.velt
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

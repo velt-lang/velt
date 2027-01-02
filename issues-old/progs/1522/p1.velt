@@ -1,0 +1,5 @@
+class A { hi() { return "A"; } } class B extends A { hi() { return "B"; } }
+function f<T extends A>(x: T) { return x.hi(); } console.log(f(new B()));
+function ks<T extends object>(o: T) { return Object.keys(o) as (keyof T)[]; } console.log(ks({ a: 1, b: 2 }));
+type Br = string & { __brand: "b" }; function s<T extends string>(t: T) { return t.length; } console.log(s("abc" as Br));
+function first<T extends unknown[]>(t: T): T[0] { return t[0]; } console.log(first([1, "a"]));

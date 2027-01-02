@@ -1,0 +1,11 @@
+import { readFileSync } from "velt/fs";
+async function main() {
+  const ca = readFileSync("ca.pem");
+  const ps: Promise<string>[] = [];
+  for (let i = 0; i < 2; i++) ps.push(fetch("https://localhost:18443/", { ca }).then((r) => r.text()));
+  const rs = await Promise.allSettled(ps);
+  let ok = 0; let why = "";
+  for (const r of rs) { if (r.status === "fulfilled") ok++; else why = (r.reason as Error).message; }
+  console.log(ok, why);
+}
+main();

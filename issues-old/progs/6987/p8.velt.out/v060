@@ -1,0 +1,3 @@
+p8.velt:4:44: error: no field `code` on type `C | D`
+  = note: `C | D` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

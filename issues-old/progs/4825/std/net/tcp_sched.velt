@@ -1,0 +1,404 @@
+// velt/net (internal): velt/net's TCP functions in a build compiled with the executor in Velt
+// (#2649 step 2): the `std-scheduler` variant of `#net-tcp`
+// (std/imports.velt), with the names and signatures of std/net/rt_none.velt (WebAssembly), so
+// `TcpStream`, `TcpListener`, `connect` and `listen` are the same code in every build.
+//
+// `connect` and `listen` open non-blocking sockets on the executor's reactor
+// (std/lang/hooks/sched_io.velt): their handles have the top bit set (sched_io_table.velt), and
+// every operation on such a handle runs here (std/net/fd_socket.velt, std/net/fd_io.velt), on the
+// worker, with no Rust in between. TLS is the client and server in Velt (std/net/tls/), called by
+// role (`hookCall`) so that a program loads them only when live code listens or connects with TLS,
+// and their handles are ours too; only a program with TLS tests for them (`stdUsed("reactorTls")`,
+// std/net/tls/fd_hook.velt's operations). Their sockets are the reactor's: a listener under
+// `velt dev` is the supervisor's, handed over by `#dev-handover` (std/net/tcp_handed.velt) and
+// registered here. An OS without a reactor (std/lang/hooks/reactor_none.velt) has no sockets: `listen` and
+// `connect` fail with `ENOTSUP`. `fetch`'s keep-alive pool (`park`/`unpark`) is Velt's
+// (std/net/tcp_sched_pool.velt).
+
+// The TLS client and server, which the hooks below demand in the middle of a check, call the
+// bit methods (the record layer): their module is loaded on use, and an `extend` of the numbers
+// can't be added in the middle of a check, so it is in the first load from here (#4761).
+import "velt/prelude/bits";
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+import { utf8Encode } from "velt/encoding/utf8";
+import { hookCall, noteStdUse, promiseAt, stdUsed } from "velt/lang/intrinsics";
+import { schedWorkerCount } from "velt/lang/hooks/sched";
+import * as io from "velt/lang/hooks/sched_io";
+import * as fio from "velt/net/fd_io";
+import * as linger from "velt/net/fd_linger";
+import * as fw from "velt/net/fd_write";
+import * as pool from "velt/net/fd_pool";
+import * as fa from "velt/net/fd_accept";
+import * as fs from "velt/net/fd_socket";
+import { IoError } from "velt/io/error";
+import { ioError } from "velt/native/error";
+import { isAborted } from "velt/task/signal_core";
+import { waitFuture } from "velt/task/signal_wait";
+import * as bd from "velt/lang/hooks/sched_budget";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import { READY } from "velt/lang/hooks/sched_io_waiter";
+import { standing } from "velt/net/fd_abort";
+import * as sys from "#net-sys";
+import { devHandover, handedOver, handedOverTls } from "velt/net/tcp_handed";
+import { parkStream, unparkStream } from "velt/net/tcp_sched_pool";
+import { isTls } from "velt/net/tls/fd_hook";
+import * as tlsOps from "velt/net/tls/fd_hook";
+
+import { signalAborted, signalWait } from "velt/task/signal_sched";
+
+function unsupported(): IoResult<u64> {
+  return { code: 12, message: "listen: no sockets on this OS", value: 0 };
+}
+
+export async function tcpListen(
+  addr: string,
+  reusePort: bool = false,
+  exclusive: bool = false,
+): Promise<IoResult<u64>> {
+  if (!io.supported()) {
+    return unsupported();
+  }
+  if (stdUsed("veltDev") && devHandover()) {
+    return await handedOver(addr, reusePort, exclusive);
+  }
+  return await fs.listenOn(addr, reusePort, exclusive);
+}
+
+/**
+ * Whether listeners bound to one port with `reusePort` share its connections: where the OS spreads
+ * them (`REUSEPORT_SPREADS`), and not under `velt dev`, where they are one socket.
+ */
+export function reusePortSpreads(): bool {
+  // (Std's prebuilt object has this function for every program: the variable says it, not `stdUsed`.)
+  return sys.REUSEPORT_SPREADS && io.supported() && !devHandover();
+}
+
+export function tcpListenerPort(l: u64): u32 {
+  // A TLS listener's socket is a plain listener of ours.
+  return stdUsed("reactorTls") && isTls(l) ? tcpListenerPort(tlsOps.listenerFd(l)) : fs.portOf(l);
+}
+
+export function tcpListenerClose(l: u64) {
+  if (stdUsed("reactorTls") && isTls(l)) {
+    tlsOps.closeListener(l);
+  } else {
+    fa.closeListener(l);
+  }
+}
+
+/**
+ * The executor's workers (`workerCount()`), as the runtime's: a task pinned to one runs there, and
+ * a socket of ours follows the task that uses it to its worker's reactor
+ * (std/lang/hooks/sched_io_table.velt `follow`). A program with module state, or with
+ * properties on functions held as `any`, spreads too (#2726 (c)): its tasks that touch them take
+ * the module lock for each poll.
+ */
+export function listenerWorkers(l: u64): u64 {
+  return schedWorkerCount();
+}
+
+/** May a server spread its connections over the workers (velt/net `spreadsConnections`)? Yes. */
+export function connectionsSpread(): bool {
+  return true;
+}
+
+export async function tcpAccept(l: u64): Promise<IoResult<u64>> {
+  return stdUsed("reactorTls") && isTls(l) ? await tlsOps.accept(l) : await fa.accept(l);
+}
+
+export async function tcpConnect(addr: string): Promise<IoResult<u64>> {
+  if (!io.supported()) {
+    return { code: 12, message: `connect: no sockets on this OS`, value: 0 };
+  }
+  return await fs.connect(addr);
+}
+
+export async function tcpRead(s: u64, max: u64): Promise<IoResult<u8[]>> {
+  return stdUsed("reactorTls") && isTls(s) ? await tlsOps.read(s, max) : await fio.read(s, max);
+}
+
+export async function tcpReadString(s: u64, max: u64): Promise<IoResult<string>> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.readString(s, max)
+    : await fio.readString(s, max);
+}
+
+export async function tcpWrite(s: u64, data: string): Promise<IoStatus> {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    const b = utf8Encode(data);
+    return await tlsOps.writeRange(s, b, 0, b.length as u64);
+  }
+  return await fw.writeText(s, data);
+}
+
+export async function tcpWriteBytes(s: u64, data: u8[]): Promise<IoStatus> {
+  // One expression: a branch the compiler leaves out moves `data` in no drop flag.
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.writeRange(s, data, 0, data.length as u64)
+    : await fw.writeRange(s, data, 0, data.length as u64);
+}
+
+export function tcpTryWrite(s: u64, data: u8[]): u64 {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    return tlsOps.tryWriteRange(s, data, 0, data.length as u64);
+  }
+  return fio.tryWriteRange(s, data, 0, data.length as u64);
+}
+
+export function tcpTryReadInto(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? tlsOps.tryReadInto(s, data, start, end)
+    : fio.tryReadInto(s, data, start, end);
+}
+
+export async function tcpReadable(s: u64): Promise<IoStatus> {
+  return stdUsed("reactorTls") && isTls(s) ? await tlsOps.readable(s) : await fio.readable(s);
+}
+
+export function tcpWriteLater(s: u64, data: string): IoResult<u64> {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    const b = utf8Encode(data);
+    return tlsOps.writeLaterRange(s, b, 0, b.length as u64);
+  }
+  return fio.writeLaterText(s, data);
+}
+
+export function tcpWriteLaterRange(s: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    return tlsOps.writeLaterRange(s, data, start, end);
+  }
+  return fio.writeLaterRange(s, data, start, end);
+}
+
+export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.drained(s, max)
+    : await fw.drained(s, max);
+}
+
+export async function tcpDrainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.drainedWithin(s, max, ms)
+    : await fw.drainedWithin(s, max, ms);
+}
+
+// `tcpReadableWithin` of TLS stream `s`: readable when a `tryRead` would find something.
+// A readable socket may hold part of a record, or its wait end on a used event (a re-armed poll),
+// so the stream is asked again after each wait, which repeats until the time runs out.
+async function tlsReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
+  const until = (Date.now() as number) + (ms as number);
+  for (let waited = false;; waited = true) {
+    const fd = tlsOps.readyOrFd(s);
+    if (fd.code !== 0) {
+      return fs.failed({ code: fd.code, message: fd.message }, 0);
+    }
+    const left = ms > 0 ? ((until - (Date.now() as number)) as i64) : ms;
+    // Ready; or `ms == 0` (only looks) and the socket was asked; or the time ran out.
+    if (fd.value == 0 || (ms == 0 && waited) || (ms > 0 && left <= 0)) {
+      return fs.value(fd.value == 0 ? 1 : 0);
+    }
+    const r = await tcpReadableWithin(fd.value, left, signal);
+    if (r.code !== 0 || r.value == 0) {
+      return r;
+    }
+  }
+}
+
+export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    return await tlsReadableWithin(s, ms, signal);
+  }
+  if (signal === 0) {
+    return await fio.readableWithin(s, ms);
+  }
+  if (signalAborted(signal)) {
+    return fs.value(0);
+  }
+  if (ms < 0) {
+    // A plain socket of a TLS stream (`tlsReadableWithin`): closed is the only failure.
+    try {
+      return fs.value((await tcpReadableUntil(s, signal)) ? 1 : 0);
+    } catch (e) {
+      return fs.failed(fs.closed(), 0);
+    }
+  }
+  // Whichever ends first ends the other (dropped). Not `timed`: the socket's wait keeps the
+  // process alive.
+  const within = fio.readableWithin(s, ms);
+  await Promise.race([within.then((_) => {}), signalWait(signal, false)]);
+  if (signalAborted(signal)) {
+    return fs.value(0);
+  }
+  return await within;
+}
+
+export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
+  return stdUsed("reactorTls") && isTls(s)
+    ? await tlsOps.writeRange(s, data, start, end)
+    : await fw.writeRange(s, data, start, end);
+}
+
+/** Is `s` a TLS stream (its waits are `tcpReadableWithin`'s, not `tcpReadableUntil`'s)? */
+export function tcpIsTls(s: u64): bool {
+  return stdUsed("reactorTls") && isTls(s);
+}
+
+/**
+ * `tcpReadableWithin` of plain stream `h` with no time limit: `readable` until the abort signal
+ * of handle `signal` is aborted: true readable, false aborted (aborted wins when both are); throws `IoError` `EBADF`
+ * once closed; the caller holds the signal until this resolves. One wait on the source that the signal ends too: http-server's wait for the next
+ * request on a kept-alive connection, with its deadline in the signal. `TcpStream.readableWithin`
+ * awaits it itself (of a plain stream: `tcpIsTls`), so a wake polls one frame less, and the wait
+ * tells whether it ended readable, so the source is not looked up again. The source keeps its
+ * wait for the signal from one such wait to the next (std/net/fd_abort.velt), so a wait with the
+ * same signal again links nothing into it.
+ */
+export async function tcpReadableUntil(h: u64, signal: u64): Promise<bool> throws IoError {
+  const sh = signal as usize;
+  if (isAborted(sh)) {
+    return false;
+  }
+  const s = tb.enter(h);
+  if (s === 0) {
+    throw ioError(16, "handle is closed");
+  }
+  // A turn that spent its budget waits (and yields) even with input waiting, as `readable`:
+  // else a read loop finding nothing more this turn would be told input waits, again and again.
+  if (wt.satisfied(s, io.K_READ, 0) && !bd.spent()) {
+    tb.leave(s);
+    return true;
+  }
+  // The signal's flag, with the source's standing wait for it linked (0: a wait of its own).
+  const flag = standing(s, h, sh);
+  tb.leave(s);
+  let woke: i64 = 0;
+  if (flag !== 0) {
+    // SAFETY: `waitAlso` returns the address of a live promise of `i64` that this await takes
+    // over; the flag lives as long as the signal, which the caller holds.
+    woke = await unsafe { promiseAt<i64>(wt.waitAlso(h, io.K_READ, 0, 0, flag | wt.ALSO_FLAG)) };
+  } else {
+    // The signal's wait (signal_core.velt), owned by the source's wait, which drops it. Not
+    // `timed`: the source's wait keeps the process alive.
+    const also = waitFuture(sh, false);
+    // SAFETY: `waitAlso` returns the address of a live promise of `i64` that this await takes
+    // over; nothing else holds it.
+    woke = await unsafe { promiseAt<i64>(wt.waitAlso(h, io.K_READ, 0, 0, also)) };
+  }
+  if (isAborted(sh)) {
+    return false;
+  }
+  if (woke === READY) {
+    return true;
+  }
+  // Ended otherwise (closed, or the signal's wait ended without the signal aborted).
+  const again = tb.enter(h);
+  if (again === 0) {
+    throw ioError(16, "handle is closed");
+  }
+  const now = wt.satisfied(again, io.K_READ, 0);
+  tb.leave(again);
+  return now;
+}
+
+export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
+  return stdUsed("reactorTls") && isTls(s)
+    ? tlsOps.tryWriteRange(s, data, start, end)
+    : fio.tryWriteRange(s, data, start, end);
+}
+
+export function tcpShutdown(s: u64): IoStatus {
+  return stdUsed("reactorTls") && isTls(s) ? tlsOps.shutdown(s) : fio.shutdown(s);
+}
+
+export function tcpPeerAddr(s: u64): string {
+  return stdUsed("reactorTls") && isTls(s) ? tcpPeerAddr(tlsOps.fdOf(s)) : fs.peerOf(s);
+}
+
+export function tcpAbort(s: u64) {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    tcpAbort(tlsOps.fdOf(s));
+  } else {
+    fio.abort(s);
+  }
+}
+
+export function tcpClose(s: u64) {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    tlsOps.close(s);
+  } else {
+    fio.close(s);
+  }
+}
+
+/**
+ * Closes stream `s`, whose writing side is shut down, but keeps its socket open until the peer has
+ * closed too, for a bounded time (std/net/fd_linger.velt).
+ */
+export function tcpCloseLingering(s: u64) {
+  if (stdUsed("reactorTls") && isTls(s)) {
+    linger.closeLingering(tlsOps.fdOf(s), s);
+    tlsOps.close(s);
+  } else {
+    linger.closeLingering(s, s);
+  }
+}
+
+/** Whether the socket of `s`, closed by `tcpCloseLingering`, is still open. */
+export function tcpLingers(s: u64): bool {
+  return linger.lingers(s);
+}
+
+/** The streams whose sockets are open so, the oldest first. */
+export function tcpLingering(): u64[] {
+  return linger.lingering();
+}
+
+/** Closes that socket now. */
+export function tcpEndLingering(s: u64) {
+  linger.end(s);
+}
+
+export async function tcpListenTls(
+  addr: string,
+  cert: string,
+  key: string,
+  alpn: string,
+): Promise<IoResult<u64>> {
+  if (stdUsed("veltDev") && devHandover()) {
+    return await handedOverTls(addr, cert, key, alpn);
+  }
+  if (!io.supported()) {
+    return unsupported();
+  }
+  // The TLS server in Velt (std/net/tls/fd_server.velt), by role: a program loads it only when
+  // live code can listen with TLS (#2392).
+  return await hookCall("sched_tls_listen", addr, cert, key, alpn, 0);
+}
+
+export async function tcpAlpn(s: u64): Promise<IoResult<string>> {
+  // A TLS stream is the Velt client's or server's (`isTls`), on a socket of either kind.
+  return stdUsed("reactorTls") && isTls(s) ? await tlsOps.alpn(s) : fs.value("");
+}
+
+/** Keeps idle stream `s` in `fetch`'s keep-alive pool under `key` (std/net/tcp_sched_pool.velt). */
+export function tcpPark(s: u64, key: string) {
+  parkStream(s, key);
+}
+
+/** A usable idle stream of `key` from the pool, or 0 (std/net/tcp_sched_pool.velt). */
+export function tcpUnpark(key: string, settled: u32): u64 {
+  return unparkStream(key, settled);
+}
+
+export async function tcpConnectTls(
+  addr: string,
+  serverName: string,
+  ca: string,
+  alpn: string,
+): Promise<IoResult<u64>> {
+  // The client in Velt (std/net/tls/fd_client.velt), by role, over a socket of the reactor's, or
+  // of the runtime's where there is none: loaded only when live code can connect with TLS.
+  return await hookCall("sched_tls_connect", addr, serverName, ca, alpn);
+}

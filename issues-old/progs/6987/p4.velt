@@ -1,0 +1,3 @@
+class O { x: number = 3; m(): number { return this.x; } }
+const list = [new O()];
+const f = list[0].m.bind(list[0]); console.log(f());

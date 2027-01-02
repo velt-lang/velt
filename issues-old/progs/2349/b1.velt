@@ -1,0 +1,2 @@
+const arr = new Proxy([1, 2], {}) as any as number[];
+console.log(Array.isArray(arr), arr.length); // Node: true 2

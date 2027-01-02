@@ -1,0 +1,4 @@
+class M { [Symbol.dispose]() { console.log("disposed"); } }
+class Sub extends M { s = 1; }
+function f(): () => number { using m: M = new Sub(); return () => (m as Sub).s; }
+console.log(f()());

@@ -1,0 +1,4 @@
+b1.velt:3:6: error: a spread argument must have a tuple type or fill a rest parameter (`...xs: T[]`)
+
+b1.velt:3:6: error: spread arguments (`f(...xs)`) are not supported yet
+exit 1

@@ -1,0 +1,8 @@
+async function main() {
+  const xs = [Promise.reject(new Error("a")), Promise.reject("s"), 1];
+  for (const x of xs) {
+    if (typeof x == "number") { console.log("n", x); continue; }
+    try { await (x as Promise<never>); } catch (err) { console.log("c", typeof err); }
+  }
+}
+main();

@@ -1,0 +1,380 @@
+// velt/lang/hooks (internal): converted promises of the executor in Velt (`schedFutAlias` and
+// `schedFutViews`, #1682, #2854).
+//
+// A converted promise (a `Promise<T>` used as a `Promise<unknown>` or with a wider error type) is
+// a new node wrapping a holder of the promise it converts (sched_share.velt). It is the same
+// promise in JS, so its owner marks it: the node keeps a holder of that promise of its own (in its
+// side block, sched_node_ext.velt), which its identity follows (`schedFutId`), until its owner
+// drops it. The wrapper awaits that promise through a view, a holder whose taking the result
+// handles nothing; a claim of the converted promise (its owner takes the result, or hands it to a
+// combinator) is a claim of the promise it stands for (the hub's CLAIMED), and a rejection of a
+// converted promise nobody claimed is dropped quietly when someone handled that promise
+// (`resultDrop`). The record of that outlives the owner's drop, as the report comes after it: the
+// alias keeps the hub's block (`watch`) until its node is freed.
+
+import { fnAddress, futDrop, inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as loc from "./sched_node_loc";
+import * as nd from "./sched_node";
+import * as x from "./sched_node_ext";
+import * as sh from "./sched_share";
+import * as jn from "./sched_join";
+import * as rp from "./sched_node_report";
+import * as lf from "./sched_share_leaf";
+import * as tr from "./sched_node_transfer";
+import * as t from "./sched_task";
+
+/** A node's flag: it is a converted promise standing for another (its side block's alias). */
+export const ALIASED: u32 = 8192;
+/**
+ * A node's flag: the wrapper of a converted promise nobody else can hold, a started node that
+ * stays watched for its rejection until someone handles the wrapper (`schedConverts`, #6682).
+ */
+export const WRAPS: u32 = 2147483648;
+
+/**
+ * Converted promise `w` wraps `inner` and stands for the promise `inner` holds, when anyone else
+ * can hold that one; `quiet` drops `w`'s result without reporting a rejection (0: nothing to drop).
+ */
+export function schedFutAlias(w: usize, inner: usize, quiet: usize): void {
+  if (w === 0 || inner === 0) {
+    return;
+  }
+  if (m.ld(w) !== fnAddress(nd.nodePoll)) {
+    // A converted promise is always boxed as a node (`schedBox`, on any thread).
+    return;
+  }
+  // The holder `inner` is, or the one a converted `inner` keeps.
+  let of: usize = 0;
+  if (lf.isLeaf(inner)) {
+    // A shared leaf's holder (sched_share_leaf.velt): the role it forwards to, unless handed over.
+    const g = lf.roleOf(inner);
+    of = sh.forwardOf(g) === 0 ? g : 0;
+  } else if (m.ld(inner) === fnAddress(sh.holderPoll)) {
+    // Handed over from another task: its proxy here is its own promise.
+    of = sh.forwardOf(inner) === 0 ? inner : 0;
+  } else if (m.ld(inner) === fnAddress(nd.nodePoll)) {
+    of = holder(nd.nodeOf(inner));
+  }
+  if (of === 0) {
+    return;
+  }
+  const n = nd.nodeOf(w);
+  const b = x.make(n);
+  const h = m.ld(of - 8);
+  const old = m.ld(b + x.X_ALIAS);
+  m.st(b + x.X_ALIAS, sh.newHandle(h));
+  m.st(b + x.X_QUIET, quiet);
+  if (old !== 0) {
+    // SAFETY: a stale holder this node kept, its own.
+    unsafe {
+      futDrop(old);
+    }
+    unwatch(m.ld(b + x.X_HUB));
+  }
+  watch(h);
+  m.st(b + x.X_HUB, h);
+  nd.setFlags(n, ALIASED);
+}
+
+/**
+ * Proxy node `n` of a holder of hub `h` handed to another task (sched_share_hand.velt `newProxy`)
+ * stands for the promise as a converted one does: its owner's claim there is a claim of the
+ * promise, and its result is dropped quietly once someone claimed the promise (`resultDrop`).
+ */
+export function standsFor(n: usize, h: usize): void {
+  const b = x.make(n);
+  m.st(b + x.X_QUIET, m.ld(h + sh.H_RDROP));
+  watch(h);
+  m.st(b + x.X_HUB, h);
+  nd.setFlags(n, ALIASED);
+}
+
+/** The holders made from now on are views (`on` 1), or holders again (0). */
+export function schedFutViews(on: u8): void {
+  const e = t.exec();
+  if (e !== 0) {
+    m.st(e + t.E_VIEWS, on as usize);
+  }
+}
+
+/** The holder converted promise node `n` keeps of the promise it stands for, or 0. */
+export function holder(n: usize): usize {
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
+    return 0;
+  }
+  return m.ld(x.get(n) + x.X_ALIAS);
+}
+
+/**
+ * The owner of node `n` took its result or handed it to a handler: if `n` is converted, a claim of
+ * the promise it stands for, or wraps.
+ */
+@inline("always")
+export function claimed(n: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (ALIASED | WRAPS)) !== 0) {
+    claimedSlow(n, fl);
+  }
+}
+
+/**
+ * Lazy node `n` finished under its owner's poll (sched_node.velt `pollNode`); `claim`: the owner
+ * takes the result, for a converted promise a claim of the one it stands for, as a started one's
+ * delivery is (a join's wrapper of a view, velt_vir async_fn/widen.rs).
+ */
+@inline("always")
+export function lazyDone(n: usize, claim: bool): void {
+  if (m.load32(n + nd.N_FLAGS) === 0 && m.load(n + nd.N_REFS) === 1) {
+    // Its owner's alone, neither converted nor handed over: nothing else touches its flags.
+    m.st32(n + nd.N_FLAGS, nd.FINISHED);
+    return;
+  }
+  tr.finish(n, 0, nd.FINISHED);
+  if (claim) {
+    claimed(n);
+  }
+}
+
+@noInline
+function claimedSlow(n: usize, fl: u32): void {
+  if ((fl & ALIASED) !== 0) {
+    m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
+  }
+  if ((fl & (WRAPS | nd.FINISHED)) === WRAPS) {
+    // Finished, it took the wrapped promise's result and let go of it.
+    wrappedHandled(n);
+  }
+}
+
+/**
+ * The promise node `n` wraps (`WRAPS`, not finished) is handled: a rejection of it nobody takes
+ * goes quietly (sched_node_report.velt `QUIET`). The wrapper's state ends with the wrapped promise
+ * and the byte that says whether it was polled (velt_vir `async_fn/widen.rs` `widen_agg`).
+ */
+function wrappedHandled(n: usize): void {
+  const k = nd.nodeOf(m.ld(innerAt(n)));
+  if ((m.load32(k + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    nd.setFlags(k, rp.HANDLED);
+    claimedSlow(k, m.load32(k + nd.N_FLAGS));
+  }
+}
+
+/** Where wrapper node `n` keeps the promise it wraps. */
+@inline("always")
+function innerAt(n: usize): usize {
+  return n + (m.ld32(n + nd.N_BYTES) as usize) - 16;
+}
+
+/**
+ * Wrapper node `n` is handed to another task (sched_node_transfer.velt): what it wraps is not
+ * this task's to report any more. It is handled from here on, until the wrapper is dropped
+ * without having been read (`schedGivenBack`).
+ */
+export function wrapsAway(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (WRAPS | nd.FINISHED)) === WRAPS) {
+    m.and32(n + nd.N_FLAGS, ~WRAPS);
+    wrappedHandled(n);
+  }
+}
+
+/**
+ * A hub's flag (`sh.H_FLAGS`): a converted node that stands for its promise was reported at a
+ * turn's end (sched_node_handed.velt `decide`, under the module lock): a holder's claim after it
+ * comes too late and waits for good (sched_share.velt `holderPoll`), as the report ends the process.
+ */
+export const REPORTED: u32 = 128;
+
+/**
+ * A node's flag: reported at a turn's end (sched_node_handed.velt `decide`, under the module lock):
+ * a holder of its own hub (its owner shared it) claims nothing after, as for `REPORTED`.
+ */
+export const N_REPORTED: u32 = 1073741824;
+
+/**
+ * Node `n` is reported at a turn's end: neither its own hub's holders nor, when it is converted,
+ * the holders of the promise it stands for claim anything after.
+ */
+export function reported(n: usize): void {
+  m.or32(n + nd.N_FLAGS, N_REPORTED);
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+    m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, REPORTED);
+  }
+}
+
+/** Was hub `h`'s node `n`, or the promise it stands for, reported at a turn's end? */
+@inline("always")
+export function reportedHere(h: usize, n: usize): bool {
+  return stdUsed("handedRejections") && reportedSlow(h, n);
+}
+
+@noInline
+function reportedSlow(h: usize, n: usize): bool {
+  return (
+    (m.load32(h + sh.H_FLAGS) & REPORTED) !== 0 || (m.load32(n + nd.N_FLAGS) & N_REPORTED) !== 0
+  );
+}
+
+/** A converted promise standing for the promise of hub `h` keeps its block (`sh.H_WATCH`). */
+function watch(h: usize): void {
+  m.inc(h + sh.H_WATCH);
+}
+
+/** Gives back one keep of hub `h`'s block (`sh.H_WATCH`): the last frees it. */
+export function unwatch(h: usize): void {
+  if (m.dec(h + sh.H_WATCH) === 1) {
+    m.release(h, sh.H_BYTES);
+  }
+}
+
+/**
+ * The drop glue for node `n`'s result nobody claimed (`rdrop`, which reports a rejection), or its
+ * quiet one when it is converted and someone handled the promise it stands for.
+ */
+@inline("always")
+export function resultDrop(n: usize, rdrop: usize): usize {
+  return handledElsewhere(n) ? m.ld(x.get(n) + x.X_QUIET) : rdrop;
+}
+
+/** Did someone handle the promise converted node `n` stands for (its rejection is quiet)? */
+@inline("always")
+export function handledElsewhere(n: usize): bool {
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) === 0) {
+    return false;
+  }
+  return (m.load32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS) & sh.CLAIMED) !== 0;
+}
+
+/**
+ * Node `n` rejected (sched_node.velt `run`): its owner may claim the result on another worker, so
+ * it keeps where it threw (the state's poll is not needed any more), published before FINISHED.
+ * Out of line: `run` is inlined at every start.
+ */
+@noInline
+export function keepWhereThrown(n: usize): void {
+  loc.keep(n + nd.N_FLAGS, n + nd.N_HEAD + 16, n + nd.N_POLL);
+  keepLoc(n);
+}
+
+/**
+ * Converted node `n` finished with an error but no location of its own (the conversion's glue
+ * raised it again, which records none): it keeps the location the promise it stands for threw at
+ * (sched_node_loc.velt), so its report points at the `throw`. That promise's node is alive: the
+ * holder `n` keeps is one of its roles.
+ */
+@inline("always")
+export function keepLoc(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (ALIASED | loc.LOC)) === ALIASED) {
+    keepLocSlow(n);
+  }
+}
+
+@noInline
+function keepLocSlow(n: usize): void {
+  const b = x.get(n);
+  if (m.ld(b + x.X_ALIAS) === 0 || (m.ld32(n + nd.N_HEAD + 16) & 0xff) === 0) {
+    return;
+  }
+  const of = m.ld(m.ld(b + x.X_HUB) + sh.H_NODE);
+  if ((m.load32(of + nd.N_FLAGS) & loc.LOC) !== 0) {
+    m.st(n + nd.N_POLL, m.ld(of + nd.N_POLL));
+    m.or32(n + nd.N_FLAGS, loc.LOC);
+  }
+}
+
+/** The owner of node `n` drops it: a converted one gives up its holder (on the promise's task). */
+@inline("always")
+export function forget(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
+    forgetSlow(n);
+  }
+}
+
+@noInline
+function forgetSlow(n: usize): void {
+  const b = x.get(n);
+  const hd = m.ld(b + x.X_ALIAS);
+  if (hd !== 0) {
+    m.st(b + x.X_ALIAS, 0);
+    // SAFETY: the holder this node kept, its own.
+    unsafe {
+      futDrop(hd);
+    }
+  }
+}
+
+/** Side block `b` is freed with its node (any thread): an alias gives back its keep of the hub. */
+export function freed(b: usize): void {
+  const h = m.ld(b + x.X_HUB);
+  if (h !== 0) {
+    unwatch(h);
+  }
+}
+
+/**
+ * The wrapper of a converted promise (velt_vir `async_fn/widen.rs`) takes the promise `f` it
+ * wraps: its rejection is dropped with `qdrop`, quietly, as a combinator's input's is (sched.velt
+ * `schedHandled`), but a shared promise is not claimed, nor the one a
+ * converted `f` stands for: the wrapper holds a holder of its own, and the promise stays its other
+ * holders' to handle or report.
+ */
+export function schedWrapped(f: usize, qdrop: usize): void {
+  if (f === 0 || jn.joinHandled(f, qdrop) || m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return;
+  }
+  const n = nd.nodeOf(f);
+  if ((m.load32(n + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    m.st(n + nd.N_RESULT_DROP, qdrop);
+    nd.setFlags(n, rp.HANDLED);
+  }
+}
+
+/**
+ * Wrapper `w` (a node) of a converted promise kept as a value took the promise `f`, which started
+ * and can reject. A node stays watched, as a stored promise is: whoever reads the wrapper reads it,
+ * and whoever handles the wrapper handles it (`claimed`), so its rejection is reported at the
+ * checkpoint unless one of them comes first (#6682). Anything else the wrapper takes as
+ * `schedWrapped` has it, with `qdrop`. `w` stands for the promise `f` holds (`schedFutAlias`, with
+ * `quiet`).
+ */
+export function schedConverts(w: usize, f: usize, qdrop: usize, quiet: usize): void {
+  if (m.ld(f) === fnAddress(nd.nodePoll)) {
+    const n = nd.nodeOf(w);
+    // The whole word: on wasm32 lowering wrote a pointer's four bytes of it.
+    m.st(innerAt(n), f);
+    nd.setFlags(n, WRAPS);
+    if ((m.load32(nd.nodeOf(f) + nd.N_FLAGS) & ALIASED) === 0) {
+      // Nobody else can hold it.
+      return;
+    }
+  } else {
+    schedWrapped(f, qdrop);
+  }
+  schedFutAlias(w, f, quiet);
+}
+
+/**
+ * The wrapper of a converted promise, dropped unpolled, gives back the promise `f` it wraps (it
+ * drops it next): a rejection nobody else handles is reported, by `rdrop`.
+ */
+export function schedGivenBack(f: usize, rdrop: usize): void {
+  if (f === 0 || jn.joinHandled(f, rdrop) || m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return;
+  }
+  const n = nd.nodeOf(f);
+  if ((m.load32(n + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    m.st(n + nd.N_RESULT_DROP, rdrop);
+    m.and32(n + nd.N_FLAGS, ~rp.HANDLED);
+  }
+}
+
+/**
+ * Did a combinator handle the boxed promise whose state is at `state` (a node, sched.velt
+ * `schedBox`; `schedHandled`)? The wrapper of a converted promise asks as it is dropped: one a
+ * combinator handled gives back nothing to report, polled or not, as the combinator attached its
+ * handler to it, as in JS. Nor does one whose promise stayed watched (`WRAPS`): it reports itself.
+ */
+export function schedBoxHandled(state: usize): bool {
+  // The state follows the node's header and its result slot's 16 bytes (`nd.boxed`).
+  return (m.load32(nd.nodeOf(state - 16) + nd.N_FLAGS) & (rp.HANDLED | WRAPS)) !== 0;
+}

@@ -1,0 +1,4 @@
+function held(k: string | (() => string throws Error)): string throws RangeError {
+  const f = k as () => string throws never;
+  return f();
+}

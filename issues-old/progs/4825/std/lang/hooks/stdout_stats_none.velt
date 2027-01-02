@@ -1,0 +1,5 @@
+// velt/lang/hooks (internal): no report of stdout's writes under WASI (`#stdout-stats`;
+// stdout_stats.velt on native targets): the report's code would be a share of a small module's.
+
+/** Nothing to report. */
+export function reportIfAsked(): void {}

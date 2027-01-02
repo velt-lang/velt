@@ -1,0 +1,5 @@
+function held(k: string | (() => string)): () => string {
+  const f = k as () => string;
+  return f;
+}
+console.log(held(() => "x")());

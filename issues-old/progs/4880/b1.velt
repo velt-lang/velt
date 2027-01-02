@@ -1,0 +1,13 @@
+class Box {
+  items: any[] = [];
+  add(k: any): boolean { this.items.push(k); return true; }
+}
+function put(target: any, key: any): boolean {
+  if (target instanceof Box) {
+    return target.add(key);
+  }
+  return false;
+}
+const h = put;
+const bx = new Box();
+console.log(h(bx, "y"), put(bx, "z"), bx.items);

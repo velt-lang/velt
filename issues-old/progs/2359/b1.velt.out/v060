@@ -1,0 +1,4 @@
+b1.velt:8:27: error: cannot modify `c` here: it is already borrowed by this call
+  --> b1.velt:8:15: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

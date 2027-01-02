@@ -1,0 +1,2 @@
+export type Item = { id: number };
+export function conv(a: any): Item { return a as Item; }

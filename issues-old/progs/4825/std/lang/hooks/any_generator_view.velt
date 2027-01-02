@@ -1,0 +1,60 @@
+// velt/lang/hooks (internal): a generator held as `any` as one of a generator type (`velt_sema`
+// `body/expr/dynamic_generator.rs`): what a function held as `any` returns, where a function type
+// returning a `Generator<T>` or an `AsyncGenerator<T>` is expected. A generator's results are laid out
+// by its element type, so its values pass through a generator of the wanted type. Closing the outer
+// generator (`return()`, a loop left early) closes the inner one, which may be held elsewhere too;
+// dropping it only drops the inner one, which goes on where it is still held. Its calls through `any` are
+// the program's (`velt_common::std_modules::ANY_CALL_MODULES`): what the inner generator throws
+// leaves the outer one's `next()`.
+
+import { generatorClosing } from "velt/lang/intrinsics";
+
+/** The values of the generator `g`, each converted to `T`; throws what `g` throws. */
+export function* anyGenerator<T>(g: any): Generator<T> {
+  if (generatorClosing()) {
+    g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = g.next();
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
+    }
+  } finally {
+    if (generatorClosing()) {
+      g.return();
+    }
+  }
+}
+
+/** The values of the async generator `g`, each converted to `T`; rejects as `g` does. */
+export async function* anyAsyncGenerator<T>(g: any): AsyncGenerator<T> {
+  if (generatorClosing()) {
+    await closeAnyAsync(g);
+    return;
+  }
+  try {
+    while (true) {
+      const r = await g.next();
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
+    }
+  } finally {
+    if (generatorClosing()) {
+      await closeAnyAsync(g);
+    }
+  }
+}
+
+// Closes the async generator `g`, awaiting its cleanup. Its `finally` blocks can't throw (the
+// compiler refuses one that may).
+async function closeAnyAsync(g: any) {
+  try {
+    await g.return();
+  } catch (e) {}
+}

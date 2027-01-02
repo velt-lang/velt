@@ -1,0 +1,511 @@
+// velt/lang/hooks (internal): module state under the executor in Velt's workers (sched.velt,
+// #2649 step 3; the runtime's module lock until #2196 9c): one process-wide lock, which a task
+// takes on its first access of module state and keeps until the end of that poll, and at the
+// start of every later poll (it is touched, flag `TOUCHED`); code
+// outside a task (worker 0's synchronous `main` once the executor runs) keeps it until it hands
+// over to the tasks. A foreign loop's code does so at each `runReady()` and call of C, and has it
+// again after (`lend`, `takeBack`); a task made by code outside one that holds the lock is touched
+// from its start, as its callback may use a closure that code took from module state. So a task's
+// code between two `await`s runs alone with respect to every other task that uses module state, as
+// in Node, on whichever worker it runs.
+//
+// The blocks are module_blocks.velt's, reached with the lock held (or before any worker runs):
+// made by the thread that reaches one first, and dropped at a normal end with the debug counters
+// on (`dropAtExit`), as the runtime's were (#2196 9c). They are reached by role (`hookCall`),
+// never imported: module_blocks.velt is compiled once into an object of the build cache, which
+// keeps its state (velt_common `std_hooks/prebuilt.rs` "State"), and a program that calls the
+// object must not load a second copy. What the last call answered is kept here (`DESC`, `BLOCK`,
+// `READY`), so an access of the block last reached is a few loads and no call, as it was when
+// the blocks' own fast path was inlined here; a call is made for another block, or for a slot
+// beyond the ones known to be initialized.
+//
+// A declared function's properties held as `any` are module state too (std keeps them,
+// fn_props.velt): lowering touches the lock before it reaches any function's properties
+// (`touch`), as an access does. A callback of `with`, `read` or `write` in a program that may give
+// functions properties may reach them, which the compiler cannot see, so the lock is taken before
+// the `Mutex` or `RwLock` (`withStart`) and given back after its unlock (`withEnd`): the callback
+// never waits for the module lock while it holds the `Mutex`, which a thread holding the module
+// lock may be waiting for. A callback that reaches module state keeps the lock for the poll (or
+// outside a task), as any access does. A program without the executor reaches neither: it has
+// one thread, and its blocks no lock (module_blocks.velt).
+
+import { atomicAddress, atomicSpinHint, hookCall, noInline, stdUsed } from "velt/lang/intrinsics";
+import { statsAsked } from "#mem-lasting";
+import * as r from "#reactor";
+import * as ib from "./sched_isolate_blocks";
+import { isolated } from "./sched_isolate_pin";
+import * as m from "./sched_mem";
+import * as mh from "./mutex_held";
+import * as t from "./sched_task";
+
+/**
+ * In a worker's block, beside the 32 bits of its `E_QLOCK` (sched_task.velt): 1 while its thread
+ * sleeps until the lock is free (`lockSlow`). It uses no CPU time then, though its poll is as
+ * stalled as one that computes (sched_monitor.velt `computing`).
+ */
+export const E_LOCK_WAIT: usize = t.E_QLOCK + 4;
+
+/** The lock: 0 free, 1 held, 2 held with threads waiting. */
+const LOCK = new Atomic<u32>(0);
+
+/** The lock's word, for the view of the workers (sched_debug.velt). */
+export function lockWord(): u32 {
+  return LOCK.load("relaxed");
+}
+
+/**
+ * How this thread holds the lock: not, for a `with` callback (`withStart`), for its task's poll,
+ * outside a task. An access needs it held for the poll or outside a task: `HELD < IN_POLL` is the
+ * one test of its fast path.
+ */
+export const NOT_HELD: u32 = 0;
+export const IN_WITH: u32 = 1;
+export const IN_POLL: u32 = 2;
+export const OUTSIDE: u32 = 3;
+const HELD = new ThreadLocal<u32>(0);
+
+/**
+ * The block last looked up, kept here so that an access is a few loads and no call: its
+ * descriptor, its address, and how many of its slots are known to be initialized. The blocks
+ * themselves and their table are module_blocks.velt's, behind a call (`hookCall`); this is what
+ * that call last answered. Read and changed with the lock held, as the blocks are.
+ */
+const DESC = new Atomic<u64>(0);
+const BLOCK = new Atomic<u64>(0);
+const READY = new Atomic<u64>(0);
+
+/**
+ * `READY` for reads without the lock (`fixed`): 0 for good with the leak counters on, where the
+ * blocks go at the end (`dropAtExit`) while a task may still run.
+ */
+const FIXED = new Atomic<u64>(0);
+
+/** Are the leak counters on? 0: not asked yet, 1: no, 2: yes. */
+const COUNTED = new Atomic<u32>(0);
+
+/** How many slots of a block are initialized, in the word before it (module_blocks.velt). */
+const READY_BEFORE: usize = 8;
+
+/** `velt_module_state`: the block, to reach slot `slot` of the program's descriptor `desc`. */
+export function state(desc: usize, slot: u64): usize {
+  if (HELD.get() < IN_POLL) {
+    take();
+  }
+  // Relaxed: this thread holds the lock, under which they change.
+  if (DESC.load("relaxed") as usize === desc && slot < READY.load("relaxed")) {
+    return BLOCK.load("relaxed") as usize;
+  }
+  return lookUp(desc, slot);
+}
+
+/**
+ * `state` for a slot nothing changes once it is initialized, such as a `const` holding a function:
+ * without the lock when the slot is. A slot that isn't goes through `state`, which waits for
+ * whoever holds the lock to initialize it, or stops with its `ReferenceError`. Only in a program of one descriptor (not under
+ * `velt dev`): `DESC` found is then never another's, so what was stored before it stands.
+ */
+export function fixed(desc: usize, slot: u64): usize {
+  // Acquire, both: who raised `FIXED` wrote the slots below it before (`raise`).
+  if (DESC.load("acquire") as usize === desc && slot < FIXED.load("acquire")) {
+    return BLOCK.load("relaxed") as usize;
+  }
+  return state(desc, slot);
+}
+
+/**
+ * Asks module_blocks.velt for the block of `desc` to reach slot `slot` (it makes the block on
+ * first use, and a slot not initialized is its `ReferenceError`), and keeps the answer, with how
+ * many of the block's slots are initialized.
+ */
+@noInline
+function lookUp(desc: usize, slot: u64): usize {
+  const p: usize = hookCall("module_state", desc, slot);
+  const same = DESC.load("relaxed") as usize === desc && BLOCK.load("relaxed") as usize === p;
+  if (!same || READY.load("relaxed") <= slot) {
+    keep(desc, p);
+  }
+  return p;
+}
+
+/** The slots below `n` of the block last looked up are initialized. */
+function raise(n: u64): void {
+  READY.store(n, "relaxed");
+  if (lasting() === 1) {
+    FIXED.store(n, "release");
+  }
+}
+
+/**
+ * May module state be read without the lock, and are the functions in it made never to end for that
+ * (velt_vir `module_state/lasting.rs`)? 0 with the leak counters on: the blocks go at the end then.
+ */
+export function lasting(): u8 {
+  let counted = COUNTED.load("relaxed");
+  if (counted === 0) {
+    counted = statsAsked() ? 2 : 1;
+    COUNTED.store(counted, "relaxed");
+  }
+  return counted === 1 ? 1 : 0;
+}
+
+/** Keeps block `p` of `desc` as the block last looked up. */
+function keep(desc: usize, p: usize): void {
+  // The descriptor last: a reader that finds it finds its block and count.
+  DESC.store(0, "relaxed");
+  BLOCK.store(p as u64, "relaxed");
+  raise(m.ld(p - READY_BEFORE) as u64);
+  DESC.store(desc as u64, "release");
+}
+
+/** `velt_module_block`: the block without the slot check (the root file's `main`). */
+export function block(desc: usize): usize {
+  if (HELD.get() < IN_POLL) {
+    take();
+  }
+  if (DESC.load("relaxed") as usize === desc) {
+    return BLOCK.load("relaxed") as usize;
+  }
+  const p: usize = hookCall("module_block", desc);
+  keep(desc, p);
+  return p;
+}
+
+/** `velt_module_ready`: the slots of `state` below `n` are initialized. */
+export function ready(state: usize, n: u64): void {
+  hookCall("module_ready", state, n);
+  if (BLOCK.load("relaxed") as usize === state && DESC.load("relaxed") !== 0) {
+    raise(n);
+  }
+}
+
+/**
+ * The program ends normally with the debug counters on (sched.velt `schedFinish`): the blocks go
+ * (module_blocks.velt `moduleDrop`). The lock stays held: a task still running waits instead of
+ * reaching freed state.
+ */
+export function dropAtExit(): void {
+  const h = HELD.get();
+  if (h < IN_POLL) {
+    if (h === NOT_HELD) {
+      lock();
+    }
+    HELD.set(OUTSIDE);
+  }
+  // Nothing is the block last looked up any more.
+  DESC.store(0, "relaxed");
+  READY.store(0, "relaxed");
+  BLOCK.store(0, "relaxed");
+  // The workers' copies first (#5224): their values may share nothing with these, but the copies
+  // were made from them.
+  if (stdUsed("isolates")) {
+    ib.dropAtExit();
+  }
+  hookCall("module_drop");
+}
+
+/**
+ * How many slots of the block of `desc` are initialized (module_blocks.velt, by role): for the
+ * snapshot of isolates (sched_isolate.velt), the lock held. Not `READY`, which counts only the
+ * slots known to be initialized.
+ */
+export function readyOf(desc: usize): u64 {
+  return hookCall("module_ready_of", desc);
+}
+
+/**
+ * Takes the lock for the task this worker polls (touched from now on), or outside a task: on
+ * a worker between polls, or on a thread no worker runs on (`e` 0: the program's start, whose
+ * initializers may start the executor, until it hands over; a C library's thread, which waits
+ * for the tasks as the runtime's lock made it). Held for a callback already (`withStart`), it is
+ * kept from now on as any access keeps it.
+ *
+ * A call: inlined into `state`, it made every access save the registers it needs.
+ */
+@noInline
+function take(): void {
+  const e = t.here();
+  if (HELD.get() === NOT_HELD) {
+    // About to wait for it. A held `Mutex` is counted in a `velt dev` build only
+    // (mutex_held.velt): `USED` stays 0 in any other, which reads no count.
+    if (mh.USED.load("relaxed") !== 0 && mh.held() !== 0) {
+      mutexHeld();
+    }
+    lock();
+  }
+  if (e === 0) {
+    HELD.set(OUTSIDE);
+    return;
+  }
+  const k = m.ld(e + t.E_CURRENT);
+  if (k !== 0) {
+    t.flags(k, t.TOUCHED, 0);
+    HELD.set(IN_POLL);
+  } else {
+    HELD.set(OUTSIDE);
+  }
+}
+
+/**
+ * About to wait for the module lock while this thread holds a `Mutex` (mutex_held.velt): that
+ * could wait for a thread that holds the module lock and waits for the `Mutex`, for ever. Sema
+ * refuses module state in a `with` callback, so only code `velt dev` swapped in gets here; it
+ * stops, as the runtime's lock did (#3467).
+ */
+@noInline
+function mutexHeld(): void {
+  panic(
+    "module state reached while a `Mutex` is held (in a `with` callback): this could wait for ever for a thread that holds module state and waits for that `Mutex`",
+  );
+}
+
+/** Does this thread hold the module lock (for a task's poll, or outside a task)? */
+export function held(): bool {
+  return HELD.get() >= IN_POLL;
+}
+
+/**
+ * `touch`: what an access of module state takes, before a function's properties held as `any`
+ * are reached (a declared function's are module state, fn_props.velt).
+ */
+export function touch(): void {
+  if (HELD.get() < IN_POLL) {
+    touchSlow();
+  }
+}
+
+/**
+ * `touch` without the lock held: taken, unless this thread's task is in a worker's isolate
+ * (sched_isolate.velt, #5224), whose functions' properties are its own (fn_props_here.velt).
+ */
+@noInline
+function touchSlow(): void {
+  if (isolated() === 0) {
+    take();
+  }
+}
+
+/**
+ * Before a `Mutex` or `RwLock` is locked for a callback that may reach a function's properties:
+ * the module lock, unless this thread holds it, until `withEnd` after the unlock. Whether it took
+ * it (1), for the end.
+ */
+export function withStart(): u8 {
+  if (HELD.get() !== NOT_HELD || isolated() !== 0) {
+    // Held already, or a task in a worker's isolate, which reaches no shared properties.
+    return 0;
+  }
+  lock();
+  HELD.set(IN_WITH);
+  return 1;
+}
+
+/**
+ * After the unlock that followed `withStart`, with what it answered: the lock it took goes,
+ * unless the callback reached module state (the poll, or the code outside a task, keeps it then).
+ */
+export function withEnd(took: u8): void {
+  if (took !== 0 && HELD.get() === IN_WITH) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/** How this thread holds the lock now, for `restore` (std/task/catch_sched.velt `caughtPoll`). */
+export function holds(): u32 {
+  return HELD.get();
+}
+
+/**
+ * A panic was caught in a poll that started with this thread holding the lock as `saved`: the
+ * code it abandoned never ran a `withEnd`, so the lock a callback took goes. Kept, other threads
+ * would wait for it for good.
+ */
+export function restore(saved: u32): void {
+  if (saved !== IN_WITH && HELD.get() === IN_WITH) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/**
+ * A turn's end is about to report a handed-over rejection (sched_node_handed.velt `decide`): the
+ * lock, unless this thread holds it, so a task that reaches the promise through module state
+ * claims it before the report or not at all. Whether it took it, for `decided`.
+ */
+export function forDecision(): u8 {
+  if (HELD.get() !== NOT_HELD) {
+    return 0;
+  }
+  // Held as outside a task: a report's exit handed to worker 0 gives it back (`handOver`).
+  lock();
+  HELD.set(OUTSIDE);
+  return 1;
+}
+
+/** The decision that `forDecision` answered `took` for is made: the lock it took goes. */
+export function decided(took: u8): void {
+  if (took !== 0 && HELD.get() !== NOT_HELD) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/** A touched task's poll starts: the lock, unless this thread holds it. */
+export function enter(): void {
+  if (HELD.get() === NOT_HELD) {
+    lock();
+    HELD.set(IN_POLL);
+  }
+}
+
+/** A touched task's poll ends: the lock it took goes. */
+export function leave(): void {
+  if (HELD.get() === IN_POLL) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/**
+ * A task finished and what it held is dropped: the lock goes, held since its poll or taken by a
+ * drop (a `[Symbol.dispose]` that uses module state), which runs between polls: kept as outside a
+ * task then, no other worker's task would get it.
+ */
+export function ended(): void {
+  if (HELD.get() !== NOT_HELD) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/** Code outside a task hands over to the tasks: the lock it holds goes. */
+export function handOver(): void {
+  if (HELD.get() === OUTSIDE) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/** Does code outside a task hold the lock? What it queues runs in a task of its own, touched then. */
+export function heldOutside(): bool {
+  return HELD.get() === OUTSIDE;
+}
+
+/**
+ * `handOver`, until `takeBack`: whether code outside a task held the lock (1). A foreign loop's code
+ * goes on after it (its `runReady()`, a call of C), and may use what it reached in module state, a
+ * closure it took from there: as a task that reached module state holds the lock in all its later
+ * polls, it holds it then.
+ */
+export function lend(): u8 {
+  if (HELD.get() !== OUTSIDE) {
+    return 0;
+  }
+  HELD.set(NOT_HELD);
+  unlock();
+  return 1;
+}
+
+/** The end of the `lend` that answered `had`: those that wait for the lock have their turn first. */
+export function takeBack(had: u8): void {
+  if (had !== 0 && HELD.get() === NOT_HELD) {
+    if (WAITING.load("seqcst") !== 0) {
+      letWaitersGo();
+    }
+    lock();
+    HELD.set(OUTSIDE);
+  }
+}
+
+/** The threads in `lockSlow`, and how many times one of them took the lock. */
+const WAITING = new Atomic<u32>(0);
+const TAKEN = new Atomic<u32>(0);
+/** The loop's thread waits for `TAKEN` to change (`letWaitersGo`). */
+const GIVES_WAY = new Atomic<u32>(0);
+
+/**
+ * Until as many as wait for the lock now took it: a loop that never waits in C would take it again
+ * before one woken by its `lend` runs, turn after turn.
+ */
+@noInline
+function letWaitersGo(): void {
+  const from = TAKEN.load("seqcst") as u64;
+  const all = WAITING.load("seqcst") as u64;
+  // One that waits leaves only by taking the lock, which is free now or in a poll that ends.
+  let spins = 0;
+  while (true) {
+    const now = TAKEN.load("seqcst");
+    if (((now as u64 + 0x100000000 - from) & 0xffffffff) >= all || WAITING.load("seqcst") === 0) {
+      break;
+    }
+    if (spins < 100) {
+      spins++;
+      atomicSpinHint();
+      continue;
+    }
+    GIVES_WAY.store(1, "seqcst");
+    r.wordWait(atomicAddress(TAKEN), now);
+  }
+  GIVES_WAY.store(0, "seqcst");
+}
+
+/** Code that ran as the first run of a task made outside one is over: the lock it took is the maker's. */
+export function firstRunDone(): void {
+  if (HELD.get() === IN_POLL) {
+    HELD.set(OUTSIDE);
+  }
+}
+
+function lock(): void {
+  const a = atomicAddress(LOCK);
+  if (m.cas32(a, 0, 1) !== 0) {
+    lockSlow(a);
+  }
+}
+
+@noInline
+function lockSlow(a: usize): void {
+  // Another worker's long poll may hold the lock: the monitor then moves the tasks queued here.
+  const e = t.here();
+  if (e !== 0) {
+    m.store32(e + E_LOCK_WAIT, 1);
+  }
+  WAITING.add(1, "seqcst");
+  while (true) {
+    const s = m.load32(a);
+    if (s === 0) {
+      // Taken as contended: the unlock wakes one waiter, which takes it the same way.
+      if (m.cas32(a, 0, 2) === 0) {
+        // In this order: `letWaitersGo` sleeps on `TAKEN`, so it changes last, before the look at
+        // whether it sleeps. The other way round it could count this thread as one still to come, and
+        // miss its wake.
+        WAITING.sub(1, "seqcst");
+        TAKEN.add(1, "seqcst");
+        if (GIVES_WAY.load("seqcst") !== 0) {
+          r.wordWake(atomicAddress(TAKEN));
+        }
+        if (e !== 0) {
+          m.store32(e + E_LOCK_WAIT, 0);
+        }
+        return;
+      }
+    } else if (s === 2 || m.cas32(a, 1, 2) === 1) {
+      r.wordWait(a, 2);
+    }
+  }
+}
+
+function unlock(): void {
+  const a = atomicAddress(LOCK);
+  let s = m.load32(a);
+  while (true) {
+    const was = m.cas32(a, s, 0);
+    if (was === s) {
+      break;
+    }
+    s = was;
+  }
+  if (s === 2) {
+    r.wordWake(a);
+  }
+}

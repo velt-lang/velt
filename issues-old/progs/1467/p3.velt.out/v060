@@ -1,0 +1,2 @@
+p3.velt:1:87: error: cannot cast `() => string | T` as `() => string`
+exit 1

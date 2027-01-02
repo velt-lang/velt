@@ -1,0 +1,3 @@
+p1.velt:2:13: error: a `ThreadLocal` is read and written through the module constant that holds it
+  = note: declare it as `const name = new ThreadLocal<T>(…)` at module level, and call `name.get()` and `name.set(v)`
+exit 1

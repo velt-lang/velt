@@ -1,0 +1,88 @@
+4456	OWNER	main refuses a constructor in a Mutex.with callback that starts a promise with another field of this (v0.6.0 ran it, printed n 0); approximation accepted by the owner for #4379, field-aware summaries remain	4456/p1.velt
+4452	LATER	speed wish: unchecked twin for closures reading a later const; not a behaviour fault, needs benchmarks	4452/b1.velt
+4451	LATER	internal: on-demand std check may omit classes of late std modules from an any dispatch; no visible program with today's std (needs a modified std)	4451/b1.velt
+4447	LATER	?: join of value and void functions now runs, but an array [growS, noteS] is still refused with mismatched types (v0.6.0 too)	4447/b1.velt 4447/p1.velt
+4445	LATER	typeof, Map.get and generic compares now match Node; left: case undefined on a void field is refused, some refused shapes remain	4445/p1.velt 4445/p2.velt 4445/p3.velt
+4442	OWNER	do...while item fixed; left: never call through a const or parentheses ends a path where tsc reports an error, changing it would reject programs that run today	4442/p1.velt 4442/p2.velt
+4438	NICE	items 1 and 2 match Node (caught, finally runs); left: object literal [Symbol.toPrimitive] method refused with a misleading generator-methods message	4438/p1.velt 4438/p2.velt 4438/p3.velt
+4437	LATER	symbol argument to string methods through any: concat stops uncatchable, padEnd/includes/indexOf/startsWith do not throw; rare shape	4437/b1.velt 4437/p3.velt
+4435	NICE	Object.isFrozen of a narrowed copy of a frozen object prints false (Node true), no message	4435/p1.velt
+4427	MUST	["x", v] with v: any is still typed string[] and stops with TypeError when v is a number; Node prints it (PR 5595 not merged)	4427/p1.velt 4427/p2.velt 4427/p3.velt
+4425	LATER	internal: std scheduler still stores and loads N_TASK plainly (checked in std sources); no visible program	
+4423	LATER	tests only: no white-box tests for std internal iterators' finished results	
+4419	LATER	toStringTag getter fixed; hasInstance still ignored (false, Node true), abstract iterator cast, Symbol.toStringTag field, static iterator spread still refused; rare shapes	4419/p1.velt 4419/p2.velt 4419/p3.velt 4419/p4.velt
+4415	LATER	internal VELT_NO_SITE_VARS mode only, original program never recovered; a reconstruction matches Node in default mode	4415/p1.velt
+4413	LATER	interface to interface with wider or fewer method parameters still refused with mismatched types (v0.6.0 too)	4413/b1.velt
+4411	LATER	generic nested function still one value (1, Node 2), new Array(1,2,3) and AggregateError([], m) still refused, held nested function case refused; rare shapes	4411/b1.velt 4411/p2.velt 4411/p3.velt
+4410	LATER	required-parameter case fixed (caught true); a generic with an optional parameter still not adapted: cannot infer type arguments (clear refusal, v0.6.0 too)	4410/b1.velt 4410/p2.velt
+4405	NICE	velt dev stopped with SIGTERM still leaves velt-dev-<pid>-0.sock in TMPDIR (run on Linux)	4405/m1/main.velt
+4403	LATER	nested promise containers now typed; a generic class with a T[] field holding promises still cannot be inferred (refused)	4403/p1.velt 4403/p2.velt
+4389	DONE	issue program run: main printed c object, c string, n 1 as Node	4389/b1.velt
+4386	NICE	object print, JSON.stringify and Object.keys now follow creation order; left: a ReadableStream iterator result prints { value: undefined, done: true }, Node done first	4386/p1.velt
+4385	LATER	inferred result from push is still void: refused with mismatched types (v0.6.0 too)	4385/b1.velt
+4381	LATER	speed only: remaining item is the +4.40% instruction share of inline Promise.all, needs cachegrind	
+4374	DONE	all three items: allSettled of mixed array printed 2 and of a tuple both fulfilled results; catch with another array type printed [ 1 ] and []; cast to Promise<never> printed c1; all as Node	4374/p1.velt 4374/p2.velt 4374/p3.velt
+4351	NICE	deepEqual of DataView subclasses fails to compile (generator bug), through any equal contents give false, subclass prints without its name	4351/b1.velt 4351/p1.velt
+4343	LATER	speed only: x86 hash of fractional Map keys, needs benchmarks	
+4339	NICE	velt check --ts-compat still reports nothing for a comma operand without side effects (TS2695)	4339/p1.velt
+4320	NICE	direct copy, return and field store now give Node's result or TypeError; an unset tuple, symbol or promise field copied into a local still exits 139	4320/p1.velt 4320/p2.velt
+4318	LATER	speed and size: Map plain values need a field type chosen by type argument	
+4306	NICE	JSON.stringify of a typed-array subclass leaves out its own fields, silently	4306/b1.velt 4306/p1.velt
+4303	LATER	untyped arrow field, Promise.all of a union and never-through-throwing-call now match Node; joins with default parameters or two result types still refused	4303/p1.velt 4303/p2.velt 4303/p3.velt 4303/p4.velt 4303/p5.velt
+4302	DONE	proxy trap throwing inside deepEqual reaches the caller's catch: printed caught trap threw; golden std/deep_equal_proxy_trap_throws exists	4302/b1.velt 4302/p1.velt
+4296	DONE	instanceof of typed proxy and any proxy printed true false true as Node; golden any_proxy_target_class present	4296/b1.velt 4296/p1.velt
+4288	LATER	rejection report ordering across workers with threads; timing shape, not reproducible reliably here	
+4264	LATER	internal: C declarations with differing signatures on Windows and macOS only	
+4259	DONE	frozen array push and frozen field write inside the same try are caught, debug and --release, same text as Node	4259/b1.velt 4259/p1.velt 4259/p2.velt
+4256	LATER	internal scheduler path with no known user program reaching it	
+4251	LATER	speed only: await steps of inline Promise.all, needs cachegrind	
+4250	LATER	speed only: cheaper await step, needs cachegrind	
+4231	LATER	two due timers may expire in one turn only on a loaded machine; second item is a missing test	
+4226	LATER	toEqual item fixed (not equal, as Vitest); console.log during a base constructor still shows the subclass field c: undefined	4226/b1.velt 4226/b2.velt 4226/p1.velt 4226/p2.velt
+4225	LATER	wasm32-only child order of inline Promise.all; not run, needs the wasm target	
+4206	LATER	speed only: reference counting on method calls through a field	
+4192	LATER	this.box &&= v as a value on an unset constructor field still stops with TypeError where Node gives undefined; rare	4192/b1.velt 4192/p1.velt
+4187	LATER	held never-awaited rejected spawn handle still reported at exit: end not printed appears before the error; rare shape	4187/b1.velt
+4160	LATER	interface using fixed; a using whose hook reaches this via its own field still runs no hook at scope end and now panics at exit (cyclic garbage stored); rare shape	4160/p1.velt 4160/p2.velt
+4156	NICE	weak field written from ?? loses its target when the local operand is at its last use (prints - where direct assignment prints the name)	4156/p1.velt 4156/p2.velt
+4141	LATER	internal lint and cycle analysis measurement task	
+4129	LATER	union, typed array, as value and interface-with-method cases match Node; new (class {})() still a parse error; code size and message wishes remain	4129/p1.velt 4129/p2.velt 4129/p3.velt 4129/p4.velt 4129/p5.velt 4129/p6.velt
+4103	DONE	both programs: main printed outer true, outer copy true, and rejected true as Node	4103/b1.velt 4103/b2.velt
+4086	LATER	RwLock internals and performance follow-ups, not visible to ordinary programs	
+4085	LATER	global SuppressedError still cannot be named (cannot find class); the never-constructed std class item needs analysis work	4085/p1.velt 4085/b2.velt
+4073	LATER	RwLock read-callback leftovers; setTimeout case is now a clear refusal, other review probe programs are not in the issue and were not run	4073/p1.velt
+4061	LATER	tooling wish: split std/imports.velt (still one file)	
+4053	NICE	JSON.parse<T> of a recursive class with raised maxDepth still crashes (exit 139) from stack overflow	4053/b1.velt
+4049	LATER	union of primitives as bound still refused (no method toString), as v0.6.0	4049/p1.velt
+4043	LATER	speed only: Record view writes key table	
+4041	LATER	new of a function expression or std class held as any throws not a constructor (catchable, clear); rare	4041/b1.velt
+4031	DONE	all three: async splice loop compiled and printed spawned 400000; as-cast without Proxy printed 1 true true; imported conv twice printed 1 true, true	4031/b1.velt 4031/p1.velt 4031/m1/main.velt
+4011	DONE	reaction order p1 c1; mixed Promise.all printed start a, b, start c, [ 2, 1, 2 ]; Promise<void> mix printed [ 1, undefined ]; Promise<number> accepted as Promise<number or string>; all as Node	4011/p1.velt 4011/p2.velt 4011/p3.velt 4011/p4.velt 4011/p5.velt
+4010	LATER	closure capture and typeof cases now run; left: return m as Sub from await using gives two errors, getter/optional method for a wider interface property refused; also a using object captured by a returned closure is disposed after the call (1 before disposed)	4010/p1.velt 4010/p2.velt 4010/p3.velt 4010/p4.velt
+4008	LATER	setTimeout(any) and not-a-function catch fixed; new of a proxied function throws not a constructor, map(f: any) refused, URL error text differs (Invalid URL: bad)	4008/p1.velt 4008/p2.velt 4008/p3.velt 4008/p4.velt 4008/p5.velt
+4006	LATER	Set, typed array, any objects and -0 now compare as Node; only BigInt literals (10n) are still not parsed	4006/p2.velt 4006/p3.velt
+3992	LATER	optional nested object to unknown, in narrowing and === of union cast fixed; Promise<T> result still not widened to Promise<Shape> (mismatched types, v0.6.0 too)	3992/p1.velt 3992/p2.velt 3992/p3.velt 3992/p4.velt
+3979	LATER	speed only: inlining of throwing functions in programs with any calls, needs cachegrind	
+3970	LATER	compile speed only: prebuilt object adoption rehashes std files; needs an installed toolchain	
+3967	DONE	non-function call through any caught by the caller from a sync function, interface method, forEach callback and generator, printed caught o.ob is not a function as Node	3967/b1.velt 3967/p1.velt 3967/p2.velt 3967/p3.velt
+3955	NICE	async arrow catch and arr[i] text fixed; c.f(1) and r.k() still say the value is not a function; a velt_doc test item remains	3955/p1.velt 3955/p2.velt
+3937	LATER	ideas for future targets	
+3934	LATER	language design proposal for unsafe	
+3926	DONE	throwing getter and setter through any (class, object literal, o["x"], with finally) and typed array sort comparators reach catch, output as Node	3926/b1.velt 3926/p2.velt 3926/p3.velt
+3917	LATER	set and delete traps now catchable; an ownKeys invariant failure (duplicate entries) still panics past try; rare proxy shape	3917/b1.velt 3917/p2.velt
+3900	LATER	internal: frozen instance clone glue reads, no behaviour fault	
+3862	NICE	port 0 twice, second listen on a bound port and EADDRINUSE code now match velt run; left: under velt dev, listen on the port of a closed listener fails with Address already in use	3862/m1/main.velt 3862/m1/main2.velt
+3850	LATER	panic on a C library thread losing buffered stdout; not run (needs a package with a C thread)	
+3834	LATER	queued async generator next() calls still resolve off Node's order	3834/b1.velt
+3833	NICE	std objects past the console.log depth limit still print Name [Object] where Node prints its own form per class	3833/p1.velt
+3827	OWNER	Error.stack is recomputed after message changes (Error: b, Node Error: a); issue asks the owner about a read-time cache	3827/b1.velt
+3759	LATER	computed-key call through any of a Set method still stops: reading add through any not supported yet (clear message, v0.6.0 too)	3759/b1.velt
+3755	LATER	instantiation expression gen<number> still a parse error (v0.6.0 too)	3755/b1.velt
+3754	LATER	const of a conditional with literal branches still widens, refused (v0.6.0 too)	3754/b1.velt
+3753	LATER	boolean not narrowed as true or false, refused (v0.6.0 too)	3753/b1.velt
+3743	LATER	leaving for await early still drops the error of the stream's cancel (no error, Node caught Error: boom); rare	3743/b1.velt
+3735	LATER	custom inspect now runs after all arguments; left: %s toString runs before an earlier %o inspect	3735/p1.velt 3735/p2.velt
+3721	LATER	stream callback giving Promise<void> or null still compiles and drops the promise (tsc rejects)	3721/b1.velt
+3720	LATER	non-async stream start returning a promise of a value still not waited for: Uncaught Error; rare shape	3720/b1.velt
+3717	LATER	cancel of ReadableStream.from still settles out of Node's order	3717/b1.velt
+3708	LATER	speed only: devirtualization at lowering	

@@ -1,0 +1,5 @@
+b2.velt:2:86: error: no field `value` on type `R`
+  = note: `R` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+b2.velt:1:1: error: `main` function not found in the root module
+exit 1

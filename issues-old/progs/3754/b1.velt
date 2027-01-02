@@ -1,0 +1,7 @@
+function g(b: boolean): "a" | 5 {
+  const v = b ? "a" : 5;
+  return v;
+}
+function main() {
+  console.log(g(true), g(false));
+}

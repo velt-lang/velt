@@ -1,0 +1,2 @@
+interface LA { a: number } interface LB { b: number }
+function f(x: LA | LB | number) { if (typeof x === "number") return "n"; if ("a" in x) return "a" + x.a; return "b" + x.b; } console.log(f(1), f({ a: 2 }), f({ b: 3 }));

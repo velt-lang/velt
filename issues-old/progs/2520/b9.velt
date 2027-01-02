@@ -1,0 +1,1 @@
+function decl<N extends string>(n: N, ...args: N extends "x" ? [] : [number]): number { return args.length; }

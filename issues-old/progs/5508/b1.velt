@@ -1,0 +1,6 @@
+const o: any = { v: 5 };
+const s: string = "";
+const v = s || o.v;
+let out = "";
+for (const [i, x] of [v].entries()) out += String(x);
+console.log(out);

@@ -1,0 +1,55 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on Windows (`#word-wait`), for a
+// `Mutex`'s slow path (mutex_slow.velt): `WaitOnAddress` (the synchronization library). The
+// executor's waits are wait_win32.velt's, with timeouts and a buffer of the thread's for the
+// compared value; this one needs neither.
+
+import { Ptr } from "velt/ffi/ptr";
+import { atomicAddress } from "velt/lang/intrinsics";
+import * as m from "./mem_raw";
+
+declare c("c") function WaitOnAddress(
+  word: Ptr<u8> | null,
+  compare: Ptr<u8> | null,
+  size: usize,
+  ms: u32,
+): i32;
+declare c("c") function WakeByAddressSingle(word: Ptr<u8> | null): void;
+declare c("c") function clock$wait(): i32;
+
+/** `INFINITE`. */
+const FOREVER: u32 = 0xffffffff;
+
+/**
+ * The words a thread sleeps on (park_table.velt: a thread's park word, a bucket's lock with threads
+ * waiting): `WaitOnAddress` compares with a value in memory. Atomics, never changed, whose words
+ * are static (an array constant is made at each use, and gone before the call).
+ */
+const ONE = new Atomic<u32>(1);
+const TWO = new Atomic<u32>(2);
+
+/** Sleeps while the `u32` at `word` is `expected`, 1 or 2 (`ONE`, `TWO`); it may return early. */
+export function wordWait(word: usize, expected: u32): void {
+  const same = expected === 1 ? atomicAddress(ONE) : atomicAddress(TWO);
+  // SAFETY: `word` is an aligned word, alive at the call; the one at `same` is static.
+  unsafe {
+    WaitOnAddress(m.ptr(word), m.ptr(same), 4, FOREVER);
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  // SAFETY: only the address is used, as a key.
+  unsafe {
+    WakeByAddressSingle(m.ptr(word));
+  }
+}
+
+/**
+ * A monotonic clock in microseconds, which advances by the millisecond: the UCRT's `clock`, the
+ * time since the process started (not its CPU time, as elsewhere), needs no buffer for its result.
+ */
+export function wordClock(): u64 {
+  // SAFETY: no precondition. Negative after 24 days: as unsigned, differences stay right but for
+  // the wrap, which counts as one long wait.
+  return ((unsafe { clock$wait() } as u32) as u64) * 1000;
+}

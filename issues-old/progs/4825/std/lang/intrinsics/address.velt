@@ -1,0 +1,157 @@
+// velt/lang/intrinsics (internal): memory at an address, for velt/ffi's raw reads of C memory
+// (docs/internals/design/c-ffi.md) and std's own runtime code (the async executor,
+// docs/internals/design/intrinsics.md "Memory at an address"). The public surface is velt/ffi's
+// unsafe functions.
+
+import { intrinsic } from "./decorators";
+import type { Ptr } from "velt/ffi/ptr";
+import type { Copied } from "./modes";
+
+/**
+ * The `T` (a number type or `bool`) at `address`, unchecked. Unsafe: a `T` must be there.
+ */
+@intrinsic
+export declare unsafe function addressLoad<T>(address: usize): T;
+
+/**
+ * An array of the `length` `T`s (a number type, `bool`, or `string`s that own nothing: static or
+ * inline ones) at `address` that does not own them:
+ * dropping it frees nothing. Unsafe: the memory must be there, aligned for `T`, and stay there
+ * and unchanged for as long as the array or a `shared` handle of it lives; the array must never
+ * be written or grown, so hand it out only as `shared<T[]>`.
+ */
+@intrinsic
+export declare unsafe function addressArray<T>(address: usize, length: usize): T[];
+
+/**
+ * As `addressArray`, with an owner that is told when the array is dropped: `owner` is the
+ * address of a block whose first word is the address of a function C can call with the block
+ * (`fnAddress`, or `exportedAddress` of an `@export` function), and dropping the array calls
+ * it, once. A copy of the array is an ordinary array without an owner. Unsafe: as
+ * `addressArray`, where the memory and the block must stay until that call; the block's
+ * address is not 0 and is below 2^63.
+ */
+@intrinsic
+export declare unsafe function addressArrayOwned<T>(
+  address: usize,
+  length: usize,
+  owner: usize,
+): T[];
+
+/**
+ * Writes `value`, a `T` (a number type or `bool`), at `address`, unchecked. Unsafe: the memory
+ * must be writable and hold a `T` nothing else reads or writes meanwhile.
+ */
+@intrinsic
+export declare unsafe function addressStore<T>(address: usize, value: Copied<T>): void;
+
+/**
+ * Copies the `n` bytes at `src` to `dst` (a memcpy), unchecked. Unsafe: both ranges must be
+ * there, `dst`'s writable and nothing else's meanwhile, and the two must not overlap.
+ */
+@intrinsic
+export declare unsafe function addressCopy(dst: usize, src: usize, n: usize): void;
+
+/**
+ * The integer `T` at `address`, read atomically with ordering `order` (as `Atomic.load`). Unsafe:
+ * an aligned `T` must be there, and every thread must change it atomically.
+ */
+@intrinsic
+export declare unsafe function addressAtomicLoad<T>(
+  address: usize,
+  order: "relaxed" | "acquire" | "seqcst",
+): T;
+
+/**
+ * Makes `value` the integer at `address` atomically (as `Atomic.store`). Unsafe: as
+ * `addressAtomicLoad`.
+ */
+@intrinsic
+export declare unsafe function addressAtomicStore<T>(
+  address: usize,
+  value: Copied<T>,
+  order: "relaxed" | "release" | "seqcst",
+): void;
+
+/**
+ * The read-modify-write `op` of the integer at `address` with `value` (as the `Atomic` method of
+ * that name: add and sub wrap, max and min compare as `T` does); returns the previous value.
+ * Unsafe: as `addressAtomicLoad`.
+ */
+@intrinsic
+export declare unsafe function addressAtomicRmw<T>(
+  address: usize,
+  op: "exchange" | "add" | "sub" | "and" | "or" | "xor" | "max" | "min",
+  value: Copied<T>,
+  order: "relaxed" | "acquire" | "release" | "acqrel" | "seqcst",
+): T;
+
+/**
+ * Makes `value` the integer at `address` if it is `expected`; returns the previous value (as
+ * `Atomic.compareExchange`). Unsafe: as `addressAtomicLoad`.
+ */
+@intrinsic
+export declare unsafe function addressAtomicCas<T>(
+  address: usize,
+  expected: Copied<T>,
+  value: Copied<T>,
+  order: "relaxed" | "acquire" | "release" | "acqrel" | "seqcst",
+  failure: "relaxed" | "acquire" | "seqcst",
+): T;
+
+/**
+ * As `addressAtomicCas`, whether it made the change, which may fail spuriously (as
+ * `Atomic.compareExchangeWeak`). Unsafe: as `addressAtomicLoad`.
+ */
+@intrinsic
+export declare unsafe function addressAtomicCasWeak<T>(
+  address: usize,
+  expected: Copied<T>,
+  value: Copied<T>,
+  order: "relaxed" | "acquire" | "release" | "acqrel" | "seqcst",
+  failure: "relaxed" | "acquire" | "seqcst",
+): bool;
+
+/**
+ * The pointer to `address`, unchecked: velt/ffi's `Ptr.at` and `Ptr.orNull` test for 0 first.
+ * Unsafe: `address` must not be 0 (a `Ptr<T>` is never `NULL`), and a `T` must be there for the
+ * code that reads or writes through it.
+ */
+@intrinsic
+export declare unsafe function ptrFromAddress<T>(address: usize): Ptr<T>;
+
+/** The address `p` holds, 0 for `null` (velt/ffi's `Ptr.addressOf`). */
+@intrinsic
+export declare function ptrToAddress<T>(p: Ptr<T> | null): usize;
+
+/**
+ * The `S` at `p`'s address plus `index` times `S`'s size (velt/ffi's `Ptr.read`): `S` a number
+ * type, `bool`, a C pointer or a C struct. A pointer in it declared non-null that is `NULL`
+ * stops the program. Unsafe: an `S` must be there.
+ */
+@intrinsic
+export declare unsafe function ptrRead<S>(p: Ptr<S>, index: usize): S;
+
+/**
+ * Writes `s` where `ptrRead` reads (velt/ffi's `Ptr.write`). Unsafe: the memory must be
+ * writable and hold an `S` nothing else reads or writes meanwhile.
+ */
+@intrinsic
+export declare unsafe function ptrWrite<S>(p: Ptr<S>, index: usize, s: Copied<S>): void;
+
+/**
+ * `value`, which C wrote (velt/ffi's `Out.value`): a pointer in it declared non-null that is
+ * `NULL` stops the program, naming the field, as for `ptrRead`. A value holding none passes as it
+ * is, at no cost.
+ */
+@intrinsic
+export declare function cArrived<T>(value: T): T;
+
+/**
+ * The address of the C function of `f`, a function decorated `@export("c_name")` (velt/ffi), for
+ * a C API that takes a function pointer (`pthread_create`'s start routine, a callback). Unsafe:
+ * C calls it with whatever arguments it has, which the exported function's C signature must
+ * describe. Its argument names the function; anything else is an error.
+ */
+@intrinsic
+export declare unsafe function exportedAddress<F>(f: F): usize;

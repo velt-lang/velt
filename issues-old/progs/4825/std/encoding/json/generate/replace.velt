@@ -1,0 +1,419 @@
+// velt/encoding/json (internal): the generators of `replaceJson<T>`, `replaceJsonPlain<T>` and
+// `replaceJsonTop<T>` (generated.velt), the typed part of the walk of `JSON.stringify(value,
+// replacer)` (replace_ops.velt): one function per type that calls the value's `toJSON(key)`,
+// passes the replacer the value as `writeJsonRaw` writes it, and, while the replacer returns
+// that view unedited, goes on through the value's members in the order `writeJson` writes them.
+// `replaceJsonPlain` is the same after a `toJSON` has run: what it returned is not converted
+// again.
+
+import { InstanceRequest, Model, Output, Type } from "velt/generate";
+import {
+  className,
+  dynamicArms,
+  genericTest,
+  hidden,
+  isDynamic,
+  isRecursive,
+  rawEmpty,
+  toJsonMethod,
+  writable,
+  writesEmpty,
+} from "velt/encoding/json/generate/facts";
+import { ownRecordHook, ownRecordTest, ownToJson } from "velt/encoding/json/generate/own_hook";
+import { unwritten, unwrittenTest } from "velt/encoding/json/generate/unwritten";
+import { stringifyProblem } from "velt/encoding/json/generate/check";
+import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
+import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
+import { isError, writeRawBody } from "velt/encoding/json/generate/write";
+
+/** The parameters of a generated walk function: value, key, view, replacer, depth. */
+class Walk {
+  v: string;
+  key: string;
+  raw: string;
+  f: string;
+  depth: string;
+
+  constructor(v: string, key: string, raw: string, f: string, depth: string) {
+    this.v = v;
+    this.key = key;
+    this.raw = raw;
+    this.f = f;
+    this.depth = depth;
+  }
+}
+
+/**
+ * The replacer's view of `v`, a number, a string or a boolean of type `t`, made from the value
+ * itself: empty when `t` is none of them. Never taken from its parent's view, which was written
+ * before the replacer ran for the parent, and for any member before this one: the replacer may
+ * have changed `v` since through another object holding it, and Node passes what it holds now.
+ */
+function scalarView(t: Type, v: string): string {
+  if (t.kind == "string" || t.kind == "boolean") {
+    return `JsonValue.of(${v})`;
+  }
+  if (t.kind != "number") {
+    return "";
+  }
+  if (t.repr == "f64" || t.repr == "f32" || t.repr == "f16" || t.repr == "bf16") {
+    return `jsonFloatView(${v} as f64)`;
+  }
+  return t.repr.startsWith("u") ? `jsonUintView(${v} as u64)` : `jsonIntView(${v} as i64)`;
+}
+
+/**
+ * The call that walks `v` of model type `id` under `key` (`raw`: its view, or `null`); `hook`:
+ * its `toJSON` is still to run.
+ */
+function walkCall(
+  out: Output,
+  model: Model,
+  id: i64,
+  hook: bool,
+  v: string,
+  key: string,
+  raw: string,
+  w: Walk,
+  depth: string,
+): string {
+  const t = model.type(id);
+  if (isDynamic(t)) {
+    return `replaceJsonAny(${v}, ${key}, ${raw}, ${w.f}, ${depth}, ${hook})`;
+  }
+  if (t.kind == "interface") {
+    return `replaceJsonAny(dynamicOf(${v}), ${key}, ${raw}, ${w.f}, ${depth}, ${hook})`;
+  }
+  const scalar = scalarView(t, v);
+  if (scalar.length > 0) {
+    // No `toJSON` to call and no members: the replacer, with what it returns walked as JSON.
+    return `jsonReplaced(${key}, ${scalar}, ${w.f}, ${depth})`;
+  }
+  const name = out.instance(hook ? "replaceJson" : "replaceJsonPlain", [id]);
+  return `${name}(${v}, ${key}, ${raw}, ${w.f}, ${depth})`;
+}
+
+/** Is a value of `t` walked as an object of its fields (once its `toJSON`, if any, has run)? */
+function hasFields(model: Model, t: Type): bool {
+  const k = t.kind;
+  if (unwritten(t) || (k != "object" && k != "struct" && k != "class")) {
+    return false;
+  }
+  return toJsonMethod(t) < 0 || !rawEmpty(model, t);
+}
+
+/**
+ * Writes the code that returns the walk of a value that is some other type's: a dynamic value,
+ * an option, a `shared`, a union's member, a proxy, a subclass's instance, or what `toJSON`
+ * returns; false when the value itself is what the replacer gets.
+ */
+function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool {
+  const t = model.type(id);
+  const v = w.v;
+  if (isDynamic(t) || t.kind == "interface") {
+    const call = walkCall(out, model, id, hook, v, w.key, w.raw, w, w.depth);
+    out.line(`return ${call};`);
+    return true;
+  }
+  if (t.kind == "option") {
+    out.line(
+      `if (${v} == null) { return jsonReplacedNull(${w.key}, ${w.raw}, ${w.f}, ${w.depth}); }`,
+    );
+    const call = walkCall(out, model, t.args[0], hook, v, w.key, w.raw, w, w.depth);
+    out.line(`return ${call};`);
+    return true;
+  }
+  if (t.kind == "shared") {
+    const call = walkCall(out, model, t.args[0], hook, v, w.key, w.raw, w, w.depth);
+    out.line(`return ${call};`);
+    return true;
+  }
+  if (t.kind == "union") {
+    for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
+      const call = walkCall(out, model, t.arms[i], hook, v, w.key, w.raw, w, w.depth);
+      out.line(`if (__arm(${v}, ${i})) { return ${call}; }`);
+    }
+    out.line(`return undefined;`);
+    return true;
+  }
+  if (ownRecordHook(model, t)) {
+    const call = `replaceJsonAny(jsonHeld(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (${ownRecordTest(v)}) { return ${call}; }`);
+  }
+  if (t.kind == "record" && isDynamic(model.type(t.args[1]))) {
+    // A record view (`x as Record<string, any>`): the `any` it views, as `writeJson` writes it.
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (recordViewIs(${v})) { return ${call}; }`);
+    return false;
+  }
+  if (t.kind == "record" && t.mayBeProxy) {
+    // One of a proxy with other values: what its traps give, their errors kept.
+    const call = walkCall(out, model, id, hook, "plain", w.key, w.raw, w, w.depth);
+    out.line(`if (recordViewIs(${v})) {`);
+    out.line(`let plain = ${v};`);
+    out.line(`try {`);
+    out.line(`plain = ${v}[RECORD_JSON]();`);
+    out.line(`} catch (e) {`);
+    out.line(`jsonWalkThrew(e, false);`);
+    out.line(`}`);
+    out.line(`return ${call};`);
+    out.line(`}`);
+    return false;
+  }
+  const classLike = t.kind == "object" || t.kind == "struct" || t.kind == "class";
+  if (!classLike && !writesEmpty(t) && t.kind != "date" && t.kind != "opaque") {
+    return false;
+  }
+  if (t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
+    // JSON data: its `toJSON()` is its text, as `writeJson` writes it; its members are replaced.
+    return false;
+  }
+  // An Error's enumerable fields, including a name set later, are known at run time.
+  if (ownToJson(model, t) || isError(model, t)) {
+    out.line(
+      `return replaceJsonAny(jsonHeld(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook});`,
+    );
+    return true;
+  }
+  if (t.mayBeProxy) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (isProxy(${v})) { return ${call}; }`);
+  }
+  if (t.keepsKeys) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (keepsKeys(${v})) { return ${call}; }`);
+  }
+  const generic = genericTest(model, t, v);
+  if (generic.length > 0) {
+    const call = `replaceJsonAny(dynamicOf(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook})`;
+    out.line(`if (${generic}) { return ${call}; }`);
+  }
+  // A class value is walked as its dynamic class, most derived first (as `writeJson` writes it).
+  for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
+    const s = model.type(t.subclasses[i]);
+    if (!writable(model, s.id, [])) {
+      continue;
+    }
+    const call = walkCall(out, model, s.id, hook, v, w.key, w.raw, w, w.depth);
+    out.line(`if (${v} instanceof ${className(s)}) { return ${call}; }`);
+  }
+  const m = toJsonMethod(t);
+  if (hook && m >= 0) {
+    const ret = t.methods[m].ret;
+    const arg = t.methods[m].params > 0 ? w.key : "";
+    // What it throws ends the walk, when the walk may throw it (std/lang/hooks/json_fault.velt).
+    const called = out.fresh("called");
+    out.line(`let ${called} = false;`);
+    out.line(`try {`);
+    out.line(`const j = ${v}.toJSON(${arg});`);
+    out.line(`${called} = true;`);
+    // What it returns is walked as it is (`return this` too): its own `toJSON` isn't called.
+    const call = walkCall(out, model, ret, false, "j", w.key, "null", w, w.depth);
+    out.line(`return ${call};`);
+    out.line(`} catch (e) {`);
+    out.line(`jsonWalkThrew(e, ${called});`);
+    out.line(`}`);
+    return true;
+  }
+  return false;
+}
+
+/** The body of `replaceJson` (`hook`) or `replaceJsonPlain`. */
+function body(req: InstanceRequest, out: Output, hook: bool): void {
+  const model = req.model;
+  const id = req.args[0];
+  const t = model.type(id);
+  const p = req.params;
+  const w = new Walk(p[0], p[1], p[2], p[3], p[4]);
+  const v = w.v;
+  out.line(`jsonReplacerDepth(${w.depth});`);
+  if (dispatch(out, model, id, hook, w)) {
+    return;
+  }
+  const k = t.kind;
+  // Plain data too is walked through the value, not its view: the replacer may change a member
+  // through another object holding it before the walk reaches it, and Node writes what it holds
+  // then (#3943).
+  const container = k == "array" || k == "tuple" || k == "record" || hasFields(model, t);
+  const leaf =
+    k == "number" ||
+    k == "string" ||
+    k == "boolean" ||
+    k == "literal" ||
+    k == "enum" ||
+    k == "never" ||
+    unwritten(t) ||
+    k == "opaque" ||
+    k == "date" ||
+    writesEmpty(t) ||
+    k == "class" ||
+    k == "object" ||
+    k == "struct";
+  if (!container && !leaf) {
+    // No JSON form: sema reports the call that needs it (the code is never run).
+    const msg = out.literal(`JSON.stringify of \`${t.display}\``);
+    out.line(`panic(${msg});`);
+    return;
+  }
+  // The replacer's view: its parent's holds it, or it is written now (a number, a string or a
+  // boolean is made from the value: what the parent's view holds of it may be out of date).
+  const scalar = scalarView(t, v);
+  if (scalar.length > 0) {
+    out.line(`const view = ${scalar};`);
+  } else if (k == "date" && !hook) {
+    // What a `toJSON` returned is not converted again: a `Date` has no enumerable own
+    // properties, as in Node.
+    out.line(`const view = ${w.raw} ?? JsonValue.object();`);
+  } else {
+    const write = out.instance("writeJsonRaw", [id]);
+    out.line(`let text = "";`);
+    out.line(`if (${w.raw} == null) {`);
+    out.line(`const sb = new StringBuilder();`);
+    out.line(`${write}(sb, ${v}, ${w.key});`);
+    out.line(`text = sb.take();`);
+    out.line(`}`);
+    out.line(`const view = jsonReplacerView(${w.raw}, text);`);
+  }
+  out.line(`const r = ${w.f}(${w.key}, view);`);
+  out.line(`if (r == undefined) { return undefined; }`);
+  if (!container) {
+    out.line(`return jsonReplacedMembers(r, ${w.f}, ${w.depth});`);
+    return;
+  }
+  out.line(
+    `if (!jsonReplacerKept(r, view)) { return jsonReplacedMembers(r, ${w.f}, ${w.depth}); }`,
+  );
+  const d = `${w.depth} + 1`;
+  // A value that can contain itself is on the visit stack while its members are walked: met
+  // again in them (the replacer kept it), it is Node's circular-structure `TypeError`. So is
+  // every class instance, which a replacer can return a new value holding (`{ up: root }` for a
+  // member of `root`) whatever its own type holds (#3943).
+  const recursive = isRecursive(model, t) || k == "class";
+  if (recursive) {
+    out.line(`jsonWalkEnter(identity(${v}));`);
+  }
+  if (k == "array" || k == "tuple") {
+    out.line(`const out = JsonValue.array();`);
+    if (k == "array") {
+      // The length is read once, as Node reads it: an element the replacer adds meanwhile is
+      // not written, and one it takes away (through another object holding the array) is
+      // `undefined` to the replacer, `null` in the text.
+      out.line(`const n = ${v}.length;`);
+      out.line(`for (let i = 0; i < n; i++) {`);
+      out.line(
+        `if (i >= ${v}.length) { pushRevived(out, jsonReplaced(\`\${i}\`, JsonValue.of(null), ${w.f}, ${d})); continue; }`,
+      );
+      const call = walkCall(out, model, t.args[0], true, `${v}[i]`, "`${i}`", "view.at(i)", w, d);
+      out.line(`pushRevived(out, ${call});`);
+      out.line(`}`);
+      if (recursive) {
+        out.line(`jsonWalkLeave(identity(${v}));`);
+      }
+    } else {
+      for (let i: i64 = 0; i < (t.args.length as i64); i++) {
+        const key = out.literal(`${i}`);
+        const call = walkCall(
+          out,
+          model,
+          t.args[i],
+          true,
+          `${v}[${i}]`,
+          key,
+          `view.at(${i})`,
+          w,
+          d,
+        );
+        out.line(`pushRevived(out, ${call});`);
+      }
+    }
+    out.line(`return out;`);
+    return;
+  }
+  out.line(`const out = JsonValue.object();`);
+  if (k == "record") {
+    const vt = model.type(t.args[1]);
+    entryLoop(out, v, vt, true);
+    const left = unwrittenTest(out, model, vt, "x");
+    if (left.length > 0) {
+      const name = "`${k}`";
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); continue; }`);
+    }
+    const [ks, wid] = entryRead(out, model, model.type(t.args[0]), t.args[1]);
+    const call = walkCall(out, model, wid, true, "x", ks, `view.get(${ks})`, w, d);
+    out.line(`setRevived(out, ${ks}, ${call});`);
+    out.line(`}`);
+    if (recursive) {
+      out.line(`jsonWalkLeave(identity(${v}));`);
+    }
+    out.line(`return out;`);
+    return;
+  }
+  for (const f of writtenFields(model, t, true)) {
+    const name = out.literal(f.name);
+    const [x, test, wid] = fieldRead(out, model, f, v);
+    const view = `view.get(${name})`;
+    const left = f.isGetter ? "" : unwrittenTest(out, model, model.type(f.type), x, f.optional);
+    if (left.length > 0) {
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); }`);
+    }
+    if (!f.isGetter && hidden(model, f)) {
+      continue;
+    }
+    const call =
+      wid < 0
+        ? `replaceJsonAny(${x}, ${name}, ${view}, ${w.f}, ${d}, true)`
+        : walkCall(out, model, wid, true, x, name, view, w, d);
+    if (test.length > 0) {
+      out.line(`if (${test}) { setRevived(out, ${name}, ${call}); }`);
+    } else {
+      out.line(`setRevived(out, ${name}, ${call});`);
+    }
+  }
+  if (recursive) {
+    out.line(`jsonWalkLeave(identity(${v}));`);
+  }
+  out.line(`return out;`);
+}
+
+/** The generator of `writeJsonRaw<T>(w, value, key)`: the replacer's view of a value. */
+export function writeJsonRaw(req: InstanceRequest, out: Output): void {
+  writeRawBody(req, out);
+}
+
+/** The generator of `replaceJson<T>(value, key, raw, replacer, depth)`. */
+export function replaceJson(req: InstanceRequest, out: Output): void {
+  body(req, out, true);
+}
+
+/** The generator of `replaceJsonPlain<T>(value, key, raw, replacer, depth)`. */
+export function replaceJsonPlain(req: InstanceRequest, out: Output): void {
+  body(req, out, false);
+}
+
+/**
+ * The generator of `replaceJsonTop<T>(value: T, replacer)`, what `JSON.stringify(value,
+ * replacer)` calls: what `writeJsonTop` checks, then the walk from the key `""`.
+ */
+export function replaceJsonTop(req: InstanceRequest, out: Output): void {
+  const model = req.model;
+  const id = req.args[0];
+  const t = model.type(id);
+  const v = req.params[0];
+  const f = req.params[1];
+  const problem = stringifyProblem(model, id);
+  if (problem.length > 0) {
+    out.error(problem, -1);
+    return;
+  }
+  if (isDynamic(t)) {
+    out.line(`checkJsonTop(${v});`);
+  }
+  for (const i of dynamicArms(model, t)) {
+    out.line(`if (__arm(${v}, ${i})) { checkJsonTop(${v}); }`);
+  }
+  const w = new Walk(v, `""`, "null", f, "0");
+  const call = walkCall(out, model, id, true, v, `""`, "null", w, "0");
+  out.line(`return jsonReplacedText(${call});`);
+}

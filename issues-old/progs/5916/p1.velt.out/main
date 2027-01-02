@@ -1,0 +1,3 @@
+p1.velt:2:15: error: the type `{ type: string }` does not implement `{ type: "x" | "y" }`
+  = note: required by `A extends { type: "x" | "y" }` of function `k`
+exit 1

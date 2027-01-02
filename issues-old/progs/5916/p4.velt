@@ -1,0 +1,2 @@
+function by<T extends { kind: string }>(xs: T[], k: string): T[] { return xs.filter((x) => { const kk: T["kind"] = x.kind; return kk === k; }); }
+console.log(by([{ kind: "a" }], "a").length);

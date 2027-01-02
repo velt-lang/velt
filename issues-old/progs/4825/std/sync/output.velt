@@ -1,0 +1,32 @@
+// velt/sync (internal): what this thread printed, made visible before a hand-off to another task
+// (#249, #2771). stdout is buffered per thread (std/lang/hooks/stdout_buffer.velt) and the buffer
+// is published at the end of every poll; a hand-off (a channel send or close, room a receive frees
+// in a bounded channel, a `HandOff.give` or `end`) can be seen by a task on another worker before
+// that, so a line logged before it would print after what the other task prints next.
+//
+// Only a thread that wrote to stdout since its last publish here has anything to publish: every
+// write of stdout from compiled code marks the thread first (`stdoutWritten`,
+// velt/lang/hooks/process), so a hand-off reads one thread-local `bool` and goes on when it is
+// clear. std/imports.velt picks output_wasm.velt on WebAssembly.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import { clearStdoutWritten, stdoutWrittenSince } from "velt/lang/hooks/process";
+import { publishOutput as publishBuffered } from "velt/lang/hooks/stdout";
+
+/**
+ * Makes what this thread printed visible: before a change another task may see at once. A thread
+ * that wrote nothing since pays one load and a branch.
+ */
+@inline("always")
+export function publishOutput(): void {
+  if (stdoutWrittenSince()) {
+    publishMarked();
+  }
+}
+
+/** [`publishOutput`] once the mark is seen set: out of line, so a hand-off keeps its shape. */
+@noInline
+function publishMarked(): void {
+  clearStdoutWritten();
+  publishBuffered();
+}

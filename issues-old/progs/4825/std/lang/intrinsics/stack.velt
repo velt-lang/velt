@@ -1,0 +1,11 @@
+// velt/lang/intrinsics (internal): where the calling function's stack frame is, for std's checks
+// of how much of the thread's stack is left (std/lang/hooks/stack.velt).
+
+import { intrinsic } from "./decorators";
+
+/**
+ * An address in the calling function's stack frame (its caller's, when the call is inlined): the
+ * address of a local the call takes for it. Compared with the thread's stack bounds only.
+ */
+@intrinsic
+export declare function frameAddress(): usize;

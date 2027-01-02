@@ -1,0 +1,479 @@
+// velt/lang/hooks (internal): the operations on `any` that a proxy answers with its traps, which
+// sema calls in a program that has loaded `Proxy` (std/prelude/global/proxy.velt) instead of the
+// hooks of any_object.velt: a spread, `Object.hasOwn`, `Object.values` / `entries` and
+// `delete` of an `any`; the operations whose key is a symbol constant (`p[KEY]`, `KEY in p`,
+// `delete p[KEY]`, `Object.hasOwn(p, KEY)`); and `new Proxy(target, handler)` with a handler typed
+// `any` (issue #823; https://veltlang.com/docs/reference/types/ "Proxy and Reflect").
+//
+// A symbol constant names a member of a typed value by its key name (U+FFFF and `Symbol(d)`,
+// velt_sema's `symbols.rs`); sema passes both that name and the symbol itself, so a plain value
+// is read by the name, as before, and a proxy's trap sees the symbol, as in JavaScript.
+
+import { PropertyDescriptor, Proxy, ProxyHandler, Reflect, symbolKeyName } from "velt/lang/proxy";
+import {
+  anyDeleteMember,
+  anyDeletePlain,
+  anyEntries,
+  anyHasOwn,
+  anyValues,
+  keySpellsSymbol,
+  restAny,
+  spreadAny,
+} from "velt/lang/hooks/any_object";
+import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
+import { arrayIndexKey, deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
+import { proxyKey } from "velt/lang/proxy/keys";
+import {
+  proxyEntries,
+  proxyRest,
+  proxyValues,
+  restWithSymbols,
+  spreadNamed,
+  spreadProxy,
+  spreadRecordSymbols,
+  spreadSource,
+} from "velt/lang/hooks/proxy_spread_any";
+import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
+import {
+  PROXY_DELETE,
+  PROXY_GET,
+  PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
+  PROXY_HAS,
+  PROXY_HAS_OWN,
+  PROXY_IS_ARRAY,
+  PROXY_KEYS,
+  PROXY_OWN_KEYS,
+  PROXY_SELF,
+  PROXY_SET,
+  RECORD_SET_SYM,
+  RECORD_SYM_DELETE,
+  RECORD_SYM_GET,
+  RECORD_SYM_HAS,
+  RECORD_SYM_SET,
+} from "velt/lang/hooks/keys";
+
+/**
+ * `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`, and the
+ * symbol keys of a record. Those of another object are members, which the compiler asks for
+ * (`spreadAnySym`). `o` is not narrowed: that would box the `Proxy` again (`proxyEntries`).
+ */
+export function spreadAnyProxy(r: Record<string, any>, o: any): void {
+  let proxy = o instanceof Proxy;
+  if (stdUsed("proxy") && proxy) {
+    return spreadProxy(r, share(o), share(o), null);
+  }
+  spreadAny(r, o);
+  if (o instanceof Record) {
+    spreadRecordSymbols(r, o as any, null);
+  }
+}
+
+/** The part of `{ ...o }` into `r` that is the symbol keys of the record `o` was converted from. */
+export function spreadAnySource(r: Record<string, any>, o: any): void {
+  if (stdUsed("extraSource")) {
+    spreadSource(r, o, o, null);
+  }
+}
+
+/**
+ * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
+ * member `name` of some object type of the program: a field of `o`, or a key it keeps; of a proxy, a
+ * field of its target.
+ */
+export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
+  spreadNamed(r, o, name, key);
+}
+
+/** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */
+export function restAnyProxy(o: any, taken: any): any {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return proxyRest(recv, taken);
+  }
+  return restWithSymbols(restAny(o, taken), recv, taken);
+}
+
+/** `spreadAnySym` into `rest`, the object of a rest pattern. */
+export function restAnySym(rest: any, o: any, name: string, key: symbol): void {
+  if (rest instanceof Record) {
+    spreadNamed(rest as Record<string, any>, o, name, key);
+  }
+}
+
+/** `Object.hasOwn(o, k)` of an `any` `o`: a proxy's `getOwnPropertyDescriptor` trap. */
+export function anyHasOwnProxy(o: any, key: string | symbol): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_HAS_OWN](key);
+  }
+  if (stdUsed("proxy") && arrayIndexKey(o, key)) {
+    // An element, which may be a hole an array method on a proxy made (velt/lang/proxy/array).
+    return Reflect.getOwnPropertyDescriptor(o, key) !== undefined;
+  }
+  return anyHasOwn(o, key);
+}
+
+/** `Object.values(o)` of an `any` `o`. */
+export function anyValuesProxy(o: any): any[] {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return proxyValues(o, recv);
+  }
+  return anyValues(o);
+}
+
+/** `Object.entries(o)` of an `any` `o`. */
+export function anyEntriesProxy(o: any): [string, any][] {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return proxyEntries(o, recv, null);
+  }
+  return anyEntries(o);
+}
+
+/**
+ * `o.key` of a class getter `key` on a class instance brand that holds a typed proxy (velt_sema
+ * `proxy_getters.rs`): the `get` trap's answer.
+ */
+export function brandGetterRead(o: any, key: string): any {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    const recv: any = o;
+    return o[PROXY_GET](key, recv);
+  }
+  return o[key];
+}
+
+/** `o[KEY]` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
+export function anyGetSym(o: any, name: string, key: symbol): any {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_GET](key, recv);
+  }
+  if (o instanceof Record) {
+    // A record's symbol table (std/lang/record/reflect.velt).
+    return o[RECORD_SYM_GET](key);
+  }
+  askSymbol(key);
+  return o[name];
+}
+
+/**
+ * `o[k]` of an `any` `o` with a key that is a symbol or `string | symbol` at run time (held
+ * as an `any`): a symbol as `anyGetSym`, with the member name it keys on a typed value.
+ */
+export function anyGetKey(o: any, k: any): any {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    return anyGetSym(o, symbolKeyName(s), s);
+  }
+  return o[k];
+}
+
+/** `o[k] = v` of an `any` `o` with a key as `anyGetKey` takes it. */
+export function anySetKey(o: any, k: any, v: any): void {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    anySetSym(o, symbolKeyName(s), s, v);
+    return;
+  }
+  o[k] = v;
+}
+
+/** `anySetKey` where a `catch` takes a `TypeError` (see `anySetSymOrThrow`). */
+export function anySetKeyOrThrow(o: any, k: any, v: any): void {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    anySetSymOrThrow(o, symbolKeyName(s), s, v);
+    return;
+  }
+  if (stdUsed("proxy") && typeof k === "string" && o instanceof Proxy) {
+    const key = k as string;
+    const recv: any = o;
+    if (!o[PROXY_SET](key, v, recv)) {
+      throw new TypeError(proxySetRefused(o, k));
+    }
+    return;
+  }
+  o[k] = v;
+}
+
+/** `k in o` of an `any` `o` with a key as `anyGetKey` takes it. */
+export function anyHasKey(o: any, k: any): boolean {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    return anyHasSym(o, symbolKeyName(s), s);
+  }
+  // A proxy's `has` trap answers for any string.
+  return k in o && (o instanceof Proxy || !keySpellsSymbol(o, k));
+}
+
+/** `delete o[k]` of an `any` `o` with a key as `anyGetKey` takes it (strict code). */
+export function anyDeleteKey(o: any, k: any): boolean {
+  if (typeof k === "symbol") {
+    const s = k as symbol;
+    return anyDeleteSym(o, symbolKeyName(s), s);
+  }
+  if (stdUsed("proxy")) {
+    return Reflect.deleteProperty(o, k);
+  }
+  return anyDeletePlain(o, proxyKey(k));
+}
+
+/** `o[KEY] = v` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
+export function anySetSym(o: any, name: string, key: symbol, v: any): void {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    if (!o[PROXY_SET](key, v, recv)) {
+      panic(`TypeError: ${proxySetRefused(o, key)}`);
+    }
+    return;
+  }
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  askSymbol(key);
+  o[name] = v;
+}
+
+/**
+ * `anySetSym` in a function whose `catch` takes a `TypeError` (velt_vir `fault_variants.rs`,
+ * #3917): a `set` trap answering `false` throws Node's `TypeError` instead of stopping.
+ */
+export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): void {
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    if (!o[PROXY_SET](key, v, recv)) {
+      throw new TypeError(proxySetRefused(o, key));
+    }
+    return;
+  }
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  if (!anyTrySet<bool, string>(o, name, v)) {
+    throw new TypeError(anyTrySet<string, string>(o, name, undefined));
+  }
+}
+
+/** `KEY in o` of an `any` `o` with a symbol constant `KEY` naming the member `name`. */
+export function anyHasSym(o: any, name: string, key: symbol): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_HAS](key);
+  }
+  if (o instanceof Record) {
+    return o[RECORD_SYM_HAS](key) as boolean;
+  }
+  askSymbol(key);
+  return name in o;
+}
+
+/** `delete o[KEY]` of an `any` `o` with a symbol constant `KEY` (strict code). */
+export function anyDeleteSym(o: any, name: string, key: symbol): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_DELETE](key);
+  }
+  if (o instanceof Record) {
+    return o[RECORD_SYM_DELETE](key) as boolean;
+  }
+  askSymbol(key);
+  return anyDeleteMember(o, name);
+}
+
+/** `anyDeleteSym` where a `catch` takes a `TypeError` (see `anyDeleteProxyOrThrow`). */
+export function anyDeleteSymOrThrow(o: any, name: string, key: symbol): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    deleteOrThrow(o, key);
+    return true;
+  }
+  return anyDeleteSym(o, name, key);
+}
+
+/** `Object.hasOwn(o, KEY)` of an `any` `o` with a symbol constant `KEY`. */
+export function anyHasOwnSym(o: any, name: string, key: symbol): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_HAS_OWN](key);
+  }
+  if (anyHasOwn(o, key)) {
+    return true;
+  }
+  // One an object converted from a record keeps in its source.
+  if (!stdUsed("extraSource") || typeof o !== "object" || sourceOf(o) === undefined) {
+    return false;
+  }
+  askSymbol(key);
+  return name in o;
+}
+
+/**
+ * `new Proxy(target, handler)` with a handler typed `any`: a proxy whose traps call the
+ * handler's own (`handler.get(target, key, receiver)`, ...), each one the handler has when the
+ * proxy is made.
+ */
+export function proxyNewAny(target: any, handler: any): any {
+  if (
+    target === null ||
+    (typeof target !== "object" && typeof target !== "function") ||
+    handler === null ||
+    (typeof handler !== "object" && typeof handler !== "function")
+  ) {
+    panic("TypeError: Cannot create proxy with a non-object as target or handler");
+  }
+  const h: ProxyHandler<any> = {
+    get:
+      "get" in handler
+        ? (t: any, k: string | symbol, r: any): any => handler.get(t, k, r)
+        : undefined,
+    set:
+      "set" in handler
+        ? (t: any, k: string | symbol, v: any, r: any): boolean =>
+          handler.set(t, k, v, r) ? true : false
+        : undefined,
+    has:
+      "has" in handler
+        ? (t: any, k: string | symbol): boolean => (handler.has(t, k) ? true : false)
+        : undefined,
+    deleteProperty:
+      "deleteProperty" in handler
+        ? (t: any, k: string | symbol): boolean => (handler.deleteProperty(t, k) ? true : false)
+        : undefined,
+    ownKeys: "ownKeys" in handler ? (t: any): any => handler.ownKeys(t) : undefined,
+    getOwnPropertyDescriptor:
+      "getOwnPropertyDescriptor" in handler
+        ? (
+          t: any,
+          k: string | symbol,
+        ): PropertyDescriptor | undefined => handler.getOwnPropertyDescriptor(t, k)
+        : undefined,
+    defineProperty:
+      "defineProperty" in handler
+        ? (t: any, k: string | symbol, d: PropertyDescriptor): boolean =>
+          handler.defineProperty(t, k, d) ? true : false
+        : undefined,
+  };
+  noteStdUse("proxy");
+  return new Proxy(target, h);
+}
+
+/**
+ * `proxyNewAny` in a function whose `catch` takes a `TypeError` (velt_vir `fault_variants.rs`,
+ * #3917): a target or handler that is no object throws Node's `TypeError` instead of stopping.
+ */
+export function proxyNewAnyOrThrow(target: any, handler: any): any {
+  if (
+    target === null ||
+    (typeof target !== "object" && typeof target !== "function") ||
+    handler === null ||
+    (typeof handler !== "object" && typeof handler !== "function")
+  ) {
+    throw new TypeError("Cannot create proxy with a non-object as target or handler");
+  }
+  return proxyNewAny(target, handler);
+}
+
+/**
+ * `Object.prototype.hasOwnProperty` read as a value (`const hasOwn =
+ * Object.prototype.hasOwnProperty`): `hasOwn.call(o, k)` is `Object.hasOwn(o, k)`.
+ */
+export class HasOwnPropertyProxy {
+  /** Whether `o` has the own property `key`. */
+  call(o: any, key: string | symbol): boolean {
+    return anyHasOwnProxy(o, key);
+  }
+}
+
+/**
+ * `Object.keys(x)` of a typed proxy `x` (velt_sema tests `Intrinsic::IsTypedProxy` first): the
+ * keys its traps list (`ownKeys`, `getOwnPropertyDescriptor`). A view (`Proxy[PROXY_VIEW]`) is the
+ * object it views once in an `any`: its own keys.
+ */
+export function proxyKeysOf(o: any): string[] {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_KEYS]();
+  }
+  return Object.keys(o);
+}
+
+/**
+ * `f.call(o)` of a class's method read through `any`: a method read as a value has no `this` yet,
+ * so the call reads the member from `o` again, and a proxy's `get` trap would run twice.
+ */
+export function proxyCallCheck(o: any): void {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    panic(
+      "TypeError: calling a method read through a proxy with another `this` is not supported yet (#823)",
+    );
+  }
+}
+
+/** `Array.isArray(o)` of an `any` `o` in a program that has loaded `Proxy`: a proxy of an array is one. */
+export function anyIsArrayProxy(o: any): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_IS_ARRAY]();
+  }
+  return Array.isArray(o);
+}
+
+/**
+ * `"k" in x` of a typed proxy `x` (velt_sema tests `Intrinsic::IsTypedProxy` first): its `has`
+ * trap; of a view, the object it views.
+ */
+export function proxyHas(o: any, k: string): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_HAS](k);
+  }
+  return k in o;
+}
+
+/**
+ * `Object.hasOwn(x, k)` of a typed proxy `x` (velt_sema tests `Intrinsic::IsTypedProxy` first):
+ * its `getOwnPropertyDescriptor` trap for `k`.
+ */
+export function proxyHasOwnOf(o: any, k: string): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_HAS_OWN](k);
+  }
+  // A view: the object it views.
+  return anyHasOwnProxy(o, k);
+}
+
+/**
+ * A typed proxy `x` as the `any` it is (velt_sema tests `Intrinsic::IsTypedProxy` first). `x`
+ * is only borrowed (a returned parameter would be taken over, making its type counted).
+ */
+export function proxyAny(o: any): any {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    return o[PROXY_SELF]();
+  }
+  // A view: the object it views.
+  return o;
+}
+
+/**
+ * The keys `for (const k in o)` of an `any` `o` visits, each tested just before its turn
+ * (`anyForInHas`): a proxy's string keys from its `ownKeys` trap, else `Object.keys(o)`.
+ */
+export function anyForInKeys(o: any): string[] {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    const out: string[] = [];
+    for (const k of o[PROXY_OWN_KEYS]()) {
+      if (typeof k === "string") {
+        out.push(k as string);
+      }
+    }
+    return out;
+  }
+  return Object.keys(o);
+}
+
+/**
+ * Whether `for (const k in o)` visits `k` at its turn: a proxy's `getOwnPropertyDescriptor`
+ * trap finds it enumerable; a plain value's keys were listed when the loop began.
+ */
+export function anyForInHas(o: any, k: string): boolean {
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    const d = o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+    return d !== undefined && d.enumerable === true;
+  }
+  return true;
+}

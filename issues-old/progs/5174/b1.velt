@@ -1,0 +1,11 @@
+class Box<T> { constructor(public v: T) {} }
+function member(o: any): string {
+  try {
+    const u = o as string | Box<number>;
+    return typeof u === "string" ? u : `${u.v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+console.log(member(new Box<string>("x"))); // caught true (a member's own check, #5130)
+console.log(member(7));                     // panic: TypeError: the value is not a string | Box<f64> at …

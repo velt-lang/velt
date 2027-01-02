@@ -1,0 +1,6 @@
+p3.velt:2:98: error: type `null` is not assignable to type `unknown | undefined` (TypeScript's TS2322)
+  = note: make the type allow it: `unknown | null`
+
+p3.velt:2:169: error: mismatched types
+  = note: expected { v?: unknown | undefined }, found { v?: unknown }
+exit 1

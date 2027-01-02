@@ -1,0 +1,3 @@
+type E = { type: "a"; n: number } | { type: "b" };
+const t: E["type"] = "a"; console.log(t); // Node: a
+// velt: error: `an indexed access type` needs an object type; found `E`

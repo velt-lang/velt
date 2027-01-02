@@ -1,0 +1,3 @@
+interface HasId { id: string | number }
+function same<T extends HasId>(t: T, id: T["id"]): boolean { return t.id === id; }
+console.log(same({ id: 2 as string | number, n: "two" }, 2));

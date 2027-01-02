@@ -1,0 +1,11 @@
+// velt/ffi (internal): `HandleClosed`.
+
+/**
+ * Thrown by a use of a `NativeHandle` that was closed (`dispose()`): a call it is passed to, or
+ * its `use`. Never a use of the freed object.
+ */
+export class HandleClosed extends Error {
+  constructor() {
+    super("the native handle was closed");
+  }
+}

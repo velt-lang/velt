@@ -1,0 +1,6 @@
+class Box<T> {
+  constructor(public v: T) {}
+}
+class Mid<V> extends Box<V> {}
+const mn: any = new Mid<number>(4);
+console.log((mn as Box<number>).v);

@@ -1,0 +1,4 @@
+class PBase { a = 1; }
+class PDerived extends PBase { p = Promise.resolve(1); }
+const x: PBase = new PDerived();
+console.log(JSON.stringify(x)); // Node: {"a":1,"p":{}}  Velt: {"a":1}

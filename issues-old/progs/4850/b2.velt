@@ -1,0 +1,8 @@
+interface Idle { readonly state: "idle"; readonly hasValue: false; refresh(): number }
+class Exact {
+  readonly state: "idle" = "idle";
+  readonly hasValue: false = false;
+  refresh(): number { return 1; }
+}
+const e: any = new Exact();
+console.log((e as Idle).state, (e as Idle).refresh());

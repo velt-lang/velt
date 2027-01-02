@@ -1,0 +1,6 @@
+p4.velt:1:39: error: field `data` is not initialized by the constructor of `Bag`
+  = note: assign `this.data = ...` on every path
+
+p4.velt:1:39: error: field `more` is not initialized by the constructor of `Bag`
+  = note: assign `this.more = ...` on every path
+exit 1

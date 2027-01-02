@@ -1,0 +1,4 @@
+class A { x = 1; }
+class B extends A { y = 2; }
+const p: [B, B] = [new B(), new B()];
+console.log((p as readonly (A | B)[]).length);

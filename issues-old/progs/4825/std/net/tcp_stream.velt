@@ -1,0 +1,363 @@
+// velt/net (internal): `TcpStream`, a connected TCP (or TLS) stream: a Copy handle released by
+// `close()` (std/net/index.velt). Its functions come from `#net-tcp`: the runtime's, or with the
+// executor in Velt non-blocking sockets on its reactor (std/net/tcp_sched.velt).
+
+import { unwrapIo } from "velt/native/result";
+import { TryStream } from "velt/net/byte_stream";
+import { checkIo } from "velt/native/status";
+import { tryWriteTo, writeBytesTo } from "velt/net/bytes";
+import { clampTo, toIndex } from "velt/net/offsets";
+import {
+  tcpAbort,
+  tcpAlpn,
+  tcpClose,
+  tcpCloseLingering,
+  tcpEndLingering,
+  tcpDrained,
+  tcpDrainedWithin,
+  tcpLingering,
+  tcpLingers,
+  tcpPark,
+  tcpPeerAddr,
+  tcpRead,
+  tcpReadString,
+  tcpReadable,
+  tcpIsTls,
+  tcpReadableUntil,
+  tcpReadableWithin,
+  tcpShutdown,
+  tcpTryReadInto,
+  tcpTryWriteRange,
+  tcpUnpark,
+  tcpWrite,
+  tcpWriteLater,
+  tcpWriteLaterRange,
+  tcpWriteRange,
+} from "#net-tcp";
+import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+import { AbortSignal } from "velt/task";
+
+/** A time limit as the socket's operations take it: `NaN` is none, as `Infinity`. */
+function asLimit(ms: number): i64 {
+  return (Number.isNaN(ms) ? Infinity : ms) as i64;
+}
+
+/** A connected TCP stream. */
+export struct TcpStream implements TryStream {
+  private handle: u64;
+
+  /** The next 1..max bytes (`max == 0`: up to 64 KiB); an empty array means end of stream. */
+  async read(max: u64 = 0): Promise<u8[]> {
+    return unwrapIo(await tcpRead(this.handle, max));
+  }
+
+  /**
+   * The next chunk as UTF-8 (a character split across reads is completed by the next call,
+   * invalid bytes become U+FFFD); "" means end of stream.
+   */
+  async readString(max: u64 = 0): Promise<string> {
+    return unwrapIo(await tcpReadString(this.handle, max));
+  }
+
+  /**
+   * Reads what has arrived into `buf`, at most `buf.length` bytes, straight from the socket
+   * (nothing is allocated or copied on the way for a plain TCP stream): the number of bytes
+   * read, or `null` at the end of the stream (as Deno's `conn.read`). Waits only when nothing
+   * has arrived yet. An empty `buf` reads nothing and returns 0. Reusing one buffer per
+   * connection, and `subarray` views of what was read, keeps a server from copying its input.
+   */
+  async readInto(buf: Uint8Array): Promise<number | null> {
+    const start = buf.off as u64;
+    const end = (buf.off + buf.len) as u64;
+    if (start === end) {
+      return 0;
+    }
+    while (true) {
+      const n = unwrapIo(tcpTryReadInto(this.handle, buf.buf.bytes, start, end));
+      if (n >= 0) {
+        return n === 0 ? null : n as number;
+      }
+      checkIo(await tcpReadable(this.handle));
+    }
+  }
+
+  /**
+   * Reads what has arrived into `buf[start..end]` without waiting: the number of bytes read,
+   * `0` when nothing has arrived yet (`await readable()`, then try again), or `null` at the end
+   * of the stream. With the executor in Velt, `0` also comes once the task's turn has done its
+   * share of reads (128): `readable()` then lets the other tasks run first, as a wait would. A
+   * plain TCP stream reads straight into `buf`, so a parser can read into its own buffer with
+   * nothing allocated or copied (`readInto` does the waiting for a `Uint8Array`). `RangeError`
+   * for an empty or out-of-range range.
+   */
+  tryRead(buf: u8[] | Uint8Array, start: number = 0, end?: number): number | null {
+    let bytes: u8[];
+    let base: u64 = 0;
+    let len: number;
+    if (buf instanceof Uint8Array) {
+      bytes = buf.buf.bytes;
+      base = buf.off as u64;
+      len = buf.len as number;
+    } else {
+      bytes = buf;
+      len = buf.length as number;
+    }
+    // Indices as JS takes them (truncated, NaN as 0); then the range must be inside `buf`.
+    const from = toIndex(start);
+    const to = end === undefined ? len : toIndex(end);
+    if (!(from >= 0 && from < to && to <= len)) {
+      throw new RangeError(`tryRead: the range ${from}..${to} is empty or outside 0..${len}`);
+    }
+    const n = unwrapIo(
+      tcpTryReadInto(this.handle, bytes, base + (from as u64), base + (to as u64)),
+    );
+    if (n > 0) {
+      return n as number;
+    }
+    return n === 0 ? null : 0;
+  }
+
+  /**
+   * Resolves once a `tryRead` may find data, the end of the stream or an error (it may also
+   * find nothing yet: wait again). Holds no buffer while it waits.
+   */
+  async readable(): Promise<void> {
+    checkIo(await tcpReadable(this.handle));
+  }
+
+  /**
+   * `readable()` with a limit: true once a `tryRead` may find something, false when `ms`
+   * milliseconds passed first or `signal` was aborted. One wait in the runtime, so nothing of it
+   * is left behind (unlike `Promise.race` with a timer): a server waiting for the next request on
+   * each idle connection.
+   */
+  async readableWithin(ms: number, signal: AbortSignal | null = null): Promise<bool> {
+    const h = signal == null ? 0u64 : signal.handle();
+    if (h != 0 && ms < 0 && !tcpIsTls(this.handle)) {
+      // With a signal and no time limit (http-server's wait for the next request on a plain
+      // connection): the source's wait itself, one frame less on each wake.
+      return await tcpReadableUntil(this.handle, h);
+    }
+    return unwrapIo(await tcpReadableWithin(this.handle, ms as i64, h)) == 1;
+  }
+
+  /** The protocol TLS's ALPN chose (`"h2"`), or null (none, not TLS); waits for the handshake. */
+  async alpnProtocol(): Promise<string | null> {
+    const p = unwrapIo(await tcpAlpn(this.handle));
+    return p == "" ? null : p;
+  }
+
+  /** Resolves once every byte is written; `data` is copied at the call. */
+  async write(data: string): Promise<void> {
+    checkIo(await tcpWrite(this.handle, data));
+  }
+
+  /**
+   * Resolves once every byte is written. What the socket takes at the call is written from
+   * `data` itself; only what it cannot take yet is copied.
+   */
+  async writeBytes(data: u8[] | Uint8Array, start: number = 0, end?: number): Promise<void> {
+    if (data instanceof Uint8Array) {
+      const len = data.len as number;
+      const at = data.off as u64;
+      const bytes = data.buf.bytes;
+      const from = at + clampTo(start, len);
+      checkIo(await tcpWriteRange(this.handle, bytes, from, at + clampTo(end ?? len, len)));
+      return;
+    }
+    if (start === 0 && end == null) {
+      checkIo(await writeBytesTo(this.handle, data));
+      return;
+    }
+    const len = data.length as number;
+    const from = clampTo(start, len);
+    checkIo(await tcpWriteRange(this.handle, data, from, clampTo(end ?? len, len)));
+  }
+
+  /**
+   * Writes what the socket takes of `data` right now, without waiting, and returns the number
+   * of bytes written (0 when it takes nothing now, while an earlier `write` is still going on,
+   * for a TLS stream, and after an error, which the next `write` reports). For protocols that
+   * send small messages: when everything was written there is nothing to await.
+   */
+  tryWrite(data: u8[] | Uint8Array, start: number = 0, end?: number): i64 {
+    if (data instanceof Uint8Array) {
+      const len = data.len as number;
+      const at = data.off as u64;
+      const from = at + clampTo(start, len);
+      const to = at + clampTo(end ?? len, len);
+      return tcpTryWriteRange(this.handle, data.buf.bytes, from, to) as i64;
+    }
+    if (start === 0 && end == null) {
+      return tryWriteTo(this.handle, data);
+    }
+    const len = data.length as number;
+    const from = clampTo(start, len);
+    return tcpTryWriteRange(this.handle, data, from, clampTo(end ?? len, len)) as i64;
+  }
+
+  /**
+   * Queues `data` to be sent when the current task next waits (or finishes), together with
+   * everything else it queued until then: one system call where a write each would make
+   * several, and nothing held back past a wait. Returns the number of bytes still to be sent on
+   * this stream; `await drained(max)` keeps that bounded. A `write` goes after what was queued
+   * before it. Throws `IoError` once sending failed (the error a `write` would have reported),
+   * the stream was aborted or the handle closed.
+   */
+  writeLater(data: string): i64 {
+    return unwrapIo(tcpWriteLater(this.handle, data)) as i64;
+  }
+
+  /** `writeLater` of bytes `start..end` of `data` (copied at the call). */
+  writeBytesLater(data: u8[] | Uint8Array, start: number = 0, end?: number): i64 {
+    if (data instanceof Uint8Array) {
+      const len = data.len as number;
+      const at = data.off as u64;
+      const from = at + clampTo(start, len);
+      const to = at + clampTo(end ?? len, len);
+      return unwrapIo(tcpWriteLaterRange(this.handle, data.buf.bytes, from, to)) as i64;
+    }
+    const len = data.length as number;
+    const from = clampTo(start, len);
+    const to = clampTo(end ?? len, len);
+    return unwrapIo(tcpWriteLaterRange(this.handle, data, from, to)) as i64;
+  }
+
+  /**
+   * Resolves once at most `max` bytes queued by `writeLater` (or a `write` after them) are still
+   * to be sent: right away when there are no more, otherwise once the peer has read enough.
+   * Throws `IoError` when sending failed.
+   */
+  async drained(max: number = 0): Promise<void> {
+    checkIo(await tcpDrained(this.handle, (max < 0 ? 0 : max) as u64));
+  }
+
+  /**
+   * `drained(max)` with a limit: true once at most `max` bytes are still to be sent, false when
+   * the peer took none of them for `ms` milliseconds (a client that stopped reading). A peer that
+   * reads slowly keeps it waiting: the time starts again whenever some bytes went out. `Infinity` and `NaN` set no limit. What is
+   * still to be sent stays queued: `abort()` drops it.
+   */
+  async drainedWithin(max: number, ms: number): Promise<bool> {
+    const r = await tcpDrainedWithin(this.handle, (max < 0 ? 0 : max) as u64, asLimit(ms));
+    return unwrapIo(r) == 1;
+  }
+
+  /**
+   * Half-close: the peer reads end of stream, after every byte written or queued (`writeLater`)
+   * before; this side can still read.
+   */
+  shutdown() {
+    checkIo(tcpShutdown(this.handle));
+  }
+
+  /** `shutdown()`, as `ByteStream` has it: a transport that must send something first can wait. */
+  async halfClose(): Promise<void> {
+    this.shutdown();
+  }
+
+  /** This stream, which reads and writes without waiting. */
+  tryStream(): TryStream | null {
+    return this;
+  }
+
+  /** The peer's "ip:port" ("" once the handle is closed). */
+  peerAddr(): string {
+    return tcpPeerAddr(this.handle);
+  }
+
+  /**
+   * Fails the operations in flight on this stream (a `write` to a peer that stopped reading
+   * would otherwise never finish) and every later one, with `IoError` `ECONNRESET`; what is
+   * buffered is dropped, as by Node's `destroy()`, and nothing more is sent or received. The
+   * handle stays open until `close()`.
+   */
+  abort() {
+    tcpAbort(this.handle);
+  }
+
+  /**
+   * Releases the handle: later operations through any copy throw `IoError` `EBADF`, and closing
+   * again does nothing. The socket closes once the operations in flight have finished: what is
+   * buffered is still sent, as by Node's `end()`, and a `write` (or `drained`) waiting for its
+   * bytes succeeds once they are out, or fails with the error that stopped them. To drop them
+   * instead, as Node's `destroy()`, `abort()` first.
+   */
+  close() {
+    tcpClose(this.handle);
+  }
+
+  /**
+   * `close()` for a connection this side ends first, where the peer may still be sending: closed
+   * then, it would be reset, and the peer may lose what it hasn't read yet. The handle is released
+   * as by `close()`; the writing side is shut down (`shutdown()`, if it wasn't), and the socket
+   * reads on, and drops what comes, until the peer closes its side. Bounded: 2 seconds without
+   * input, 10 in all, 16 MiB, and an eighth of the descriptors the process may have open, at most
+   * 256 at once; the oldest is closed for a new one, and where a connection can't be accepted for
+   * lack of descriptors. A program doesn't stay alive for it.
+   */
+  closeLingering() {
+    try {
+      this.shutdown();
+    } catch (e) {
+      // Aborted, or closed already.
+    }
+    this.endLater();
+  }
+
+  /** `closeLingering()` of a stream whose writing side is shut down (std only). */
+  private endLater() {
+    tcpCloseLingering(this.handle);
+  }
+
+  /** Whether the socket is still open after `closeLingering()`. */
+  isLingering(): bool {
+    return tcpLingers(this.handle);
+  }
+
+  /**
+   * The streams of the process whose sockets are open after `closeLingering()`, by their `id()`, the
+   * oldest first: at most 256.
+   */
+  static lingering(): u64[] {
+    return tcpLingering();
+  }
+
+  /** What tells this stream from every other of the process, also once it is closed. */
+  id(): u64 {
+    return this.handle;
+  }
+
+  /**
+   * Closes the socket left open by `closeLingering()` now, as `close()` would have: with input unread
+   * it resets the connection, and what is still queued may not arrive.
+   */
+  endLingering() {
+    tcpEndLingering(this.handle);
+  }
+
+  /**
+   * Hands this idle stream to the process's pool under `key` (std only: `fetch`'s keep-alive
+   * connections; std/net/fd_pool.velt for a socket on the executor's reactor, the runtime's in
+   * a build without it), for `TcpStream.unpark(key)` in any task. This
+   * copy must not be used any more.
+   */
+  private park(key: string) {
+    tcpPark(this.handle, key);
+  }
+
+  /**
+   * The stream most recently parked under `key` that is still open, or null (std only); with
+   * `settled`, only one idle long enough that a close sent right after its last response has
+   * arrived (for a request that may not be sent twice). One idle too long is closed.
+   */
+  private static unpark(key: string, settled: bool = false): TcpStream | null {
+    const h = tcpUnpark(key, settled ? 1 : 0);
+    return h == 0 ? null : { handle: h };
+  }
+
+  /** The stream behind handle `h` (std only: a connect the `fetch` client raced). */
+  private static ofHandle(h: u64): TcpStream {
+    return { handle: h };
+  }
+}

@@ -1,0 +1,4 @@
+b1.velt:15:19: error: cannot use `code` (`GpuCode<(f32) => Vec4f>`) as `GpuCode<any>`
+  = note: TypeScript allows this, but other code still sees `code` as `GpuCode<(f32) => Vec4f>`: storing a `any` that is not a `(f32) => Vec4f` into it through the `GpuCode<any>` would break that
+  = note: create a new `GpuCode<any>` from its fields instead
+exit 1

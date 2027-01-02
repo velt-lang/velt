@@ -1,0 +1,12 @@
+b1.velt:4:27: error: `bad1` cannot initialize module constant `g`: it is async
+  --> b1.velt:2:16: is async
+  = note: module constants are evaluated at each use, so a call that initializes one must have no effects, no loops or recursion, and must not throw or await
+  = note: compute it in `main` and pass it on, or make `g` a function: `function g() { return ...; }`
+
+b1.velt:7:25: error: `bad1` cannot initialize module constant `t`: it is async
+  --> b1.velt:2:16: is async
+  = note: module constants are evaluated at each use, so a call that initializes one must have no effects, no loops or recursion, and must not throw or await
+  = note: compute it in `main` and pass it on, or make `t` a function: `function t() { return ...; }`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

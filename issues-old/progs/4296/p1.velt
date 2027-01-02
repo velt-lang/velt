@@ -1,0 +1,3 @@
+class G { v = 1; } class H extends G {}
+const p = new Proxy<G>(new G(), {}); const a: any = p;
+console.log(p instanceof G, p instanceof H, a instanceof G);

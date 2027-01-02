@@ -1,0 +1,13 @@
+async function worker(name: string, n: number): Promise<string> {
+  for (let i = 0; i < n; i++) { console.log(name, i); await Promise.resolve(); }
+  return name;
+}
+async function main() {
+  const r = await Promise.all([worker("a", 3), worker("b", 3)]);
+  console.log(r);
+  const s = await Promise.allSettled([worker("c", 2), worker("d", 2)]);
+  console.log(s.length);
+  console.log(await Promise.race([worker("e", 3), worker("f", 1)]));
+  console.log(await Promise.any([worker("g", 3), worker("h", 1)]));
+}
+main();

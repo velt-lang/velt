@@ -1,0 +1,14 @@
+b1.velt:3:14: error: mismatched types
+  = note: expected <N>(N, ...N extends "a" ? … : …) => void, found ("a" | "b", ...any[]) => void
+  = note: a value of `<N>(N, ...N extends "a" ? … : …) => void` takes any type arguments at each call; a function of fixed types (`("a" | "b", ...any[]) => void`) is not one: pass a generic function, or a closure that works for every type
+
+b1.velt:5:14: error: mismatched types
+  = note: expected <N>(N, ...N extends "a" ? … : …) => void, found (string, ...any[]) => Promise<void>
+  = note: a value of `<N>(N, ...N extends "a" ? … : …) => void` takes any type arguments at each call; a function of fixed types (`(string, ...any[]) => Promise<void>`) is not one: pass a generic function, or a closure that works for every type
+
+b1.velt:7:14: error: mismatched types
+  = note: expected <N>(N, ...N extends "a" ? … : …) => void, found (string, f64) => void
+  = note: a value of `<N>(N, ...N extends "a" ? … : …) => void` takes any type arguments at each call; a function of fixed types (`(string, f64) => void`) is not one: pass a generic function, or a closure that works for every type
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

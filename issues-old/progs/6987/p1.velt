@@ -1,0 +1,2 @@
+class Stack extends Array<number> { peek(): number { return this[this.length - 1]; } }
+const s = new Stack(); s.push(1); s.push(2); console.log(s.peek(), s.length);

@@ -1,0 +1,7 @@
+b1.velt:12:74: error: `globalThis.counter` has no type: no site asserts one
+  = note: Velt keeps the properties of `globalThis` as typed variables: assert the type where it is used, as in `(globalThis as { counter?: T }).counter`
+
+b1.velt:1:41: error: a mapped type over an array or tuple type is not supported yet (#934)
+  --> b1.velt:10:13: `view` is instantiated here
+  = note: in `view` at this instantiation: `T = f64[]`
+exit 1

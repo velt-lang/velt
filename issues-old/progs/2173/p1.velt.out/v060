@@ -1,0 +1,4 @@
+p1.velt:3:31: error: this generator throws `Error`, which its result type does not declare
+  --> p1.velt:3:4: implements `I.gen` here
+  = note: the error type of an interface's iterator is part of its type, which is fixed before bodies are checked; declare it in the result: `Generator<string, Error>` (and as the error type of the `I` it implements), or catch the error in the generator
+exit 1

@@ -1,0 +1,6 @@
+p1.velt:1:54: error: method `hi` redefines a base class method
+  = note: mark it `override hi(...)`
+
+p1.velt:4:108: error: the type `Br` does not satisfy the constraint `string`
+  = note: required by `T extends string` of function `s`
+exit 1

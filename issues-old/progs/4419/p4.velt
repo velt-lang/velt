@@ -1,0 +1,2 @@
+class Range { static *[Symbol.iterator]() { yield 1; } }
+console.log([...Range]);

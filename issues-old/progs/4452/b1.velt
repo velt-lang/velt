@@ -1,0 +1,4 @@
+const f = (x: number): number => x + k;   // reads `k` before its declaration
+twice(f);                                  // hands it out early
+const k = 1;
+for (let i = 0; i < 20_000_000; i++) s += f(i);   // dominated by `k`'s assignment

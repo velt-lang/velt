@@ -1,0 +1,2 @@
+b6.velt:4:9: error: expected a tuple of type `[]` (0 elements)
+exit 1

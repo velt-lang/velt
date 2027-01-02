@@ -1,0 +1,6 @@
+type H = ((s: string) => any) | ((s: string) => number);
+const h: H = (s: string) => {
+  const c: any = 5;
+  return [s, c];
+};
+console.log(h("in"));

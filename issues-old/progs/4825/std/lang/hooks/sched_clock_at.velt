@@ -1,0 +1,16 @@
+// velt/lang/hooks (internal): the timers' clock (sched_sleep.velt `clock`) read on a worker's own
+// thread into its block, for the look of each round of yields while a timer is set.
+
+import { inline } from "velt/lang/intrinsics";
+import { beforeSinceOriginAt } from "./clock";
+import * as t from "./sched_task";
+
+/**
+ * Is sched_sleep.velt `clock` before `at`, read on worker `e`'s own thread into its block
+ * (`E_CLOCK`): no thread-local buffer to find, for the look of each round of yields while a timer
+ * is set (sched_park.velt `quietNow`).
+ */
+@inline("always")
+export function clockBefore(e: usize, at: u64): bool {
+  return beforeSinceOriginAt(e + t.E_CLOCK, at);
+}

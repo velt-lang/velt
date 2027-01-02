@@ -1,0 +1,4 @@
+q1.velt:1:38: error: cannot infer the type of parameter `n` from its default; write `n: T = ...`
+
+q1.velt:1:52: error: cannot infer the type of field `b` from its initializer; write `b: T = ...`
+exit 1

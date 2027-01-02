@@ -1,0 +1,2 @@
+Uncaught ReferenceError: Cannot access 'w' before initialization at b1.velt:4:57
+exit 1

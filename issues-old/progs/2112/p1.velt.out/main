@@ -1,0 +1,3 @@
+p1.velt:2:26: error: method `put` redefines a base class method
+  = note: mark it `override put(...)`
+exit 1

@@ -1,0 +1,3 @@
+function g<T extends { log: (s: string) => void }>(t: T) { t.log("g"); }
+function f<T extends { log: (s: string) => void }>(t: T) { g(t); }
+f({ log: (s: string) => console.log(s) });

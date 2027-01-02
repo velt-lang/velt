@@ -1,0 +1,4 @@
+interface Row { n: number }
+const o: any = { rows: [{ n: 1, e: 0 }] };
+const t = o as { rows: Row[] }; t.rows = [{ n: 7 }];
+console.log(JSON.stringify(o));

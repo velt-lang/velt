@@ -1,0 +1,10 @@
+p2.velt:1:17: error: `f64[]` is not a class; a class can only extend a class
+
+p2.velt:2:22: error: no method named `push` found for type `L`
+
+p2.velt:1:68: error: cannot iterate over a value of type `L`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+p2.velt:2:57: error: no field `length` on type `L`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

@@ -1,0 +1,4 @@
+const src = Promise.resolve(1);
+const p: Promise<number> = src;
+const c: Promise<number | string> = p;
+c.then((v) => console.log("c1", v));

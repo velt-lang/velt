@@ -1,0 +1,3 @@
+TypeError []
+panic: TypeError: `for...of` over a proxy or a spread of one, whose `get` trap gives `undefined` for `Symbol.iterator`, is not supported yet: reading that method of its target isn't (#823) at b1.velt:12:23
+exit 101

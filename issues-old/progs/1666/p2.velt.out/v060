@@ -1,0 +1,7 @@
+p2.velt:1:13: error: cannot infer type parameter `T` of `JSON.parse`
+  = note: Velt has no `any`: name the type the JSON must have (the data is checked against it): `JSON.parse<User[]>(text)`, or annotate the variable: `const users: User[] = JSON.parse(text)`
+
+p2.velt:2:35: error: `JSON.parse(text, reviver)` is not supported yet: it needs `any` to have its JavaScript meaning (#924)
+  = note: parse the document as a `JsonValue` and revive that: `JSON.parseValue(text).revive((key: string, v: JsonValue) => …)`
+  = note: `JSON.parse`'s second argument is its options (`{ maxDepth, comments, trailingCommas }`)
+exit 1

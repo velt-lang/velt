@@ -1,0 +1,2 @@
+panic: TypeError: adopting a promise held in `any` into a typed async result is not supported yet (#3475) at p1.velt:4:10
+exit 101

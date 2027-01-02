@@ -1,0 +1,275 @@
+// velt/lang/hooks (internal): a promise of the executor in Velt handed to another task
+// (`schedTransfer`, #160, #2854; sched_node.velt has the node's layout).
+//
+// The owner hands the promise over (`spawn(use(p))`, a channel, a captured closure): the other
+// task claims its result. Its transfer glue, kept in the node's head, runs on the result on the
+// task that produces it, as the state finishes, so the other task never sees an object this one
+// still references: a count of 1 stays, a shared object is replaced by a copy (transfer.rs).
+// The node is marked HANDED_OVER, which promise identity and the unhandled-rejection watch read:
+// what happens to the promise from then on is the other task's.
+
+import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nc from "./sched_node_catch";
+import * as lost from "./sched_node_lost";
+import * as hr from "./sched_node_handed";
+import * as nd from "./sched_node";
+import * as rc from "./sched_race";
+import * as x from "./sched_node_ext";
+import * as al from "./sched_share_alias";
+import * as sh from "./sched_share";
+import * as shh from "./sched_share_hand";
+import * as so from "./sched_share_off";
+import * as lf from "./sched_share_leaf";
+import * as ls from "./sched_share_listed";
+import * as t from "./sched_task";
+import * as lt from "./sched_task_lost";
+import * as wk from "./sched_wake";
+
+/** A node's flag: its owner handed it to another task, which claims its result. */
+export const HANDED_OVER: u32 = 2048;
+
+/**
+ * The owner hands promise `f` to another task. A node of this executor keeps `glue` (null:
+ * nothing to transfer) for its task to run on the result as it finishes (`transfer`); a spawned
+ * task's join handle has nothing to transfer (the task's inputs were); a holder of a shared
+ * promise forwards to a proxy (sched_share_hand.velt); a holder of the off-task hub gives the hub
+ * the glue, which makes every holder's result its own (share_off.velt `shareOffTransfer`); a
+ * runtime leaf produces nothing to transfer.
+ */
+export function schedTransfer(f: usize, glue: usize): void {
+  if (m.ld(f) === fnAddress(sh.holderPoll)) {
+    // A holder of a shared promise (sched_share_hand.velt).
+    shh.handOver(f, glue);
+  } else if (lf.isLeaf(f)) {
+    // A shared leaf's holder (sched_share_leaf.velt): its role, which it forwards to, is.
+    shh.handOver(lf.roleOf(f), glue);
+  } else if (rc.isRace(f)) {
+    // A race: the winner's result is a child's (the runtime's `pass_transfer`).
+    const n = rc.childCount(f);
+    for (let i: usize = 0; i < n; i++) {
+      const k = rc.childAt(f, i);
+      if (k !== 0) {
+        schedTransfer(k, glue);
+      }
+    }
+  } else if (so.isOffHolder(f)) {
+    // A holder of a promise shared where no task was current (a C library's thread).
+    so.offTransfer(f, glue);
+  } else {
+    // Anything that isn't a node (a join handle, a runtime leaf) has nothing to transfer.
+    transfer(f, glue, fnAddress(nd.nodePoll));
+  }
+}
+
+/**
+ * The hand-over of promise `f`, if it is a node (its header's poll is `hdrPoll`; false
+ * otherwise). `glue` (null when the result holds nothing counted) is kept for the task driving
+ * the node to run as it finishes (`finished`); a node that already finished, and whose result
+ * nobody took, is transferred now, here on its owner's task. A node that crossed before keeps
+ * the glue it crossed with: its task applies that one, possibly on another thread.
+ */
+export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
+  if (m.ld(f) !== hdrPoll) {
+    return false;
+  }
+  const n = nd.nodeOf(f);
+  hr.used();
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & ls.WAITS) !== 0) {
+    // Listed while it waits in a hub: it leaves the list before it leaves the task.
+    ls.leaveWaiting(n);
+  } else if ((fl & (lt.LISTED | nd.FINISHED)) === lt.LISTED) {
+    // Listed as one only its owner can run (sched_node_lost.velt `lone`, `chained`): it leaves
+    // the list too, as the other task may drop it on its own thread.
+    lost.leaveOnHandOver(n, fl);
+  }
+  if (
+    (m.or32(n + nd.N_FLAGS, HANDED_OVER) & HANDED_OVER) === 0 ||
+    (stdUsed("handedRejections") && firstFromState(n))
+  ) {
+    // The first hand-over: its glue is the node's from now on (the word is read only with the
+    // flag set, so a node never handed over pays no store for it, nor one with nothing to
+    // transfer for the block it is in).
+    if (glue !== 0) {
+      m.st(x.make(n) + x.X_TRANSFER, glue);
+    }
+    const now = m.load32(n + nd.N_FLAGS);
+    if (glue !== 0 && (now & (nd.FINISHED | nd.DELIVERED)) === nd.FINISHED) {
+      // Finished before: only its result's transfer is left (`finished` ran at the finish).
+      finishedRare(n, now);
+    }
+    // A converted promise gives up the holder it keeps here, on the task the promise it stands
+    // for is shared on: dropped on the other task with the node, it would touch that hub from
+    // there (sched_share_alias.velt `forget`). Its claim and its quiet drop keep the hub's block.
+    al.forget(n);
+    al.wrapsAway(n);
+  }
+  return true;
+}
+
+/**
+ * [`transfer`] of node `n`, a promise of this task's, with nothing to transfer: in line for one that
+ * is in no list and neither stands for nor wraps another promise.
+ */
+@inline("always")
+export function handPlain(n: usize): void {
+  if (
+    (m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | al.WRAPS | HANDED_OVER)) === 0
+  ) {
+    m.or32(n + nd.N_FLAGS, HANDED_OVER);
+  } else {
+    transfer(n + nd.N_HEAD, 0, fnAddress(nd.nodePoll));
+  }
+}
+
+/**
+ * Node `n` of task `task` (its `N_TASK`) finished: `finished`, then its flags `fl` (FINISHED,
+ * maybe DELIVERED) show.
+ */
+@inline("always")
+export function finish(n: usize, task: usize, fl: u32): void {
+  finished(n, task);
+  nd.setFlags(n, fl);
+  if ((fl & nd.DELIVERED) !== 0) {
+    // The owner took the result: a converted promise's claim (sched_share_alias.velt).
+    al.claimed(n);
+  }
+}
+
+/**
+ * Node `n`, handed over already, was so only by its task's checkpoint, not by a hand-over
+ * (sched_node_report.velt `inState`, `HR_STATE`): this hand-over is its first, which the flag's
+ * clear says once.
+ */
+@noInline
+function firstFromState(n: usize): bool {
+  return (m.and32(n + nd.N_FLAGS, ~hr.HR_STATE) & hr.HR_STATE) !== 0;
+}
+
+/**
+ * Node `n`'s state finished: if its owner handed it to another task, its transfer glue runs on
+ * the result, before FINISHED shows (the other task, maybe on another worker, takes the result
+ * then). A panicked node has no result (sched_node_catch.velt), a detached one's is dropped (a
+ * DETACHED set after this drops the copy).
+ *
+ * The glue word is written once, on the owner's first hand-over (`transfer`), and only read
+ * after: that first hand-over happens on the task that drives the node, or before another task
+ * polls a lazy one, so it is never written while the node finishes on another thread. Later
+ * hand-overs keep it, as the runtime keeps a node's first transfer, and so it runs once.
+ *
+ * A node counted among its task's promises only their owner can run (`task`, its `N_TASK`, which
+ * the caller has) leaves the count here (sched_task_lost.velt): one test for both, as neither is
+ * common on a finish that never suspended under its owner's poll.
+ */
+@inline("always")
+export function finished(n: usize, task: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (HANDED_OVER | lt.LISTED)) !== 0) {
+    if ((fl & lt.LISTED) !== 0) {
+      // Listed nodes finish in a poll of their task (their owner's adoption), whose count it is.
+      lt.unlist(task, n, fl);
+    }
+    if ((fl & HANDED_OVER) !== 0) {
+      if (stdUsed("catchesPanics")) {
+        finishedHere(n, fl);
+      } else {
+        finishedRare(n, fl);
+      }
+    }
+  }
+}
+
+/**
+ * `finished` for node `n` (flags `fl`) that was handed over. What this thread printed is published
+ * first, as before a wake (sched_wake.velt `schedule`): the other task may find the promise
+ * settled without a wake, on another worker while this poll still runs, and what it prints then
+ * comes after (#5575).
+ */
+@noInline
+function finishedRare(n: usize, fl: u32): void {
+  published();
+  // (The glue, when there is one, is in the side block: `transfer`.)
+  if ((fl & (HANDED_OVER | x.EXT | nd.PANICKED | nd.DETACHED)) === (HANDED_OVER | x.EXT)) {
+    transferResult(n);
+  }
+}
+
+/**
+ * `finishedRare` as node `n` finishes. One that catches keeps a panic of its result's transfer as
+ * one of its poll, for whoever awaits it (sched_node_catch.velt).
+ */
+@noInline
+function finishedHere(n: usize, fl: u32): void {
+  if ((fl & (nd.CATCHES | x.EXT | nd.PANICKED | nd.DETACHED)) !== (nd.CATCHES | x.EXT)) {
+    return finishedRare(n, fl);
+  }
+  published();
+  const g = m.ld(x.get(n) + x.X_TRANSFER);
+  const e = t.exec();
+  if (g !== 0 && nc.caughtTransfer(e, g, n + nd.N_HEAD + 16)) {
+    nc.panicked(n, nc.caughtPanic(e));
+  }
+}
+
+/** Publishes what this thread printed, unless it is the only one at the executor. */
+@inline("always")
+function published(): void {
+  const w = t.here();
+  if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
+    wk.publishPrinted(w);
+  }
+}
+
+/** Runs handed-over node `n`'s transfer glue on its result. */
+@noInline
+function transferResult(n: usize): void {
+  const g = m.ld(x.get(n) + x.X_TRANSFER);
+  if (g !== 0) {
+    // SAFETY: the slot holds the finished result; `g` is its transfer glue, which has a drop
+    // glue's signature (`(slot) -> void`).
+    unsafe {
+      stateDrop(g, n + nd.N_HEAD + 16);
+    }
+  }
+}
+
+/**
+ * Whether promise `f`, which a call gave for `spawn`, is a lazy one that the task that made it runs,
+ * which starts it then, as any promise handed over is: its result is transferred where it finishes,
+ * and not on the new task while the first one may still change the objects (velt_vir
+ * `async_fn/hand.rs`). It is one that awaits promises that task runs (sched.velt `schedBox`: a `Promise.all`
+ * a function returned, a converted promise).
+ * Any other is an async function's call that didn't run yet: the new task runs it from its start.
+ */
+export function schedPromiseStays(f: usize): bool {
+  const n = lazyNode(f);
+  return n !== 0 && m.ld(n + nd.N_CX) === nd.STAYS;
+}
+
+/**
+ * Promise `f` is of a call that a function returns, which was given nothing this task may hold: a
+ * new task may run it from its start if `f` is lazy and goes to `spawn` (`schedPromiseFree`).
+ */
+export function schedCallFree(f: usize): void {
+  const n = lazyNode(f);
+  if (n !== 0) {
+    m.st(n + nd.N_CX, nd.FREE);
+  }
+}
+
+/** Is promise `f` a lazy one that `schedCallFree` marked? */
+export function schedPromiseFree(f: usize): bool {
+  const n = lazyNode(f);
+  return n !== 0 && m.ld(n + nd.N_CX) === nd.FREE;
+}
+
+/** The node of promise `f`, 0 unless it is one that didn't start. */
+@inline("always")
+function lazyNode(f: usize): usize {
+  if (m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return 0;
+  }
+  const n = nd.nodeOf(f);
+  return (m.load32(n + nd.N_FLAGS) & (nd.STARTED | nd.FINISHED)) === 0 ? n : 0;
+}

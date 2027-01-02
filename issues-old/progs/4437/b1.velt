@@ -1,0 +1,10 @@
+function main(): void {
+  try {
+    const s: any = "x";
+    console.log(s.concat(Symbol("m")));
+  } catch (e) {
+    console.log("caught", e instanceof TypeError);
+  }
+  console.log("after");
+}
+main();

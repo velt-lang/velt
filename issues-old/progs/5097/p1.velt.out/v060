@@ -1,0 +1,6 @@
+p1.velt:1:10: error: module `velt/task` has no member `ForeignLoop`
+
+p1.velt:2:20: error: cannot find `ForeignLoop` in this scope
+
+p1.velt:1:1: error: `main` function not found in the root module
+exit 1

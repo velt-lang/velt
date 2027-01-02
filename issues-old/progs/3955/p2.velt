@@ -1,0 +1,6 @@
+class C { f: any = 5 }
+function t(g: () => void) { try { g(); } catch (e) { console.log((e as Error).message); } }
+try { new C().f(1); } catch (e) { console.log((e as Error).message); }
+try { const r: Record<string, any> = { k: 1 }; r.k(); } catch (e) { console.log((e as Error).message); }
+try { const arr: any = [1]; let i = 0; arr[i](); } catch (e) { console.log((e as Error).message); }
+try { const o: any = { ob: { a: 1 } }; o["ob"]["a"](); } catch (e) { console.log((e as Error).message); }

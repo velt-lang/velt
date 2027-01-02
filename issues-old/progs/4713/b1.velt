@@ -1,0 +1,8 @@
+import { channel } from "velt/sync";
+class Message { extra: unknown[] = []; }
+async function main() {
+  let clicks = 0;
+  const props: any = { onClick: () => { clicks += 1; } };
+  props.onClick();
+  await channel<Message>().send(new Message()); // error: `clicks`
+}

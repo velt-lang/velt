@@ -1,0 +1,1 @@
+const g: any = function g() { return 1; }; console.log(g.length, g.name); const k: any = "zap"; try { g[k](); } catch (e) { console.log((e as Error).message); } try { g["zap"](); } catch (e) { console.log((e as Error).message); }

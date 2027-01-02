@@ -1,0 +1,7 @@
+import { readFileSync } from "velt/fs";
+async function main() {
+  const ca = readFileSync("s.pem");
+  try { const r = await fetch("https://localhost:18444/", { ca }); console.log(await r.text()); }
+  catch (e) { console.log((e as Error).message); }
+}
+main();

@@ -1,0 +1,5 @@
+b1.velt:2:26: error: an `Object.freeze` result where a `{ k: f64 }` is expected is not supported yet: its fields could be written there
+  = note: Node throws a `TypeError` when a frozen object's field is written, which Velt checks while compiling: pass it where a `Readonly<T>` is expected
+
+b1.velt:3:20: error: `Object.isFrozen` is not supported yet
+exit 1

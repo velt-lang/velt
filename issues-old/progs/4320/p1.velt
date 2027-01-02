@@ -1,0 +1,10 @@
+function same(a: number[]) { return a; }
+class G { b: number[] = []; take(a: number[]) { this.b = a; } }
+function probe(x: H): void {
+  try { const r = same(x.a); console.log(r); } catch (e) { console.log("caught1", e instanceof TypeError); }
+  const g = new G(); g.take(x.a); console.log(g.b, g);
+}
+function dyn(x: any): void {}
+class H { a: number[]; constructor() { probe(this); this.a = [1]; } }
+console.log("start");
+dyn(new H());

@@ -1,0 +1,10 @@
+const a: any = { set x(v: number) { throw new Error("set"); } };
+try { a.x = 1; } catch (e) { console.log("c1", (e as Error).message); }
+interface V { x: number } const o = { get x(): number { throw new Error("view"); } };
+try { const v = o as V; console.log(v.x); } catch (e) { console.log("c2", (e as Error).message); }
+const p: any = new Proxy({} as any, { set() { throw new Error("st"); }, has() { throw new Error("hs"); }, deleteProperty() { throw new Error("dl"); } });
+try { p.a = 1; } catch (e) { console.log("c3", (e as Error).message); }
+try { "a" in p; } catch (e) { console.log("c4", (e as Error).message); }
+try { delete p.a; } catch (e) { console.log("c5", (e as Error).message); }
+try { Reflect.get(a, "x"); Reflect.set(a, "x", 1); } catch (e) { console.log("c6", (e as Error).message); }
+function rd(q: any) { return q.b.c; } try { rd({}); } catch (e) { console.log("c7", (e as Error).message); }

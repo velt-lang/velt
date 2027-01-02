@@ -1,0 +1,195 @@
+// velt/lang/hooks (internal): the compiler's hooks for the builtin `process` namespace
+// (std-layout.md §10b): `process.stdout.write(s)` / `process.stderr.write(s)` (`processWrite`),
+// `process.env.NAME` / `process.env[name]` (`processEnv`), `process.argv` (`processArgv`, its
+// list by role, `argList`) and the mark of a top-level `await` (`topLevelAwaitAt`). The rest of
+// Node's `process` is in `velt/process` (https://veltlang.com/docs/std/process/). Also the mark
+// of what this thread wrote to standard output (`stdoutWritten`), which `console.log` and every
+// std writer of stdout set and velt/sync's hand-offs read (std/sync/output.velt, #2771).
+
+import { processId } from "#process-pid";
+import {
+  addressLoad,
+  addressStore,
+  arrayWithCapacity,
+  hookCall,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { writeStr } from "./stdout";
+// The end of a panic (`panicExit`), which every program may reach: loaded with this module.
+import "./panic";
+// Where an error was thrown and the uncaught report, which every program that throws reaches.
+import "./uncaught";
+
+/**
+ * Whether this thread wrote to standard output since a hand-off last published its output
+ * (`clearStdoutWritten`): stdout is buffered per thread. Set by every write of stdout from
+ * compiled code: `console.log` (`stdoutWritten`, called by lowering), `process.stdout.write` and
+ * `Stdout.write`; nothing else writes stdout. True also when the buffer was published
+ * since (at the end of every poll): an extra publish, of nothing, is harmless.
+ */
+const STDOUT_WRITTEN = new ThreadLocal<bool>(false);
+
+/**
+ * On a lazy worker 0's thread, its `E_PANY` word (sched_task.velt), 0 elsewhere and once it is
+ * shared: the first write after a publish marks it `PRINTED` (`PANY_PRINTED` there), and the look
+ * after the poll publishes the output (sched_loop.velt `alone`, through `publishPrinted`, which
+ * clears `STDOUT_WRITTEN`), which a lazy worker 0 does not do per poll (#2977). While it is set,
+ * `STDOUT_WRITTEN` set means the word is marked (`setLazyWorker` marks it too), so later writes
+ * only read `STDOUT_WRITTEN`. Only that thread writes the word: the mark is a plain load and
+ * store. No executor module is imported here: a program that runs nothing on the executor loads
+ * none of it.
+ */
+const LAZY_PANY = new ThreadLocal<usize>(0);
+
+/** The bit of `E_PANY` a write sets (sched_task.velt `PANY_PRINTED`). */
+export const PRINTED: usize = 8;
+
+/**
+ * On a worker's thread, its `E_HELD` and `E_TICK` words (sched_task.velt), 0 elsewhere: the first
+ * write after a publish sets `E_HELD` from 0 to 1 and the I/O tick to 1 (`firstWrite`), so the end
+ * of the poll looks at how long the output is held (sched_output.velt). Only that thread reads and
+ * writes the words.
+ */
+const HELD_WORD = new ThreadLocal<usize>(0);
+const TICK_WORD = new ThreadLocal<usize>(0);
+
+/** Marks that this thread wrote to standard output: before each write of it. */
+@inline("always")
+export function stdoutWritten(): void {
+  if (!STDOUT_WRITTEN.get()) {
+    firstWrite();
+  }
+}
+
+/** `stdoutWritten` after a publish (or the first ever): the mark, and a lazy worker 0's word. */
+@noInline
+function firstWrite(): void {
+  STDOUT_WRITTEN.set(true);
+  const a = LAZY_PANY.get();
+  if (a !== 0) {
+    markLazy(a);
+  }
+  const h = HELD_WORD.get();
+  // SAFETY: this thread's worker's `E_HELD` (`setHeldWord`), its block lasting.
+  if (h !== 0 && unsafe { addressLoad<usize>(h) } === 0) {
+    markHeld(h, TICK_WORD.get());
+  }
+}
+
+/** Output is held from now on: `E_HELD` at `h` and the I/O tick at `tick` are 1. */
+function markHeld(h: usize, tick: usize): void {
+  // SAFETY: a worker's `E_HELD` and `E_TICK` (`setHeldWord`), on its own thread, its block lasting.
+  unsafe {
+    addressStore<usize>(h, 1);
+    addressStore<usize>(tick, 1);
+  }
+}
+
+/**
+ * This thread is a worker, its `E_HELD` word at `h` and its I/O tick at `tick`: its first writes
+ * after a publish set them.
+ */
+export function setHeldWord(h: usize, tick: usize): void {
+  HELD_WORD.set(h);
+  TICK_WORD.set(tick);
+  // Written before (`main`'s thread before the executor started): held from now on.
+  if (STDOUT_WRITTEN.get()) {
+    markHeld(h, tick);
+  }
+}
+
+/** This thread's worker's `E_HELD` word, 0 on a thread that is no worker's. */
+export function heldWord(): usize {
+  return HELD_WORD.get();
+}
+
+/** A lazy worker 0's `E_PANY` word at `a` gets `PRINTED`. */
+function markLazy(a: usize): void {
+  // SAFETY: `a` is worker 0's `E_PANY` (`setLazyWorker`), its block lasting, this its thread.
+  unsafe {
+    addressStore<usize>(a, addressLoad<usize>(a) | PRINTED);
+  }
+}
+
+/**
+ * This thread is lazy worker 0, its `E_PANY` word at `a` (0: not any more): its writes to
+ * standard output mark that word (`stdoutWritten`). Set by the worker itself.
+ */
+export function setLazyWorker(a: usize): void {
+  LAZY_PANY.set(a);
+  // Written since the last publish: the look after the next poll publishes that too.
+  if (a !== 0 && STDOUT_WRITTEN.get()) {
+    markLazy(a);
+  }
+}
+
+/** Whether this thread wrote to standard output since a hand-off last published it (kept set). */
+@inline("always")
+export function stdoutWrittenSince(): bool {
+  return STDOUT_WRITTEN.get();
+}
+
+/** Clears the mark: the hand-off that saw it publishes the output (std/sync/output.velt). */
+@inline("always")
+export function clearStdoutWritten(): void {
+  STDOUT_WRITTEN.set(false);
+}
+
+/**
+ * Writes `s` to standard output (`stream` 1) or standard error (2), without a newline, ordered
+ * with `console.log` / `console.error`. Returns `true`, like Node's `write`.
+ */
+export function processWrite(stream: u32, s: string): bool {
+  if (stream !== 2) {
+    stdoutWritten();
+  }
+  writeStr(stream, s);
+  return true;
+}
+
+/**
+ * The value of environment variable `name`, or `undefined` if it is unset. By role
+ * (std/lang/hooks/process_env.velt): the environment's module loads only where live code reads a
+ * variable.
+ */
+export function processEnv(name: string): string | undefined {
+  return hookCall("process_env_read", name);
+}
+
+/**
+ * Node's `process.argv`: `[runtime, script, ...args]` (the running executable, the script under
+ * `velt run` / `velt dev` or the executable again, then the arguments).
+ */
+export function processArgv(): string[] {
+  return argList(1);
+}
+
+/**
+ * A fresh array of the command-line arguments: Node's `process.argv` (`list` 1), or every
+ * argument from the program path on (0: velt/process `argv`). By role, one argument at a time
+ * (std/lang/hooks/process_argv.velt, which a native build may call in a prebuilt object): the
+ * readers load only where live code reads the arguments.
+ */
+@noInline
+export function argList(list: u32): string[] {
+  const n: u64 = hookCall("process_arg_count", list);
+  const out = arrayWithCapacity<string>(n as usize);
+  for (let i: u64 = 0; i < n; i++) {
+    out.push(hookCall("process_arg_at", list, i));
+  }
+  return out;
+}
+
+/** Node's `process.pid`: this process's id. */
+export function processPid(): number {
+  return processId() as number;
+}
+
+/**
+ * Compiler-internal: marks the top-level `await`s after it as at `site` (`path:line:col`, a
+ * string literal). The compiler lowers a call of it to nothing, and tells the executor where the
+ * top level waits on the paths where those `await`s suspend (sched.velt `schedTlaAt`); a program
+ * that ends there writes Node's warning and exits with code 13.
+ */
+export function topLevelAwaitAt(site: string) {}

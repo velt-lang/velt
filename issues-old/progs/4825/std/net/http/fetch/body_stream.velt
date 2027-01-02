@@ -1,0 +1,81 @@
+// velt/net/http (internal): `BodyStream`, a request or response body read chunk by chunk.
+
+import { IoError } from "velt/io/error";
+import { AbortError } from "velt/task";
+import { INSPECT } from "velt/lang/hooks/keys";
+import { iteratorDone } from "velt/lang/iterator/done";
+
+/**
+ * A body as a stream of byte chunks, read with `for await` (JS: a `ReadableStream` of
+ * `Uint8Array`s): `res.body` and `req.body`, or `BodyStream.from(chunks)` for a body made
+ * while it is sent. It is read once: reading it uses its body up.
+ */
+export class BodyStream {
+  #chunks: AsyncIterator<u8[]> | null = null;
+  // Whether its body was read when it was made (what `console.log` shows).
+  #used: bool = false;
+
+  // A stream over `chunks` (std only: `res.body`, `req.body`), whose body was `used` already.
+  private static adopt(chunks: AsyncIterator<u8[]>, used: bool = false): BodyStream {
+    const s = new BodyStream();
+    s.#chunks = chunks;
+    s.#used = used;
+    return s;
+  }
+
+  /**
+   * A stream of the chunks `chunks` yields (JS: `ReadableStream.from`), e.g. an async
+   * generator's: `new Response(BodyStream.from(rows()))` sends each chunk as it is made. The
+   * stream reads `chunks` as it is read; an error `chunks` throws reaches the reader as an
+   * `IoError` ("EIO") with its text.
+   */
+  static from(chunks: AsyncIterable<u8[]>): BodyStream {
+    return BodyStream.adopt(new Relay(chunks[Symbol.asyncIterator]()));
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<u8[]> {
+    const c = this.#chunks;
+    if (c == null) {
+      return nothing();
+    }
+    return c;
+  }
+
+  /** How `console.log` shows the stream: as Node shows a body's `ReadableStream`. */
+  [INSPECT](): string {
+    return this.#used
+      ? "ReadableStream { locked: true, state: 'closed', supportsBYOB: true }"
+      : "ReadableStream { locked: false, state: 'readable', supportsBYOB: true }";
+  }
+}
+
+// The chunks of `BodyStream.from`. Ending it goes straight to the source, also while a `next`
+// waits, so a source that can stop then does.
+class Relay implements AsyncIterator<u8[]> {
+  private source: AsyncIterator<u8[]>;
+
+  constructor(source: AsyncIterator<u8[]>) {
+    this.source = source;
+  }
+
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
+    try {
+      const r = await this.source.next();
+      if (r.done) {
+        return iteratorDone();
+      }
+      // A copy: the program may still hold the chunk, and a chunk may become an `ArrayBuffer`'s
+      // bytes (see `bodyParts`).
+      return { value: r.value.slice(), done: false };
+    } catch (e) {
+      throw new IoError("EIO", `${e}`);
+    }
+  }
+
+  async return(): Promise<IteratorResult<u8[]>> {
+    await this.source.return();
+    return iteratorDone();
+  }
+}
+
+async function* nothing(): AsyncGenerator<u8[]> {}

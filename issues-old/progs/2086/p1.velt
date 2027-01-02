@@ -1,0 +1,6 @@
+interface Iface { hi(x: number): number }
+function f(this: any, x: number): number { return x + this.n; }
+const o: any = { n: 1, hi: f } as unknown as Iface;
+console.log(o.hi(2));
+const p = { n: 1, hi: f } as unknown as Iface;
+console.log((p as any).hi(3));

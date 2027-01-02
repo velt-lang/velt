@@ -1,0 +1,8 @@
+function probe(x: H): void {
+  const t = x.t; const s = x.s; const p = x.p;
+  console.log(t, s, p === undefined);
+}
+function dyn(x: any): void {}
+class H { t: [number, string]; s: symbol; p: Promise<number>; constructor() { probe(this); this.t = [1, "a"]; this.s = Symbol("q"); this.p = Promise.resolve(1); } }
+console.log("start");
+dyn(new H());

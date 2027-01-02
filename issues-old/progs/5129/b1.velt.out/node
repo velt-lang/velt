@@ -1,0 +1,9 @@
+t.mts:6
+  throw new Error("not a number: " + String(value));
+        ^
+
+Error: not a number: lone
+    at check (t.mts:6:9)
+
+Node.js v22.24.0
+exit 1

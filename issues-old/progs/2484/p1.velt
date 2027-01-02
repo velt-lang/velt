@@ -1,0 +1,5 @@
+const r = new ReadableStream<string>({ start(c) { c.enqueue("a"); c.enqueue("b"); c.close(); } });
+const t = new TransformStream<string, string>({ transform(x, c) { c.enqueue(x + "!"); } });
+const out: string[] = [];
+await r.pipeThrough(t).pipeTo(new WritableStream<string>({ write(x) { out.push(x); } }));
+console.log(out);

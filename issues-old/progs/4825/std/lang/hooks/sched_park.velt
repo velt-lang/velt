@@ -1,0 +1,458 @@
+// velt/lang/hooks (internal): a worker of the executor in Velt (sched.velt, #2649) parks in its
+// reactor when it has nothing to run (sched_loop.velt `idle`): worker 0 decides the program's end
+// there (sched_end.velt), and a spare asked to retire answers as it leaves (sched_relax.velt).
+
+import { inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
+import * as end from "./sched_end";
+import * as ex from "./sched_exit";
+import * as io from "./sched_io";
+import * as ld from "./sched_lead";
+import * as w from "./sched_io_write";
+import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
+import * as hr from "./sched_node_handed";
+import * as mon from "./sched_monitor";
+import * as order from "./sched_order";
+import * as dl from "./sched_order_deliver";
+import * as ow from "./sched_order_wait";
+import * as ws from "./sched_order_waits";
+import * as q from "./sched_queue";
+import * as rx from "./sched_relax";
+import * as ca from "./sched_clock_at";
+import * as sl from "./sched_sleep";
+import * as mv from "./sched_sleep_move";
+import * as fl from "./sched_foreign_loop";
+import * as sn from "./sched_spin";
+import * as sp from "./sched_spread";
+import * as t from "./sched_task";
+import * as tick from "./sched_tick";
+import * as tr from "./sched_trim";
+import * as wk from "./sched_wake";
+import * as yr from "./sched_yield_round";
+
+/**
+ * May worker `e` (its park word up, nothing queued) sleep? Worker 0 decides the program's end
+ * there (sched_end.velt `mayPark`); another worker wakes worker 0 if it sleeps, so that it looks
+ * again with this one idle. Worker 0 does not sleep once the root task of `main` is left
+ * (sched_task.velt `rootLeft`): the worker that ended it (sched_main_end.velt `mainDone`,
+ * `mainFinish`) stores that, then wakes worker 0 only if its park word is up; read after the
+ * word went up (both sequentially consistent, as the inbox and queue before), either that worker
+ * sees the word and wakes worker 0, or worker 0 sees the root left here. An exit handed to
+ * worker 0 (sched_exit.velt `handToMain`) is looked at the same way, first: the reporting worker
+ * stores it, then wakes worker 0 only if its park word is up.
+ */
+export function parkable(e: usize): bool {
+  const g = m.ld(e + t.E_MAIN);
+  // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
+  // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
+  wk.handOffOutput();
+  if (e !== g || io.anyDue(m.ld(e + t.E_IO))) {
+    // A test holds another worker here too, its park word up and worker 0 not told
+    // (`VELT_SCHED_HANDLE_PAUSE=end`).
+    dbg.holdPark(g);
+  }
+  if (e === g) {
+    if (ex.exitDue()) {
+      // `park` takes it (`takeExit`) with its park word down.
+      return false;
+    }
+    const root = m.ld(e + t.E_ROOT);
+    if (root !== 0 && t.rootLeft(root, true)) {
+      if (stdUsed("foreignLoop")) {
+        if (fl.hosting(e)) {
+          // `main` is done while a foreign loop runs: a failed one ends the program now, else
+          // the end waits until that loop returns.
+          fl.rootLeft();
+          return end.mayPark(e);
+        }
+      }
+      return false;
+    }
+    return end.mayPark(e);
+  }
+  // Worker 0's look (sched_end.velt `quiet`) is only worth a wake when it may find the end: not
+  // while another worker is awake (it tells worker 0 itself when it parks), nor while a wait is
+  // linked into a source (the look's first test, `busy`). A wait's unlink queues the task it
+  // wakes, whose worker parks after it ran, here again. Under load every park of a worker woke
+  // worker 0 (a system call and a context switch each, #4521). The park words are read first: one
+  // seen up was stored after what that worker did before its park (an unlink among it), so the
+  // count read after them sees that too.
+  if (tellsMain(e, g)) {
+    wk.unpark(g);
+  }
+  return true;
+}
+
+/** Does worker `e`, going idle, wake worker 0 `g` to look whether the program ends (`parkable`)? */
+export function tellsMain(e: usize, g: usize): bool {
+  return !othersUp(e, g) && !end.ioWaits(g);
+}
+
+/**
+ * Is a worker other than `e` and worker 0 `g` awake (its park word not up), one that tells worker
+ * 0 itself once it parks (`parkable`)? Each worker stores its park word before it reads the
+ * others' here, all sequentially consistent, so of two workers going idle at once at least one
+ * sees the other's up. Only the workers asked for (not the monitor's spares: a retiring spare
+ * parks in its own loop, sched_relax.velt, not through here; an awake one only costs a wake).
+ */
+export function othersUp(e: usize, g: usize): bool {
+  const ws = m.ld(g + t.E_WORKERS);
+  const n = m.ld(g + t.E_COUNT);
+  for (let i: usize = 1; i < n; i++) {
+    const w = m.ld(ws + 8 * i);
+    if (w !== e && m.load32(w + t.E_PARK) !== 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sleeps in the reactor until a socket is ready, a task is woken from another thread or the next
+ * timer is due; what is due is sent first, and what the wait made due (writable sockets with
+ * bytes left) after it. Due timers fire before (when they make a task ready, the worker does not
+ * wait) and after the wait. Not when nothing can happen any more (sched_end.velt `mayPark`: the
+ * program ends). Out of line: the worker's step (`turn`) stays small enough to inline.
+ */
+@noInline
+export function park(e: usize): void {
+  if (stdUsed("handedRejections")) {
+    // Every task it had ready ran: the end of its turn (sched_node_handed.velt).
+    hr.boundary();
+  }
+  const b = m.ld(e + t.E_IO);
+  m.st32(e + t.E_DISPATCH, t.D_INPUT);
+  if (io.anyDue(b)) {
+    w.flushDue(b);
+  }
+  const mode = modeOf(e);
+  // Several workers: a task woken from another one may come within microseconds (sched_spin.velt).
+  const spins = mode !== 0 && mode !== t.M_LAZY;
+  if (stdUsed("spawns") && spins && sn.spin(e)) {
+    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+      // A request's push ends the spin as a task's does (sched_sleep_move.velt `send`): served
+      // now, as below, not after another spin.
+      mv.serve(e);
+    }
+    m.st32(e + t.E_DISPATCH, 0);
+    if (timersAny(e)) {
+      tookWork(e);
+    }
+    // As every way out of a park: a spare asked to retire while it spun was woken by that ask
+    // (sched_relax.velt `ask`), which never wakes it again, so it answers now.
+    retiring(e);
+    return;
+  }
+  let timeout: i64 = -1;
+  const timers = timersAny(e);
+  if (timers) {
+    timeout = timersNext(e);
+    if (q.any(e)) {
+      m.st32(e + t.E_DISPATCH, 0);
+      tookWork(e);
+      return;
+    }
+  }
+  if (stdUsed("foreignLoop") && fl.hosting(e) && ld.on(e)) {
+    // A foreign loop waits in worker 0's own reactor.
+    ld.ownReactor(e);
+  }
+  m.store32(e + t.E_PARK, 1);
+  // The inbox and the sleeps asked for (sched_sleep_move.velt) in one test.
+  if ((m.load(e + t.E_INBOX) | m.load(e + t.E_SLEEP_ASKS)) !== 0 || q.any(e) || !parkable(e)) {
+    wk.awake(e);
+    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+      // Served here, where a worker out of work finds them (a busy one at its I/O tick):
+      // the park's way in, which every sleep's round takes, looks at nothing for them. A
+      // sleep asked for may have expired in the timer look above: it is given up as what
+      // that made of it (seen, when its waker is not a task's; else due or fired: `release`).
+      mv.serve(e);
+    }
+    ex.takeExit(e);
+    m.st32(e + t.E_DISPATCH, 0);
+    if (timers) {
+      tookWork(e);
+    }
+    if (stdUsed("spawns") && ((mode & t.M_MONITOR) !== 0 || m.ld(e + t.E_LAZY) !== 0)) {
+      // The monitor may have seen every worker parked meanwhile and gone to sleep.
+      mon.kick(m.ld(e + t.E_MAIN));
+    }
+    retiring(e);
+    return;
+  }
+  if (stdUsed("nodeTimers")) {
+    if (timers) {
+      // With the park word up: the one worker that waits for Node's timers waits until then.
+      timeout = ow.wait(e, timeout);
+    }
+  }
+  let asleep: usize = 0;
+  if ((mode & t.M_SPREAD) !== 0) {
+    asleep = sp.now();
+  }
+  const timed = spins && sn.off(e);
+  const at = timed ? (sl.clock() as usize) : 0;
+  const hosted = stdUsed("foreignLoop") && fl.hosting(e);
+  timeout = tr.beforeSleep(timeout, hosted);
+  if (hosted) {
+    if (hostWait(e, b, timeout)) {
+      // Back in the foreign loop, the park word up: `resumed` ends this park at `runReady()`.
+      return;
+    }
+  } else if (stdUsed("spawns") && ld.on(e)) {
+    ld.park(e, b, timeout);
+  } else {
+    io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
+  }
+  m.store32(e + t.E_PARK, 0);
+  if (stdUsed("spawns") && timed) {
+    // A task from another worker may turn the spin back on (not its own timers and sockets; the
+    // wait counts every way out of it in `E_UNPARKS`, so that count can't tell).
+    sn.woke(e, at);
+  }
+  ex.takeExit(e);
+  if (timers) {
+    woke(e);
+  }
+  if (m.ld(e + t.E_UNREF) !== 0 && e !== m.ld(e + t.E_MAIN)) {
+    // Worker 0 found something that can still happen: due unref()'d timers ask again.
+    end.wakeUnref(e);
+  }
+  if (io.anyDue(b)) {
+    w.flushDue(b);
+  }
+  m.st32(e + t.E_DISPATCH, 0);
+  tick.turned(e);
+  if (stdUsed("spawns") && mode !== 0) {
+    const g = m.ld(e + t.E_MAIN);
+    if ((mode & t.M_SPREAD) !== 0) {
+      sp.slept(e, m.ld(e + t.E_NOW) - asleep);
+    }
+    // Asleep is not stalled: the monitor counts from now.
+    m.st(e + t.E_PROGRESS, m.load(g + t.E_TICKS));
+    if ((mode & t.M_MONITOR) !== 0) {
+      mon.kick(g);
+    }
+    if (e === g) {
+      // A test holds worker 0 here, as an OS slow to run it (`VELT_SCHED_HANDLE_PAUSE=wake`).
+      dbg.handlePause(3);
+    }
+  } else if (stdUsed("spawns") && m.ld(e + t.E_LAZY) !== 0) {
+    // A lazy worker 0 awake again: its polls need watching (sched_monitor.velt `lazyDuties`).
+    mon.kick(e);
+  }
+  retiring(e);
+}
+
+/**
+ * Has worker `e` timers to look at: sleeps, or Node's timer order? A program that never sets a
+ * Node timer (`noteStdUse("nodeTimers")` in std/prelude/timers.velt) carries none of the order's
+ * code: these and sched_run.velt are the executor's only ways into it, each behind
+ * `stdUsed("nodeTimers")`, with the sleeps alone on the other path.
+ */
+@inline("always")
+export function timersAny(e: usize): bool {
+  if (stdUsed("nodeTimers")) {
+    return order.any(e);
+  }
+  return m.ld(e + t.E_TIMERS) !== 0;
+}
+
+/**
+ * The look of a round of yields is due on worker `e` (sched_tick.velt `ioDue`, after
+ * sched_yield_round.velt `lookNow`): true when the round's look would find nothing to fire, so it
+ * is left out: nothing came from another thread (the inbox, which the round held back:
+ * sched_loop.velt `turnShared`), no sleep is due, and one read of the clock is before the first
+ * sleep's deadline and the time Node's timer order waits for (`O_WAKE_AT`, which sched_order.velt
+ * `quiet` reads too: a look would only fire this worker's sleeps). The worker is armed again, and
+ * the I/O countdown goes on from the polls kept in `E_YTICK`, as between two looks without a round.
+ * Node's loop too reads the clock once per turn and compares it with its timers' first expiry.
+ * Programs that hand promises over look each round (the turn's boundary: sched_tick.velt `ioTick`).
+ */
+@inline("always")
+export function roundIdle(e: usize): bool {
+  const n = (m.ld(e + t.E_YTICK) & ~yr.YTICK_PUT_OFF) - 1;
+  if (n === 0 || !quietNow(e)) {
+    return false;
+  }
+  m.st(e + t.E_YROUND, t.YROUND_ARMED);
+  m.st(e + t.E_TICK, n);
+  return true;
+}
+
+/**
+ * Would a look at worker `e`'s timers now find nothing to fire (`roundIdle`'s tests): nothing in
+ * the inbox, no write or sleep due, and the clock before the first sleep's deadline and the time
+ * Node's timer order waits for.
+ */
+@inline("always")
+export function quietNow(e: usize): bool {
+  if (stdUsed("handedRejections") || m.load(e + t.E_INBOX) !== 0 || io.anyDue(m.ld(e + t.E_IO))) {
+    return false;
+  }
+  let at: u64 = 0;
+  const wb = m.ld(e + t.E_TIMERS);
+  if (wb !== 0) {
+    if (sl.due(wb)) {
+      return false;
+    }
+    at = sl.nextDeadline(wb);
+  }
+  if (stdUsed("nodeTimers")) {
+    const w = ws.waitsFor();
+    if (w === 0) {
+      return false;
+    }
+    if (at === 0 || w < at) {
+      at = w;
+    }
+  }
+  return at !== 0 && at !== ws.NONE_WAITS && ca.clockBefore(e, at);
+}
+
+/**
+ * A task yields on worker `e`, armed, with nothing else queued there (sched_yield_round.velt
+ * `mark` tests that): it is the whole round, whose look would come right after this poll
+ * (sched_yield_round.velt `due`). True when that look would find nothing (`quietNow`): the round
+ * is left unmarked, and the I/O countdown goes on as between two looks, with no mark, no
+ * countdown at 1 and no look asked for after the poll. In line: out of line, its call and the
+ * registers it saves cost a lone yield 18 instructions (#4510).
+ */
+@inline("always")
+export function loneRoundIdle(e: usize): bool {
+  return quietNow(e);
+}
+
+/**
+ * A busy worker's look at its timers (`timersAny`): due sleeps fire, Node's loop moves on. At the
+ * end of a round of yields (`round`) it waits for Node's order while another thread holds it
+ * (sched_order_deliver.velt `waitUnlocked`), and takes the inbox again after it waited: the wake
+ * of a turn that thread granted came in after the I/O tick took it (sched_tick.velt `ioTick`).
+ */
+export function timersTick(e: usize, round: bool): void {
+  if (stdUsed("nodeTimers")) {
+    const waited = round && dl.waitUnlocked();
+    order.tick(e);
+    if (waited && m.load(e + t.E_INBOX) !== 0) {
+      const mode = modeOf(e);
+      q.lock(e, mode);
+      q.takeInbox(e);
+      q.unlock(e, mode);
+    }
+  } else {
+    sl.expireOwn(e);
+  }
+}
+
+/** `park`'s look at the timers before it waits: how long its sleeps let it wait (ms; -1: any). */
+export function timersNext(e: usize): i64 {
+  if (stdUsed("nodeTimers")) {
+    return order.next(e);
+  }
+  const b = m.ld(e + t.E_TIMERS);
+  if (b === 0 || !sl.pending(b)) {
+    return -1;
+  }
+  const now = sl.clock();
+  const d = sl.expire(b, now);
+  return d === 0 ? -1 : sl.millisUntil(d, now);
+}
+
+/** Worker `e` found tasks instead of parking: another worker waits for Node's timers. */
+@inline("always")
+export function tookWork(e: usize): void {
+  if (stdUsed("nodeTimers")) {
+    ow.handOff(e);
+  }
+}
+
+/**
+ * Worker `e` woke from its park: due timers fire. The worker that waited for Node's timers passes
+ * that on when it has tasks to run (`order.woke`): another may wait while it runs them.
+ */
+@inline("always")
+function woke(e: usize): void {
+  if (stdUsed("nodeTimers")) {
+    if (order.woke(e) && (m.load(e + t.E_INBOX) !== 0 || q.any(e))) {
+      ow.handOff(e);
+    }
+  } else {
+    sl.expireOwn(e);
+  }
+}
+
+/**
+ * Worker `e` leaves its park: a spare asked to retire, or retired, runs nothing from here until
+ * the monitor wants it back (sched_relax.velt). Read after its park word went down, ordered.
+ */
+@inline("always")
+function retiring(e: usize): void {
+  if (stdUsed("spawns")) {
+    if ((m.load32(e + t.E_RETIRED) & t.R_AWAY) !== 0) {
+      rx.retiredLook(e);
+    }
+  }
+}
+
+/**
+ * Worker 0, lent to a foreign loop (sched_foreign_loop.velt), would wait in its reactor until its
+ * next timer (`timeout` ms, -1: none), with nothing to run: it enters a run asked for, or looks
+ * at the reactor without waiting and goes back to the foreign loop when that found nothing (true:
+ * its park word stays up). False: the park goes on as after a wait.
+ */
+function hostWait(e: usize, b: usize, timeout: i64): bool {
+  const ms = io.hostTimeout(b, timeout);
+  if (fl.pending()) {
+    fl.enter(ms);
+    return false;
+  }
+  // A test's wake that brings no work, the park word up (sched_debug.velt `hostingWake`).
+  dbg.hostingWake(e);
+  io.look(b);
+  // A wake since the park word went up took it down, and the look took its write from the
+  // reactor; what it brought may be nothing this looks at (a root another worker ran ended, a
+  // sleep was asked for, the last task ended elsewhere). Back in the foreign loop with the word
+  // down, the next wake (an event handler's spawn, another worker's push) would find it down,
+  // write nothing, and the loop would never call `runReady()` for it (#4677): the park ends
+  // instead, as after a wait, and the next one raises the word again.
+  if (ms === 0 || m.load32(e + t.E_PARK) !== 1 || m.load(e + t.E_INBOX) !== 0 || q.any(e)) {
+    return false;
+  }
+  fl.back(ms);
+  return true;
+}
+
+/**
+ * Worker 0 is back from the foreign loop (`ForeignLoop.runReady()`): the end of the park that
+ * went back to it (`hostWait`), as after a wait in the reactor.
+ */
+export function resumed(e: usize): void {
+  m.store32(e + t.E_PARK, 0);
+  ex.takeExit(e);
+  if (timersAny(e)) {
+    woke(e);
+  }
+  const b = m.ld(e + t.E_IO);
+  if (io.anyDue(b)) {
+    w.flushDue(b);
+  }
+  m.st32(e + t.E_DISPATCH, 0);
+  tick.turned(e);
+  const mode = modeOf(e);
+  if (stdUsed("spawns") && mode !== 0) {
+    // Asleep is not stalled: the monitor counts from now.
+    m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));
+    if ((mode & t.M_MONITOR) !== 0) {
+      mon.kick(e);
+    }
+  } else if (stdUsed("spawns") && m.ld(e + t.E_LAZY) !== 0) {
+    mon.kick(e);
+  }
+}
+
+/** What else a root task's flags have (`#sched-park`): nothing, it may move as any other. */
+export const ROOT_FLAGS: u32 = 0;
+
+/** Is worker 0's thread unlike every other (`#sched-park`)? No: a spare may name any worker's. */
+export const ZERO_ALONE: bool = false;

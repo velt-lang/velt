@@ -1,0 +1,4 @@
+b2.velt:4:36: error: no field `n` on type `T`
+  = note: `T` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+  = note: `instanceof` does not narrow this field: it is not `readonly`, so it could change between the test and this read; copy it into a local and test the local
+exit 1

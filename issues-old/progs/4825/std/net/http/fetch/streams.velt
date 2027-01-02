@@ -1,0 +1,70 @@
+// velt/net/http (internal): `Response.body` and `Request.body`, the body as a `ReadableStream` of
+// `Uint8Array`s. `extend` blocks of their own, loaded (with velt/io/streams/streams and the typed arrays)
+// only by programs that use `Response` and read a `body` property
+// (std/prelude/global/fetch_body.velt), so other fetch and http programs don't compile them.
+
+import { AbortError } from "velt/task";
+import { IoError } from "velt/io/error";
+import { Request } from "velt/net/http/fetch/request";
+import { Response } from "velt/net/http/fetch/response";
+import { ReadableStream } from "velt/io/streams/streams";
+import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+import { iteratorDone } from "velt/lang/iterator/done";
+
+extend Response {
+  /**
+   * The body as it arrives, a `ReadableStream` of `Uint8Array`s: `getReader()`, or
+   * `for await (const chunk of res.body)`. Null for a status that has no body (101, 103, 204,
+   * 205, 304), for a `HEAD` request's response and for a response made without one.
+   */
+  get body(): ReadableStream<Uint8Array> | null {
+    if (!this.streams()) {
+      return null;
+    }
+    return bodyStream(this.chunks(), this.bodyLocked());
+  }
+}
+
+extend Request {
+  /**
+   * The body as a `ReadableStream` of `Uint8Array`s; null without a body. Reading it uses the
+   * body up, as `text()` does. A body that was read is a used stream, whose read throws, as in
+   * Node: also a received one, which has nothing left.
+   */
+  get body(): ReadableStream<Uint8Array> | null {
+    if (!this.bodyUsed && !this.hasBody()) {
+      return null;
+    }
+    return bodyStream(this.chunks(), this.bodyLocked());
+  }
+}
+
+// A `body` getter's stream: the chunks of `chunks` as `Uint8Array`s (not copied), read only
+// when the stream is read.
+function bodyStream(chunks: AsyncIterator<u8[]>, used: bool): ReadableStream<Uint8Array> {
+  return ReadableStream.body<Uint8Array>(new ByteChunks(chunks), used);
+}
+
+// Leaving early (the stream cancelled, or a `for await` left) ends `chunks` too, also while a
+// `next` waits, so the body's source hears it: a server's `ReadableStream` `cancel` at once, a
+// generator's `finally` at its next `yield`.
+class ByteChunks implements AsyncIterator<Uint8Array> {
+  private chunks: AsyncIterator<u8[]>;
+
+  constructor(chunks: AsyncIterator<u8[]>) {
+    this.chunks = chunks;
+  }
+
+  async next(): Promise<IteratorResult<Uint8Array>> {
+    const r = await this.chunks.next();
+    if (r.done) {
+      return iteratorDone();
+    }
+    return { value: Uint8Array.wrap(r.value), done: false };
+  }
+
+  async return(): Promise<IteratorResult<Uint8Array>> {
+    await this.chunks.return();
+    return iteratorDone();
+  }
+}

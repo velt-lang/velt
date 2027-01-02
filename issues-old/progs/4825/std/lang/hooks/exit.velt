@@ -1,0 +1,27 @@
+// velt/lang/hooks (internal): the start and the end of the process, std's (#2196 M3).
+// - The start: `velt_main`'s first call on a native target (`processStart`, `#process-start`),
+//   before anything allocates: `SIGPIPE` ignored on macOS and Linux. The C `main` that calls
+//   `velt_main` is a small object the compiler links into every native executable.
+// - The end with an exit code: the C library's `exit` on macOS, Linux and WASI, `ExitProcess` on
+//   Windows, the glue's `exit` on a JS host (`#exit`: exit_c.velt, exit_win32.velt, exit_js.velt).
+//   Lowering's exits (`process.exit`, the end after an uncaught error's report) and std's own (a
+//   panic's end, `abort`'s, a failed allocation) call it; in a build with std's checking allocator
+//   each call becomes one of `heapExit`, which reports and checks first (velt_opt `heap_calls`).
+
+import { exitProcess } from "#exit";
+import { startProcess } from "#process-start";
+import { noInline } from "velt/lang/intrinsics";
+
+/** `velt_main`'s first call on a native target: what the process sets before any Velt code. */
+export function processStart(): void {
+  startProcess();
+}
+
+/**
+ * Ends the process with `code`. Callers flushed stdout first (`flushForExit`) where it matters.
+ * Out of line, so that `heap_calls` finds each call.
+ */
+@noInline
+export function endProcess(code: i32): never {
+  exitProcess(code);
+}

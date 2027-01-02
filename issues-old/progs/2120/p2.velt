@@ -1,0 +1,1 @@
+const a = BigInt(3); console.log(a, typeof a, a + BigInt("5"), a * a, a > BigInt(2));

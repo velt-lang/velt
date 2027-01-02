@@ -1,0 +1,2 @@
+Uncaught TypeError: reading 'bump' through `any` is not supported for this value yet (#924) at b1.velt:9:10
+exit 1

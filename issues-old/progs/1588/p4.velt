@@ -1,0 +1,1 @@
+function mix<T extends object>(t: T): T & { z: number } { return Object.assign(t, { z: 1 }); } const m = mix({ a: 2 }); console.log(m.a, m.z);

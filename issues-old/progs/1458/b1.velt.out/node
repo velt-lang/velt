@@ -1,0 +1,7 @@
+eval a
+eval b
+eval c
+eval a
+eval b
+eval c
+exit 0

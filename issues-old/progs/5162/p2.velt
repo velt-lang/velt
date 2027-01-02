@@ -1,0 +1,7 @@
+interface Empty {}
+interface Base extends Empty { value: number }
+interface Sub extends Base { extra?: string }
+function f(b: Base) { const s = b as Sub; console.log(s.value, s.extra); }
+f({ value: 1 });
+const x: Sub = { value: 2, extra: "e" };
+f(x);

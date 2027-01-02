@@ -1,0 +1,64 @@
+// velt/generate (internal): one run of the generator host (`Session`).
+
+import { Model } from "velt/generate/model";
+import { Pending } from "velt/generate/pending";
+
+/** One run of the host: the model, the instances generated and queued, the output. */
+export class Session {
+  model: Model = new Model();
+  prefix: string = "";
+  /** The generator key of the instance being generated. */
+  key: string = "";
+  /** The name of the instance being generated. */
+  current: string = "";
+  names: Map<string, string> = new Map();
+  params: Map<string, string[]> = new Map();
+  queue: Pending[] = [];
+  next: i64 = 0;
+  /** What starts every record (the compiler's input names it). */
+  #marker: string;
+
+  constructor(marker: string) {
+    this.#marker = marker;
+  }
+
+  instance(fn: string, args: i64[]): string {
+    // Only the generated functions of this generator's module: anything else (a name with a
+    // space or a newline in it) could not be read back, nor generated.
+    if (!this.params.has(this.key + " " + fn)) {
+      const msg = `\`${fn}\` is not a generated function of this generator`;
+      this.report("error", this.current, -1, msg);
+      return "";
+    }
+    const k = this.key + " " + fn + "<" + args.join(",") + ">";
+    const known = this.names.get(k);
+    if (known != null) {
+      return known;
+    }
+    this.next += 1;
+    const name = `${this.prefix}n${this.next}_${fn}`;
+    this.names.set(k, name);
+    const p = new Pending();
+    p.name = name;
+    p.key = this.key;
+    p.fn = fn;
+    p.args = args;
+    this.queue.push(p);
+    // Tells the compiler about it before its body comes.
+    this.frame(`instance ${name} ${this.key} ${fn} ${args.join(",")}`, "");
+    return name;
+  }
+
+  report(kind: string, name: string, at: i64, message: string): void {
+    this.frame(`${kind} ${name} ${at}`, message);
+  }
+
+  /**
+   * Writes one record: `#<marker> <header> <length>`, a newline, then `text` (`length` bytes)
+   * and a newline. The compiler skips anything a generator prints between records, which
+   * cannot start one: generators never see the marker.
+   */
+  frame(header: string, text: string): void {
+    process.stdout.write(`\n#${this.#marker} ${header} ${Buffer.byteLength(text)}\n${text}\n`);
+  }
+}

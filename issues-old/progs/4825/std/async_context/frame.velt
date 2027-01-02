@@ -1,0 +1,47 @@
+// velt/async_context (internal): a frame of the async context, the values of the storages that
+// have one where it is current. A frame never changes: `run` makes a new one from the current one
+// with one value added or replaced (`with`), and every promise made inside the `run` keeps a
+// reference to it. Frames are small (one entry per storage with a value), so a lookup scans.
+
+/** The values of an async context, by the id of their storage. */
+export class Frame {
+  readonly ids: u64[];
+  readonly values: unknown[];
+
+  constructor(ids: u64[], values: unknown[]) {
+    this.ids = ids;
+    this.values = values;
+  }
+
+  /** The position of storage `id`'s value, or -1. */
+  find(id: u64): i64 {
+    for (let i: usize = 0; i < this.ids.length; i++) {
+      if (this.ids[i] == id) {
+        return i as i64;
+      }
+    }
+    return -1;
+  }
+}
+
+/** `outer`'s entries without storage `id`'s, plus `value` for it unless `value` is absent. */
+export function frameWith(outer: Frame | null, id: u64, value: unknown, keep: bool): Frame | null {
+  const ids: u64[] = [];
+  const values: unknown[] = [];
+  if (outer != null) {
+    for (let i: usize = 0; i < outer.ids.length; i++) {
+      if (outer.ids[i] != id) {
+        ids.push(outer.ids[i]);
+        values.push(outer.values[i]);
+      }
+    }
+  }
+  if (keep) {
+    ids.push(id);
+    values.push(value);
+  }
+  if (ids.length == 0) {
+    return null;
+  }
+  return new Frame(ids, values);
+}

@@ -1,0 +1,7 @@
+const x: { b: number; a: number } = { a: 1, b: 2 };
+console.log(x);
+console.log(JSON.stringify(x));
+console.log(Object.keys(x));
+const s = new ReadableStream<number>({ start(c) { c.close(); } });
+async function main() { for await (const v of s) console.log(v); const it = new ReadableStream<number>({ start(c) { c.close(); } })[Symbol.asyncIterator](); console.log(await it.next()); }
+main();

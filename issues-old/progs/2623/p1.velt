@@ -1,0 +1,9 @@
+interface Conf { a: number; l?: string[] }
+const config: Conf = { a: 1 };
+const other: Conf = { a: 2 };
+other.a = 3;
+console.log(Object.isFrozen(config));
+if (!Object.isFrozen(config)) { config.l ??= []; Object.freeze(config); }
+console.log(Object.isFrozen(config), Object.isFrozen(other));
+try { config.a = 9; } catch (e) { console.log((e as Error).name); }
+console.log(config.a, other.a);

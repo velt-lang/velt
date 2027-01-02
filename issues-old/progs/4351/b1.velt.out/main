@@ -1,0 +1,30 @@
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:5:21: `buf` is private
+  = note:     if (!(equalOpaque(a.buf, b.buf, false))) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:5:28: `buf` is private
+  = note:     if (!(equalOpaque(a.buf, b.buf, false))) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:6:9: `off` is private
+  = note:     if (!(a.off == b.off)) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:6:18: `off` is private
+  = note:     if (!(a.off == b.off)) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:7:9: `len` is private
+  = note:     if (!(a.len == b.len)) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+
+b1.velt:16:13: error: the code generated for `equalByContent<Tagged>` by `velt/lang/equal/generate` does not compile (a bug in the generator)
+  = note: <generated>/std/lang/equal/generated/1.velt:7:18: `len` is private
+  = note:     if (!(a.len == b.len)) { return false; }
+  = note: it can only be used inside the body of `BufferView`
+exit 1

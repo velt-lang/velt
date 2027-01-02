@@ -1,0 +1,12 @@
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    --- property 'c' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'K'
+    --- property 'self' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    --- property 'arr' closes the circle
+exit 0

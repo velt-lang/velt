@@ -1,0 +1,2 @@
+p2.velt:3:32: error: `Partial` needs an object type; found `Ctx`
+exit 1

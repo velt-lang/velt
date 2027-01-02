@@ -1,0 +1,2 @@
+Uncaught AssertionError: expected C { v: 1 } to deeply equal D { v: 1 } at p1.velt:7:1
+exit 1

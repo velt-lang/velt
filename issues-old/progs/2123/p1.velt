@@ -1,0 +1,4 @@
+const f = function (this: any) { return 1; };
+async function id(g: any): Promise<any> { return g; }
+const h = await spawn(id(f));
+console.log(h === f);

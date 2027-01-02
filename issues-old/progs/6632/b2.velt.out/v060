@@ -1,0 +1,3 @@
+b2.velt:4:1: error: value of type `R | undefined` may be undefined
+  = note: use `?.n` or check `!= null` first
+exit 1

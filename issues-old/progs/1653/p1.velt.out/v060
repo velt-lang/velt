@@ -1,0 +1,2 @@
+panic: TypeError: `constructor` of a Proxy through `any` is not supported yet (#926) at p1.velt:1:110
+exit 101

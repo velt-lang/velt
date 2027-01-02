@@ -1,0 +1,3 @@
+p1.velt:1:51: error: cannot apply binary operator `+` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Add<T>`
+exit 1

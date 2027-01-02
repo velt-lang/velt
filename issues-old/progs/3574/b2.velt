@@ -1,0 +1,2 @@
+export type TlsOn = (fd: u64, addr: string, serverName: string, ca: string, alpn: string, left: i64, signal: AbortSignal | null) => Promise<TcpStream, IoError | AbortError>;
+// ClientRequest and Target: tls: TlsOn | null

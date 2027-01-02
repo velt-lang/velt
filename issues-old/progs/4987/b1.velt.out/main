@@ -1,0 +1,5 @@
+b1.velt:20:24: error: cannot cast a value of type `{ y: number }` to a type with a member `dispose`, which `{ y: number }` doesn't have
+  --> b1.velt:11:18: the value is a `{ y: number }` at this call
+  --> b1.velt:24:11: in the instance this call made
+  = note: in this generic function the cast is checked when the program runs; at this instantiation the value's type lacks the member, so the check could only fail (TypeScript doesn't check a cast, and leaves the member `undefined`)
+exit 1

@@ -1,0 +1,3 @@
+p2.velt:6:44: error: cannot iterate over a value of type `[string, f64]`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+exit 1

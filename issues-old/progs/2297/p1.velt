@@ -1,0 +1,5 @@
+const r: Record<string, number> = {};
+try { console.log(r["zz"]! + 1); } catch (e) { console.log("caught", (e as Error).name); }
+r["zz"]! += 1; console.log(r.zz);
+const o: { s?: string } = {};
+o.s! += "x"; console.log(o.s);

@@ -1,0 +1,12 @@
+function isP(v: unknown): v is string | number | null { return v === null || typeof v !== "object"; }
+interface I { go(d: number): string }
+class C<T> implements I {
+  constructor(public x: T) {}
+  go(d: number): string {
+    const x = this.x;
+    if (isP(x)) return new C({ i: x }).go(d + 1);
+    return "x";
+  }
+}
+const i: I = new C(5);
+console.log(i.go(0)); // Node: x. velt check: no end (stopped after 25 s)

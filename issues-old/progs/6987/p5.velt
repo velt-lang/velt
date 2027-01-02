@@ -1,0 +1,2 @@
+class P { toString(): string { return "5"; } }
+console.log(isNaN(new P() as any));

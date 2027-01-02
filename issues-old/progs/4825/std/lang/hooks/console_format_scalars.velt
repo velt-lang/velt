@@ -1,0 +1,130 @@
+// velt/lang/hooks (internal): `console.log(fmt, x)` with a format string known only as the
+// program runs (#4542) whose arguments are all numbers, strings, booleans, `null` or `undefined`
+// (console_format_value.velt has the rest): written without the conversions of an `any` that may
+// hold an object (`String`, `Number`, `JSON.stringify`, inspect and its line breaking), so a
+// program whose lines print only such values loads none of them.
+
+import { hookCall } from "velt/lang/intrinsics";
+import { formatPlan, LEFT, numberText, pushPiece, TEXT } from "velt/lang/hooks/console_format_plan";
+import { inspectStr } from "velt/lang/hooks/inspect";
+import { jsonString } from "velt/lang/hooks/console_format_typed";
+
+/**
+ * `consoleFormatLine` of arguments that are all numbers, strings, booleans, `null` and
+ * `undefined`: written without the code that inspects objects (and its line breaking), which such
+ * a line never runs.
+ */
+export function consoleFormatScalars(f: string, args: any[]): string {
+  let b: string = hookCall("strbuf_new", 64);
+  const plan = formatPlan(f, args.length as u64);
+  for (let p = 0; p + 2 < plan.length; p += 3) {
+    const kind = plan[p];
+    const from = plan[p + 1];
+    const to = plan[p + 2];
+    if (kind == TEXT) {
+      pushPiece(b, f, from, to);
+    } else if (kind == LEFT) {
+      const v = args[from as i64];
+      leftScalar(b, v);
+    } else {
+      const v = args[from as i64];
+      formatScalar(b, kind as u8, v);
+    }
+  }
+  let s: string = hookCall("strbuf_finish", b);
+  return s;
+}
+
+/** `leftOver` of a number, a string, a boolean, `null` or `undefined`. */
+function leftScalar(b: string, v: any): void {
+  hookCall("str_append", b, " ");
+  if (typeof v === "string") {
+    hookCall("str_append", b, v as string);
+  } else {
+    scalarTop(b, v);
+  }
+}
+
+/**
+ * `formatArg` of a number, a string, a boolean, `null` or `undefined`, without the conversions
+ * of an `any` that may hold an object (its `String`, `Number`, `JSON.stringify`): a program whose
+ * lines print only such values loads none of them.
+ */
+function formatScalar(b: string, c: u8, v: any): void {
+  let text = "";
+  const number = typeof v === "number";
+  if (c == 115) {
+    text = number ? numberText(v as number) : scalarText(v);
+  } else if (c == 100) {
+    text = numberText(scalarNumber(v));
+  } else if (c == 105) {
+    text = numberText(number ? hookCall("console_integer", v as number) : parseInt(scalarText(v)));
+  } else if (c == 102) {
+    text = numberText(number ? hookCall("console_float", v as number) : parseFloat(scalarText(v)));
+  } else if (c == 106) {
+    scalarJson(b, v);
+    return;
+  } else if (c == 111 || c == 79) {
+    scalarTop(b, v);
+    return;
+  }
+  hookCall("str_append", b, text);
+}
+
+/** `String(v)` of a number, a string, a boolean, `null` or `undefined`. */
+function scalarText(v: any): string {
+  const t = typeof v;
+  if (t === "string") {
+    return v as string;
+  }
+  if (t === "number") {
+    return String(v as number);
+  }
+  if (t === "boolean") {
+    return (v as boolean) ? "true" : "false";
+  }
+  return t === "undefined" ? "undefined" : "null";
+}
+
+/** `Number(v)` of a number, a string, a boolean, `null` or `undefined`. */
+function scalarNumber(v: any): number {
+  const t = typeof v;
+  if (t === "number") {
+    return v as number;
+  }
+  if (t === "string") {
+    return Number(v as string);
+  }
+  if (t === "boolean") {
+    return (v as boolean) ? 1 : 0;
+  }
+  return t === "undefined" ? NaN : 0;
+}
+
+/** Appends `JSON.stringify(v)` of a number, a string, a boolean, `null` or `undefined`. */
+function scalarJson(b: string, v: any): void {
+  const t = typeof v;
+  if (t === "string") {
+    jsonString(b, v as string);
+    return;
+  }
+  let text = "";
+  if (t === "number") {
+    const n = v as number;
+    // `null` for what JSON has no number for; `0` for `-0`.
+    text = n != n || n == Infinity || n == -Infinity ? "null" : n == 0 ? "0" : String(n);
+  } else {
+    text = scalarText(v);
+  }
+  hookCall("str_append", b, text);
+}
+
+/** `inspectTop` of a number, a string, a boolean, `null` or `undefined`. */
+function scalarTop(b: string, v: any): void {
+  if (typeof v === "string") {
+    inspectStr(b, v as string);
+    return;
+  }
+  const text = typeof v === "number" ? numberText(v as number) : scalarText(v);
+  hookCall("str_append", b, text);
+}

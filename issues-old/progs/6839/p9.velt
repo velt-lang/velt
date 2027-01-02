@@ -1,0 +1,10 @@
+type F = (...a: any[]) => any;
+function limit<T extends F>(f: T): T { let n = 0; return ((...a: any[]) => { if (++n > 1) throw new RangeError("limit"); return f(...a); }) as any; }
+const all = [limit];
+function wrap(f: (k: number) => number): (k: number) => number { return all[0](f); }
+const g = wrap((k: number) => k * 2);
+try { g(1); g(2); } catch (e) { console.log("caught", String(e)); }
+const m = new Map([["l", limit]]);
+function wrap2(f: (k: number) => number): (k: number) => number { return m.get("l")!(f); }
+const h = wrap2((k: number) => k * 3);
+try { h(1); h(2); } catch (e) { console.log("caught", String(e)); }

@@ -1,0 +1,3 @@
+extend ((a: number) => string) { exact(): string { return "exact"; } }
+const f = (a: number) => "x";
+console.log(f.exact());

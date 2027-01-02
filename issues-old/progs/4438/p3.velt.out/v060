@@ -1,0 +1,3 @@
+p3.velt:1:13: error: generator methods in object literals are not supported
+  = note: TypeScript allows this; Velt doesn't because an object literal is plain data: its type has fields only, and a method is a field holding a function (an iterable object literal, `{ *[Symbol.iterator]() { ... } }`, is the exception); write a property holding a generator function (`name: function* () { ... }`), or declare a class
+exit 1

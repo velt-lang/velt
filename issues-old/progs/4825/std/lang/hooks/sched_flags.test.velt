@@ -1,0 +1,197 @@
+// velt/lang/hooks (tests): the flag words of the executor in Velt, run by `velt test std/`. A
+// task's flags (`T_FLAGS`) and a started promise's (a node's `N_FLAGS`) are each one word whose
+// bits several modules define; two flags on one bit break both silently, and a merge does not
+// show it (#3289 met two such). Each word's flags are distinct powers of two. A new flag goes in
+// its word's list here.
+import { describe, expect, it } from "velt/test";
+import * as t from "velt/lang/hooks/sched_task";
+import * as isoF from "velt/lang/hooks/sched_isolate_fields";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as nc from "velt/lang/hooks/sched_node_catch";
+import * as loc from "velt/lang/hooks/sched_node_loc";
+import * as tr from "velt/lang/hooks/sched_node_transfer";
+import * as ext from "velt/lang/hooks/sched_node_ext";
+import * as rp from "velt/lang/hooks/sched_node_report";
+import * as al from "velt/lang/hooks/sched_share_alias";
+import * as sh from "velt/lang/hooks/sched_share";
+import * as sw from "velt/lang/hooks/sched_share_watch";
+import * as hr from "velt/lang/hooks/sched_node_handed";
+import * as lost from "velt/lang/hooks/sched_task_lost";
+import * as dead from "velt/lang/hooks/sched_join_dead";
+import * as dr from "velt/lang/hooks/sched_share_drive";
+import * as ls from "velt/lang/hooks/sched_share_listed";
+import * as sw2 from "velt/lang/hooks/sched_share_sweep";
+
+/** The names of flags in `flags` that are not one bit, or that share a bit with an earlier one. */
+function clashes(names: string[], flags: u32[]): string[] {
+  const out: string[] = [];
+  let seen: u32 = 0;
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i];
+    if (f === 0 || (f & (f - 1)) !== 0) {
+      out.push(`${names[i]} (${f}) is not one bit`);
+    } else if ((seen & f) !== 0) {
+      out.push(`${names[i]} (${f}) shares its bit`);
+    }
+    seen = seen | f;
+  }
+  return out;
+}
+
+describe("flag words", () => {
+  it("gives every task flag a bit of its own", () => {
+    const names = [
+      "YIELDS",
+      "FRESH",
+      "ROOT",
+      "LOCALS",
+      "ROOT_DONE",
+      "TIMED",
+      "COUNTED",
+      "CREDIT",
+      "HOLDS",
+      "POLLED",
+      "PINNED",
+      "TOUCHED",
+      "ANCHORED",
+      "STARTED",
+      "T_CATCHES",
+      "T_PANICKED",
+      "BATCHED",
+      "JOIN_DUE",
+      "FIXED",
+      "CARRIED",
+      "LOST",
+      "CANCEL",
+      "LINKED",
+      "ROOT_ALONE",
+      "AWAITS_AWAY",
+      "SPAWN_FIRST",
+      "MARKED",
+      "FEEDS",
+      "ISOLATED",
+    ];
+    const flags: u32[] = [
+      t.YIELDS,
+      t.FRESH,
+      t.ROOT,
+      t.LOCALS,
+      t.ROOT_DONE,
+      t.TIMED,
+      t.COUNTED,
+      t.CREDIT,
+      t.HOLDS,
+      t.POLLED,
+      t.PINNED,
+      t.TOUCHED,
+      t.ANCHORED,
+      t.STARTED,
+      nc.T_CATCHES,
+      nc.T_PANICKED,
+      t.BATCHED,
+      t.JOIN_DUE,
+      t.FIXED,
+      t.CARRIED,
+      t.LOST,
+      t.CANCEL,
+      t.LINKED,
+      t.ROOT_ALONE,
+      t.AWAITS_AWAY,
+      t.SPAWN_FIRST,
+      t.MARKED,
+      t.FEEDS,
+      isoF.ISOLATED,
+    ];
+    expect(clashes(names, flags).join(", ")).toBe("");
+  });
+
+  it("gives every node flag a bit of its own", () => {
+    const names = [
+      "STARTED",
+      "FINISHED",
+      "DETACHED",
+      "QUEUED",
+      "REJECTING",
+      "DELIVERED",
+      "RUNNING",
+      "CATCHES",
+      "PANICKED",
+      "ADOPTED",
+      "LENDS",
+      "LOC",
+      "NOLOC",
+      "HANDED_OVER",
+      "EXT",
+      "ALIASED",
+      "HANDLED",
+      "WATCHED",
+      "HUB_HERE",
+      "LISTED",
+      "NLINKED",
+      "YIELDING",
+      "HUB_WATCHED",
+      "HR_LISTED",
+      "HR_TOKEN",
+      "HR_STATE",
+      "N_REPORTED",
+      "WAITS",
+      "SWEEP",
+      "HELD",
+      "DRIVES",
+      "WRAPS",
+    ];
+    const flags: u32[] = [
+      nd.STARTED,
+      nd.FINISHED,
+      nd.DETACHED,
+      nd.QUEUED,
+      nd.REJECTING,
+      nd.DELIVERED,
+      nd.RUNNING,
+      nd.CATCHES,
+      nd.PANICKED,
+      nd.ADOPTED,
+      nc.LENDS,
+      loc.LOC,
+      loc.NOLOC,
+      tr.HANDED_OVER,
+      ext.EXT,
+      al.ALIASED,
+      rp.HANDLED,
+      rp.WATCHED,
+      sh.HUB_HERE,
+      lost.LISTED,
+      lost.NLINKED,
+      nd.YIELDING,
+      sw.HUB_WATCHED,
+      hr.HR_LISTED,
+      hr.HR_TOKEN,
+      hr.HR_STATE,
+      al.N_REPORTED,
+      ls.WAITS,
+      sw2.SWEEP,
+      dead.HELD,
+      dr.DRIVES,
+      al.WRAPS,
+    ];
+    expect(clashes(names, flags).join(", ")).toBe("");
+  });
+
+  it("gives a worker's isolate fields, declared apart, words of their own", () => {
+    // sched_task.velt's last fields and its `E_SIZE`, which counts the isolates' too.
+    const words: usize[] = [
+      t.E_FIRST_CALL,
+      t.E_HELD,
+      t.E_HELD_REST,
+      isoF.E_ISO_DESC,
+      isoF.E_ISO_BLOCK,
+      isoF.E_ISO_READY,
+      isoF.E_ISO_GEN,
+      isoF.E_ISO_COPY,
+      isoF.E_ISO_COPIES,
+      t.E_SIZE,
+    ];
+    expect(words.filter((w, i) => words.indexOf(w) !== i).length).toBe(0);
+    expect(words.every((w) => w <= t.E_SIZE)).toBe(true);
+  });
+});

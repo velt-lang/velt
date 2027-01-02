@@ -1,0 +1,4 @@
+p1.velt:6:32: error: `Event` is not a class
+
+p1.velt:7:32: error: `EventTarget` is not a class
+exit 1

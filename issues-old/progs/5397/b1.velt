@@ -1,0 +1,12 @@
+function setup(i: number): (() => number) | Promise<number> {
+  return () => i;
+}
+function main() {
+  let n = 0;
+  for (let i = 0; i < 1000; i++) {
+    const r = setup(i);
+    if (r && typeof (r as any).then === "function") n += 1000;
+  }
+  console.log(n);
+}
+main();

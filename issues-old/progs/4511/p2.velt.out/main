@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot add property level, object is not extensible at p2.velt:3:39
+exit 1

@@ -1,0 +1,416 @@
+// velt/ffi (internal): the completions of non-blocking async C calls (`Completion<R>`, #2187 step
+// 6, docs/internals/design/c-ffi.md "Completions") and velt.h's functions, which native code calls
+// through the table every completion points at (std/ffi/include/velt.h): `velt_complete`,
+// `velt_fail`, `velt_cancelled` and `velt_alloc`, `@export`ed under those names too.
+//
+// - **A completion is a block that is never freed**, so a second `velt_complete` (or one after
+//   `velt_fail`) reads live memory and stops the program naming the C function, instead of
+//   writing into freed memory. A block whose call is over goes back to a free list and is reused
+//   after `QUARANTINE` others, with its generation counted up. Its first eight words all hold the
+//   table's address. The pointer C gets names the generation modulo 2^19 (`generations()`): its
+//   low 3 bits pick one of the eight words, and its 16 bits above a 48-bit address hold the rest
+//   (velt.h masks them off before it reads the table). So a completion completed again after its
+//   block was reused still names its call until the block has been reused 2^19 times: at least
+//   65 * 2^19 (34 million) later calls. On a 32-bit target the pointer has no bits above the
+//   address: 8 generations there.
+// - **A call's record** (`R_…`, freed when both sides are done with it) holds the result's bytes,
+//   the failure's code and message, and three closures the waiting call gave: `wake` (gives the
+//   waiting task its turn), `drop` (drops a result nobody took) and `keep` (holds the call's
+//   arguments, so what C keeps lives until C completes).
+// - **The state word** of a block: the generation (28 bits) above the state (4 bits). Only a
+//   PENDING or LEFT block is completed, and by one caller (a compare-and-swap to BUSY): C's
+//   second completion sees BUSY, DONE, FAILED or FREE (same generation) or another generation.
+//   The waiting call leaves (its task gone, or its result taken) by PENDING → LEFT; a later
+//   completion stores its result and the record's last holder drops it.
+// - A pending completion keeps the process alive (as a call on a library's pool does), until C
+//   completes or fails it.
+//
+// The exported functions use no module state (C calls them on its own threads): a block holds the
+// address of the list it goes back to.
+
+import { Ptr } from "velt/ffi/ptr";
+import { VeltCompletion } from "./completion";
+import {
+  slotPut,
+  slotSize,
+  slotTake,
+  strBorrowedWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import * as end from "velt/lang/hooks/sched_end";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import * as wk from "velt/lang/hooks/sched_wake";
+
+/** Blocks that wait in the free list before one is reused. */
+const QUARANTINE: usize = 64;
+/** A block's size and alignment. */
+export const BLOCK: usize = 128;
+/** Blocks made at a time. */
+const CHUNK: usize = 32;
+/** The bits of a pointer C gets above its address, which hold a generation's high bits. */
+export const TAG_SHIFT: u64 = 48;
+
+/** The generations a pointer C gets tells apart: 2^19 (2^3 on a 32-bit target). */
+export function generations(): u32 {
+  return slotSize<usize>() == 8 ? 1 << 19 : 8;
+}
+
+// The list: its lock, the free blocks (a FIFO), how many, the rest of the last chunk made, and
+// velt.h's table (its version and four functions).
+const L_LOCK: usize = 0;
+const L_HEAD: usize = 8;
+const L_TAIL: usize = 16;
+const L_FREE: usize = 24;
+const L_NEXT: usize = 32;
+const L_END: usize = 40;
+const L_FNS: usize = 64;
+/** A list's size: velt.h's table is its last five words. */
+export const L_SIZE: usize = 104;
+/** velt.h's version (`VELT_H_VERSION`), the table's first word. */
+const VELT_H_VERSION: usize = 1;
+
+// A block: eight words holding the table's address (the pointer C gets is one of them), the state
+// word, the record, the C function's name and the previous call's (each a static string's two
+// words), the list, the next free block.
+const B_WORD: usize = 64;
+const B_REC: usize = 72;
+const B_NAME: usize = 80;
+const B_PREV: usize = 96;
+const B_LIST: usize = 112;
+const B_NEXT: usize = 120;
+
+/** Its call is over: the block is in the free list. */
+const FREE: u32 = 0;
+/** Waiting for C. */
+export const PENDING: u32 = 1;
+/** Waiting for C, the waiting call gone: C's result is dropped. */
+export const LEFT: u32 = 2;
+/** C is completing it (one caller of velt.h claimed it). */
+export const BUSY: u32 = 3;
+/** Completed: the result is in the record. */
+export const DONE: u32 = 4;
+/** Failed: the code and the message are in the record. */
+export const FAILED: u32 = 5;
+
+// A record: the holders (the waiting call and C), the block, the result's size, what it holds
+// (`H_…`), the closures, the failure's code and message, then the result's bytes.
+const R_REFS: usize = 0;
+const R_BLOCK: usize = 8;
+const R_SIZE: usize = 16;
+const R_HAS: usize = 24;
+const R_WAKE: usize = 32;
+
+const H_WAKE: u32 = 1;
+const H_DROP: u32 = 2;
+const H_KEEP: u32 = 4;
+const H_FAILURE: u32 = 8;
+const H_RESULT: u32 = 16;
+
+function rDrop(): usize {
+  return R_WAKE + slotSize<() => void>();
+}
+
+function rKeep(): usize {
+  return rDrop() + slotSize<() => void>();
+}
+
+function rCode(): usize {
+  return rKeep() + slotSize<() => void>();
+}
+
+function rMessage(): usize {
+  return rCode() + slotSize<string>();
+}
+
+/** Where a record's result is. */
+export function resultAt(rec: usize): usize {
+  return rMessage() + slotSize<string>() + rec;
+}
+
+function recordSize(size: usize): usize {
+  return resultAt(0) + size;
+}
+
+/**
+ * A new completion of C function `name` (a literal) whose result takes `size` bytes, from list
+ * `l` (velt_h.velt `list`): its block,
+ * with its record, which the caller (the waiting call) and C each hold once. The process stays
+ * alive until C completes it.
+ */
+export function start(l: usize, name: string, size: usize): usize {
+  const b = take(l);
+  const rec = m.zeroed(recordSize(size));
+  m.st(rec + R_REFS, 2);
+  m.st(rec + R_BLOCK, b);
+  m.st(rec + R_SIZE, size);
+  m.st(b + B_PREV, m.ld(b + B_NAME));
+  m.st(b + B_PREV + 8, m.ld(b + B_NAME + 8));
+  // A literal is a static string: its two words name it for as long as the program runs.
+  const literal = strWord2(name) == 0;
+  m.st(b + B_NAME, literal ? (strWord0(name) as usize) : 0);
+  m.st(b + B_NAME + 8, literal ? (strWord1(name) as usize) : 0);
+  m.st(b + B_REC, rec);
+  const g = t.main();
+  m.inc(g + t.E_BLOCKING);
+  end.keepAcquire(g);
+  const gen = (m.load32(b + B_WORD) >> 4) + 1;
+  m.store32(b + B_WORD, ((gen & 0xfffffff) << 4) | PENDING);
+  return b;
+}
+
+/**
+ * The pointer C gets for block `b`: the table word of its generation's low 3 bits, the rest of
+ * the generation above the address.
+ */
+export function handle(b: usize): Ptr<VeltCompletion> {
+  const gen = (m.load32(b + B_WORD) >> 4) & (generations() - 1);
+  const word = (b + ((gen & 7) as usize) * 8) as u64;
+  // SAFETY: velt.h reads the table through the address below the tag: inside the block, a word
+  // holding the table's address.
+  return unsafe { Ptr.at<VeltCompletion>((word | (((gen >> 3) as u64) << TAG_SHIFT)) as usize) };
+}
+
+/** The block a pointer C passed (`h`, not 0) names: its address, the tag masked off. */
+export function blockOfHandle(h: usize): usize {
+  return (((h as u64) & ((1 << TAG_SHIFT) - 1)) as usize) & ~(BLOCK - 1);
+}
+
+/** The generation (modulo `generations()`) a pointer C passed names. */
+export function generationOfHandle(h: usize): u32 {
+  return ((((h as u64) >> TAG_SHIFT) << 3) as u32) | (((h & (BLOCK - 1)) >> 3) as u32);
+}
+
+/** The record of block `b`, while its call holds it. */
+export function record(b: usize): usize {
+  return m.ld(b + B_REC);
+}
+
+/** Block `b`'s state (`DONE` or `FAILED` once C is done). */
+export function state(b: usize): u32 {
+  return m.load32(b + B_WORD) & 15;
+}
+
+/** Gives the record of `b` the waiting call's closures (before C may complete it). */
+export function hold(b: usize, wake: () => void, drop: () => void): void {
+  const rec = record(b);
+  // SAFETY: empty slots of the record, filled once, before C has the completion.
+  unsafe {
+    slotPut<() => void>(rec + R_WAKE, wake);
+    slotPut<() => void>(rec + rDrop(), drop);
+  }
+  m.store32(rec + R_HAS, H_WAKE | H_DROP);
+}
+
+/**
+ * Gives the record of `b` the closure that holds the call's arguments, dropped once C completed
+ * the call and the waiting call left: C may complete it meanwhile (inside the call), so the flag
+ * goes with an atomic or.
+ */
+export function keep(b: usize, args: () => void): void {
+  const rec = record(b);
+  // SAFETY: an empty slot of the record, which nothing else reads before the last holder.
+  unsafe {
+    slotPut<() => void>(rec + rKeep(), args);
+  }
+  m.or32(rec + R_HAS, H_KEEP);
+}
+
+/** The waiting call took the result out (`DONE`): the record no longer drops it. */
+export function taken(b: usize): void {
+  m.and32(record(b) + R_HAS, ~H_RESULT);
+}
+
+/** The failure's code and message (`FAILED`), taken once. */
+export function failure(b: usize): string[] {
+  const rec = record(b);
+  m.and32(rec + R_HAS, ~H_FAILURE);
+  // SAFETY: C stored both before it set FAILED; taken once (the flag is cleared above).
+  return unsafe { [slotTake<string>(rec + rCode()), slotTake<string>(rec + rMessage())] };
+}
+
+/**
+ * The waiting call is done with block `b`: its result taken, or its task gone. A completion that
+ * comes later drops its result.
+ */
+export function leave(b: usize): void {
+  const rec = record(b);
+  let w = m.load32(b + B_WORD);
+  while ((w & 15) == PENDING) {
+    const was = m.cas32(b + B_WORD, w, (w & ~15) | LEFT);
+    if (was == w) {
+      break;
+    }
+    w = was;
+  }
+  unhold(rec);
+}
+
+/** One holder of record `rec` is done: the last one drops what it holds and frees the block. */
+function unhold(rec: usize): void {
+  if (m.dec(rec + R_REFS) != 1) {
+    return;
+  }
+  const b = m.ld(rec + R_BLOCK);
+  const has = m.load32(rec + R_HAS);
+  // SAFETY: the last holder: each slot is taken once, by its flag.
+  unsafe {
+    if ((has & H_RESULT) != 0) {
+      const drop = slotTake<() => void>(rec + rDrop());
+      drop();
+    } else if ((has & H_DROP) != 0) {
+      const drop = slotTake<() => void>(rec + rDrop());
+    }
+    if ((has & H_WAKE) != 0) {
+      const wake = slotTake<() => void>(rec + R_WAKE);
+    }
+    if ((has & H_KEEP) != 0) {
+      const args = slotTake<() => void>(rec + rKeep());
+    }
+    if ((has & H_FAILURE) != 0) {
+      const code = slotTake<string>(rec + rCode());
+      const message = slotTake<string>(rec + rMessage());
+    }
+  }
+  m.release(rec, recordSize(m.ld(rec + R_SIZE)));
+  giveBack(b);
+}
+
+function lock(l: usize): void {
+  if (m.cas32(l + L_LOCK, 0, 1) != 0) {
+    m.spinLock(l + L_LOCK);
+  }
+}
+
+function unlock(l: usize): void {
+  m.store32(l + L_LOCK, 0);
+}
+
+/** A free block of list `l`: one past the quarantine, else a new one. */
+function take(l: usize): usize {
+  lock(l);
+  if (m.ld(l + L_FREE) > QUARANTINE) {
+    const b = m.ld(l + L_HEAD);
+    const after = m.ld(b + B_NEXT);
+    m.st(l + L_HEAD, after);
+    if (after == 0) {
+      m.st(l + L_TAIL, 0);
+    }
+    m.st(l + L_FREE, m.ld(l + L_FREE) - 1);
+    unlock(l);
+    m.st(b + B_NEXT, 0);
+    return b;
+  }
+  if (m.ld(l + L_NEXT) == m.ld(l + L_END)) {
+    // Blocks never freed, aligned to `BLOCK` so a pointer's generation is its low bits.
+    const raw = m.lastingZeroed(CHUNK * BLOCK + BLOCK);
+    const first = (raw + BLOCK - 1) & ~(BLOCK - 1);
+    if (((first + CHUNK * BLOCK) as u64) >> TAG_SHIFT != 0) {
+      panic("ICE: a completion's block is above the 48-bit addresses velt.h's pointers tag");
+    }
+    m.st(l + L_NEXT, first);
+    m.st(l + L_END, first + CHUNK * BLOCK);
+  }
+  const b = m.ld(l + L_NEXT);
+  m.st(l + L_NEXT, b + BLOCK);
+  unlock(l);
+  for (let i: usize = 0; i < 8; i++) {
+    m.st(b + i * 8, l + L_FNS);
+  }
+  m.st(b + B_LIST, l);
+  return b;
+}
+
+/** Block `b`, whose call is over, goes back to its list (FREE, its generation and names kept). */
+function giveBack(b: usize): void {
+  const l = m.ld(b + B_LIST);
+  m.st(b + B_REC, 0);
+  m.store32(b + B_WORD, (m.load32(b + B_WORD) & ~15) | FREE);
+  lock(l);
+  const tail = m.ld(l + L_TAIL);
+  if (tail == 0) {
+    m.st(l + L_HEAD, b);
+  } else {
+    m.st(tail + B_NEXT, b);
+  }
+  m.st(l + L_TAIL, b);
+  m.st(l + L_FREE, m.ld(l + L_FREE) + 1);
+  unlock(l);
+}
+
+/** The address of block `b`'s state word. */
+export function wordAt(b: usize): usize {
+  return b + B_WORD;
+}
+
+/**
+ * The functions of list `l`'s table, velt.h's, in its order after its version (its first use).
+ * Entries are only ever appended, and the version counts them up.
+ */
+export function setTable(
+  l: usize,
+  complete: usize,
+  fail: usize,
+  cancelled: usize,
+  alloc: usize,
+): void {
+  m.st(l + L_FNS, VELT_H_VERSION);
+  m.st(l + L_FNS + 8, complete);
+  m.st(l + L_FNS + 16, fail);
+  m.st(l + L_FNS + 24, cancelled);
+  m.st(l + L_FNS + 32, alloc);
+}
+
+/** The C function whose call block `b` completes (`prev`: the one before it). */
+export function nameOf(b: usize, prev: bool): string {
+  const at = b + (prev ? B_PREV : B_NAME);
+  const p = m.ld(at);
+  // SAFETY: the two words of a literal, stored at `start`; a static string lives for good.
+  return p == 0 ? "an async C function" : `\`${strBorrowedWords(p as u64, m.ld(at + 8) as u64)}\``;
+}
+
+/** Stores the result C completed block `b` with, from `from` (claimed by C). */
+export function storeResult(b: usize, from: usize): void {
+  const rec = m.ld(b + B_REC);
+  const size = m.ld(rec + R_SIZE);
+  if (size > 0) {
+    if (from == 0) {
+      panic(`velt_complete: the result of ${nameOf(b, false)} is NULL`);
+    }
+    m.copy(resultAt(rec), from, size);
+  }
+  m.or32(rec + R_HAS, H_RESULT);
+}
+
+/** Stores the failure C failed block `b` with (claimed by C). */
+export function storeFailure(b: usize, code: string, message: string): void {
+  const rec = m.ld(b + B_REC);
+  // SAFETY: empty slots of the record (C claimed it), read once the state is FAILED.
+  unsafe {
+    slotPut<string>(rec + rCode(), code);
+    slotPut<string>(rec + rMessage(), message);
+  }
+  m.or32(rec + R_HAS, H_FAILURE);
+}
+
+/**
+ * C is done with block `b` (`was`: its state before; the result or the failure stored, state
+ * `s`): wakes the waiting call if it is still there, gives back C's hold and the keep-alive.
+ */
+export function finish(b: usize, was: u32, s: u32): void {
+  const rec = m.ld(b + B_REC);
+  m.store32(b + B_WORD, (m.load32(b + B_WORD) & ~15) | s);
+  if (was == PENDING) {
+    m.and32(rec + R_HAS, ~H_WAKE);
+    // SAFETY: the wake closure, put there before C had the completion, taken once (by C).
+    const wake = unsafe { slotTake<() => void>(rec + R_WAKE) };
+    wake();
+  }
+  unhold(rec);
+  const g = t.main();
+  m.dec(g + t.E_BLOCKING);
+  end.keepRelease(g);
+  wk.unpark(g);
+}

@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): what an install on the workers (velt/task `installOnWorkers`,
+// sched_isolate.velt, #5224) sets once, before its first snapshot: the off-task hub of shared
+// promises (share_off.velt), which the workers' copies of a promise are holders of. A module of
+// its own, which velt/task imports and the executor does not: the hub keeps the program's state,
+// so the executor's prebuilt object (velt_common `prebuilt.rs`) may not reach it.
+
+import { fnAddress } from "velt/lang/intrinsics";
+import { SHARE_OFF_LINK } from "./process_statics";
+import * as ib from "./sched_isolate_blocks";
+import { copyingAt } from "./sched_isolate_pin";
+import * as m from "./sched_mem";
+import { armHub } from "./share_off";
+import { L_COPYING } from "./share_off_link";
+
+/** 1 once the hub is armed for the installs. */
+const ARMED = new Atomic<u32>(0);
+
+/** Arms the off-task hub for the workers' copies, by the first install of the program. */
+export function armIsolates(): void {
+  if (ARMED.load("acquire") !== 0) {
+    return;
+  }
+  // One install at a time: two would each make a link.
+  ib.lock();
+  if (ARMED.load("relaxed") === 0) {
+    armHub();
+    m.st((SHARE_OFF_LINK.load("relaxed") as usize) + L_COPYING, fnAddress(copyingAt));
+    ARMED.store(1, "release");
+  }
+  ib.unlock();
+}

@@ -1,0 +1,4 @@
+interface G { v: string; n: number }
+const g: G = { v: "s", n: 1 };
+Object.freeze(g as unknown as { n: number });
+console.log(Object.isFrozen(g));

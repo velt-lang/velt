@@ -1,0 +1,4 @@
+function mk() { let c = 0; return { inc: (): number => { c++; return c; } }; }
+const a = mk();
+const b = a.clone();
+console.log(a.inc(), b.inc());

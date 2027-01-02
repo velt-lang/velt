@@ -1,0 +1,10 @@
+const CFG: { gap: number; names: string[] } = { gap: 7, names: ["f"] };   // edited to gap: 7
+class L { xs: number[] = [1]; }
+export function sum(): number {
+  const lk = shared(new RwLock<L>(new L()));
+  return lk.read((g) => g.xs.length);
+}
+function tick(): void {
+  console.log("gap " + CFG.gap + CFG.names.join() + sum());
+}
+setInterval(() => { tick(); }, 30);

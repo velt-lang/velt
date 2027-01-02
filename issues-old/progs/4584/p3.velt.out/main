@@ -1,0 +1,2 @@
+Error: boom { [stack]: [Getter/Setter], [message]: 'boom' }
+exit 0

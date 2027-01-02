@@ -1,0 +1,61 @@
+// velt/lang/hooks (internal): the clocks of `#clock` under WASI: `clock_time_get` through
+// wasi-libc's `__wasi_clock_time_get` (docs/internals/design/wasi-libc.md), into this thread's
+// buffer. (wasi-libc's `clock_gettime` takes its clocks as pointers, not numbers.)
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+
+declare c("c") function __wasi_clock_time_get(id: u32, precision: u64, time: Ptr<u64> | null): u16;
+declare c("c") function calloc$clock(n: usize, size: usize): Ptr<u8> | null;
+
+/** WASI's clock ids. */
+const REALTIME: u32 = 0;
+const MONOTONIC: u32 = 1;
+
+/** This thread's 8-byte buffer (0 before its first use): from the C library, kept for its life. */
+const BUFFER = new ThreadLocal<u64>(0);
+
+/** Clock `id` in nanoseconds; 0 when it can't be read. */
+function clockNs(id: u32): u64 {
+  let p = BUFFER.get() as usize;
+  if (p === 0) {
+    // SAFETY: calloc has no precondition; its result is checked.
+    const block = unsafe { calloc$clock(1, 8) };
+    if (block === null) {
+      return 0;
+    }
+    p = Ptr.addressOf(block);
+    BUFFER.set(p as u64);
+  }
+  return readAt(id, p);
+}
+
+/**
+ * Clock `id` in nanoseconds, read into `p` (8 bytes the caller holds for this call); 0 when it
+ * can't be read.
+ */
+function readAt(id: u32, p: usize): u64 {
+  // SAFETY: `p` holds the u64 the call writes; only this call uses it (the caller's promise).
+  const rc = unsafe { __wasi_clock_time_get(id, 1, Ptr.orNull<u64>(p)) };
+  // SAFETY: inside it, which the call filled when it returned 0.
+  return rc === 0 ? unsafe { addressLoad<u64>(p) } : 0;
+}
+
+/**
+ * The monotonic clock in nanoseconds, read into `p` (8 bytes, 8-aligned, the caller's for this
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
+ * `clockBefore`).
+ */
+export function monotonicNsAt(p: usize): u64 {
+  return readAt(MONOTONIC, p);
+}
+
+/** The monotonic clock in nanoseconds. */
+export function monotonicNs(): u64 {
+  return clockNs(MONOTONIC);
+}
+
+/** The wall clock in nanoseconds since the Unix epoch. */
+export function realtimeNs(): i64 {
+  return clockNs(REALTIME) as i64;
+}

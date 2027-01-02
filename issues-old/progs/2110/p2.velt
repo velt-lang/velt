@@ -1,0 +1,3 @@
+class C { a = 1; }
+const g = function* () { yield null; yield new C(); };
+for (const v of g()) console.log(v);

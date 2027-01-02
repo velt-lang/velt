@@ -1,0 +1,10 @@
+// A `delete` in a record of another type than the object's: no views (#4709).
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface Q { h: Helper; r: Record<string, unknown> }
+function main() {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, r: { a: 1, b: 2 } as Record<string, number> };
+  const u: unknown = o;
+  const c = u as Q;
+  delete c.r["a"]; console.log(Object.keys(c.r).length);
+}
+main();

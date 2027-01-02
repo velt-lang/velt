@@ -1,0 +1,2 @@
+p2.velt:2:13: error: cannot print a value of type `f64 | void`
+exit 1

@@ -1,0 +1,10 @@
+class Item { constructor(public n: number) {} }
+class Row { on: () => number = () => 0; constructor(public k: number) {} }
+type Store = { items: Item[] };
+const m = shared(new RwLock<Store>({ items: [new Item(1)] }));
+console.log(m.read((d) => {
+  const x = d.items[0]!;
+  const row = new Row(1);
+  row.on = () => row.k + x.n;
+  return row.on();
+}));

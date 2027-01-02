@@ -1,0 +1,3 @@
+any_field_delete.velt:7:3: error: cannot `delete` from a value of type `{ f?: unknown; g: f64 }`
+  = note: `delete` only removes keys from a `Record<string, V>`
+exit 1

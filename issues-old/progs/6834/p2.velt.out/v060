@@ -1,0 +1,3 @@
+p2.velt:1:16: error: field `value` of class `Box` has no default value
+  = note: give it a default (`= value`) or initialize it in a `constructor`
+exit 1

@@ -1,0 +1,2 @@
+panic: TypeError: type assertion failed: the value is not of type `Pt` at b1.velt:6:14
+exit 101

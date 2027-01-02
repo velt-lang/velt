@@ -1,0 +1,6 @@
+b4.velt:2:51: error: mismatched types
+  = note: expected T["kind"], found string
+
+b4.velt:2:73: error: mismatched types
+  = note: expected T["kind"], found string
+exit 1

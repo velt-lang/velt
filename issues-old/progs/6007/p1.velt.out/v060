@@ -1,0 +1,2 @@
+p1.velt:1:7: error: module constant `steps` depends on itself through `step`
+exit 1

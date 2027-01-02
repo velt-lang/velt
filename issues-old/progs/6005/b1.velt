@@ -1,0 +1,11 @@
+function target(obj: any, key: string, write: (v: any) => void): Record<string, any> {
+  return {
+    get [key]() { return obj[key]; },
+    set [key](v: any) { write(v); },
+  };
+}
+const st: any = { name: "a" };
+const t = target(st, "name", (v) => { st.name = v + "!"; });
+console.log(t["name"]);  // Node 22: a
+t["name"] = "b";
+console.log(st.name, t["name"], Object.keys(t).join()); // Node 22: b! b! name

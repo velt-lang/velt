@@ -1,0 +1,9 @@
+async function main(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(r, 10));
+  console.log("start");
+  let x = 0;
+  const t = Date.now();
+  while (Date.now() - t < 3000) { x++; }
+  console.log("end");
+}
+main();

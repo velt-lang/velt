@@ -1,0 +1,2 @@
+function make<T extends { a: number }>(like: T): T { return { a: 1 } as T; }
+console.log(make({ a: 2 }).a);

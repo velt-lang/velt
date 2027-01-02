@@ -1,0 +1,6 @@
+async function fail(): Promise<void> { await new Promise<void>((r) => setTimeout(r, 1)); throw new Error("boom"); }
+fail();
+for (let i = 0; i < 2000; i++) console.log("line", i);
+const end = Date.now() + 20;
+while (Date.now() < end) {}
+console.log("last");

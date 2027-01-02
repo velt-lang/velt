@@ -1,0 +1,3 @@
+p1.velt:1:52: error: a generator cannot return a value
+  = note: TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value
+exit 1

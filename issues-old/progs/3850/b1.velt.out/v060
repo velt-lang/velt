@@ -1,0 +1,4 @@
+b1.velt:2:15: error: expected identifier, found `export`
+
+b1.velt:2:22: error: expected item, found `as`
+exit 1

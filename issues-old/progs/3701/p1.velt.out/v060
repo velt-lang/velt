@@ -1,0 +1,10 @@
+p1.velt:1:9: error: no function `assert` in `console`
+
+p1.velt:2:9: error: no function `group` in `console`
+
+p1.velt:4:9: error: no function `groupEnd` in `console`
+
+p1.velt:5:9: error: no function `groupCollapsed` in `console`
+
+p1.velt:5:58: error: no function `groupEnd` in `console`
+exit 1

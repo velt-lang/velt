@@ -1,0 +1,2 @@
+b1.velt:7:13: error: this function takes 1 argument but 2 arguments were supplied
+exit 1

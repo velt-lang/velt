@@ -1,0 +1,3 @@
+p1.velt:6:32: error: an async closure cannot capture the weak collection `wm`
+  = note: an async closure that may run as a task on another thread copies what it captures, and a `WeakMap`, `WeakSet` or `WeakRef` belongs to the task that made it: make it inside the closure, or pass it to an async function
+exit 1

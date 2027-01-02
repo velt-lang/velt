@@ -1,0 +1,8 @@
+p1.velt:2:51: warning: no type names its errors any more: the type of the errors written as a type argument here is left out, and in 1 other place of this file
+  = note: write `Promise<i64>`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`). The next version refuses it
+error: this toolchain has no runtime for `wasm32-wasip1`; searched:
+  /home/user/w/target/wasm32-wasip1/debug/libvelt_support.a
+  /home/user/w/wasm32-wasip1/target/libvelt_support.a
+  /home/user/w/target/lib/wasm32-wasip1/libvelt_support.a
+  /home/user/w/target/lib/targets/wasm32-wasip1/libvelt_support.a
+install the target with `velt target add wasm32-wasip1` (from a source checkout: `cargo build -p velt_support --target wasm32-wasip1`)

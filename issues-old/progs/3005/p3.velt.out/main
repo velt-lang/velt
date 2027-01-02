@@ -1,0 +1,3 @@
+p3.velt:4:11: error: mismatched types
+  = note: expected string, found Error
+exit 1

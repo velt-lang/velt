@@ -1,0 +1,11 @@
+async function f(n: number): Promise<number> { return n; }
+async function main() {
+  const s = new Set<Promise<number>>();
+  const many: Promise<number>[] = [];
+  for (let i = 0; i < 3; i++) { const r = f(i); many.push(r); s.add(r); }
+  let again = 0;
+  for (const r of s) if (s.has(r)) again++;
+  const all = await Promise.all(many);
+  console.log("sum", again, all.length);
+}
+main();

@@ -1,0 +1,4 @@
+type Fn = (x: number) => number;
+extend Fn { twice(): number { return this(this(1)); } }
+function g<F extends (x: number) => number>(f: F): number { return f.twice(); }
+console.log(g((x) => x + 1));

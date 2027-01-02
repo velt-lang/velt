@@ -1,0 +1,2 @@
+const f: any = function (this: any, x?: any): any { "use strict"; return [typeof this, x]; };
+console.log(f()); // Node: [ 'undefined', undefined ]

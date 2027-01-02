@@ -1,0 +1,5 @@
+async function main() {
+  const r = await Promise.resolve([1]).catch(() => [] as string[]);
+  console.log(r);
+}
+main();

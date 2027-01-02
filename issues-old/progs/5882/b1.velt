@@ -1,0 +1,6 @@
+// lib.velt
+export function first<M, K extends keyof M>(k: K): keyof M { return k; }
+// main.velt
+import { first } from "./lib";
+function local<M, K extends keyof M>(k: K): keyof M { return first<M, K>(k); }
+// error: mismatched types, expected keyof M, found keyof M

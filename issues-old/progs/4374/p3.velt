@@ -1,0 +1,11 @@
+async function main() {
+  const xs = [Promise.reject(new Error("e")), 1];
+  try { await (xs[0] as Promise<never>); } catch (e) { console.log("c1"); }
+  const t: [Promise<number>, Promise<string>] = [Promise.resolve(1), Promise.resolve("s")];
+  const r = await Promise.allSettled(t);
+  console.log(r);
+  const a = Promise.reject(new Error("a")); const b = Promise.reject(new Error("b"));
+  const c = await Promise.all([a, b]).catch((e) => [] as number[]);
+  console.log(c);
+}
+main();

@@ -1,0 +1,4 @@
+const m = new Mutex(0);
+const f = () => m.with((n) => { n += 1; return n; });
+console.log(f());
+console.log(m.with((n) => { n += 1; return n; }));

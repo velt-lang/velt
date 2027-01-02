@@ -1,0 +1,6 @@
+function park(h: shared<Mutex<Holder>>, ch: Channel<R>, r: R) {
+  const left = h.with((x) => x.put(r));   // put(x: R): R | null returns x when busy
+  if (left != null) {
+    ch.trySend(left);
+  }
+}

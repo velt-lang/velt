@@ -1,0 +1,8 @@
+interface Item {
+  n: number;
+  [k: string]: number | string;
+}
+const it: Item = { n: 1 };
+const k: string = "n";
+it[k] = "x";
+console.log(it.n); // Node: x. Velt: stops with a TypeError

@@ -1,0 +1,3 @@
+p4.velt:2:17: error: class `Range` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => Range = Range;` (#943)
+exit 1

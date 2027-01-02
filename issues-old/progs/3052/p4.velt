@@ -1,0 +1,11 @@
+async function fail(): Promise<void> { throw new Error("boom"); }
+async function main() {
+  console.log("one");
+  console.log("two");
+  const h = spawn(fail());
+  const end = Date.now() + 100;
+  while (Date.now() < end) {}
+  console.log("three");
+  await h;
+}
+main();

@@ -1,0 +1,49 @@
+// velt/lang/intrinsics (internal): the runtime's weak maps and weak references below the
+// prelude's `WeakMap`, `WeakSet` and `WeakRef` (std/prelude/weak.velt; rt_abi.md "Weak
+// references"). A map or reference is a `u32` slot; a key or target is a counted object that can
+// be referenced weakly.
+
+import { intrinsic } from "./decorators";
+import type { Owned } from "./modes";
+
+/**
+ * Stores `value` for the object `key` in weak map `map`, creating the map first when `map` is 0
+ * (with `K`'s and `V`'s glue); returns the map.
+ */
+@intrinsic
+export declare function weakMapSet<K, V>(map: u32, key: K, value: Owned<V>): u32;
+
+/**
+ * The value word stored for `key` (counted), or 0 when there is none (0 is also a stored null or
+ * zero: `weakMapHas` tells them apart).
+ */
+@intrinsic
+export declare function weakMapGet<K>(map: u32, key: K): u64;
+
+/** Whether weak map `map` has an entry for `key`. */
+@intrinsic
+export declare function weakMapHas<K>(map: u32, key: K): bool;
+
+/** Removes the entry for `key` (releasing its value); true if there was one. */
+@intrinsic
+export declare function weakMapDelete<K>(map: u32, key: K): bool;
+
+/** The value a word `weakMapGet` returned (taking over its reference). */
+@intrinsic
+export declare function weakMapValue<V>(word: u64): V;
+
+/** A weak reference slot of the object `target`. */
+@intrinsic
+export declare function weakRefNew<T>(target: T): u32;
+
+/** The target of weak reference `ref` (counted), or null once it was freed. */
+@intrinsic
+export declare function weakRefDeref<T>(ref: u32): T | null;
+
+/** Drops weak map `map` (not 0): every value is released. */
+@intrinsic
+export declare function weakMapDrop(map: u32): void;
+
+/** Drops weak reference `ref` (not 0). */
+@intrinsic
+export declare function weakRefDrop(ref: u32): void;

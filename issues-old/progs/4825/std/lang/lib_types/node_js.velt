@@ -1,0 +1,15 @@
+// velt/lang/lib_types (internal): Node's `NodeJS` namespace of types
+// (std/prelude/global/node_js.velt). It is declared global, where a program's own
+// `declare global { namespace NodeJS { … } }` merges with it.
+
+declare global {
+  /** The types Node's own declarations keep in the namespace `NodeJS`. */
+  namespace NodeJS {
+    /** What `setTimeout` and `setInterval` return. */
+    type Timeout = Timer;
+    /** What `setImmediate` returns. */
+    type Immediate = Timer;
+  }
+}
+
+export { NodeJS };

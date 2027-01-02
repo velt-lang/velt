@@ -1,0 +1,7 @@
+const s = new Set<unknown>();
+function g() {
+  function id<T>(x: T): T { return x; }
+  s.add(id);
+}
+g(); g();
+console.log(s.size); // Node 2, Velt 1

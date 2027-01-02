@@ -1,0 +1,5 @@
+p1.velt:5:41: error: this closure modifies captured `clicks`, so it must stay on the task that created it
+  --> p1.velt:8:9: but it is stored in a `{ onClick: () => void }`, made a dynamic value (`any`), and a value of a dynamic type is sent on a channel here
+  --> p1.velt:5:22: made a dynamic value here
+  = note: the task receiving it runs it on another thread, with its own copy of what it captured: pass `clicks` as a parameter instead, or share it with `shared`: `const clicks = shared(...)` and `clicks.add(1)` / `clicks.set(v)`
+exit 1

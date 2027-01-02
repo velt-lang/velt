@@ -1,0 +1,5 @@
+const f = (): number => 1;
+function named() {}
+class P {}
+console.log(f);
+console.log({ f: named }, [P], named);

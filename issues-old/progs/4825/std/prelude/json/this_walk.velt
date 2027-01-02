@@ -1,0 +1,418 @@
+// Prelude, loaded on use: `JSON.stringify(value, replacer)` with a replacer of type `Function`
+// (`function (this: any, key, value)`), the one kind of replacer that can read `this` (the
+// compiler calls `jsonStringifyThis`), or one declared with `any` (`(k: string, v: any) => any`,
+// std/prelude/json/layout.velt's `jsonStringifyReplacedAnySpaced`). The walk is JavaScript's
+// SerializeJSONProperty over the value as an `any` (#3943, #4655), so the replacer gets what
+// Node gives it, and `this` is the object or array holding the member:
+// - each member is read from its holder when its turn comes (a getter runs then, after the
+//   replacer's call for its holder, and not at all when that call replaces the holder), so a
+//   replacer's write to `this` or through another object is what the walk reads next;
+// - then the member's own `toJSON(key)` runs, then the replacer, with the holder as `this`,
+//   and the value itself: an object or an array as it is, `null` as `null`, an element taken
+//   away meanwhile as `undefined`;
+// - an object's keys and an array's length are read when the walk enters it.
+// A value met again inside itself is Node's circular-structure `TypeError` (the walk's own set
+// of the values it is in, so a nested `JSON.stringify` doesn't see them); deeper than the
+// replacer's depth limit, its `RangeError`. A replacer declared with `JsonValue` takes the typed
+// walks (replace_ops.velt).
+
+import { JsonValue } from "velt/prelude/json/json_value";
+import { StringBuilder } from "velt/text/string_builder";
+import { appendJsonString } from "velt/encoding/json/append";
+import {
+  holdsJsonValue,
+  jsonCalledValue,
+  jsonMemberValue,
+  jsonPresent,
+  recordOrder,
+  unsupported,
+} from "velt/encoding/json/any";
+import {
+  jsonReplacedText,
+  jsonReplacerDepth,
+  jsonReplacerDepthNow,
+  jsonReplacerDepthRestore,
+} from "velt/encoding/json/replace_ops";
+import { dynamicOf, entryCount, entryName, typeOf } from "velt/reflect";
+import { checkJsonStringify } from "velt/encoding/json/generated";
+import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
+import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
+import { lent } from "velt/lang/intrinsics/decorators";
+import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
+import { callOn } from "velt/lang/this_fn";
+import { relayout } from "velt/encoding/json/relayout";
+import {
+  __ALL_MEMBERS,
+  __enter,
+  __jsonLive,
+  __leave,
+  __writeNumber,
+} from "velt/prelude/json/walk_parts";
+
+/**
+ * `jsonStringifyThis` laid out with `space` (std/prelude/json/layout.velt's
+ * `jsonSpaceOfString` and `jsonSpaceOfNumber`), called by the compiler with its arguments evaluated, as JS reads them
+ * before it writes the value.
+ */
+function jsonStringifyThisSpaced(
+  value: any,
+  f: Function,
+  space: [string, bool],
+): string throws RangeError | TypeError {
+  const text = jsonStringifyThis(value, f);
+  return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
+}
+
+/** How the walk calls the replacer: with the object holding the member, its key and its value. */
+type JsonLiveCall = (holder: any, key: string, value: any) => any;
+
+// `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
+// (`jsonStringifyThisSpaced` lays it out for `space`), `f` called with the holder as `this`.
+function jsonStringifyThis(value: any, f: Function): string throws RangeError | TypeError {
+  return jsonStringifyLive(value, (holder: any, key: string, v: any): any => {
+    return callOn(f, holder, [key, v]);
+  });
+}
+
+/**
+ * `JSON.stringify(value, replacer, space)` with a replacer function declared with `any`
+ * (`(key: string, value: any) => any`; the compiler calls this with its arguments evaluated):
+ * this walk over the value as an `any`, which gives the replacer each value itself, read when
+ * the walk reaches it (#4655), laid out with `space`. A type with no JSON form is the error the
+ * typed walks report (`checkJsonStringify`). The replacer is only lent to the walk, never kept,
+ * so an arrow that reads the variable being written (one capturing it) does not have to own it
+ * (#3943).
+ */
+@lent("replacer")
+function jsonStringifyReplacedAnySpaced<T>(
+  value: T,
+  replacer: (key: string, value: any) => any,
+  space: [string, bool],
+): string throws RangeError | TypeError {
+  checkJsonStringify<T>();
+  const text = jsonStringifyLive(dynamicOf(value), (holder: any, key: string, v: any): any => {
+    return replacer(key, v);
+  });
+  return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
+}
+
+/**
+ * `JSON.stringify(value, replacer)` as compact JSON text, the replacer called through `call`:
+ * `undefined` for the value itself throws a `TypeError`. A call made inside another walk has
+ * visits of its own (`suspendVisits`). After what the program's code threw (kept, #4372), the
+ * text is `""` and `jsonChecked` throws the error.
+ */
+@lent("call")
+function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeError | TypeError {
+  const aside = suspendVisits();
+  const depth = jsonReplacerDepthNow();
+  try {
+    const holder: Record<string, any> = {};
+    holder[""] = value;
+    const w = new StringBuilder();
+    const r = replaced(holder, "", value, call, 0);
+    if (!serializeValue(w, r, call, [], 0)) {
+      return jsonReplacedText(undefined);
+    }
+    return w.take();
+  } catch (e) {
+    if (jsonFaulted()) {
+      return "";
+    }
+    throw e;
+  } finally {
+    resumeVisits(aside);
+    jsonReplacerDepthRestore(depth);
+  }
+}
+
+// JavaScript's SerializeJSONProperty for member `key` of `holder`, whose value `v` was just read,
+// up to what to write: its `toJSON(key)`, then the replacer, with `holder` as `this`.
+@noInline
+function replaced(
+  holder: any,
+  key: string,
+  v: any,
+  call: JsonLiveCall,
+  depth: i64,
+): any throws RangeError | TypeError {
+  jsonReplacerDepth(depth);
+  let value = v;
+  // Only an object can be a `shared` cell (its `typeof` is "object"), a proxy or a class instance
+  // with a `toJSON`: anything else goes to the replacer without its run-time type, which costs
+  // more to make than the rest of a member's turn.
+  if (typeof value === "object" && value !== null && !holdsJsonValue(value)) {
+    let t = typeOf(value);
+    while (t.kind == "shared") {
+      // The value the cell holds, as the program reads it.
+      value = jsonMemberValue(value, 0);
+      if (typeof value !== "object" || value === null) {
+        jsonStopIfFaulted();
+        return call(holder, key, value);
+      }
+      t = typeOf(value);
+    }
+    value = jsonCalledValue(value, t, key);
+  }
+  // What a `toJSON` or a getter threw ends the walk.
+  jsonStopIfFaulted();
+  return call(holder, key, value);
+}
+
+// The replaced value `v0` written to `w` as JSON; `false` for one without a JSON form. A bigint is
+// Node's `TypeError`. A string, a boolean or `null` is written without its run-time type (`replaced`).
+function serializeValue(
+  w: StringBuilder,
+  v0: any,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): bool throws RangeError | TypeError {
+  const ty = typeof v0;
+  if (ty === "string") {
+    appendJsonString(w, v0 as string);
+    return true;
+  }
+  if (ty === "boolean") {
+    w.append((v0 as bool) ? "true" : "false");
+    return true;
+  }
+  if (v0 === null) {
+    w.append("null");
+    return true;
+  }
+  if (!jsonPresent(v0)) {
+    return false;
+  }
+  if (stdUsed("anyBigint") && ty === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (holdsJsonValue(v0)) {
+    serializeJson(w, v0, call, seen, depth);
+    return true;
+  }
+  const t = typeOf(v0);
+  if (t.kind == "shared") {
+    // The value the cell holds, written as the program reads it.
+    return serializeValue(w, jsonMemberValue(v0, 0), call, seen, depth);
+  }
+  const v = v0;
+  const kind = t.kind;
+  if (kind == "null") {
+    w.append("null");
+  } else if (kind == "boolean") {
+    w.append((v as bool) ? "true" : "false");
+  } else if (kind == "number") {
+    __writeNumber(w, v, t.repr);
+  } else if (kind == "string") {
+    appendJsonString(w, v as string);
+  } else if (kind == "array" || kind == "tuple") {
+    serializeElements(w, v, call, seen, depth);
+  } else if (
+    kind == "map" || kind == "set" || t.name == "WeakMap" || t.name == "WeakSet" || t.name == "Date"
+  ) {
+    // No enumerable own properties, as in Node: a `Date` here is one the replacer returned, or
+    // one a `toJSON` returned, whose own `toJSON` isn't called.
+    w.append("{}");
+  } else if (kind == "object" || kind == "class" || kind == "struct") {
+    const all = entryName(v, __ALL_MEMBERS - 1);
+    if (all == "") {
+      serializeMembers(w, v, null, call, seen, depth);
+    } else {
+      serializeAllMembers(w, v, Number(all) as i64, call, seen, depth);
+    }
+  } else if (kind == "record") {
+    serializeMembers(w, v, recordOrder(v), call, seen, depth);
+  } else if (anyIsPromise(v)) {
+    w.append("{}");
+  } else {
+    unsupported();
+  }
+  return true;
+}
+
+// The elements of the array `v`, each replaced with `v` as its holder; one without a JSON form
+// is `null`.
+@noInline
+function serializeElements(
+  w: StringBuilder,
+  v: any,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = __enter(v, seen);
+  const n = entryCount(v);
+  w.append("[");
+  for (let i: i64 = 0; i < n; i++) {
+    if (i > 0) {
+      w.append(",");
+    }
+    if (
+      !serializeValue(
+        w,
+        replaced(v, `${i}`, jsonMemberValue(v, i), call, depth + 1),
+        call,
+        seen,
+        depth + 1,
+      )
+    ) {
+      w.append("null");
+    }
+  }
+  w.append("]");
+  __leave(id, seen);
+}
+
+// The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
+// and read when its turn comes; one without a JSON form is left out.
+@noInline
+function serializeMembers(
+  w: StringBuilder,
+  v: any,
+  order: i64[] | null,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = __enter(v, seen);
+  const n = entryCount(v);
+  if (n < 0) {
+    unsupported();
+  }
+  const count = order == null ? n : (order.length as i64);
+  const names: string[] = [];
+  for (let k: i64 = 0; k < count; k++) {
+    names.push(entryName(v, order == null ? k : order[k]));
+  }
+  w.append("{");
+  let first = true;
+  for (let k: i64 = 0; k < count; k++) {
+    const at = order == null ? k : order[k];
+    const x = jsonMemberValue(v, at);
+    if (typeof x === "undefined" && entryOptional(v, at)) {
+      // An absent optional field of an object type, which Node has no key for. One set to
+      // `undefined` is held as none too, so it is left out as well (Node gives it to the
+      // replacer). A class's optional field (an own property in ES2022), a member that isn't
+      // optional and holds `undefined`, or an entry taken away meanwhile goes to the replacer
+      // as `undefined`, as in Node.
+      continue;
+    }
+    const r = replaced(v, names[k], x, call, depth + 1);
+    if (!jsonPresent(r)) {
+      continue;
+    }
+    if (!first) {
+      w.append(",");
+    }
+    first = false;
+    appendJsonString(w, names[k]);
+    w.append(":");
+    serializeValue(w, r, call, seen, depth + 1);
+  }
+  w.append("}");
+  __leave(id, seen);
+}
+
+// `serializeMembers` for an object some of whose `count` members hold functions, which its entries
+// leave out.
+@noInline
+function serializeAllMembers(
+  w: StringBuilder,
+  v: any,
+  count: i64,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = __enter(v, seen);
+  const names: string[] = [];
+  for (let k: i64 = 0; k < count; k++) {
+    names.push(entryName(v, __ALL_MEMBERS + k));
+  }
+  let next = "{";
+  // The entries are in the same order.
+  let at: i64 = 0;
+  for (let k: i64 = 0; k < count; k++) {
+    let x: any = undefined;
+    if (names[k] == entryName(v, at)) {
+      x = jsonMemberValue(v, at);
+      at++;
+    } else {
+      x = v[names[k]];
+    }
+    if (typeof x === "undefined" && entryOptional(v, __ALL_MEMBERS + k)) {
+      continue;
+    }
+    const r = replaced(v, names[k], x, call, depth + 1);
+    if (jsonPresent(r)) {
+      w.append(next);
+      next = ",";
+      appendJsonString(w, names[k]);
+      w.append(":");
+      serializeValue(w, r, call, seen, depth + 1);
+    }
+  }
+  w.append(next == "{" ? "{}" : "}");
+  __leave(id, seen);
+}
+
+// The `JsonValue` `v` (JSON data): an array's or an object's members replaced in turn, with `v`
+// as their holder, each as `__jsonLive` gives it; anything else as its text.
+@noInline
+function serializeJson(
+  w: StringBuilder,
+  v: any,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const j = v as JsonValue;
+  if (!j.isArray() && !j.isObject()) {
+    w.append(j.stringify());
+    return;
+  }
+  const id = __enter(v, seen);
+  if (j.isArray()) {
+    const n = j.len();
+    w.append("[");
+    for (let i: i64 = 0; i < n; i++) {
+      if (i > 0) {
+        w.append(",");
+      }
+      const m = j.at(i);
+      let x: any = undefined;
+      if (m != null) {
+        x = __jsonLive(m!);
+      }
+      if (!serializeValue(w, replaced(v, `${i}`, x, call, depth + 1), call, seen, depth + 1)) {
+        w.append("null");
+      }
+    }
+    w.append("]");
+  } else {
+    const names = j.keys();
+    w.append("{");
+    let first = true;
+    for (const k of names) {
+      const m = j.get(k);
+      let x: any = undefined;
+      if (m != null) {
+        x = __jsonLive(m!);
+      }
+      const r = replaced(v, k, x, call, depth + 1);
+      if (!jsonPresent(r)) {
+        continue;
+      }
+      if (!first) {
+        w.append(",");
+      }
+      first = false;
+      appendJsonString(w, k);
+      w.append(":");
+      serializeValue(w, r, call, seen, depth + 1);
+    }
+    w.append("}");
+  }
+  __leave(id, seen);
+}

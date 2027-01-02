@@ -1,0 +1,4 @@
+warning: this `velt` is a debug build, so a `--release` program keeps std's allocation checks, which make it much slower; use a release `velt` (`cargo build --release -p veltc`)
+TypeError: Cannot add property 1, object is not extensible [ 4 ]
+TypeError: Cannot assign to read only property 'a' of object '#<Object>' { a: 1 }
+exit 0

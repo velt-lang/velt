@@ -1,0 +1,11 @@
+p1.velt:3:157: error: mismatched types
+  = note: expected keyof E, found K
+
+p1.velt:3:192: error: mismatched types
+  = note: expected keyof E, found K
+
+p1.velt:3:235: error: mismatched types
+  = note: expected keyof E, found K
+
+p1.velt:5:34: error: `En` is a type, not a value
+exit 1

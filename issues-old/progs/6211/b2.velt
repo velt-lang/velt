@@ -1,0 +1,6 @@
+for (const r of await Promise.allSettled([loadUser(), loadCount()])) {
+  console.log(r.status);
+}
+for (const row of rows) { // [string, number][]
+  for (const cell of row) { … }
+}

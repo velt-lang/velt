@@ -1,0 +1,3 @@
+const c = new AbortController();
+c.abort("user-cancel");
+try { c.signal.throwIfAborted(); } catch (e) { console.log(e instanceof Error, String(e)); }

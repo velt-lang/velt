@@ -1,0 +1,2 @@
+panic: TypeError: 5 is not a function
+exit 101

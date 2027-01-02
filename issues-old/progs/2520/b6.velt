@@ -1,0 +1,4 @@
+type Ky<E> = <N extends keyof E>(n: N, ...r: N extends "a" ? [number] : []) => void;
+const k1: Ky<{ a: 1; b: 2 }> = (n, ...r) => {};
+const k2: Ky<any> = k1;
+k2("a", 1); // expected a tuple of type `[]` (0 elements)

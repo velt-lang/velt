@@ -1,0 +1,7 @@
+class Foo { v = 1; }
+const u: Foo = undefined!;
+function show(o: Foo | null | undefined) { console.log(o === undefined, o === null, typeof o); }
+const a: Foo | null = u;
+show(a);
+console.log(typeof a, JSON.stringify({ a }));
+const m = new Map<string, Foo | null>(); m.set("k", u); console.log(m.get("k"));

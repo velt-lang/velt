@@ -1,0 +1,5 @@
+class M { n: number = 5; }
+class Sub extends M {}
+async function f(): Promise<M> { await using m = new SubD(); return m as SubD; }
+class SubD extends M { async [Symbol.asyncDispose]() { console.log("d"); } }
+f().then((x) => console.log(x.n));

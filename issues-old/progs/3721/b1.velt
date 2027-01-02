@@ -1,0 +1,5 @@
+function maybeNull(n: number): Promise<void> | null {
+  return n > 0 ? Promise.reject(new Error("null boom")) : null;
+}
+new ReadableStream<number>({ pull: (c) => maybeNull(1) });
+new ReadableStream<number>({ cancel(r) { return maybeNull(1); } });

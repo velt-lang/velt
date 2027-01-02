@@ -1,0 +1,5 @@
+interface Named { name: string; }
+const held: any = { name: "a", n: 1 };
+function rename(x: Named): void { x.name = "b"; }
+rename(held);
+console.log(held.name);

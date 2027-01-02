@@ -1,0 +1,3 @@
+type U = string | [U, U];
+const u: U = ["a", ["b", "c"]];
+console.log(JSON.stringify(u));

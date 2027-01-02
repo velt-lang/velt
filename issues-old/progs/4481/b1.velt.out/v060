@@ -1,0 +1,2 @@
+panic: TypeError: Cannot read properties of null (reading 'x')
+exit 101

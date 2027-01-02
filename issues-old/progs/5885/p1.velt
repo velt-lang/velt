@@ -1,0 +1,5 @@
+class An { name = "an"; }
+class Dog extends An { bark = 1; }
+abstract class Shelter { abstract get(): An; find(): string | null { return null; } }
+class Kennel extends Shelter { get(): Dog { return new Dog(); } override find(): string { return "rex"; } }
+console.log(new Kennel().get().name, new Kennel().find());

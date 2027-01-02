@@ -1,0 +1,4 @@
+class M extends Error { constructor() { super("x"); this.name = new.target.name; } }
+console.log(new M().name);
+try { throw new Error("b"); } catch ({ message }: any) { console.log(message); }
+const [, a, b] = /(\d)(x)/.exec("1x")!; console.log(a, b);

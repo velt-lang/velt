@@ -1,0 +1,5 @@
+const s = "ab";
+const f = () => 9;
+let a = ""; if (f() > 1) a = s[9]; console.log(a === undefined);
+let c = ""; c = s[9]; const g = () => c === undefined; console.log(g());
+let k = "k"; const set = () => { k = ""; }; k = s[9]; console.log(k === undefined);

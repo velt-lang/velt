@@ -1,0 +1,164 @@
+// velt/gpu (internal): the image around a place, on the six faces of a cube.
+
+import type { Sampler } from "velt/gpu/sampler";
+import { vec2i } from "velt/gpu/vec2i";
+import type { Vec2i } from "velt/gpu/vec2i";
+import type { Vec3f } from "velt/gpu/vec3f";
+import { Vec4f } from "velt/gpu/vec4f";
+import { half } from "velt/gpu/wrapped";
+
+/** The face a direction meets, and where on it, from -1 to 1 to the right and down. */
+struct Met {
+  face: i64;
+  right: f32;
+  down: f32;
+}
+
+/**
+ * An image of what is all around, with its smaller copies: a sky, or what a surface mirrors. A `@gpu`
+ * function takes it as a parameter and only reads it, by a direction. On the graphics card it is a
+ * texture of the library's; this value is what the same function reads on the processor.
+ */
+export class TextureCube {
+  private constructor(
+    private readonly wide: i32,
+    /** For each level its six faces. */
+    private readonly levels: readonly (readonly (readonly Vec4f[])[])[],
+  ) {}
+
+  /**
+   * The cube of six images of `wide` x `wide` pixels, row by row, for the directions x, -x, y, -y, z
+   * and -z in this order, laid out as WebGPU has them, and of its `smaller` copies, each half as wide
+   * as the one before, rounded down, and at least 1. Throws a `RangeError` where the number of images
+   * or of pixels is another.
+   */
+  static of(
+    wide: i32,
+    faces: readonly (readonly Vec4f[])[],
+    smaller: readonly (readonly (readonly Vec4f[])[])[] = [],
+  ): TextureCube {
+    const levels: (readonly (readonly Vec4f[])[])[] = [faces, ...smaller];
+    for (let k: i32 = 0; k < (levels.length as i32); k++) {
+      const n = half(wide, k);
+      const pixels = (n as usize) * (n as usize);
+      const level = levels[k as usize];
+      if (wide < 1 || level.length != 6 || level.some((f) => f.length != pixels)) {
+        throw new RangeError(`level ${k} of the cube needs six images of ${n} x ${n} pixels`);
+      }
+    }
+    return new TextureCube(wide, levels);
+  }
+
+  /** The width and height in pixels of a face at `level`, 0 being the whole images. */
+  size(level: i32): Vec2i {
+    if (level < 0 || level >= (this.levels.length as i32)) {
+      panic(`RangeError: the cube has no level ${level}`);
+    }
+    return vec2i(half(this.wide, level), half(this.wide, level));
+  }
+
+  /**
+   * `sampleLevel` at the level that fits: the graphics card takes it from how far `towards` turns to
+   * the pixels beside the one it colours, so it is for functions that colour pixels, and stands under
+   * no condition that may differ between them. The processor colours one pixel and reads level 0.
+   */
+  sample(sampler: Sampler, towards: Vec3f): Vec4f {
+    return this.sampleLevel(sampler, towards, 0);
+  }
+
+  /**
+   * The colour in the direction `towards`, of any length but 0, read through `sampler` at `level`,
+   * which may lie between two; one outside is the first or the last. At the edge of a face it is mixed
+   * with the face beside it, so `sampler.wrap` has no say. The graphics card rounds the place between
+   * two pixels, often to 1/256 of their distance, and may mix the corners of the cube its own way.
+   */
+  sampleLevel(sampler: Sampler, towards: Vec3f, level: f32): Vec4f {
+    const last = (this.levels.length - 1) as f32;
+    const l = Math.min(Math.max(level, 0), last);
+    if (sampler.between == "nearest") {
+      return this.sampled(sampler, towards, Math.min(Math.floor(l + 0.5), last) as i32);
+    }
+    const low = Math.floor(l);
+    const a = this.sampled(sampler, towards, low as i32);
+    return l == low ? a : a.mix(this.sampled(sampler, towards, (low as i32) + 1), l - low);
+  }
+
+  /** The colour in a direction at one level. */
+  private sampled(sampler: Sampler, towards: Vec3f, level: i32): Vec4f {
+    const n = half(this.wide, level);
+    const met = meet(towards);
+    const x = (met.right + 1) * 0.5 * (n as f32);
+    const y = (met.down + 1) * 0.5 * (n as f32);
+    if (sampler.filter == "nearest") {
+      return this.pixel(level, met.face, inside(x, n), inside(y, n));
+    }
+    const left = Math.floor(x - 0.5);
+    const top = Math.floor(y - 0.5);
+    const [i, j] = [left as i64, top as i64];
+    const across = x - 0.5 - left;
+    const read = (i: i64, j: i64): Vec4f => this.beside(level, met.face, i, j);
+    const upper = read(i, j).mix(read(i + 1, j), across);
+    const lower = read(i, j + 1).mix(read(i + 1, j + 1), across);
+    return upper.mix(lower, y - 0.5 - top);
+  }
+
+  /** The pixel at `i`, `j` of a face, or beside it, where one of another face lies. */
+  private beside(level: i32, face: i64, i: i64, j: i64): Vec4f {
+    const n = half(this.wide, level);
+    const last = (n as i64) - 1;
+    const near = (k: i64): i64 => (k < 0 ? 0 : k > last ? last : k);
+    if (near(i) != i && near(j) != j) {
+      // Three faces meet in a corner, and no pixel lies there: the mean of those around it.
+      const ends = this.beside(level, face, i, near(j)) + this.beside(level, face, near(i), j);
+      return (ends + this.pixel(level, face, near(i), near(j))) / 3;
+    }
+    if (near(i) == i && near(j) == j) {
+      return this.pixel(level, face, i, j);
+    }
+    // Where the ray through it, a pixel past the edge, meets the cube.
+    const middle = (k: i64): f32 => ((k as f32) * 2 + 1) / (n as f32) - 1;
+    const met = meet(direction(face, middle(i), middle(j)));
+    const x = (met.right + 1) * 0.5 * (n as f32);
+    return this.pixel(level, met.face, inside(x, n), inside((met.down + 1) * 0.5 * (n as f32), n));
+  }
+
+  private pixel(level: i32, face: i64, x: i64, y: i64): Vec4f {
+    return this.levels[level as usize][face][y * (half(this.wide, level) as i64) + x];
+  }
+}
+
+/** The pixel of `n` in which `x` lies, the last one at its end. */
+function inside(x: f32, n: i32): i64 {
+  return Math.min(Math.max(Math.floor(x), 0), (n - 1) as f32) as i64;
+}
+
+/** Where the ray from the middle of the cube `towards` a place meets it. */
+function meet(towards: Vec3f): Met {
+  const { x, y, z } = towards;
+  const [wide, high, deep] = [Math.abs(x), Math.abs(y), Math.abs(z)];
+  if (deep >= wide && deep >= high) {
+    return { face: z < 0 ? 5 : 4, right: (z < 0 ? -x : x) / deep, down: -y / deep };
+  }
+  if (high >= wide) {
+    return { face: y < 0 ? 3 : 2, right: x / high, down: (y < 0 ? -z : z) / high };
+  }
+  return { face: x < 0 ? 1 : 0, right: (x < 0 ? z : -z) / wide, down: -y / wide };
+}
+
+/** The direction of a place on a face, or beside it. */
+function direction(face: i64, right: f32, down: f32): Vec3f {
+  switch (face) {
+    case 0:
+      return { x: 1, y: -down, z: -right };
+    case 1:
+      return { x: -1, y: -down, z: right };
+    case 2:
+      return { x: right, y: 1, z: down };
+    case 3:
+      return { x: right, y: -1, z: -down };
+    case 4:
+      return { x: right, y: -down, z: 1 };
+    default:
+      return { x: -right, y: -down, z: -1 };
+  }
+}

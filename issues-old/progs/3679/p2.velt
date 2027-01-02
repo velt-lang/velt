@@ -1,0 +1,6 @@
+class M extends Map<string, number> { p = Promise.resolve(1); }
+const m: Map<string, number> = new M();
+console.log(JSON.stringify(m));
+class B { a = 1; } class D extends B { f = () => 1; u: number | null = null; m = new Map<string, number>(); }
+const x: B = new D();
+console.log(JSON.stringify(x));

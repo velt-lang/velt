@@ -1,0 +1,4 @@
+p5.velt:1:17: error: expected identifier, found `(`
+
+p5.velt:1:24: error: expected identifier, found `{`
+exit 1

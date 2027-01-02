@@ -1,0 +1,4 @@
+const state = { n: "a" };
+const view = state;
+// the handler installed on the workers reads `view.n`; afterwards the app runs:
+state.n = "b";   // the app sees "b", the workers still "a"

@@ -1,0 +1,2 @@
+p2.velt:4:33: error: cannot cast `Base` as `Sub`
+exit 1

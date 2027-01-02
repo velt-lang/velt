@@ -1,0 +1,2 @@
+Uncaught TypeError: type assertion failed: the value is not of type `f64` at b1.velt:8:13
+exit 1

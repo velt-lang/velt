@@ -1,0 +1,5 @@
+p1.velt:5:18: error: no method named `map` found for type `Generator<f64, never>`
+
+p1.velt:5:23: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

@@ -1,0 +1,5 @@
+type Handler<T = unknown> = (e: T) => void;
+interface Emitter<E extends Record<string, unknown>> { all: Map<keyof E, Handler<any>[]>; on<K extends keyof E>(t: K, h: Handler<E[K]>): void; emit<K extends keyof E>(t: K, e: E[K]): void }
+function mitt<E extends Record<string, unknown>>(): Emitter<E> { const all = new Map<keyof E, Handler<any>[]>(); return { all, on(t, h) { const l = all.get(t); if (l) l.push(h); else all.set(t, [h]); }, emit(t, e) { const l = all.get(t); if (l) l.slice().map((h) => { h(e); }); } }; }
+const m = mitt<{ a: number; b: string }>(); m.on("a", (x) => console.log("a", x + 1)); m.on("b", (x) => console.log("b", x.length)); m.emit("a", 1); m.emit("b", "xyz");
+enum En { A = 1, B } console.log(En[1]);

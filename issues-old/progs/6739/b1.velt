@@ -1,0 +1,4 @@
+function f0(): { a0: number; b0: string } { return { a0: 0, b0: "b" }; }
+type M0 = { a0: number; t0?: number };       // for the lower two rows: { a0: number }
+{ const c = f0(); (c as unknown as M0).t0 = 7; console.log((c as unknown as M0).t0, c.a0); }
+// … the same with 1 to n - 1

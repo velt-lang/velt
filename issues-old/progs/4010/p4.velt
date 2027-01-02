@@ -1,0 +1,4 @@
+interface Fluent { readonly p: Fluent | null; o?(): Fluent | null; }
+class D implements Fluent { get p(): D { return this; } o(): D { return this; } }
+const f: Fluent = new D();
+console.log(f.p !== null, f.o?.() !== null);

@@ -1,0 +1,8 @@
+class XErr extends Error {}
+type Hook = (x: number) => number;
+type Hooks = { a: Hook; b: Hook };
+const h: Hooks = { a: (x: number) => x, b: (x: number) => { throw new XErr("x"); } };
+const v: any = h;
+const back = v as Hooks;
+const all: Hook[] = [back.a, back.b];
+try { for (const f of all) console.log(f(1)); } catch (e) { console.log("caught", e instanceof XErr); }

@@ -1,0 +1,4 @@
+b1.velt:2:13: error: `JSON.stringify` of a value that may be `undefined` (Node returns `undefined`, not a string) is not supported yet
+
+b1.velt:2:39: error: `JSON.stringify` of a value that may be `undefined` (Node returns `undefined`, not a string) is not supported yet
+exit 1

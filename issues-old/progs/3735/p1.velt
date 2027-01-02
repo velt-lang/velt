@@ -1,0 +1,3 @@
+function e(n: string, v: any): any { console.log("eval " + n); return v; }
+class Ins { [Symbol.for("nodejs.util.inspect.custom")]() { console.log("inspect"); return "I"; } }
+console.log(e("g", new Ins()), e("h", 2));

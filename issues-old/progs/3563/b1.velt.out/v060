@@ -1,0 +1,6 @@
+P<custom>
+{ p: P { x: 1 } }
+[ P { x: 1 } ]
+C<custom>
+{ c: C<custom> }
+exit 0

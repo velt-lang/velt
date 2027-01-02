@@ -1,0 +1,124 @@
+// velt/encoding/json (internal): the members of a record or a map written by the generated
+// writers (write.velt) and walked by the replacer's (replace.velt), entry by entry.
+
+import { Model, Output, Type } from "velt/generate";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
+import {
+  leftOut,
+  presentTest,
+  runsCode,
+  writeMemberValue,
+} from "velt/encoding/json/generate/values";
+
+/**
+ * In a loop over a record's entries `[k, x]`, the code that skips an entry that is no member;
+ * returns the key's expression and the model type its value is written as.
+ */
+export function entryRead(out: Output, model: Model, kt: Type, vid: i64): [string, i64] {
+  const vt = model.type(vid);
+  // A key of a literal union or a string enum is its string.
+  const ks = kt.kind == "string" ? "k" : "`${k}`";
+  let wid = vid;
+  const test = presentTest(out, model, vt, "x");
+  if (test.length > 0) {
+    out.line(`if (!(${test})) { continue; }`);
+  } else if (vt.kind == "option" && vt.literal != "null") {
+    // A value holding `undefined` is left out, as JavaScript leaves out such a property (a
+    // `null` of a `V | null | undefined` is written).
+    out.line(`if (x === undefined) { continue; }`);
+    if (vt.literal == "undefined") {
+      wid = vt.args[0];
+    }
+  }
+  return [ks, wid];
+}
+
+/**
+ * The head of a loop over the entries `[k, x]` of the record `v`; `live`: the program's code
+ * runs while it is written (a `toJSON`, a replacer), and may change the record through another
+ * object holding it. Then, as in Node, the keys are those it had when the loop began, and each
+ * value is read when the loop reaches it: a key taken away meanwhile is left out, as `undefined`
+ * is, and a value changed is written as it is then.
+ */
+export function entryLoop(out: Output, v: string, vt: Type, live: bool): void {
+  if (!live) {
+    out.line(`for (const [k, x] of Object.entries(${v})) {`);
+    return;
+  }
+  // The key as the record's own type (a string enum's, a literal union's), for `v[k]`; the
+  // value as `V` (a present key's: `v[k]` is `V | undefined`).
+  out.line(`for (const [k, _] of Object.entries(${v})) {`);
+  out.line(`if (!(k in ${v})) { continue; }`);
+  const orNull = vt.kind == "option" && vt.literal == "null" ? " ?? null" : "";
+  out.line(`const x: ${vt.spelling} = ${v}[k]${orNull};`);
+}
+
+/** The members of the record `v` (`raw`: `writeFields`'). */
+export function writeEntries(
+  out: Output,
+  model: Model,
+  kt: Type,
+  vid: i64,
+  v: string,
+  raw: bool = false,
+): void {
+  if (unwritten(model.type(vid))) {
+    // Functions: every member is left out.
+    out.line(`w.append("{}");`);
+    return;
+  }
+  out.line(`w.append("{");`);
+  out.line(`let sep = false;`);
+  entryLoop(out, v, model.type(vid), runsCode(model, vid, []));
+  const [ks, wid] = entryRead(out, model, kt, vid);
+  if (!raw && runsCode(model, vid, [])) {
+    out.line(`if (${leftOut(ks)}) { continue; }`);
+  }
+  writeMemberValue(out, model, wid, "x", ks, raw);
+  out.line(`}`);
+  out.line(`w.append("}");`);
+}
+
+/**
+ * The members of the record `v`, a view of a proxy (or of another object): its keys, then each
+ * value read when it is written, as Node reads them. An error a trap throws is kept, and nothing
+ * is read after it (velt/lang/hooks/json_fault).
+ */
+export function writeViewEntries(
+  out: Output,
+  model: Model,
+  vid: i64,
+  v: string,
+  raw: bool = false,
+): void {
+  out.line(`w.append("{");`);
+  out.line(`let sep = false;`);
+  out.line(`let keys: string[] = [];`);
+  // Only the traps run in a `try`: a conversion in one reads every value of a record it makes, to
+  // throw where one doesn't convert (velt_vir `record_view_make`).
+  read(out, `keys = ${v}[RECORD_JSON_KEYS]();`);
+  out.line(`for (const k of keys) {`);
+  out.line(`if (jsonFaulted()) { break; }`);
+  if (!raw) {
+    out.line(`if (${leftOut("k")}) { continue; }`);
+  }
+  out.line(`let held: any = undefined;`);
+  read(out, `held = ${v}[RECORD_JSON_AT](k);`);
+  out.line(`if (held === undefined) { continue; }`);
+  out.line(`const x = held as ${model.type(vid).spelling};`);
+  const wid = entryRead(out, model, model.type(vid), vid)[1];
+  writeMemberValue(out, model, wid, "x", "k", raw);
+  out.line(`}`);
+  out.line(`w.append("}");`);
+}
+
+/** Writes the assignment `code`, which runs a proxy's traps, keeping what they throw. */
+function read(out: Output, code: string): void {
+  out.line(`if (!jsonFaulted()) {`);
+  out.line(`try {`);
+  out.line(code);
+  out.line(`} catch (e) {`);
+  out.line(`jsonThrew(e);`);
+  out.line(`}`);
+  out.line(`}`);
+}

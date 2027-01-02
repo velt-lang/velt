@@ -1,0 +1,4 @@
+function id<T extends { id: number }>(t: T) { return t.id; }
+
+function a<T extends { id: number; n: string }>(t: T) { return id(t); }
+// error: the type `T` does not implement `{ id: f64 }`

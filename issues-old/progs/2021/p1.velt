@@ -1,0 +1,9 @@
+class S { items: number[][] = [[1, 2]]; }
+const a = shared(new RwLock(new S()));
+const out: number[][][] = [];
+a.read((x) => {
+  const c: number[][] = [];
+  out.push(c);
+  c.push(x.items[0].slice());
+});
+console.log(out.length);

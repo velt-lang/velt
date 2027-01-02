@@ -1,0 +1,3 @@
+p1.velt:2:104: error: mismatched types
+  = note: expected () => Promise<Shape>, found () => Promise<T>
+exit 1

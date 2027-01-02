@@ -1,0 +1,89 @@
+// velt/lang/hooks (tests): a task's wakes run in the order it woke them, across its polls
+// (sched_queue.velt `pushNext`, #4488). The first wake of a poll takes the run-next slot and the
+// others queue on the input behind it; the task's next poll used to put its first wake in the slot
+// again, ahead of the earlier poll's wakes still on the input (a task settling promises that
+// another worker resolved, in several polls, ran the awaiters out of order). Hand-made blocks pin
+// the order down exactly, which a program can't: there it depends on when the OS runs each thread.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as q from "velt/lang/hooks/sched_queue";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** Bytes of a hand-made task block: past every field the queues read or write. */
+const TASK: usize = 256;
+
+/** A worker block with the queue locks on (`M_SHARED`), and `n` task blocks, each polled before. */
+function worker(n: i64): [usize, usize[]] {
+  const e = m.zeroed(t.E_SIZE);
+  const ks: usize[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const k = m.zeroed(TASK);
+    m.st32(k + t.T_FLAGS, t.STARTED);
+    ks.push(k);
+  }
+  return [e, ks];
+}
+
+/** The positions in `ks` of the tasks worker `e` runs next, until its queues are empty. */
+function drain(e: usize, ks: usize[]): i64[] {
+  const out: i64[] = [];
+  while (true) {
+    const k = q.pop(e, t.M_SHARED);
+    if (k === 0) {
+      return out;
+    }
+    out.push(ks.indexOf(k) as i64);
+  }
+}
+
+/** Task `cur`'s poll on worker `e` wakes the tasks at positions `woken` of `ks`. */
+function poll(e: usize, cur: usize, ks: usize[], woken: i64[]): void {
+  m.st(e + t.E_CURRENT, cur);
+  for (const i of woken) {
+    q.pushNext(e, ks[i as usize], t.M_SHARED);
+  }
+  m.st(e + t.E_CURRENT, 0);
+}
+
+function free(e: usize, ks: usize[]): void {
+  for (const k of ks) {
+    m.release(k, TASK);
+  }
+  m.release(e, t.E_SIZE);
+}
+
+describe("a task's wakes across its polls", () => {
+  it("queues a later poll's wakes behind the earlier poll's on the input", () => {
+    // Task 0 runs; its first poll wakes 1, 2 and 3, its second (after 1 ran) 4 and 5.
+    const [e, ks] = worker(6);
+    poll(e, ks[0], ks, [1, 2, 3]);
+    expect(ks.indexOf(m.ld(e + t.E_NEXT)) as i64).toBe(1);
+    expect(q.popNextOwn(e) === ks[1]).toBe(true);
+    poll(e, ks[0], ks, [4, 5]);
+    expect(m.ld(e + t.E_NEXT)).toBe(0);
+    expect(drain(e, ks)).toEqual([2, 3, 4, 5]);
+    free(e, ks);
+  });
+
+  it("gives the slot back once the input ran dry", () => {
+    const [e, ks] = worker(5);
+    poll(e, ks[0], ks, [1, 2]);
+    expect(drain(e, ks)).toEqual([1, 2]);
+    poll(e, ks[0], ks, [3, 4]);
+    expect(ks.indexOf(m.ld(e + t.E_NEXT)) as i64).toBe(3);
+    expect(t.has(ks[0], t.FEEDS)).toBe(true);
+    expect(drain(e, ks)).toEqual([3, 4]);
+    free(e, ks);
+  });
+
+  it("keeps the slot for a task with none of its wakes on the input", () => {
+    // Task 1's wakes wait on the input; task 0 wakes one task: it runs next (a reply).
+    const [e, ks] = worker(5);
+    poll(e, ks[1], ks, [2, 3]);
+    expect(q.popNextOwn(e) === ks[2]).toBe(true);
+    poll(e, ks[0], ks, [4]);
+    expect(ks.indexOf(m.ld(e + t.E_NEXT)) as i64).toBe(4);
+    expect(drain(e, ks)).toEqual([4, 3]);
+    free(e, ks);
+  });
+});

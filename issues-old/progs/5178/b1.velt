@@ -1,0 +1,15 @@
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+(globalThis as any).counter = 1;
+
+function mount(prefix: string, items: number[], names: string[]): string {
+  const v = view(items);
+  const w = view(names);
+  return prefix + String((v as any)[0]) + String((w as any)[0]) + String((globalThis as any).counter);
+}
+
+console.log(mount("> ", [1, 2], ["a"]));

@@ -1,0 +1,94 @@
+// velt/lang/hooks (internal): which of two rejected inputs of an `await Promise.all([a, b])`
+// compiled in place comes first (velt_vir async_fn/all.rs `reject_if_err`, #6412).
+//
+// Node rejects the `all` in the first reaction that runs, and queues an input's reaction when the
+// input rejects. An input the `all` runs itself (a call written in the literal, a stored promise
+// it adopted) rejects in the `all`'s own poll, so its reaction would be queued only now. One that
+// ran elsewhere (a promise something else reads too) may have rejected before: its reaction is
+// queued already and comes first, though the `all` finds it pending until then.
+
+import { addressLoad, fnAddress, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as nd from "./sched_node";
+import * as aw from "./sched_node_await";
+import * as sh from "./sched_share";
+import * as al from "./sched_share_alias";
+import * as t from "./sched_task";
+
+/**
+ * In a finished node's `N_CX`, which its state needs no more (sched_node_await.velt `REACTS`): its
+ * rejection came behind another's in an earlier poll. No address, and below `REACTS`.
+ */
+const WAITS: usize = 1 << 62;
+
+/**
+ * Does the rejection of input `i`, found in this poll, come behind that of input `j`, which is
+ * pending for the `all`? Then `j`'s entry, queued already, wakes the `all`. `wraps`: `j` is a
+ * promise converted for this `all`, whose original can reject too.
+ */
+@noInline
+export function behind(i: usize, j: usize, wraps: bool): bool {
+  if (m.ld(i) !== fnAddress(nd.nodePoll)) {
+    return false;
+  }
+  const n = nd.nodeOf(i);
+  if (m.ld(n + nd.N_CX) !== WAITS && !ranHere(n)) {
+    return false;
+  }
+  if (!rejected(j, wraps)) {
+    return false;
+  }
+  m.st(n + nd.N_CX, WAITS);
+  return true;
+}
+
+/** Did node `n`, which finished in this poll, run in it, and not end in an entry of its own? */
+function ranHere(n: usize): bool {
+  const e = t.here();
+  const k = e === 0 ? 0 : m.ld(e + t.E_CURRENT);
+  if (k === 0 || t.has(k, t.CREDIT)) {
+    // (With a credit the entry running now is a reaction: `new Promise` settled by its `reject`.)
+    return false;
+  }
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & nd.STARTED) !== 0) {
+    return m.ld(n + nd.N_CX) < aw.REACTS;
+  }
+  // Not a converted one whose original something else holds too: that ran elsewhere.
+  return (fl & al.ALIASED) === 0;
+}
+
+/** Has input `f`, pending for the `all`, settled with an error (its result's tag, a byte)? */
+function rejected(f: usize, wraps: bool): bool {
+  if (m.ld(f) === fnAddress(sh.holderPoll)) {
+    if (sh.forwardOf(f) !== 0) {
+      // Handed to another task: its proxy has no entry in this one's queue.
+      return false;
+    }
+    const h = m.ld(f - 8);
+    const r = m.ld(h + sh.H_RESULT);
+    return (m.load32(h + sh.H_FLAGS) & sh.DONE) !== 0 && r !== 0 && isErr(r);
+  }
+  if (m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return false;
+  }
+  const n = nd.nodeOf(f);
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & nd.FINISHED) !== 0) {
+    return (fl & nd.PANICKED) === 0 && isErr(f + 16);
+  }
+  const original = (fl & nd.STARTED) === 0 ? al.holder(n) : 0;
+  if (original === 0 || m.ld(original) !== fnAddress(sh.holderPoll)) {
+    return false;
+  }
+  // One made elsewhere (`(p) => p`) may stand for a promise that can't reject, whose result has no
+  // tag: a started one that can says so.
+  const of = m.ld(m.ld(original - 8) + sh.H_NODE);
+  return (wraps || (m.load32(of + nd.N_FLAGS) & nd.REJECTING) !== 0) && rejected(original, false);
+}
+
+/** Is the `Result` at `r` an error: is its tag, a byte, not 0? */
+function isErr(r: usize): bool {
+  // SAFETY: the result of a finished promise that can reject, kept until its holder takes it.
+  return unsafe { addressLoad<u8>(r) } !== 0;
+}

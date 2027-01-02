@@ -1,0 +1,13 @@
+interface Hooks { on(f: () => void): void; gone(n: number): void }
+
+class Part {
+  ctx: Hooks;
+  constructor(c: Hooks) { this.ctx = c; }
+  mount(): void { this.ctx.on(() => this.ctx.gone(1)); }             // a field of this
+}
+function field(x: { c: Hooks }): void { x.c.on(() => x.c.gone(1)); }  // a field
+function element(cs: Hooks[]): void { cs[0].on(() => cs[0].gone(1)); } // an element
+function optional(c: Hooks | undefined): void { if (c) { c.on(() => c.gone(1)); } } // narrowed
+function generic<T extends Hooks>(c: T): void { c.on(() => c.gone(1)); }            // a type parameter
+class H implements Hooks { n = 0; on(f: () => void): void { f(); } gone(n: number): void { this.n += n; console.log("gone", this.n); } }
+new Part(new H()).mount(); field({ c: new H() }); element([new H()]); optional(new H()); generic(new H());

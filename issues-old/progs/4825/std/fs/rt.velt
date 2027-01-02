@@ -1,0 +1,76 @@
+// velt/fs (internal): WebAssembly path operations and streams, re-exported by rt_wasi.velt.
+// Renaming, linking and copying use wasi-libc under WASI and fail with ENOTSUP under a JS host.
+// File streams fail with ENOTSUP on both targets (stream_none.velt).
+
+import { checkPathArg } from "velt/fs/path_arg";
+import { utf8Encode } from "velt/encoding/utf8";
+import { take } from "velt/fs/whole/done";
+import { copyAt, readlinkAt, realpathAt, renameAt, symlinkAt } from "#fs-paths";
+
+// File streams: none on WebAssembly (`ENOTSUP`).
+export {
+  fsOpenRead,
+  fsOpenReadRange,
+  fsOpenWrite,
+  fsReaderClose,
+  fsReaderOpenedStats,
+  fsReaderRead,
+  fsWriterClose,
+  fsWriterFlush,
+  fsWriterFree,
+  fsWriterWrite,
+  fsWriterWriteBytes,
+} from "./stream_none";
+
+// Renaming, linking and copying, as std/fs/rt_paths.velt names them for native builds: Velt code
+// over wasi-libc under WASI, failing with `ENOTSUP` under a JS host (`#fs-paths`). An async form
+// runs the sync code on the calling task (WebAssembly has no blocking pool). The callers
+// (velt/fs/entries.velt, metadata.velt) have checked the paths with Node's argument names.
+
+/** `path` as `#fs-paths` takes it: its UTF-8 and a 0 (the caller has checked it holds no 0). */
+function bytesOf(path: string): u8[] {
+  const c = utf8Encode(path);
+  c.push(0);
+  return c;
+}
+
+export function renameSync(from: string, to: string) {
+  take(renameAt(bytesOf(from), from, bytesOf(to), to));
+}
+
+export async function rename(from: string, to: string): Promise<void> {
+  renameSync(from, to);
+}
+
+/** `mode`: copy_mode.velt's bits, checked by the caller. */
+export function copyFileSync(from: string, to: string, mode: u32) {
+  take(copyAt(bytesOf(from), from, bytesOf(to), to, mode));
+}
+
+export async function copyFile(from: string, to: string, mode: u32): Promise<void> {
+  copyFileSync(from, to, mode);
+}
+
+export function symlinkSync(target: string, path: string) {
+  take(symlinkAt(bytesOf(target), target, bytesOf(path), path));
+}
+
+export async function symlink(target: string, path: string): Promise<void> {
+  symlinkSync(target, path);
+}
+
+export function readlinkSync(path: string): string {
+  return take(readlinkAt(bytesOf(path), path));
+}
+
+export async function readlink(path: string): Promise<string> {
+  return readlinkSync(path);
+}
+
+export function realpathSync(path: string): string {
+  return take(realpathAt(bytesOf(path), path));
+}
+
+export async function realpath(path: string): Promise<string> {
+  return realpathSync(path);
+}

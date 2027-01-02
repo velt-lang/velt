@@ -1,0 +1,265 @@
+// velt/lang/hooks (tests): input waits for the second queue up to the last spawned task
+// (sched_spawn_first.velt `spawnsFirst`, `markPoll`, `joined`; sched_queue.velt `left`, #4459).
+// Hand-made task and worker blocks stand in for the polls and the worker.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as ml from "velt/lang/hooks/sched_monitor_lazy";
+import * as q from "velt/lang/hooks/sched_queue";
+import * as sf from "velt/lang/hooks/sched_spawn_first";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A worker block in shared mode whose second queue holds `ks`, in order, and one input task. */
+function worker(ks: usize[], input: usize): usize {
+  const e = m.zeroed(t.E_SIZE);
+  m.st32(e + t.E_MODE, t.M_SHARED);
+  let last: usize = 0;
+  for (const k of ks) {
+    m.st(k + t.T_NEXT, 0);
+    if (last === 0) {
+      m.st(e + t.E_HEAD, k);
+    } else {
+      m.st(last + t.T_NEXT, k);
+    }
+    last = k;
+  }
+  m.st(e + t.E_TAIL, last);
+  m.st(e + t.E_RLEN, ks.length as usize);
+  if (input !== 0) {
+    m.st(input + t.T_NEXT, 0);
+    m.st(e + t.E_IHEAD, input);
+    m.st(e + t.E_ITAIL, input);
+    m.st(e + t.E_ILEN, 1);
+  }
+  return e;
+}
+
+/** `n` task blocks. */
+function tasks(n: number): usize[] {
+  const ks: usize[] = [];
+  for (let i = 0; i < n; i++) {
+    ks.push(m.zeroed(TASK));
+  }
+  return ks;
+}
+
+function free(e: usize, ks: usize[]): void {
+  m.release(e, t.E_SIZE);
+  for (const k of ks) {
+    m.release(k, TASK);
+  }
+}
+
+describe("input after a spawn (#4459)", () => {
+  it("waits for the second queue up to the last spawned task, not behind it", () => {
+    const ks = tasks(4);
+    // a, the spawned b, then c queued behind it (a yield's); x is input.
+    const e = worker([ks[0], ks[1], ks[2]], ks[3]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[1]);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("waits for the whole second queue when the spawned task is not there", () => {
+    const ks = tasks(4);
+    const e = worker([ks[0], ks[1]], ks[3]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[2]);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("keeps a fair pass under way as it is", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      m.st(e + t.E_FAIR_LEFT, 2);
+      q.lock(e, t.M_SHARED);
+      sf.spawnsFirst(e);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("forgets the spawn at its first poll or when a take moves it, and only then", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0], ks[1]], 0);
+    try {
+      m.st32(ks[1] + t.T_FLAGS, t.MARKED);
+      m.st(e + t.E_SPAWNED, ks[1]);
+      q.lock(e, t.M_SHARED);
+      expect(q.popRest(e, t.M_SHARED)).toBe(ks[0]);
+      q.unlock(e, t.M_SHARED);
+      sf.started(e, ks[0]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[1]);
+      // A pop alone keeps it: the poll that starts the task drops it.
+      q.lock(e, t.M_SHARED);
+      expect(q.popRest(e, t.M_SHARED)).toBe(ks[1]);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[1]);
+      sf.started(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+      expect(t.has(ks[1], t.MARKED)).toBe(false);
+      // A take of another task keeps it; a take of the task drops it.
+      m.st(e + t.E_SPAWNED, ks[0]);
+      q.left(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      q.left(e, ks[0]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("forgets a spawn a rescue moved away, and keeps a newer one", () => {
+    const ks = tasks(3);
+    // A lazy worker 0's spawn k, moved by a rescue; its block then queued again (reused) before b,
+    // with input x.
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      sf.movedAway(e, ks[1]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[0]);
+      sf.movedAway(e, ks[0]);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+      // Input taken now waits for no spawn: no pass stops at the reused block.
+      sf.joined(e);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("forgets the spawn a rescue's hand-over moves, and keeps one it doesn't", () => {
+    const ks = tasks(3);
+    const g = worker([], 0);
+    try {
+      // The rescue took a and the spawn b off g; no helper: both go back to g's inbox.
+      m.st(ks[0] + t.T_NEXT, ks[1]);
+      m.st(ks[1] + t.T_NEXT, 0);
+      m.st(g + t.E_SPAWNED, ks[1]);
+      ml.handOverAll(g, ks[0], 0, 0);
+      expect(m.ld(g + t.E_SPAWNED)).toBe(0);
+      // Both in the inbox (a stack: the last pushed first).
+      expect(m.ld(g + t.E_INBOX)).toBe(ks[1]);
+      expect(m.ld(ks[1] + t.T_NEXT)).toBe(ks[0]);
+      // A spawn the hand-over doesn't carry keeps its mark.
+      m.st(g + t.E_INBOX, 0);
+      m.st(ks[0] + t.T_NEXT, 0);
+      m.st(g + t.E_SPAWNED, ks[2]);
+      ml.handOverAll(g, ks[0], 0, 0);
+      expect(m.ld(g + t.E_SPAWNED)).toBe(ks[2]);
+    } finally {
+      m.st(g + t.E_INBOX, 0);
+      free(g, ks);
+    }
+  });
+
+  it("ends the fair pass's wait when the second queue empties", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0], ks[1]], 0);
+    try {
+      m.st(e + t.E_FAIR_DUE, 5);
+      q.lock(e, t.M_SHARED);
+      q.popRest(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(5);
+      q.popRest(e, t.M_SHARED);
+      q.unlock(e, t.M_SHARED);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("ends the fair pass's wait when the input runs out", () => {
+    const ks = tasks(3);
+    const e = worker([ks[0]], ks[1]);
+    try {
+      m.st(e + t.E_FAIR_DUE, 5);
+      expect(q.popIo(e)).toBe(ks[1]);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(0);
+      // Input left: the wait goes on.
+      m.st(ks[2] + t.T_NEXT, 0);
+      m.st(e + t.E_IHEAD, ks[2]);
+      m.st(e + t.E_ITAIL, ks[2]);
+      m.st(e + t.E_ILEN, 1);
+      q.pushIo(e, ks[1]);
+      m.st(e + t.E_FAIR_DUE, 5);
+      expect(q.popIo(e)).toBe(ks[2]);
+      expect(m.ld(e + t.E_FAIR_DUE)).toBe(5);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("marks the poll that spawned with input queued; its end runs the spawns first", () => {
+    const ks = tasks(4);
+    // a, the spawned b; x is input; p is the task polled.
+    const e = worker([ks[0], ks[1]], ks[2]);
+    try {
+      m.st(e + t.E_CURRENT, ks[3]);
+      m.st(e + t.E_SPAWNED, ks[1]);
+      sf.markPoll(e);
+      expect(t.has(ks[3], t.SPAWN_FIRST)).toBe(true);
+      sf.polledSpawned(e, ks[3]);
+      expect(t.has(ks[3], t.SPAWN_FIRST)).toBe(false);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(2);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("marks nothing between polls", () => {
+    const ks = tasks(2);
+    const e = worker([ks[0]], ks[1]);
+    try {
+      m.st(e + t.E_SPAWNED, ks[0]);
+      sf.markPoll(e);
+      expect(t.has(ks[0], t.SPAWN_FIRST)).toBe(false);
+      expect(t.has(ks[1], t.SPAWN_FIRST)).toBe(false);
+    } finally {
+      free(e, ks);
+    }
+  });
+
+  it("runs a lazy worker 0's joined spawns before input queued, and keeps the mark without", () => {
+    const ks = tasks(3);
+    const lazy = worker([ks[0]], ks[1]);
+    const e = worker([ks[2]], 0);
+    try {
+      sf.joined(lazy);
+      expect(m.ld(lazy + t.E_FAIR_LEFT)).toBe(0);
+      m.st(lazy + t.E_SPAWNED, ks[0]);
+      sf.joined(lazy);
+      expect(m.ld(lazy + t.E_FAIR_LEFT)).toBe(1);
+      expect(m.ld(lazy + t.E_SPAWNED)).toBe(0);
+      // No input: the mark stays for the input to come.
+      m.st(e + t.E_SPAWNED, ks[2]);
+      sf.joined(e);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(ks[2]);
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(0);
+    } finally {
+      m.release(lazy, t.E_SIZE);
+      free(e, ks);
+    }
+  });
+});

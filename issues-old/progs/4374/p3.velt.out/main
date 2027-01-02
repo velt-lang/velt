@@ -1,0 +1,7 @@
+c1
+[
+  { status: 'fulfilled', value: 1 },
+  { status: 'fulfilled', value: 's' }
+]
+[]
+exit 0

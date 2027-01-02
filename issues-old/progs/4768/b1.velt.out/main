@@ -1,0 +1,3 @@
+b1.velt:8:22: error: the type `{ base: f64; k: f64; add(x: f64): f64 }` does not implement `{ base: f64; add: (f64) => f64 }`
+  = note: required by `T extends { base: f64; add: (f64) => f64 }` of the constructor of `Calc`
+exit 1

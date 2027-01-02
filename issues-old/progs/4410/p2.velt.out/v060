@@ -1,0 +1,6 @@
+p2.velt:3:27: error: cannot infer the type arguments of generic function `viaOpt`
+  = note: use it where a function type is expected, e.g. `const f: (x: i64) => i64 = ...`
+
+p2.velt:3:27: error: mismatched types
+  = note: expected (C) => void, found (_, string | undefined) => void
+exit 1

@@ -1,0 +1,14 @@
+class SigxError extends Error {}
+class Item { name: string = "i"; }
+const h: any = {
+  get(t: any, k: any, r: any): any {
+    if (k === "name") { throw new SigxError("read name"); }
+    return Reflect.get(t, k, r);
+  },
+};
+const it: any = new Proxy(new Item(), h);
+try {
+  console.log(it.name as string);
+} catch (e) {
+  console.log("caught", e instanceof SigxError);
+}

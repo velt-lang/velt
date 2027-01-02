@@ -1,0 +1,15 @@
+// velt/lang/hooks (internal): `#clock-buffer` where no thread-local value is reached (WebAssembly,
+// whose prebuilt hook modules can't: std/imports.velt): a block of its own for each read. One
+// thread runs there, so a read never overlaps the program's end taking the block counts.
+
+import * as m from "./mem_raw";
+
+/** 16 bytes for one read of the clock, until `clockBufferDone`. */
+export function clockBuffer(): usize {
+  return m.alloc(16);
+}
+
+/** The read is over: its block goes. */
+export function clockBufferDone(p: usize): void {
+  m.release(p, 16);
+}

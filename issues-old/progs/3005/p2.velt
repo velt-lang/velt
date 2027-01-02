@@ -1,0 +1,4 @@
+const c = new AbortController();
+const why = { code: "user-cancel" };
+c.abort(why);
+console.log(c.signal.reason === why);

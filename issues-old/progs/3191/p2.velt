@@ -1,0 +1,6 @@
+const a: readonly ((x: readonly number[]) => number)[] = [(x) => x.length];
+const b: readonly ((x: number[]) => number)[] = a;
+console.log(b[0]([1]));
+const r: Record<string, (x: readonly number[]) => number> = { a: (x) => x.length };
+const s: Record<string, (x: number[]) => number> = r;
+console.log(s["a"]([1, 2, 3]));

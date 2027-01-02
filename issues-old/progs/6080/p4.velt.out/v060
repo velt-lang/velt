@@ -1,0 +1,12 @@
+p4.velt:2:13: error: cannot infer type parameters `K` and `V` of the constructor of `Map`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p4.velt:2:21: error: mismatched types
+  = note: expected [_, _][], found (string | f64)[][]
+
+p4.velt:3:13: error: cannot infer type parameter `V` of `Object.fromEntries`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p4.velt:3:32: error: mismatched types
+  = note: expected [string, _][], found (string | f64)[][]
+exit 1

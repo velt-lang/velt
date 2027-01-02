@@ -1,0 +1,116 @@
+// velt/lang/string (internal): the grammar of a BCP 47 tag's `u` and `t` extensions, as ICU checks
+// it (std/lang/string/locale_tag.velt).
+
+import {
+  allOf,
+  alnum,
+  isAlpha,
+  isDigit,
+  isLanguage,
+  isRegion,
+  isScript,
+  isVariant,
+  low,
+  repeats,
+  subEnd,
+} from "velt/lang/string/locale_subtags";
+
+/** A `u` extension's key: a letter or digit, then a letter. */
+function isUKey(t: string, a: usize, b: usize): bool {
+  return b - a == 2 && allOf(t, a, b, true) && isAlpha(low(t, a + 1));
+}
+
+/** A `t` extension's field key: a letter, then a digit. */
+function isTKey(t: string, a: usize, b: usize): bool {
+  return b - a == 2 && isAlpha(low(t, a)) && isDigit(low(t, a + 1));
+}
+
+/**
+ * The subtags of `t` from `a` to `b`, a `u` extension, as ICU reads them: attributes of 3-8 letters
+ * or digits, then keys (`isUKey`), each with types of 3-8. ICU drops a key given a second time
+ * without looking at its types: whatever follows it up to the next subtag of a key's form.
+ */
+export function unicodeExtension(t: string, a: usize, b: usize): bool {
+  let s = a;
+  while (s < b) {
+    const e = subEnd(t, s, b);
+    if (!alnum(t, s, e, 3, 8)) {
+      break;
+    }
+    s = e + 1;
+  }
+  // From here on a subtag of two is a key (a type has 3-8).
+  const keys = s;
+  while (s < b) {
+    const e = subEnd(t, s, b);
+    if (!isUKey(t, s, e)) {
+      return false;
+    }
+    const again = repeats(t, keys, s, e);
+    s = e + 1;
+    while (s < b) {
+      const f = subEnd(t, s, b);
+      if (isUKey(t, s, f) || (!again && !alnum(t, s, f, 3, 8))) {
+        break;
+      }
+      s = f + 1;
+    }
+  }
+  return true;
+}
+
+/**
+ * The subtags of `t` from `a` to `b`, a `t` extension, as ICU reads them: an optional language
+ * (its subtag, script, region and variants, no variant twice), then fields: a key (`isTKey`) with
+ * values of 3-8 letters or digits.
+ */
+export function transformed(t: string, a: usize, b: usize): bool {
+  let s = a;
+  let e = subEnd(t, s, b);
+  if (isLanguage(t, s, e)) {
+    s = e + 1;
+    if (s < b) {
+      e = subEnd(t, s, b);
+      if (isScript(t, s, e)) {
+        s = e + 1;
+      }
+    }
+    if (s < b) {
+      e = subEnd(t, s, b);
+      if (isRegion(t, s, e)) {
+        s = e + 1;
+      }
+    }
+    const variants = s;
+    while (s < b) {
+      e = subEnd(t, s, b);
+      if (!isVariant(t, s, e)) {
+        break;
+      }
+      if (repeats(t, variants, s, e)) {
+        return false;
+      }
+      s = e + 1;
+    }
+  }
+  while (s < b) {
+    e = subEnd(t, s, b);
+    if (!isTKey(t, s, e)) {
+      return false;
+    }
+    s = e + 1;
+    let values: usize = 0;
+    while (s < b) {
+      e = subEnd(t, s, b);
+      if (!alnum(t, s, e, 3, 8)) {
+        break;
+      }
+      values++;
+      s = e + 1;
+    }
+    if (values == 0) {
+      return false;
+    }
+  }
+  return true;
+}

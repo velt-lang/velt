@@ -1,0 +1,3 @@
+p1.velt:2:13: error: cannot convert to or from JSON: `BufferView` has a private field `buf`, so it has no JSON form
+  = note: a type of std or of a native library keeps its handles in private fields, so it has no JSON form; convert it to a type with public fields first
+exit 1

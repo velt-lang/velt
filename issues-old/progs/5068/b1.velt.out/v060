@@ -1,0 +1,7 @@
+b1.velt:5:21: error: no field `a` on type `T`
+
+b1.velt:4:15: error: cannot spread a value of type `never` into an object
+  --> b1.velt:9:13: `forms` is instantiated here
+  = note: in this generic function the spread's source is a type parameter; at this instantiation it is not an object type (object spread works on structs, classes and object types)
+  = note: in `forms` at this instantiation: `T = never`
+exit 1

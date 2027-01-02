@@ -1,0 +1,6 @@
+interface Extra { a: number; extra: number }
+function view<T>(v: T): Extra { return v as Extra; }
+const o: any = { a: 1 };
+Object.defineProperty(o, "extra", { value: 5 });
+const s = { a: 2 };
+console.log(view(s).a);

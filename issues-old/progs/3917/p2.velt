@@ -1,0 +1,9 @@
+function t(f: () => void) { try { f(); console.log("ok"); } catch (e) { console.log("caught", e instanceof TypeError, (e as Error).message); } }
+try { const p: any = new Proxy([1,2], {}); p.forEach(5); } catch (e) { console.log("c1", e instanceof TypeError); }
+try { const p: any = new Proxy([2,1], {}); p.sort(5); } catch (e) { console.log("c2", e instanceof TypeError); }
+try { const p: any = new Proxy({a:1}, { deleteProperty() { return false; } }); delete p.a; console.log("no"); } catch (e) { console.log("c3", e instanceof TypeError); }
+try { const p: any = new Proxy({a:1}, { ownKeys(): any { return ["a","a"]; } }); Object.keys(p); console.log("no"); } catch (e) { console.log("c4", e instanceof TypeError); }
+try { const p: any = new Proxy([1], {}); p.length = -1; console.log("no"); } catch (e) { console.log("c5", e instanceof RangeError); }
+try { const p: any = new Proxy({a: null}, {}); p.a.b; console.log("no"); } catch (e) { console.log("c6", e instanceof TypeError); }
+try { Reflect.ownKeys(5 as any); console.log("no"); } catch (e) { console.log("c7", e instanceof TypeError); }
+try { Reflect.get(5 as any, "a"); console.log("no"); } catch (e) { console.log("c8", e instanceof TypeError); }

@@ -1,0 +1,5 @@
+p1.velt:2:2: error: a value of type `{ n: f64; m: f64 }` converts to `{ n: f64 }` by copying its fields, and this program assigns field `n`, which the other object would not see
+  --> p1.velt:2:22: `n` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{ n: f64 }` made from a `{ n: f64; m: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ n: d.n }` (a new object in TypeScript too), or declare the parameter or variable as `{ n: f64; m: f64 }`
+exit 1

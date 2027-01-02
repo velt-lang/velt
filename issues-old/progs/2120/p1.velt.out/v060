@@ -1,0 +1,16 @@
+p1.velt:1:12: error: invalid suffix `n` for number literal
+
+p1.velt:1:29: error: invalid suffix `n` for integer literal
+
+p1.velt:1:44: error: invalid suffix `n` for number literal
+
+p1.velt:2:52: error: invalid suffix `n` for number literal
+
+p1.velt:2:56: error: invalid suffix `n` for number literal
+
+p1.velt:2:61: error: invalid suffix `n` for number literal
+
+p1.velt:2:65: error: invalid suffix `n` for number literal
+
+p1.velt:2:72: error: invalid suffix `n` for number literal
+exit 1

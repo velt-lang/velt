@@ -1,0 +1,5 @@
+const t = new EventTarget();
+const b = () => console.log("b");
+t.addEventListener("x", b);
+t.removeEventListener("x", b); // doesn't find it
+t.dispatchEvent(new Event("x")); // Node: nothing; Velt: b

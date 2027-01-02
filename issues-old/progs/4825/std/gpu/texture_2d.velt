@@ -1,0 +1,120 @@
+// velt/gpu (internal): an image a `@gpu` function reads.
+
+import type { Sampler } from "velt/gpu/sampler";
+import type { Vec2f } from "velt/gpu/vec2f";
+import { vec2i } from "velt/gpu/vec2i";
+import type { Vec2i } from "velt/gpu/vec2i";
+import { Vec4f } from "velt/gpu/vec4f";
+import { half, wrapped } from "velt/gpu/wrapped";
+
+/**
+ * An image of colours with its smaller copies, which a `@gpu` function takes as a parameter and only
+ * reads: `sampleLevel` through a sampler, `load` a pixel. On the graphics card it is a texture of the
+ * library's, whose format it chose; this value is what the same function reads on the processor.
+ */
+export class Texture2D {
+  /** Each half as wide and high as the one before, but at least 1. */
+  private readonly levels: readonly (readonly Vec4f[])[];
+
+  private constructor(
+    private readonly width: i32,
+    private readonly height: i32,
+    levels: readonly (readonly Vec4f[])[],
+  ) {
+    this.levels = levels;
+  }
+
+  /**
+   * The image of `pixels`, row by row from the top, and of its `smaller` copies, each half as wide
+   * and high as the one before, rounded down, and at least 1. Throws a `RangeError` where the number
+   * of pixels is another.
+   */
+  static of(
+    width: i32,
+    height: i32,
+    pixels: readonly Vec4f[],
+    smaller: readonly (readonly Vec4f[])[] = [],
+  ): Texture2D {
+    const levels: (readonly Vec4f[])[] = [pixels, ...smaller];
+    for (let k: i32 = 0; k < (levels.length as i32); k++) {
+      const wide = half(width, k);
+      const high = half(height, k);
+      if (width < 1 || height < 1 || levels[k].length != (wide as usize) * (high as usize)) {
+        throw new RangeError(`level ${k} of the texture needs ${wide} x ${high} pixels`);
+      }
+    }
+    return new Texture2D(width, height, levels);
+  }
+
+  /** The width and height in pixels of `level`, 0 being the whole image. */
+  size(level: i32): Vec2i {
+    this.check(level);
+    return vec2i(half(this.width, level), half(this.height, level));
+  }
+
+  /**
+   * The pixel at `at` of `level`, column and row from 0. One outside stops the program on the
+   * processor; on the graphics card it is some pixel of the texture, or zeros.
+   */
+  load(at: Vec2i, level: i32): Vec4f {
+    this.check(level);
+    const wide = half(this.width, level);
+    if (at.x < 0 || at.x >= wide || at.y < 0 || at.y >= half(this.height, level)) {
+      panic(`RangeError: the texture has no pixel ${at.x}, ${at.y} at level ${level}`);
+    }
+    return this.levels[level][at.y * wide + at.x];
+  }
+
+  /**
+   * `sampleLevel` at the level that fits: the graphics card takes it from how far `at` moves to the
+   * pixels beside the one it colours, so it is for functions that colour pixels, and stands under no
+   * condition that may differ between them. The processor colours one pixel and reads level 0.
+   */
+  sample(sampler: Sampler, at: Vec2f): Vec4f {
+    return this.sampleLevel(sampler, at, 0);
+  }
+
+  /**
+   * The colour at `at`, from 0, 0 at the top left to 1, 1 at the bottom right, read through `sampler`
+   * at `level`, which may lie between two. A level outside is the first or the last one. The
+   * graphics card rounds the place between two pixels, often to 1/256 of their distance, and may
+   * filter a texture of 8 bits in 8 bits, which gives a colour a step or two of 1/255 off.
+   */
+  sampleLevel(sampler: Sampler, at: Vec2f, level: f32): Vec4f {
+    const last = (this.levels.length - 1) as f32;
+    const l = Math.min(Math.max(level, 0), last);
+    if (sampler.between == "nearest") {
+      return this.sampled(sampler, at, Math.min(Math.floor(l + 0.5), last) as i32);
+    }
+    const low = Math.floor(l);
+    const a = this.sampled(sampler, at, low as i32);
+    return l == low ? a : a.mix(this.sampled(sampler, at, (low as i32) + 1), l - low);
+  }
+
+  /** The colour at `at` of one level. */
+  private sampled(sampler: Sampler, at: Vec2f, level: i32): Vec4f {
+    const wide = half(this.width, level);
+    const high = half(this.height, level);
+    const pixels = this.levels[level];
+    const pixel = (x: i64, y: i64): Vec4f =>
+      pixels[wrapped(y, high, sampler.wrap) * (wide as i64) + wrapped(x, wide, sampler.wrap)];
+    const x = at.x * (wide as f32);
+    const y = at.y * (high as f32);
+    if (sampler.filter == "nearest") {
+      return pixel(Math.floor(x) as i64, Math.floor(y) as i64);
+    }
+    const left = Math.floor(x - 0.5);
+    const top = Math.floor(y - 0.5);
+    const [i, j] = [left as i64, top as i64];
+    const across = x - 0.5 - left;
+    const upper = pixel(i, j).mix(pixel(i + 1, j), across);
+    const lower = pixel(i, j + 1).mix(pixel(i + 1, j + 1), across);
+    return upper.mix(lower, y - 0.5 - top);
+  }
+
+  private check(level: i32): void {
+    if (level < 0 || level >= (this.levels.length as i32)) {
+      panic(`RangeError: the texture has no level ${level}`);
+    }
+  }
+}

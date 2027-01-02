@@ -1,0 +1,2 @@
+p2.velt:2:19: error: invalid assignment target
+exit 1

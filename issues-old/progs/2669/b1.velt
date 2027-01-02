@@ -1,0 +1,24 @@
+async function* gen(): AsyncGenerator<string> {
+  yield "a";
+}
+
+class Job {
+  constructor(public run: () => Promise<void>) {}
+}
+
+function relay<T>(settle: (x: unknown) => void): (xs: T[]) => void {
+  return (xs: T[]) => {
+    for (const x of xs) settle(x);
+  };
+}
+
+const chunks = gen();
+const { promise, resolve } = Promise.withResolvers<unknown>();
+const r: (settle: (x: unknown) => void) => (xs: Job[]) => void = relay;
+const f = r(resolve);
+f([
+  new Job(async () => {
+    console.log((await chunks.next()).value);
+  }),
+]);
+await ((await promise) as Job).run();

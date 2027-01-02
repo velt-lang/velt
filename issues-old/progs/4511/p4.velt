@@ -1,0 +1,5 @@
+class Ctx { id = 1; }
+const c = new Ctx();
+const r = c as unknown as Record<string, unknown>;
+r.extra = "x";
+console.log(r.extra, JSON.stringify(c));

@@ -1,0 +1,2 @@
+const s = "a".repeat(10005);
+console.log(s);

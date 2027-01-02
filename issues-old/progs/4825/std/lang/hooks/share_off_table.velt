@@ -1,0 +1,140 @@
+// velt/lang/hooks (internal): the hubs of the promises shared where no task is current
+// (share_off.velt), by the address of their original future: a process-wide table behind one
+// spin lock. Only the off-task hub's own paths take the lock (a share of an unshared future, an
+// original's poll and drop); the executor's never do.
+//
+// Open addressing with linear probing over a block of `[capacity][count][(key, hub) pairs]`,
+// grown to keep it at most half full; a removal shifts the entries after it back, so a probe
+// stops at the first empty key.
+
+import * as m from "./mem_raw";
+import * as os from "#weak-os";
+
+/** The table's block (0 until the first share), read and written under `LOCK`. */
+const ROOT = new Atomic<usize>(0);
+/** The table's lock: 0 free, 1 held. */
+const LOCK = new Atomic<u32>(0);
+
+/** Takes the table's lock: spins a while, then gives the core away between attempts. */
+function lock(): void {
+  let spins: u32 = 0;
+  while (LOCK.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
+    spins++;
+    if (spins > 64) {
+      os.yieldCore();
+    }
+  }
+}
+
+function unlock(): void {
+  LOCK.store(0, "release");
+}
+
+/** Where the probe for `key` starts in a table of `cap` pairs (a power of two). */
+function home(key: usize, cap: usize): usize {
+  return ((key >> 4) ^ (key >> 12)) & (cap - 1);
+}
+
+/** Pair `i` of table `t`. */
+function pair(t: usize, i: usize): usize {
+  return t + 16 + 16 * i;
+}
+
+/** The hub of the original future at `key`, or 0. */
+export function find(key: usize): usize {
+  lock();
+  const t = ROOT.load("relaxed");
+  let hub: usize = 0;
+  if (t !== 0) {
+    const cap = m.ld(t);
+    let i = home(key, cap);
+    while (m.ld(pair(t, i)) !== 0) {
+      if (m.ld(pair(t, i)) === key) {
+        hub = m.ld(pair(t, i) + 8);
+        break;
+      }
+      i = (i + 1) & (cap - 1);
+    }
+  }
+  unlock();
+  return hub;
+}
+
+/** Adds the hub of the original future at `key` (not in the table). */
+export function add(key: usize, hub: usize): void {
+  lock();
+  let t = ROOT.load("relaxed");
+  if (t === 0 || 2 * (m.ld(t + 8) + 1) > m.ld(t)) {
+    t = grown(t);
+    ROOT.store(t, "relaxed");
+  }
+  put(t, key, hub);
+  m.st(t + 8, m.ld(t + 8) + 1);
+  unlock();
+}
+
+/** Writes the pair `(key, hub)` into the first free slot of its probe in table `t`. */
+function put(t: usize, key: usize, hub: usize): void {
+  const cap = m.ld(t);
+  let i = home(key, cap);
+  while (m.ld(pair(t, i)) !== 0) {
+    i = (i + 1) & (cap - 1);
+  }
+  m.st(pair(t, i), key);
+  m.st(pair(t, i) + 8, hub);
+}
+
+/** A table with twice the pairs of `t` (16 for none), holding `t`'s, which is freed. */
+function grown(t: usize): usize {
+  const cap = t === 0 ? 0 : m.ld(t);
+  const next = cap === 0 ? 16 : 2 * cap;
+  const g = m.zeroed(16 + 16 * next);
+  m.st(g, next);
+  if (t !== 0) {
+    m.st(g + 8, m.ld(t + 8));
+    for (let i: usize = 0; i < cap; i++) {
+      const key = m.ld(pair(t, i));
+      if (key !== 0) {
+        put(g, key, m.ld(pair(t, i) + 8));
+      }
+    }
+    m.release(t, 16 + 16 * cap);
+  }
+  return g;
+}
+
+/** Removes the original future at `key` (in the table); the last removal frees the table. */
+export function remove(key: usize): void {
+  lock();
+  const t = ROOT.load("relaxed");
+  const cap = m.ld(t);
+  const mask = cap - 1;
+  let i = home(key, cap);
+  while (m.ld(pair(t, i)) !== key) {
+    i = (i + 1) & mask;
+  }
+  // The pairs after it whose probe would cross the hole move back into it.
+  let j = i;
+  while (true) {
+    j = (j + 1) & mask;
+    const k = m.ld(pair(t, j));
+    if (k === 0) {
+      break;
+    }
+    const h = home(k, cap);
+    const between = i < j ? h > i && h <= j : h > i || h <= j;
+    if (!between) {
+      m.copy(pair(t, i), pair(t, j), 16);
+      i = j;
+    }
+  }
+  m.st(pair(t, i), 0);
+  m.st(pair(t, i) + 8, 0);
+  const count = m.ld(t + 8) - 1;
+  m.st(t + 8, count);
+  if (count === 0) {
+    m.release(t, 16 + 16 * cap);
+    ROOT.store(0, "relaxed");
+  }
+  unlock();
+}

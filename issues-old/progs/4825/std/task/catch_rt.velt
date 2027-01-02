@@ -1,0 +1,67 @@
+// velt/task (internal): `catchPanic`'s catch (std/task/panic.velt) on WebAssembly: the default
+// variant of `#task-catch`, which only WebAssembly builds use (native builds use the executor in
+// Velt's, catch_sched.velt). WebAssembly doesn't unwind, so no promise catches a panic there: a
+// panic ends the program, and `take` says no promise took the arming, so `catchPanic` awaits the
+// body's promise unguarded and never asks for a handle's outcome.
+
+/**
+ * `take`'s answer when no promise took the arming, which this catch doesn't tell: its `take`
+ * gives 0 then, so `catchPanic` awaits the body's promise unguarded.
+ */
+export const NONE: u64 = 1;
+
+/**
+ * Does `catchPanic` keep an async body's promise unstarted, to poll it itself (`inlineNode`)? Not
+ * here: the body's call starts it, as storing a call's promise does.
+ */
+export const KEEPS_BODY_LAZY: bool = false;
+
+/** While `catchPanic` calls its body: nothing to mark here. */
+export function bodyCatching(on: bool): void {}
+
+/** The next promise started on this thread would catch panics: none does here. Returns 0. */
+export function arm(): u64 {
+  return 0;
+}
+
+/** The promise that took the arming, as a handle: 0, none does. `outer`: `arm`'s result. */
+export function take(outer: u64): u64 {
+  return 0;
+}
+
+/** Never called: `take` gives no handle. */
+export function settled(h: u64): usize {
+  panic("ICE: catchPanic asked a promise's outcome on WebAssembly, where none catches panics");
+}
+
+/** Never called: `take` gives no handle. */
+export function message(h: u64): string {
+  panic("ICE: catchPanic asked a panic's message on WebAssembly, where none catches panics");
+}
+
+/** Releases handle `h`: there are none here. */
+export function free(h: u64): void {}
+
+/** `inline`'s results (never given here). */
+export const INLINE_DONE: u8 = 0;
+export const INLINE_PANICKED: u8 = 1;
+
+/** Never called: `take` gives no `NONE` here, so `catchPanic` never asks to poll a body itself. */
+export function inlineNode<T>(p: Promise<T>): Promise<T> {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inlineHandle(): u64 {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inline(h: u64): usize {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}
+
+/** Never called (`inlineNode`). */
+export function inlineFirst(h: u64, after: () => void): usize {
+  panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
+}

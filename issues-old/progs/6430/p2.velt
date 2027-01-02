@@ -1,0 +1,8 @@
+interface Ctx { name: string; run(): number }
+function mk(name: string): Ctx { return { name, run() { return 1; } }; }
+type Extra = { tag?: string };
+const c = mk("c");
+const x = c as unknown as Extra;
+x.tag = "t";
+const s = { ...x, more: 1 };
+console.log(s.tag, (c as unknown as Extra).tag);

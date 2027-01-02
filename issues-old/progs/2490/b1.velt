@@ -1,0 +1,2 @@
+function f() { let o: string | null = "one"; const h = (v: string | null) => { o = null; return v; }; console.log(h(o), o); }
+f(); // panic: TypeError: `o` was checked, but a closure set it to null before this use

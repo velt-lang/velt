@@ -1,0 +1,11 @@
+// velt/lang/intrinsics (internal): what the manifests say about the program's C libraries.
+
+import { intrinsic } from "./decorators";
+
+/**
+ * The most threads the pool of C library `library` runs as the manifests set it: the root's
+ * `nativeThreads`, else the package's `native.c.<lib>.threads`; 0 where neither does. A constant
+ * of the build, for the string literal an async C function's wrapper passes (#2187 step 6b).
+ */
+@intrinsic
+export declare function nativeThreads(library: string): usize;

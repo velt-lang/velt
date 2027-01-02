@@ -1,0 +1,127 @@
+// velt/lang/string (internal): is a string well-formed UTF-16 (no lone surrogates), so that its
+// bytes are UTF-8? On the string's words and its buffer's header (rt_abi.md "Strings"):
+// - ASCII text (as many units as bytes) is well-formed: one compare.
+// - An inline string whose flag (bit `INLINE_LONE` of byte 23) is clear has none; one whose flag
+//   is set (after a join) is scanned.
+// - A non-ASCII heap buffer is `[crumbs][lone: u64][count: u64][text]` (crumbs.velt): `lone` is
+//   the count, or unknown (all ones: text that came from a static string). An unknown count is
+//   counted once and recorded (relaxed: every reader counts the same immutable text).
+// - A slice's share of its buffer's count is recorded nowhere: none when the buffer has none,
+//   else scanned. A non-ASCII static string has no room for a count: scanned.
+//
+// In canonical WTF-8 a lone surrogate is the 3-byte sequence `ED A0..BF xx` (a pair is one 4-byte
+// sequence), and `ED` is never a continuation byte, so a scan looks for `ED` followed by a byte
+// of `A0` or more.
+
+import {
+  addressAtomicLoad,
+  addressAtomicStore,
+  noInline,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { noEd } from "velt/lang/hooks/str_key";
+import {
+  FIELD,
+  INLINE,
+  INLINE_LONE,
+  MAX_LEN,
+  OFFSET_SHIFT,
+  SLICE,
+  SLICE_HEADER,
+} from "velt/lang/string/value_bits";
+
+/** The `lone` field of a non-ASCII heap buffer: 16 bytes before its text. */
+const LONE_FIELD: usize = 16;
+/** A `lone` field at or above this is unknown (`LONE_UNKNOWN` of buffer_alloc.velt: all
+ * ones in the 8-byte field on 64-bit targets, the low 32 bits on wasm32). */
+const LONE_UNKNOWN: u64 = 0xffffffff;
+
+/** Does `s` hold no lone surrogate (JS `s.isWellFormed()`)? */
+export function strIsWellFormed(s: string): bool {
+  if (strLen(s) == strByteLen(s)) {
+    return true;
+  }
+  const w2 = strWord2(s);
+  if ((w2 & INLINE) != 0) {
+    return (w2 & INLINE_LONE) == 0 || countLone(s) == 0;
+  }
+  return headerWellFormed(s, w2);
+}
+
+/**
+ * `strIsWellFormed` of a non-ASCII string held outside its value (its `w2`): a plain heap string
+ * by its buffer's count, counted once and recorded when unknown; a slice of a non-ASCII buffer is
+ * well-formed when the buffer has no lone surrogate; else (a static string, a slice of a buffer
+ * with some) its bytes are counted.
+ */
+@noInline
+function headerWellFormed(s: string, w2: u64): bool {
+  const plain = w2 - 1 < MAX_LEN;
+  const slice = (w2 & (SLICE | SLICE_HEADER)) == (SLICE | SLICE_HEADER);
+  if (!plain && !slice) {
+    return countLone(s) == 0;
+  }
+  // The `lone` field before the buffer's text (a slice's offset into it is 0 for a plain string).
+  const field = strDataAddress(s) - (((w2 >> OFFSET_SHIFT) & FIELD) as usize) - LONE_FIELD;
+  // SAFETY: a non-ASCII plain heap string's buffer, or a slice's, has the header, alive while
+  // `s` is.
+  const lone = unsafe { addressAtomicLoad<u64>(field, "relaxed") };
+  if (lone == 0 || (plain && lone < LONE_UNKNOWN)) {
+    return lone == 0;
+  }
+  const n = countLone(s);
+  if (plain) {
+    // SAFETY: as above; racing stores write the same count of the same immutable text.
+    unsafe {
+      addressAtomicStore<u64>(field, n as u64, "relaxed");
+    }
+  }
+  return n == 0;
+}
+
+/**
+ * `strIsWellFormed` of the whole text of a plain heap buffer that is not ASCII, whose text starts at
+ * `data` and whose count nobody took yet, seen through `view`: counted once and recorded, as
+ * `headerWellFormed` does for a string (a join has its pieces by their words: join.velt).
+ */
+export function countedWellFormed(view: string, data: usize): bool {
+  const n = countLone(view);
+  // SAFETY: the buffer has the header, alive while the caller's piece is; racing stores write the
+  // same count of the same immutable text.
+  unsafe {
+    addressAtomicStore<u64>(data - LONE_FIELD, n as u64, "relaxed");
+  }
+  return n == 0;
+}
+
+/** `ED` in every byte, and the constants of the test for a zero byte in a word. */
+const ED: u64 = 0xedededededededed;
+const ONES: u64 = 0x0101010101010101;
+const HIGHS: u64 = 0x8080808080808080;
+
+/** The lone surrogates of `s`: each `ED` followed by a byte of `A0` or more. Sixteen bytes at a
+ * time: two words with no `ED` byte (most of non-ASCII text) are passed by one test, then the
+ * bytes one by one where they hold one, and the last ones. */
+@noInline
+function countLone(s: string): usize {
+  const n = strByteLen(s);
+  const at = strDataAddress(s);
+  let count: usize = 0;
+  let i: usize = 0;
+  while (i + 1 < n) {
+    // SAFETY: bytes `i` to `i + 15` of `s`, alive while it is, when 16 are left.
+    if (i + 16 <= n && unsafe { noEd(at + i) }) {
+      i += 16;
+    } else {
+      if (strByteAt(s, i as u64) == 0xed && strByteAt(s, (i + 1) as u64) >= 0xa0) {
+        count += 1;
+      }
+      i += 1;
+    }
+  }
+  return count;
+}

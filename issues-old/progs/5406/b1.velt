@@ -1,0 +1,3 @@
+type Cmd = readonly ["add", ...number[]] | readonly ["say", ...string[]];
+function m(c: Cmd): number { return c.length; }
+console.log(m(["add", "x"]));

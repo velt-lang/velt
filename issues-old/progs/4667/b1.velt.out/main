@@ -1,0 +1,2 @@
+panic: TypeError: (intermediate value).f is read before the constructor assigns it at b1.velt:13:13
+exit 101

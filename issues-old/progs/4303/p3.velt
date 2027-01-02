@@ -1,0 +1,2 @@
+const c = process.argv.length > 99;
+const f = c ? (s: string) => s.length : (s: string) => "str"; console.log(f("ab"));

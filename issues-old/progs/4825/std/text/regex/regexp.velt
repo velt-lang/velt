@@ -1,0 +1,479 @@
+// velt/text (internal): JavaScript's regular expressions, compiled and matched by std itself
+// (velt/text/regex: parse_pattern, compiler, backtrack, pike). Matching takes time linear in
+// the subject, whatever the pattern (no catastrophic backtracking); in exchange lookaround and
+// back references are not supported (compiling them throws `RegExpError`).
+//
+// Offsets are UTF-16 code units, like every Velt string position (`slice`, `indexOf`).
+// `\d \w \b` are ASCII-only as in JS; `i m s u` flags work as in JS; `g` makes `replace` replace
+// every match and `y` (sticky) makes `test`/`exec` match only at the start position. Called
+// without a start (`exec(s)`), a `g` or `y` regex starts at `lastIndex` and updates it, as in JS;
+// `exec(s, from)` takes the start explicitly and leaves `lastIndex` alone.
+//
+// A `RegExp`'s program never changes once compiled, and `lastIndex` is an `Atomic` in a shared
+// object of the regex's own, so no method needs a receiver it may change.
+//
+// The string methods that take a regex (velt/text/regex/string_methods, loaded with this file)
+// call this class's `[Symbol.split]` and the others, a subclass's own when it declares one. A
+// subclass may also have an `exec` of its own, which JavaScript's methods call: where
+// `isExactClass(this)` is false they take the steps of exec_calls.velt.
+
+import { Pattern } from "velt/text/regex/pattern";
+import { RegExpError } from "velt/text/regex/errors";
+import { GLOBAL, STICKY } from "velt/text/regex/flag_words";
+import { freeWords, shapeOf, shownBits, shownBy, slotAt, wordsIn } from "velt/text/regex/words";
+import {
+  foundByExec,
+  matchAllByExec,
+  matchByExec,
+  replaceFound,
+  searchByExec,
+  splitByExec,
+  splitting,
+} from "velt/text/regex/exec_calls";
+import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
+import { groupTexts, matchOf, namesOf, textsOf } from "velt/text/regex/match_of";
+import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
+import { RegExpMatch } from "velt/text/regex/regexp_match";
+import { own } from "velt/lang/intrinsics/decorators";
+import { INSPECT, SET_LAST_INDEX } from "velt/lang/hooks/keys";
+import { replaceEachMatch } from "velt/text/regex/each_match";
+import { Cursor } from "velt/text/regex/cursor";
+import { bitsOf, flagsOf, sharesProgram, sourceOf } from "velt/text/regex/shown";
+// The string methods that take a regex (compiler hooks).
+import "velt/text/regex/string_methods";
+import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
+
+/** `pattern` compiled with `flags`, or a `RegExpError`. */
+function opened(pattern: string, flags: string): shared<Cursor> {
+  const block: u64 = hookCall("regex_open", pattern, flags);
+  if (block == 0) {
+    const fault: string = hookCall("regex_fault", pattern, flags);
+    throw new RegExpError(fault);
+  }
+  return shared(new Cursor(block));
+}
+
+/** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
+export class RegExp implements Pattern {
+  /**
+   * The pattern as a regex literal writes it, as in JavaScript: `new RegExp("a/b").source` is
+   * `a\/b`, and the empty pattern's is `(?:)` (velt/text/regex/source_text).
+   */
+  readonly source: string;
+  /** The flags in JavaScript's order (`dgimsuvy`): `new RegExp("a", "ig").flags` is `gi`. */
+  readonly flags: string;
+  /** `g`: `replace` replaces every match. */
+  readonly global: bool;
+  /** `y`: `test`/`exec` only match starting exactly at the start position. */
+  readonly sticky: bool;
+  // Its groups, not counting the whole match, and whether it matches code units (no `u` flag).
+  #groups: usize;
+  #units: bool;
+  #names: string[];
+  // `lastIndex`, and the block of the compiled pattern. The pattern never changes, and copies of the
+  // regex share it, from any thread (#3883), and start with what its searches learned.
+  #cursor: shared<Cursor>;
+  /** The pattern as given, which `new RegExp(re, flags)` compiles again for other `i m s u v`. */
+  #pattern: string;
+
+  /**
+   * Throws `RegExpError` for an invalid pattern or flags. Given a regex, as in JavaScript: its
+   * pattern, with `flags` if given, else its own (then sharing its program, as copies do, and
+   * with flags that differ only in `d g y`), and a `lastIndex` of 0. The group names are copied:
+   * a few strings, which a `shared` would cost more to make for every regex.
+   */
+  constructor(pattern: string | RegExp, flags?: string) {
+    // What a pattern compiled once shows, where these are its flags (a copy may have others).
+    let known: usize = 0;
+    if (typeof pattern === "string") {
+      const f = flags ?? "";
+      const cursor = opened(pattern, f);
+      const shape = shapeOf(cursor.block);
+      this.#groups = (shape & 0xffffffff) as usize;
+      this.#units = shape >> 32 != 0;
+      this.#names = namesOf(cursor.block, this.#groups);
+      this.#pattern = pattern.clone();
+      known = shownBy(cursor.block);
+      this.source = sourceOf(pattern, known);
+      this.flags = flagsOf(f, known);
+      this.#cursor = cursor;
+    } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
+      // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
+      // and `matchAll` run on, #3817). Read into a local first: a deep copy runs this on one
+      // regex from several threads at once (`clone`), and passing a field of `pattern` to a call
+      // would count `pattern` up and down, which is not atomic (std/shared_fn_regex_counted).
+      const cursor = pattern.#cursor;
+      this.#cursor = shared(new Cursor(hookCall("regex_copy", cursor.block)));
+      this.#groups = pattern.#groups;
+      this.#units = pattern.#units;
+      this.#names = pattern.#names.clone();
+      this.#pattern = pattern.#pattern;
+      this.source = pattern.source;
+      this.flags = flags === undefined ? pattern.flags : hookCall("regex_flags", flags);
+    } else {
+      const cursor = opened(pattern.#pattern, flags);
+      const shape = shapeOf(cursor.block);
+      this.#groups = (shape & 0xffffffff) as usize;
+      this.#units = shape >> 32 != 0;
+      this.#names = namesOf(cursor.block, this.#groups);
+      this.#pattern = pattern.#pattern;
+      this.source = pattern.source;
+      this.flags = hookCall("regex_flags", flags);
+      this.#cursor = cursor;
+    }
+    const bits = known == 0 ? bitsOf(this.flags) : shownBits(known);
+    this.global = (bits & GLOBAL) != 0;
+    this.sticky = (bits & STICKY) != 0;
+  }
+
+  /**
+   * Whether `s` matches (anywhere at or after position `from`; exactly at `from` when sticky).
+   * Without `from`, a `g` or `y` regex starts at `lastIndex` and updates it, like `exec`.
+   * Called, not inlined: the search inlined into a caller's loop made the caller's other code
+   * slower (its registers spilled).
+   */
+  @noInline
+  test(s: string, from?: usize): bool {
+    if (!isExactClass(this)) {
+      // As JS's `test` calls `exec(s)`: `from` only when given, so an override's own default
+      // for it applies.
+      return (from == null ? this.exec(s) : this.exec(s, from)) != null;
+    }
+    if (from == null && (this.global || this.sticky)) {
+      return this.exec(s) != null;
+    }
+    const start = from ?? 0;
+    if (start > s.length) {
+      return false;
+    }
+    return hookCall("regex_test", this.#cursor.block, s, start as u64, this.sticky);
+  }
+
+  /**
+   * The first match at or after position `from` (exactly at `from` when sticky), or null.
+   * Without `from`, a `g` or `y` regex starts at `lastIndex` and sets it past the match, or to 0
+   * when there is none (JS `exec`); other regexes start at 0.
+   */
+  exec(s: string, from?: usize): RegExpMatch | null {
+    if (!isExactClass(this)) {
+      return from == null ? this.execOwn(s) : this.execOwn(s, from);
+    }
+    if (from != null || !(this.global || this.sticky)) {
+      return this.execAt(s, from ?? 0);
+    }
+    const start = this.lastIndex as usize;
+    const m = start > s.length ? null : this.execAt(s, start);
+    this.#cursor.at.store(m == null ? 0 : m.end);
+    return m;
+  }
+
+  /** Every non-overlapping match, in order (JS `s.matchAll(re)`, whatever the flags). */
+  matchAll(s: string): RegExpMatch[] {
+    const stride = 2 * this.#groups + 2;
+    const list: u64 = hookCall("regex_all", this.#cursor.block, s, true);
+    const n = wordsIn(list);
+    const out: RegExpMatch[] = arrayWithCapacity(n / stride);
+    for (let k: usize = 0; k < n; k += stride) {
+      out.push(matchOf(this.#names, s, list, k));
+    }
+    freeWords(list);
+    return out;
+  }
+
+  /** The text of every match (JS `s.match(re)` with the `g` flag); empty if none. */
+  matches(s: string): string[] {
+    const list: u64 = hookCall("regex_all", this.#cursor.block, s, false);
+    const n = wordsIn(list);
+    const out: string[] = arrayWithCapacity(n / 2);
+    for (let k: usize = 0; k < n; k += 2) {
+      out.push(hookCall("regex_text", s, slotAt(list, k) as u64, slotAt(list, k + 1) as u64));
+    }
+    freeWords(list);
+    return out;
+  }
+
+  /**
+   * JS `s.replace(re, replacement)`: every match with the `g` flag, else the first.
+   * `replacement` expands `$&`, `$1`…`$99`, `$<name>`, `` $` ``, `$'` and `$$`. A sticky regex
+   * matches only at `lastIndex` (with `g`: from 0, each match where the previous one ended), and
+   * `lastIndex` changes as in JS.
+   */
+  replace(s: string, replacement: string): string {
+    if (!isExactClass(this)) {
+      return replaceFound(s, foundByExec(this, s), (m, s) => m.substitute(s, replacement));
+    }
+    if (this.global) {
+      this.#cursor.at.store(0);
+    }
+    if (!this.sticky) {
+      return hookCall("regex_replace", this.#cursor.block, s, replacement, this.global);
+    }
+    return replaceEachMatch(s, this.replaced(s), (m, s) => m.substitute(s, replacement));
+  }
+
+  /** Replaces every match, whatever the flags (JS `replaceAll`). */
+  replaceAll(s: string, replacement: string): string {
+    return hookCall("regex_replace", this.#cursor.block, s, replacement, true);
+  }
+
+  /**
+   * Replaces matches (every one with `g`, else the first) with `f(match)`; the matches are the
+   * ones `replace` replaces.
+   */
+  replaceWith(s: string, f: (m: RegExpMatch) => string): string {
+    if (!isExactClass(this)) {
+      return replaceFound(s, foundByExec(this, s), (m, _s) => f(m));
+    }
+    return replaceEachMatch(s, this.replaced(s), (m, _s) => f(m));
+  }
+
+  /**
+   * JS `re[Symbol.replace](s, replacement)`, which `s.replace(re, replacement)` and
+   * `s.replaceAll(re, replacement)` call with a string replacement (`replace`). Velt has no
+   * overloads, so a replacer function goes to `RegExp`'s own steps instead, which call `exec`;
+   * a call passing one to a regex whose class declares its own `[Symbol.replace]` is refused.
+   */
+  [Symbol.replace](s: string, replacement: string): string {
+    return this.replace(s, replacement);
+  }
+
+  /** `replaceWith` for `s.replace(re, (match, ...groups) => …)`: `f` gets the subject too. */
+  [REPLACE_CALLING](s: string, f: (m: RegExpMatch, s: string) => string): string {
+    if (!isExactClass(this)) {
+      return replaceFound(s, foundByExec(this, s), f);
+    }
+    return replaceEachMatch(s, this.replaced(s), f);
+  }
+
+  /**
+   * JS `re[Symbol.match](s)`, which `s.match(re)` calls: every match's text with `g` (null if
+   * none), else `exec`'s groups. A class's own `exec` is called as JavaScript calls it.
+   */
+  [Symbol.match](s: string): string[] | null {
+    if (!isExactClass(this) && this.global) {
+      return matchByExec(this, s);
+    }
+    if (!this.global) {
+      if (!this.sticky && isExactClass(this)) {
+        const list: u64 = hookCall("regex_exec", this.#cursor.block, s, 0 as u64, false);
+        return list == 0 ? null : textsOf(s, list);
+      }
+      const m = this.exec(s);
+      return m == null ? null : groupTexts(m);
+    }
+    this.#cursor.at.store(0);
+    const found = this.sticky ? this.stickyTexts(s) : this.matches(s);
+    return found.length == 0 ? null : found;
+  }
+
+  /**
+   * JS `re[Symbol.matchAll](s)`, which `s.matchAll(re)` calls (after checking for `g`): every
+   * match from `lastIndex` on, which stays as is; without `g`, the one `exec` gives.
+   */
+  [Symbol.matchAll](s: string): RegExpMatch[] {
+    if (!this.global) {
+      const saved = this.#cursor.at.load();
+      const m = this.exec(s);
+      this.#cursor.at.store(saved);
+      return m == null ? [] : [m];
+    }
+    if (!isExactClass(this)) {
+      return matchAllByExec(this, s);
+    }
+    if (this.lastIndex == 0 && !this.sticky) {
+      return this.matchAll(s);
+    }
+    const saved = this.lastIndex;
+    const out: RegExpMatch[] = [];
+    while (true) {
+      const m = this.exec(s);
+      if (m == null) {
+        break;
+      }
+      if (m.end == m.index) {
+        this.#cursor.at.store(hookCall("regex_past", s, m.end as u64, this.#units) as number);
+      }
+      out.push(m);
+    }
+    this.#cursor.at.store(saved);
+    return out;
+  }
+
+  /**
+   * JS `re[Symbol.search](s)`, which `s.search(re)` calls: where the first match from 0 starts,
+   * or -1; `lastIndex` stays.
+   */
+  [Symbol.search](s: string): number {
+    if (!isExactClass(this)) {
+      return searchByExec(this, s) as number;
+    }
+    return hookCall("regex_search", this.#cursor.block, s, this.sticky) as number;
+  }
+
+  /** JS `re[Symbol.split](s, limit)`, which `s.split(re, limit)` calls: `[]` for 0. */
+  [Symbol.split](s: string, limit?: number): string[] {
+    if (!isExactClass(this)) {
+      return splitByExec(this, s, limit);
+    }
+    const n = limit == null ? -1 : limit as i64;
+    return n == 0 ? [] : this.pieces(s, n > 0 ? n as usize : 0);
+  }
+
+  /** JS `s.split(re, limit)`: captured groups are included in the result; `limit` 0 = none. */
+  split(s: string, limit: usize = 0): string[] {
+    return this.pieces(s, limit);
+  }
+
+  /**
+   * Where `exec(s)` and `test(s)` of a `g` or `y` regex start, set past each match (0 after a
+   * failed one); `s.replace`, `s.match` and `s.matchAll` read and set it as in JS. An `Atomic`,
+   * so the methods that update it don't need a mutable receiver. It is the regex's own data
+   * property, as in JavaScript: a subclass's `lastIndex` accessors are never reached.
+   */
+  @own()
+  get lastIndex(): number {
+    return this.#cursor.at.load();
+  }
+
+  /**
+   * Any value may be written, as in JavaScript (through `any`: `a.lastIndex = "3"`). It is kept
+   * as a number (`Number(value)`), as `exec` reads it (JavaScript keeps the value as written,
+   * and converts it at each `exec`, #3883).
+   */
+  set lastIndex(value: unknown) {
+    this.#cursor.at.store(typeof value === "number" ? value : Number(value));
+  }
+
+  /** `lastIndex = value` of a number: the compiler calls it, so that no `any` is made of one. */
+  [SET_LAST_INDEX](value: number) {
+    this.#cursor.at.store(value);
+  }
+
+  /** The cursor: its `lastIndex` is the regex's own, whatever a subclass declares. */
+  [CURSOR](): shared<Cursor> {
+    return this.#cursor;
+  }
+
+  /** The regex as a literal writes it: `/a\/b/gi`, as in JavaScript. */
+  toString(): string {
+    return `/${this.source}/${this.flags}`;
+  }
+
+  /**
+   * How `console.log` shows the regex, as Node does: `/a/g`, a subclass's as `Sub /a/g`; `%o`
+   * adds its `lastIndex` (`/a/g { [lastIndex]: 0 }`).
+   */
+  [INSPECT](): RegExpInspect {
+    const at = this.#cursor.at.load();
+    if (!isExactClass(this)) {
+      return { text: `${classNameOf(this)} ${this.toString()}`, lastIndex: at };
+    }
+    return { text: this.toString(), lastIndex: at };
+  }
+
+  /** Number of capture groups (not counting the whole match). */
+  get groupCount(): usize {
+    return this.#groups;
+  }
+
+  /** `s` with every regex metacharacter escaped, for building patterns from text. */
+  static escape(s: string): string {
+    return hookCall("regex_escape", s);
+  }
+
+  /**
+   * An independent copy, as JavaScript's structured clone makes one (`new RegExp(re)`): the same
+   * program, with a `lastIndex` of its own, 0. Every deep copy of a regex runs it
+   * (`structuredClone`, a copy for another task or a `shared(...)` call, #3883), so no copy
+   * moves the original's `lastIndex`. It changes no count of the original's but atomic ones
+   * (its program's `shared`, strings).
+   */
+  clone(): RegExp {
+    try {
+      return new RegExp(this);
+    } catch (e) {
+      panic(`ICE: RegExp.clone: a copy that shares the program threw: ${e.message}`);
+    }
+  }
+
+  /** Called, not inlined, as `test`. */
+  @noInline
+  private execAt(s: string, from: usize): RegExpMatch | null {
+    return from > s.length ? null : this.execFrom(s, from, this.sticky);
+  }
+
+  /** The first match at or after `from`, or, when `sticky`, the one that starts there. */
+  private execFrom(s: string, from: usize, sticky: bool): RegExpMatch | null {
+    const list: u64 = hookCall("regex_exec", this.#cursor.block, s, from as u64, sticky);
+    if (list == 0) {
+      return null;
+    }
+    const m = matchOf(this.#names, s, list, 0);
+    freeWords(list);
+    return m;
+  }
+
+  /** The texts of `split`: the pieces, each followed by its groups (`""` for one not taken). */
+  private pieces(s: string, limit: usize): string[] {
+    return textsOf(s, hookCall("regex_split", this.#cursor.block, s, limit as u64));
+  }
+
+  // The built-in `exec` of an object of a subclass: as `exec`, and for the regex a `split` is
+  // running on (exec_calls.velt) exactly at `lastIndex`, as its sticky copy does in JavaScript.
+  // A sticky one too, without the quick tables: `split`'s copy (#3817) calls it at each position.
+  private execOwn(s: string, from?: usize): RegExpMatch | null {
+    const stuck = from == null && (this.sticky || splitting(this));
+    if (!stuck && (from != null || !this.global)) {
+      return this.execAt(s, from ?? 0);
+    }
+    const start = this.#cursor.at.load() as usize;
+    const m = start > s.length ? null : stuck ? this.execStuck(s, start) : this.execAt(s, start);
+    this.#cursor.at.store(m == null ? 0 : m.end);
+    return m;
+  }
+
+  // `execAt` as a sticky regex: the match that starts exactly at `from`.
+  private execStuck(s: string, from: usize): RegExpMatch | null {
+    return this.execFrom(s, from, true);
+  }
+
+  // The matches `replace` replaces, setting `lastIndex` as JS does.
+  private replaced(s: string): RegExpMatch[] {
+    if (this.global) {
+      this.#cursor.at.store(0);
+      return this.sticky ? this.stickyMatches(s) : this.matchAll(s);
+    }
+    const out: RegExpMatch[] = [];
+    const m = this.exec(s);
+    if (m != null) {
+      out.push(m);
+    }
+    return out;
+  }
+
+  // A sticky `g` regex's matches: from 0, each one where the previous one ended.
+  private stickyMatches(s: string): RegExpMatch[] {
+    const out: RegExpMatch[] = [];
+    let at: usize = 0;
+    while (at <= s.length) {
+      const m = this.execAt(s, at);
+      if (m == null) {
+        break;
+      }
+      at =
+        (
+          m.end == m.index ? hookCall("regex_past", s, m.end as u64, this.#units) as number : m.end
+        ) as usize;
+      out.push(m);
+    }
+    return out;
+  }
+
+  private stickyTexts(s: string): string[] {
+    const out: string[] = [];
+    for (const m of this.stickyMatches(s)) {
+      out.push(m.value.clone());
+    }
+    return out;
+  }
+}

@@ -1,0 +1,5 @@
+p2.velt:1:75: error: cannot cast `string | M` as `object`
+
+p2.velt:2:96: error: type `null` is not assignable to type `unknown | undefined` (TypeScript's TS2322)
+  = note: make the type allow it: `unknown | null`
+exit 1

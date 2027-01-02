@@ -1,0 +1,2 @@
+const a = 1;
+const x = (a, 2); // tsc: TS2695 Left side of comma operator is unused and has no side effects.

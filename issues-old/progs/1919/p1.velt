@@ -1,0 +1,5 @@
+type Inner = { v: number };
+const o = { inner: { v: 1, w: 2 } };
+const h: { inner: Inner } = o;
+h.inner.v = 2;
+console.log(o.inner.v);

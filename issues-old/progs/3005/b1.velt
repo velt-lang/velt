@@ -1,0 +1,5 @@
+const c = new AbortController();
+const why = { code: "user-cancel" };
+c.abort(why);
+try { c.signal.throwIfAborted(); } catch (e) { console.log(e === why); } // Node: true
+fetch(url, { signal: c.signal }).catch((e) => console.log(e === why));  // Node: true

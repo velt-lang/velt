@@ -1,0 +1,6 @@
+b4.velt:2:26: error: `&` combines object types; `I` is a map of keys to values
+  = note: a `Record` is a dictionary, not an object type with fields: write the fields as an object type (`{ a: V; b: V }`), or keep the record in a field (`{ data: Record<string, V> } & { … }`)
+
+b4.velt:2:26: error: `&` combines object types; `I` is a map of keys to values
+  = note: a `Record` is a dictionary, not an object type with fields: write the fields as an object type (`{ a: V; b: V }`), or keep the record in a field (`{ data: Record<string, V> } & { … }`)
+exit 1

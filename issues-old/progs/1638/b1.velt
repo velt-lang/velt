@@ -1,0 +1,5 @@
+function f<T extends number>(n: T): number {
+  const m: number = n;   // Velt: error; tsc: OK
+  return n * 2;          // Velt: error; tsc: OK
+}
+console.log(f(3));       // Node: 6

@@ -1,0 +1,2 @@
+b1.velt:4:18: error: expected `;`, found `View`
+exit 1

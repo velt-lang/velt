@@ -1,0 +1,8 @@
+b1.velt:15:15: error: mismatched types
+  = note: expected IN, found IW
+  = note: `IW` does not declare `implements IN`
+
+b1.velt:18:15: error: mismatched types
+  = note: expected IP, found IO
+  = note: `IO` does not declare `implements IP`
+exit 1

@@ -1,0 +1,2 @@
+p4.velt:2:5: error: cannot redeclare block-scoped variable `a`
+exit 1

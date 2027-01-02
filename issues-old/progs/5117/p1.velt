@@ -1,0 +1,5 @@
+class P { n = 1; }
+const s = shared([new P(), new P()]);
+const out: P[] = [];
+for (const x of s) { out.push(x); }
+console.log(out[0] === s[0]);

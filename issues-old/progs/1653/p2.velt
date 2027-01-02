@@ -1,0 +1,3 @@
+const handler = { get(t: any, k: string | symbol): any { return 7; } };
+const p = new Proxy({} as any, handler);
+console.log(p.x);

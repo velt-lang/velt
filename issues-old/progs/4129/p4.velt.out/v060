@@ -1,0 +1,9 @@
+p4.velt:3:15: error: no field `constructor` on type `C`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p4.velt:3:31: error: class `C` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => C = C;` (#943)
+
+p4.velt:4:22: error: no field `constructor` on type `C`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

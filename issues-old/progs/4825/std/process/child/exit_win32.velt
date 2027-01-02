@@ -1,0 +1,119 @@
+// velt/process/child (internal): waiting for a Windows child's exit without holding a thread
+// (std/process/child/child_win32.velt). The process handle's wait is registered with the system's
+// wait threads (`RegisterWaitForSingleObject`, which waits for up to 63 objects per thread), and
+// their callback, a Velt function exported to C, gives the waiting task its item through a
+// `HandOff` (std/sync/hand_off.velt), as a blocking-pool thread gives a job's result: a running
+// child holds no thread of the executor's blocking pool, which stays free for files, standard
+// input and name lookups however many children run.
+//
+// A registered wait holds a keep-alive reference until its callback has run, so a running child
+// keeps the process alive, as in Node.
+
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import { Out } from "velt/ffi/out";
+import { exportedAddress, slotPut, slotSize, slotTake, promiseAt } from "velt/lang/intrinsics";
+import * as dbg from "velt/lang/hooks/sched_debug";
+import * as end from "velt/lang/hooks/sched_end";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import * as wk from "velt/lang/hooks/sched_wake";
+import { HandOff, parkAfterWake } from "velt/sync/hand_off";
+
+declare c("c") function RegisterWaitForSingleObject(
+  wait: Out<Ptr<void> | null>,
+  object: Ptr<void> | null,
+  callback: Ptr<void> | null,
+  context: Ptr<void> | null,
+  ms: u32,
+  flags: u32,
+): i32;
+declare c("c") function UnregisterWait(wait: Ptr<void>): i32;
+
+const INFINITE: u32 = 0xffffffff;
+/** `WT_EXECUTEINWAITTHREAD | WT_EXECUTEONLYONCE`: the callback is short, and runs once. */
+const WAIT_FLAGS: u32 = 0xc;
+
+/**
+ * Waits until the object of handle `h` (a process) is signaled, holding no thread meanwhile;
+ * false, at once, when no wait could be registered (the caller then waits another way).
+ */
+export async function signaled(h: usize): Promise<bool> {
+  const done = shared(new HandOff<bool>());
+  const n = m.zeroed(slotSize<() => void>());
+  // SAFETY: `n` has room for the closure and holds none; the callback takes it, once.
+  unsafe {
+    slotPut<() => void>(n, () => {
+      const left = done.give(true);
+    });
+  }
+  // Held until the callback is done, and counted in worker 0's `E_BLOCKING` until then, as a job of
+  // the blocking pool is (std/lang/hooks/sched_blocking.velt `submit`).
+  const g = t.main();
+  m.inc(g + t.E_BLOCKING);
+  end.keepAcquire(g);
+  const w = new Out<Ptr<void> | null>(null);
+  let registered: i32 = 0;
+  // SAFETY: `h` is a handle the caller keeps open until this returns; `exited` has the C
+  // signature of a `WAITORTIMERCALLBACK` (a pointer and a `BOOLEAN`, no result).
+  unsafe {
+    registered = RegisterWaitForSingleObject(
+      w,
+      m.ptrTo<void>(h),
+      m.ptrTo<void>(exportedAddress(exited)),
+      m.ptrTo<void>(n),
+      INFINITE,
+      WAIT_FLAGS,
+    );
+  }
+  if (registered === 0) {
+    // SAFETY: put above, and no callback can take it.
+    const job = unsafe { slotTake<() => void>(n) };
+    m.release(n, slotSize<() => void>());
+    m.dec(g + t.E_BLOCKING);
+    end.keepRelease(g);
+    return false;
+  }
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<bool>(done)) };
+  const wait = w.value;
+  if (wait != null) {
+    // SAFETY: the registered wait, which has run its callback; unregistered once.
+    unsafe {
+      UnregisterWait(wait);
+    }
+  }
+  return true;
+}
+
+/** The wait's callback, on a system wait thread: runs the closure at `context`. */
+@cExport("std_child_exited")
+function exited(context: Ptr<u8> | null, timedOut: u8): void {
+  fire(m.addr(context));
+}
+
+/**
+ * Gives the waiter its item, then the wait's count and its keep-alive reference back. `main` may
+ * have returned since the give, while this thread still dropped what it held: the program's end
+ * waits for the count.
+ */
+function fire(n: usize): void {
+  give(n);
+  const g = t.main();
+  m.dec(g + t.E_BLOCKING);
+  end.keepRelease(g);
+  wk.unpark(g);
+}
+
+/**
+ * Runs the closure at `n` (freed), which gives the waiter its item. A function of its own:
+ * the closure and its share of the hand-off are dropped as it returns, before `fire` gives the
+ * count back.
+ */
+function give(n: usize): void {
+  // SAFETY: `signaled` put a closure there; this callback runs once.
+  const job = unsafe { slotTake<() => void>(n) };
+  m.release(n, slotSize<() => void>());
+  job();
+  dbg.handlePause(dbg.EXITED);
+}

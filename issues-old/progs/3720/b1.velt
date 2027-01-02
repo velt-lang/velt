@@ -1,0 +1,9 @@
+const s = new ReadableStream<number>({
+  start(c) {
+    return Promise.resolve(2).then((n) => {
+      if (n > 1) { throw new Error("start num boom"); }
+      return n;
+    });
+  },
+});
+try { await s.getReader().read(); } catch (e) { console.log("caught " + (e as Error).message); }

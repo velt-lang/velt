@@ -1,0 +1,4 @@
+function* gen() { try { yield 1; yield 2; } finally { console.log("finally"); } }
+function f() { const g = gen(); console.log(g.next().value); }
+f();
+console.log("end");

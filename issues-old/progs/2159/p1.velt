@@ -1,0 +1,2 @@
+console.log(Float64Array.of(1e21).toLocaleString());
+console.log((1e21).toLocaleString());

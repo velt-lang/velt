@@ -1,0 +1,5 @@
+interface T { é: number; "a-b": number }
+class C { "x-y" = 1; ü = 2; }
+const t: T = JSON.parse('{"é":1,"a-b":2}') as T;
+const größe = 4; const c = new C();
+console.log(t.é, t["a-b"], größe, c["x-y"], c.ü, t);

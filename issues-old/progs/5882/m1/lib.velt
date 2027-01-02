@@ -1,0 +1,1 @@
+export function first<M, K extends keyof M>(k: K): keyof M { return k; }

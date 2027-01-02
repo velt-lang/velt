@@ -1,0 +1,9 @@
+function main(): void {
+  const o: any = { a: 1 };
+  const r = o as Record<string, any>;
+  Object.defineProperty(r, "g", { get: () => 3, enumerable: false });
+  console.log(o.g);         // Node: 3; Velt: undefined
+  const a: any = r;
+  console.log(a.g);         // Node: 3; Velt: undefined
+}
+main();

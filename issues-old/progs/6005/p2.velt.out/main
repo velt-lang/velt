@@ -1,0 +1,2 @@
+p2.velt:1:13: error: a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it
+exit 1

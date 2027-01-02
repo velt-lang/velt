@@ -1,0 +1,774 @@
+// The std's conditional imports, a package's `imports` (https://veltlang.com/docs/reference/modules/).
+
+import type { Imports } from "velt/package";
+
+/**
+ * A std module imports `#name`, and the build's conditions pick the file. Paths are relative to
+ * std/; each variant is an internal file of the module that imports it, and the variants of one
+ * name export the same API (`velt check --std`, `velt test` and the loader's tests compare them).
+ */
+export const imports: Imports = {
+  /**
+   * `fetch`'s transport: `send` and the `Fetched` response it resolves with. On JS hosts the
+   * host's own `fetch`; elsewhere the Velt HTTP client over velt/net.
+   */
+  "#http-transport": {
+    js: "./net/http/fetch/client/transport/js.velt",
+    default: "./net/http/fetch/client/transport/native.velt",
+  },
+  /**
+   * The operating system's random numbers (std/lang/random/os.velt: velt/crypto's, UUIDs' and the
+   * seed of `Math.random()`'s generator): `getrandom` on Linux, `getentropy` on macOS,
+   * `BCryptGenRandom` on Windows, WASI's random_get through wasi-libc, the JS host's
+   * crypto.getRandomValues. No default: a target without one fails here, at compile time.
+   */
+  "#os-random": {
+    darwin: "./lang/random/os_darwin.velt",
+    linux: "./lang/random/os_linux.velt",
+    win32: "./lang/random/os_win32.velt",
+    wasi: "./lang/random/os_wasi.velt",
+    js: "./lang/random/os_js.velt",
+  },
+  /**
+   * What differs between the C libraries of Linux's kernel: the function that gives `errno`'s
+   * address, `sysconf`'s names, `copy_file_range`, and what a process may ask the kernel. Only files for that kernel
+   * import it (some are their own name's default): glibc and musl agree, Android's bionic has its own.
+   */
+  "#c-library": { android: "./ffi/c_library/android.velt", default: "./ffi/c_library/linux.velt" },
+  /**
+   * Where the calling thread's C `errno` is (velt/ffi's `errno` and `setErrno`): each C library
+   * gives its address through a function of its own; a target without one has none.
+   */
+  "#errno-location": {
+    darwin: "./ffi/errno_darwin.velt",
+    linux: "./ffi/errno_linux.velt",
+    win32: "./ffi/errno_windows.velt",
+    wasi: "./ffi/errno_wasi.velt",
+    default: "./ffi/errno_none.velt",
+  },
+  /**
+   * How a Velt panic under `catchUnwind` is raised and taken (docs/internals/design/unwinding.md):
+   * `_Unwind_RaiseException` where generated code catches it (Itanium), `RaiseException` on
+   * Windows (structured exceptions); WebAssembly raises nothing and names no unwinder function.
+   */
+  "#unwind-raise": {
+    win32: "./lang/hooks/unwind_seh.velt",
+    native: "./lang/hooks/unwind_itanium.velt",
+    default: "./lang/hooks/unwind_none.velt",
+  },
+  /**
+   * The reactor of the executor in Velt (std/lang/hooks/sched_io.velt): what the worker waits in
+   * while it has nothing to run (sockets' readiness and wakes from other threads): kqueue on
+   * macOS, epoll and an eventfd on Linux, `\Device\Afd` polls over an I/O completion port on
+   * Windows; WASI's sleeps until the next timer; a JS host's returns to the host's event loop
+   * (std/lang/hooks/sched_host.velt); elsewhere no sockets and a spinning wait.
+   */
+  "#reactor": {
+    threads: "./lang/hooks/reactor_threads.velt",
+    darwin: "./lang/hooks/reactor_kqueue.velt",
+    linux: "./lang/hooks/reactor_epoll.velt",
+    win32: "./lang/hooks/reactor_afd.velt",
+    wasi: "./lang/hooks/reactor_wasi.velt",
+    js: "./lang/hooks/reactor_js.velt",
+    default: "./lang/hooks/reactor_none.velt",
+  },
+  /**
+   * A thread's sleep on a word of memory, and its wake, for a `Mutex`'s slow path (std/lang/hooks/
+   * mutex_slow.velt): natively; on WebAssembly's one thread the slow path stops the program.
+   */
+  "#word-wait": {
+    threads: "./lang/hooks/word_wait_threads.velt",
+    darwin: "./lang/hooks/word_wait_darwin.velt",
+    linux: "./lang/hooks/word_wait_linux.velt",
+    win32: "./lang/hooks/word_wait_win32.velt",
+    default: "./lang/hooks/word_wait_none.velt",
+  },
+  /** The system's sleep on a word of memory, which macOS' files share: iOS has a public one. */
+  "#ulock": { ios: "./lang/hooks/ulock_ios.velt", default: "./lang/hooks/ulock_macos.velt" },
+  /**
+   * The OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
+   * sched_mem.velt, sched_io_wait.velt, sched_cells.velt): `sched_yield`, `clock_gettime`, a write
+   * to stderr and `abort`, or on Windows `SwitchToThread` and the performance counter, or on a JS
+   * host (no C library) nothing to give the core to, the host's clock and the runtime's own.
+   */
+  "#sched-os": {
+    win32: "./lang/hooks/os_win32.velt",
+    js: "./lang/hooks/os_js.velt",
+    default: "./lang/hooks/os_posix.velt",
+  },
+  /**
+   * A foreign event loop hosting the executor on the first thread
+   * (std/lang/hooks/sched_foreign_loop.velt, #2187 step 9): worker 0's reactor descriptor, a
+   * descriptor's wake and the relay on Linux and macOS; on Windows the relay over worker 0's
+   * completion port and an event's wake (no descriptor); elsewhere none yet (`ForeignLoop.run`
+   * refuses).
+   */
+  "#foreign-loop": {
+    darwin: "./lang/hooks/foreign_loop_darwin.velt",
+    linux: "./lang/hooks/foreign_loop_linux.velt",
+    win32: "./lang/hooks/foreign_loop_win32.velt",
+    default: "./lang/hooks/foreign_loop_none.velt",
+  },
+  /**
+   * The C allocator under generated code's allocations (std/lang/hooks/heap.velt): wasi-libc's
+   * `malloc` under WASI, mimalloc elsewhere, checked and counted when the program runs with
+   * `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
+   */
+  "#heap-c": {
+    threads: "./lang/hooks/heap_threads.velt",
+    wasm: "./lang/hooks/heap_wasm.velt",
+    "debug-runtime": "./lang/hooks/heap_check.velt",
+    default: "./lang/hooks/heap_mimalloc.velt",
+  },
+  /** Whether the heap of a WebAssembly program of several threads checks its blocks. */
+  "#marks": { "debug-runtime": "./lang/hooks/marks.velt", default: "./lang/hooks/no_marks.velt" },
+  /**
+   * std's checking allocator's calls of the C library (heap_check.velt), and its guard; and memory
+   * straight from the system (pages_posix.velt).
+   */
+  "#heap-os": {
+    win32: "./lang/hooks/heap_check_os_win32.velt",
+    wasm: "./lang/hooks/heap_check_os_none.velt",
+    default: "./lang/hooks/heap_check_os_posix.velt",
+  },
+  "#heap-guard": {
+    win32: "./lang/hooks/heap_check_guard_win32.velt",
+    wasm: "./lang/hooks/heap_check_guard_none.velt",
+    default: "./lang/hooks/heap_check_guard_posix.velt",
+  },
+  /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
+  "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
+  /**
+   * stdout and stderr's writer, std's: `#stdout-buffer`: its buffers (one on WebAssembly's one
+   * thread), `#stdout-os`: its OS calls (a JS host's glue), `#out-libc`: per C library.
+   */
+  "#stdout-sys": {
+    threads: "./lang/hooks/out_hooked_threads.velt",
+    native: "./lang/hooks/out_hooked.velt",
+    wasm: "./lang/hooks/out_hooked_wasi.velt",
+  },
+  /** The report of stdout's writes (`VELT_STDOUT_STATS=1`): native targets only. */
+  "#stdout-stats": {
+    wasm: "./lang/hooks/stdout_stats_none.velt",
+    default: "./lang/hooks/stdout_stats.velt",
+  },
+  "#stdout-buffer": {
+    threads: "./lang/hooks/stdout_buffer.velt",
+    wasm: "./lang/hooks/stdout_buffer_one.velt",
+    default: "./lang/hooks/stdout_buffer.velt",
+  },
+  /** The wait for the threads' output at an error on a C library's thread: native targets only. */
+  "#stdout-await": {
+    wasm: "./lang/hooks/out_await_none.velt",
+    default: "./lang/hooks/out_await.velt",
+  },
+  /**
+   * The output a busy worker holds back, written once it is 10 ms old: native targets only
+   * (WebAssembly's one thread writes it when it goes idle, and its prebuilt executor may not reach
+   * the one-thread buffer's static atomic).
+   */
+  "#sched-output": {
+    threads: "./lang/hooks/sched_output.velt",
+    wasm: "./lang/hooks/sched_output_none.velt",
+    default: "./lang/hooks/sched_output.velt",
+  },
+  /** The cycle collector as velt/mem `cycles` steers it: a JS host's programs have none. */
+  "#collector": { js: "./mem/collector_none.velt", default: "./mem/collector.velt" },
+  "#stdout-os": {
+    threads: "./lang/hooks/out_threads.velt",
+    win32: "./lang/hooks/out_win32.velt",
+    wasi: "./lang/hooks/out_wasi.velt",
+    js: "./lang/hooks/out_js.velt",
+    default: "./lang/hooks/out_posix.velt",
+  },
+  /**
+   * The process's end with an exit code (std/lang/hooks/exit.velt): `ExitProcess` on Windows, the
+   * glue's `exit` on a JS host, the C library's `exit` elsewhere.
+   */
+  "#exit": {
+    threads: "./lang/hooks/exit_threads.velt",
+    win32: "./lang/hooks/exit_win32.velt",
+    js: "./lang/hooks/exit_js.velt",
+    default: "./lang/hooks/exit_c.velt",
+  },
+  /**
+   * The process's start (std/lang/hooks/exit.velt `processStart`): `SIGPIPE` ignored on macOS
+   * and Linux; nothing on Windows, which has none, and on WebAssembly, whose start stays the
+   * runtime's.
+   */
+  "#process-start": {
+    win32: "./lang/hooks/process_start_none.velt",
+    wasm: "./lang/hooks/process_start_none.velt",
+    default: "./lang/hooks/process_start_posix.velt",
+  },
+  "#out-libc": {
+    darwin: "./lang/hooks/out_darwin.velt",
+    linux: "./lang/hooks/out_linux.velt",
+    wasm: "./lang/hooks/out_none.velt",
+  },
+  /**
+   * The memory of the symbol records made at run time: `Symbol.for`'s one at a time
+   * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
+   * library's where there is one, the compiled code's allocator (not zeroed) in the browser.
+   */
+  "#symbol-record": {
+    js: "./lang/symbol/record_mem_js.velt",
+    default: "./lang/symbol/record_mem.velt",
+  },
+  /**
+   * The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): `clock_gettime`
+   * on macOS and Linux, the performance counter and precise system time on Windows, WASI's
+   * `clock_time_get`, a JS host's own. No default: elsewhere it fails here, at compile time.
+   */
+  "#clock": {
+    darwin: "./lang/hooks/clock_darwin.velt",
+    linux: "./lang/hooks/clock_linux.velt",
+    win32: "./lang/hooks/clock_win32.velt",
+    wasi: "./lang/hooks/clock_wasi.velt",
+    js: "./lang/hooks/clock_js.velt",
+  },
+  /**
+   * The lowest address of this thread's stack (std/lang/hooks/stack.velt), for the deep walks'
+   * checks: the thread's attributes on Linux and macOS, its limits on Windows; elsewhere not known.
+   */
+  "#stack-bounds": {
+    threads: "./lang/hooks/stack_threads.velt",
+    darwin: "./lang/hooks/stack_darwin.velt",
+    linux: "./lang/hooks/stack_linux.velt",
+    win32: "./lang/hooks/stack_win32.velt",
+    default: "./lang/hooks/stack_none.velt",
+  },
+  /**
+   * The transfer map's memory (lang/hooks/transfer.velt): the C library's; the browser's allocator.
+   */
+  "#xfer-mem": { js: "./lang/hooks/xfer_mem_js.velt", default: "./lang/hooks/xfer_mem_c.velt" },
+  /**
+   * The C library calls of the weak core (std/lang/hooks/weak_mem.velt), apart from the
+   * executor's so a program without tasks loads none of it: memory, and `sched_yield` or on
+   * Windows `SwitchToThread` while its lock is contended. A JS host has no C library: the runtime's
+   * blocks, and no other thread.
+   */
+  "#weak-os": {
+    win32: "./lang/hooks/weak_os_win32.velt",
+    js: "./lang/hooks/weak_os_js.velt",
+    default: "./lang/hooks/weak_os_posix.velt",
+  },
+  /**
+   * Letting another thread run, for `Backoff.snooze` (std/sync/backoff.velt) once spinning stops
+   * paying off: `sched_yield`, on Windows `SwitchToThread`, and nothing on WebAssembly's one
+   * thread.
+   */
+  "#thread-yield": {
+    threads: "./sync/yield_threads.velt",
+    win32: "./sync/yield_win32.velt",
+    wasm: "./sync/yield_none.velt",
+    default: "./sync/yield_posix.velt",
+  },
+  /**
+   * The layout of `sigaction` for the executor in Velt's signals (std/lang/hooks/
+   * sched_signal.velt): per OS; elsewhere none.
+   */
+  "#sched-signal": {
+    darwin: "./lang/hooks/signal_darwin.velt",
+    android: "./lang/hooks/signal_android.velt",
+    linux: "./lang/hooks/signal_linux.velt",
+    default: "./lang/hooks/signal_none.velt",
+  },
+  /**
+   * The executor in Velt's signals themselves (`watch`, `next`): through `sigaction` and a
+   * self-pipe on macOS and Linux; elsewhere none can be watched, and nothing names the POSIX
+   * calls a Windows C library doesn't have (a build loading every std file, as one by units does,
+   * would link them otherwise).
+   */
+  "#sched-signal-hook": {
+    darwin: "./lang/hooks/sched_signal.velt",
+    linux: "./lang/hooks/sched_signal.velt",
+    default: "./lang/hooks/sched_signal_none.velt",
+  },
+  /**
+   * The cores a process may use, of the online ones (std/lang/hooks/thread_posix.velt `cores`):
+   * its CPU affinity mask and its cgroup's CPU quota on Linux; elsewhere all of them.
+   */
+  "#cpu-limit": {
+    linux: "./lang/hooks/cpu_limit_linux.velt",
+    default: "./lang/hooks/cpu_limit_none.velt",
+  },
+  /**
+   * Where `#sched-os` reads the clock (std/lang/hooks/os_posix.velt `monotonicNs`): the thread's
+   * scratch buffer where threads run, outside the block counts (#3268); elsewhere (WebAssembly,
+   * whose prebuilt hook modules reach no thread-local value) a block of its own per read.
+   */
+  "#clock-buffer": {
+    native: "./lang/hooks/clock_buffer_scratch.velt",
+    default: "./lang/hooks/clock_buffer_block.velt",
+  },
+  /**
+   * How a worker of the executor parks: worker 0 of a WebAssembly program of several threads waits
+   * in its host's event loop (std/lang/hooks/park_js.velt), any other thread in its reactor.
+   */
+  "#sched-park": { threads: "./lang/hooks/park_js.velt", default: "./lang/hooks/sched_park.velt" },
+  /** What a JS host's turn does of the executor's work, with one thread and with several. */
+  "#js-turns": { threads: "./lang/hooks/turns_many.velt", default: "./lang/hooks/turns_one.velt" },
+  /**
+   * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
+   * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
+   */
+  "#sched-thread": {
+    threads: "./lang/hooks/thread_threads.velt",
+    win32: "./lang/hooks/thread_win32.velt",
+    native: "./lang/hooks/thread_posix.velt",
+    default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A thread naming itself (std/lang/hooks/thread_name.velt: `velt-worker-1`, …):
+   * `pthread_setname_np` on macOS and Linux (their signatures differ), `SetThreadDescription` on
+   * Windows; elsewhere no thread to name.
+   */
+  "#thread-name": {
+    darwin: "./lang/hooks/thread_name_darwin.velt",
+    linux: "./lang/hooks/thread_name_linux.velt",
+    win32: "./lang/hooks/thread_name_win32.velt",
+    default: "./lang/hooks/thread_name_none.velt",
+  },
+  /**
+   * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
+   * WebAssembly's one thread, which build no string.
+   */
+  "#panic-line": {
+    threads: "./lang/hooks/panic_line.velt",
+    native: "./lang/hooks/panic_line.velt",
+    default: "./lang/hooks/panic_line_one.velt",
+  },
+  /**
+   * A C function called when a thread ends (std/lang/hooks/rw_end.velt: a thread's `RwLock`
+   * record goes back): a `pthread_key_create` key's destructor on macOS and Linux, an `FlsAlloc`
+   * callback on Windows; elsewhere none.
+   */
+  "#thread-end": {
+    darwin: "./lang/hooks/thread_end_darwin.velt",
+    linux: "./lang/hooks/thread_end_linux.velt",
+    win32: "./lang/hooks/thread_end_win32.velt",
+    default: "./lang/hooks/thread_end_none.velt",
+  },
+  /**
+   * The C function a thread's end calls to give its `RwLock` record back (rw_end.velt, an
+   * `@export`), on the targets with `#thread-end`'s call; elsewhere, WebAssembly included, no
+   * call and no export (rw_end_none.velt).
+   */
+  "#rw-end": { native: "./lang/hooks/rw_end.velt", default: "./lang/hooks/rw_end_none.velt" },
+  /**
+   * What starting a child differs in between macOS and Linux (std/process/child/spawn_posix.velt,
+   * which only those load): `posix_spawn_file_actions_addopen`'s `mode_t`, `poll`'s `nfds_t`,
+   * `errno` and the pipes' calls, `PATH_MAX`, the default `PATH`, and Node's lookup rules.
+   */
+  "#spawn-open": {
+    darwin: "./process/child/spawn_open_darwin.velt",
+    android: "./process/child/spawn_open_android.velt",
+    default: "./process/child/spawn_open_linux.velt",
+  },
+  /** The OS's socket constants and layouts for the reactor's sockets (std/net/sys_*.velt). */
+  "#net-sys": {
+    darwin: "./net/sys_darwin.velt",
+    android: "./net/sys_android.velt",
+    linux: "./net/sys_linux.velt",
+    win32: "./net/sys_win32.velt",
+    default: "./net/sys_none.velt",
+  },
+  /**
+   * velt/lang/bytes's raw moves and zeroing (std/lang/bytes/raw.velt): the C library's `memmove`
+   * and `memset`, or a Velt loop on the JS host, which has no C library.
+   */
+  "#bytes-move": { js: "./lang/bytes/move_js.velt", default: "./lang/bytes/move_c.velt" },
+  /**
+   * velt/lang/bytes's largest allocation (std/lang/bytes/raw.velt): a 32-bit target's on
+   * WebAssembly, none natively.
+   */
+  "#bytes-limit": { wasm: "./lang/bytes/limit_wasm.velt", default: "./lang/bytes/limit.velt" },
+  "#sync-output": {
+    threads: "./sync/output.velt",
+    wasm: "./sync/output_wasm.velt",
+    default: "./sync/output.velt",
+  },
+  /**
+   * velt/net's TCP functions: natively (the `std-scheduler` condition), non-blocking sockets on
+   * the executor's reactor (std/net/tcp_sched.velt; an OS without a reactor gets `ENOTSUP`); on
+   * WebAssembly, none (std/net/rt_none.velt: each call fails, as without a network).
+   */
+  "#net-tcp": { "std-scheduler": "./net/tcp_sched.velt", default: "./net/rt_none.velt" },
+  /**
+   * The C library's socket functions those sockets call (std/net/fd_socket.velt, fd_io.velt,
+   * fd_addr.velt, std/lang/hooks/sched_io_write.velt), or Winsock's under the same names, or on a
+   * JS host, which has neither, functions that fail as without sockets.
+   */
+  "#net-calls": {
+    win32: "./net/calls_win32.velt",
+    js: "./net/calls_js.velt",
+    default: "./net/calls_posix.velt",
+  },
+  /**
+   * `streamPair`'s two connected sockets (std/net/pair.velt): a `socketpair`, or on Windows,
+   * which has none, a loopback connection.
+   */
+  "#net-pair": { win32: "./net/pair_win32.velt", default: "./net/pair_posix.velt" },
+  /**
+   * `streamPair`'s ends (std/net/pair.velt): with the executor in Velt (every native build) those
+   * sockets on its reactor; elsewhere (WebAssembly) none, a panic.
+   */
+  "#net-pair-ends": { "std-scheduler": "./net/pair_sched.velt", default: "./net/pair_none.velt" },
+  /**
+   * velt/net's UDP sockets and name lookups: with the executor in Velt (every native build),
+   * non-blocking UDP sockets on its reactor and `getaddrinfo` on its blocking pool; elsewhere
+   * (WebAssembly) none, `ENOTSUP`.
+   */
+  "#net-udp": { "std-scheduler": "./net/udp/udp_sched.velt", default: "./net/udp/rt.velt" },
+  "#net-dns": { "std-scheduler": "./net/dns/rt_sched.velt", default: "./net/dns/rt.velt" },
+  /**
+   * velt/fs's and velt/process's runtime functions: a native build's (std/fs/rt_sched.velt), with
+   * whole-file operations and standard input read on the executor's blocking pool
+   * (std/lang/hooks/sched_blocking.velt), or WebAssembly's (std/fs/rt_wasi.velt), which share
+   * whole files and directories (std/fs/rt_files.velt).
+   */
+  "#fs-rt": { native: "./fs/rt_sched.velt", default: "./fs/rt_wasi.velt" },
+  /**
+   * `readAt`'s read off the calling task's thread: on the executor's blocking pool in a native
+   * program; on the calling thread elsewhere, where there are no file descriptors to read.
+   */
+  "#fs-read-at": {
+    "std-scheduler": "./fs/fd/read_at_sched.velt",
+    default: "./fs/fd/read_at_inline.velt",
+  },
+  "#process-rt": { "std-scheduler": "./process/rt_sched.velt", default: "./process/rt.velt" },
+  /**
+   * `HostRef`'s release and clone, and the conversions the JS glue calls for host functions' values:
+   * the glue's on a JS host; nothing elsewhere (no host function can make a `HostRef` there).
+   */
+  "#host-rt": { js: "./host/rt.velt", default: "./host/rt_native.velt" },
+  /**
+   * Reading standard input (std/process/stdin_buffer.velt's refills): `read` on fd 0 on macOS,
+   * Linux and WASI (wasi-libc's), the console's or a pipe's own read on Windows, none under a JS
+   * host.
+   */
+  "#stdin-sys": {
+    win32: "./process/stdin_win32.velt",
+    js: "./process/stdin_none.velt",
+    default: "./process/stdin_posix.velt",
+  },
+  /**
+   * velt/process/child's child processes: with the executor in Velt (native builds) its own
+   * (child_sched.velt), which `#child-os` serves: `posix_spawn` with the exit and pipes on its
+   * reactor, or `CreateProcessW` with the exit wait and pipes on its blocking pool on Windows;
+   * otherwise (WebAssembly, and iOS, whose apps may start no process) rt.velt, where no child
+   * starts (`ENOTSUP`).
+   */
+  "#child-rt": {
+    ios: "./process/child/rt.velt",
+    "std-scheduler": "./process/child/child_sched.velt",
+    default: "./process/child/rt.velt",
+  },
+  "#child-os": {
+    win32: "./process/child/child_win32.velt",
+    default: "./process/child/child_posix.velt",
+  },
+  /**
+   * `execSync`'s start, in std without the executor: on macOS and Linux `posix_spawn` (as
+   * `spawn` and `exec` start theirs) and a `poll` loop on the pipes; on Windows `CreateProcessW`
+   * (as `spawn` starts it) and a `WaitForMultipleObjects` loop on overlapped pipes; elsewhere
+   * (WebAssembly, iOS) none: it fails with `ENOTSUP`.
+   */
+  "#exec-sync": {
+    ios: "./process/child/exec_sync.velt",
+    win32: "./process/child/exec_sync_win32.velt",
+    native: "./process/child/exec_sync_posix.velt",
+    default: "./process/child/exec_sync.velt",
+  },
+  /**
+   * `fetch`'s connections: under the executor in Velt (every native build) sockets on its
+   * reactor, plain or TLS in Velt, pooled in Velt; otherwise the runtime's (WebAssembly: none).
+   */
+  "#fetch-dial": {
+    "std-scheduler": "./net/http/fetch/client/dial_sched.velt",
+    default: "./net/http/fetch/client/dial_rt.velt",
+  },
+  /**
+   * velt/task's `catchPanic` catch: under the executor in Velt, natively, its own,
+   * with `catchUnwind` (std/task/catch_sched.velt); on WebAssembly none (std/task/catch_rt.velt).
+   */
+  "#task-catch": { "std-scheduler": "./task/catch_sched.velt", default: "./task/catch_rt.velt" },
+  /**
+   * The limb loops of `BigInt`'s magnitudes (std/math/nat_add.velt): on the limbs' addresses,
+   * which the C library's `memset` gives; JS hosts have none, and index the arrays.
+   */
+  "#nat-rows": { js: "./math/nat_rows_checked.velt", default: "./math/nat_rows_raw.velt" },
+  /**
+   * The limb loops of `Mont` (std/crypto/mont.velt, RSA's arithmetic): on the limbs' addresses
+   * as `#nat-rows`, or on JS hosts on the arrays.
+   */
+  "#mont-rows": { js: "./crypto/mont_rows_checked.velt", default: "./crypto/mont_rows_raw.velt" },
+  /**
+   * The C library's file-descriptor functions behind Node's fd API (`openSync`, `readSync`, ...):
+   * `declare c("c")` on macOS and Linux, with their per-target `fcntl` commands and `struct
+   * stat`; elsewhere each fails with ENOSYS.
+   */
+  "#fd-system": {
+    darwin: "./fs/fd/darwin.velt",
+    linux: "./fs/fd/linux.velt",
+    default: "./fs/fd/unsupported.velt",
+  },
+  /**
+   * The C library's file and directory calls of whole files and directories
+   * (std/fs/whole/posix.velt, std/fs/tree/posix.velt): `#fd-system`'s, or wasi-libc's under WASI.
+   */
+  "#fs-file-calls": { wasi: "./fs/fd/wasi.velt", default: "./fs/fd/file_calls.velt" },
+  /**
+   * Whole files (`readFile`, `writeFile`, `appendFile`, `stat`, `lstat`, `exists`): the C
+   * library's file descriptors (`#fs-file-calls`), Win32's on Windows, and none under a JS host
+   * (each fails with `ENOTSUP`).
+   */
+  "#fs-whole": {
+    win32: "./fs/whole/win32.velt",
+    js: "./fs/whole/none.velt",
+    default: "./fs/whole/posix.velt",
+  },
+  /** One read of an open file (std/fs/whole/read_all.velt): a descriptor's, a handle's on Windows. */
+  "#fs-read": { win32: "./fs/whole/read_win32.velt", default: "./fs/whole/read_posix.velt" },
+  /**
+   * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
+   * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
+   */
+  "#fs-pseudo": { linux: "./fs/whole/pseudo_linux.velt", default: "./fs/whole/pseudo_none.velt" },
+  /**
+   * The path `openRead` and `openWrite` hand the runtime, and their errors: Node's resolved
+   * path on Windows (std/fs/whole/win_path.velt), the path as given elsewhere.
+   */
+  "#fs-stream-path": { win32: "./fs/whole/win_stream_path.velt", default: "./fs/stream_path.velt" },
+  /**
+   * The files under file streams in a native build (std/fs/stream_sched.velt): the C library's
+   * file descriptors (`#fd-system`), or Win32's handles on Windows.
+   */
+  "#fs-stream-os": { win32: "./fs/stream_os/win32.velt", default: "./fs/stream_os/posix.velt" },
+  /**
+   * How `velt dev`'s stop request reaches a program (std/dev/stop.velt): SIGTERM, or the stop
+   * channel on Windows.
+   */
+  "#dev-stop": { win32: "./dev/stop_win32.velt", default: "./dev/stop_posix.velt" },
+  /** The listener `velt dev`'s supervisor hands over (std/net/tcp_handed.velt): pipe or socket. */
+  "#dev-handover": { win32: "./dev/handover_win32.velt", default: "./dev/handover_posix.velt" },
+  /** Where `velt dev --js` says that a page's script changed (std/dev/script.velt): pipe or socket. */
+  "#dev-script": { win32: "./dev/script_win32.velt", default: "./dev/script_posix.velt" },
+  /**
+   * What a `MappedFile` is made of (velt/fs): a mapping of the file (`mmap` through
+   * `#fd-system`, Win32's file mappings on Windows), the file read into memory on WebAssembly.
+   */
+  "#mapped-source": {
+    win32: "./fs/mapped_win32.velt",
+    wasm: "./fs/mapped_buffer.velt",
+    default: "./fs/mapped_posix.velt",
+  },
+  /**
+   * Directories (`readDir`, `readDirEntries`, `mkdir`, `remove`): the C library's directory
+   * functions (`#fs-file-calls`), Win32's on Windows, and none under a JS host (`ENOTSUP`).
+   */
+  "#fs-tree": {
+    win32: "./fs/tree/win32.velt",
+    js: "./fs/tree/none.velt",
+    default: "./fs/tree/posix.velt",
+  },
+  /**
+   * Renaming, linking and copying (`rename`, `copyFile`, `symlink`, `readlink`, `realpath`): the
+   * C library's on macOS and Linux (each with its own data copy), Win32's on Windows,
+   * wasi-libc's under WASI, and none under a JS host (each fails with `ENOTSUP`).
+   */
+  "#fs-paths": {
+    win32: "./fs/paths/win32.velt",
+    darwin: "./fs/paths/darwin.velt",
+    wasi: "./fs/paths/wasi.velt",
+    js: "./fs/paths/js.velt",
+    default: "./fs/paths/linux.velt",
+  },
+  /**
+   * `fs.constants`: Node's keys and values on each OS (std/fs/constants/), Linux's for any other
+   * build (WebAssembly).
+   */
+  "#fs-constants": {
+    win32: "./fs/constants/win32.velt",
+    darwin: "./fs/constants/darwin.velt",
+    default: "./fs/constants/linux.velt",
+  },
+  /**
+   * This process's id (`process.pid`): the C library's `getpid` on macOS and Linux, Win32's
+   * `GetCurrentProcessId` on Windows, 1 elsewhere. Modules that import nothing: the hook module
+   * of the builtin `process`, which every program loads, imports the variant.
+   */
+  "#process-pid": {
+    win32: "./lang/hooks/pid_win32.velt",
+    native: "./lang/hooks/pid_posix.velt",
+    default: "./lang/hooks/pid_none.velt",
+  },
+  /**
+   * The wait of a thread that comes second to report an uncaught error (std/lang/hooks/
+   * uncaught.velt): `pause` on macOS and Linux, `Sleep(INFINITE)` on Windows, none on
+   * WebAssembly's one thread. Modules that import nothing: every program loads the variant.
+   */
+  "#uncaught-wait": {
+    threads: "./lang/hooks/uncaught_threads.velt",
+    win32: "./lang/hooks/uncaught_win32.velt",
+    native: "./lang/hooks/uncaught_posix.velt",
+    default: "./lang/hooks/uncaught_none.velt",
+  },
+  /**
+   * Node's name for the target OS, also used to choose file descriptor flags.
+   */
+  "#os-platform": {
+    ios: "./os/platform_ios.velt",
+    darwin: "./os/platform_darwin.velt",
+    android: "./os/platform_android.velt",
+    linux: "./os/platform_linux.velt",
+    win32: "./os/platform_win32.velt",
+    default: "./os/platform_wasm.velt",
+  },
+  /**
+   * velt/os's facts about the machine (`availableParallelism`, `hostname`, `tmpdir`):
+   * the C library's on macOS and Linux, Win32's and Winsock's on Windows; a WebAssembly build's
+   * fixed answers elsewhere.
+   */
+  "#os-sys": {
+    darwin: "./os/sys_darwin.velt",
+    linux: "./os/sys_linux.velt",
+    win32: "./os/sys_win32.velt",
+    default: "./os/sys_wasm.velt",
+  },
+  /**
+   * The build's processor (`os.arch()`, and the Linux system-call numbers that differ by it).
+   * No default: a native build for another processor fails here, at compile time, rather than
+   * running with x64's or WebAssembly's answers.
+   */
+  "#os-arch": {
+    x64: "./os/arch_x64.velt",
+    arm64: "./os/arch_arm64.velt",
+    wasm: "./os/arch_wasm.velt",
+  },
+  /**
+   * Whether every build for the processor has an FMA instruction (arm64), so `pow` uses its
+   * copy with `fma` without a check (std/lang/math/pow.velt).
+   */
+  "#math-fma": {
+    arm64: "./lang/math/fma_arm64.velt",
+    default: "./lang/math/fma_check_needed.velt",
+  },
+  /**
+   * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): on x86-64 and arm64,
+   * through std/lang/hooks/cpu_found.velt's hooks; nothing on WebAssembly.
+   */
+  "#cpu-start": { native: "./lang/cpu/start.velt", wasm: "./lang/cpu/start_none.velt" },
+  /**
+   * The features of this CPU (std/lang/hooks/cpu_found.velt, for the start-up check): CPUID on
+   * x86-64, the operating system's answer on arm64 (`#cpu-arm`), none on WebAssembly.
+   * The arm64 features (`#cpu-arm`): the kernel's capability words on Linux, sysctls on macOS,
+   * `IsProcessorFeaturePresent` on Windows; none elsewhere, where std has no way to ask.
+   */
+  "#cpu-detect": {
+    x64: "./lang/cpu/detect_x64.velt",
+    arm64: "./lang/cpu/detect_arm64.velt",
+    wasm: "./lang/cpu/detect_none.velt",
+  },
+  /**
+   * The start-up check's error on standard error, written straight to the OS
+   * (std/lang/hooks/cpu_found.velt): `WriteFile` on Windows, the C library's `write` elsewhere,
+   * nothing under a JS host.
+   */
+  "#cpu-err": {
+    win32: "./lang/cpu/err_win32.velt",
+    js: "./lang/cpu/err_none.velt",
+    default: "./lang/cpu/err_posix.velt",
+  },
+  "#cpu-arm": {
+    darwin: "./lang/cpu/arm_darwin.velt",
+    linux: "./lang/cpu/arm_linux.velt",
+    win32: "./lang/cpu/arm_win32.velt",
+    default: "./lang/cpu/arm_none.velt",
+  },
+  /**
+   * The environment's variables: the C library's on macOS and Linux (each with its own way to
+   * `environ`), Win32's on Windows, wasi-libc's under WASI, the glue's `velt:env` table under a
+   * JS host. Nothing in them throws: the executor reads variables.
+   */
+  "#env-sys": {
+    darwin: "./process/env_darwin.velt",
+    linux: "./process/env_linux.velt",
+    win32: "./process/env_win32.velt",
+    wasi: "./process/env_wasi.velt",
+    default: "./process/env_js.velt",
+  },
+  /**
+   * The command-line arguments as the OS keeps them, and where std keeps them once read
+   * (std/process/args_read.velt, std/lang/hooks/process_argv.velt): apart from the variables,
+   * which every program loads.
+   */
+  "#args-sys": {
+    darwin: "./process/args_darwin.velt",
+    linux: "./process/args_linux.velt",
+    win32: "./process/args_win32.velt",
+    wasi: "./process/args_wasi.velt",
+    default: "./process/args_none.velt",
+  },
+  /**
+   * The working directory (`cwd`, `chdir`), apart from the variables: it throws `IoError`.
+   */
+  "#cwd-sys": {
+    win32: "./process/cwd_win32.velt",
+    native: "./process/cwd_posix.velt",
+    wasi: "./process/cwd_wasi.velt",
+    default: "./process/cwd_js.velt",
+  },
+  /**
+   * Whether `console.log`'s line breaking keeps its layout between values: not with the debug
+   * runtime's block counters on, which only native targets have (#3986).
+   */
+  "#inspect-layout-keep": {
+    native: "./lang/hooks/inspect_layout_keep_native.velt",
+    default: "./lang/hooks/inspect_layout_keep_wasm.velt",
+  },
+  /** Winsock for velt/os' `hostname()` on Windows, started once per process; nothing elsewhere. */
+  "#os-winsock": { win32: "./os/winsock_win32.velt", default: "./os/winsock_none.velt" },
+  /**
+   * `process.memoryUsage()`'s two figures (std/prelude/process.velt): `/proc/self/statm` on
+   * Linux, `task_info` on macOS, kernel32's process counters on Windows, the WebAssembly
+   * runtime's answer there.
+   */
+  "#memory-sys": {
+    darwin: "./process/memory_darwin.velt",
+    linux: "./process/memory_linux.velt",
+    win32: "./process/memory_win32.velt",
+    default: "./process/memory_wasm.velt",
+  },
+  /**
+   * Whether a file descriptor is a terminal: the C library's `isatty` on macOS, Linux and WASI
+   * (wasi-libc's), a console handle on Windows, never under a JS host.
+   */
+  "#tty": {
+    win32: "./process/tty_win32.velt",
+    js: "./process/tty_wasm.velt",
+    default: "./process/tty_posix.velt",
+  },
+  /**
+   * The local time zone's offset (`Date`'s local getters, `velt/time`'s `localParts()`): the C
+   * library's `localtime_r` on macOS and Linux, Win32's time-zone functions on Windows, UTC on
+   * WebAssembly.
+   */
+  "#localtime": {
+    win32: "./time/localtime_win32.velt",
+    native: "./time/localtime_posix.velt",
+    default: "./time/localtime_none.velt",
+  },
+  /**
+   * The zone local time is in, by its id, for `Date`'s zone name (std/time/zone_name.velt):
+   * `TZ` or `/etc/localtime`'s link on macOS and Linux, `TZ`'s fixed offsets or the system
+   * zone's registry key on Windows, UTC on WebAssembly.
+   */
+  "#zone-id": {
+    win32: "./time/zone_id_win32.velt",
+    android: "./time/zone_id_android.velt",
+    native: "./time/zone_id_posix.velt",
+    default: "./time/zone_id_none.velt",
+  },
+};

@@ -1,0 +1,52 @@
+// velt/fs (internal): reading and writing files in chunks (rt_abi_async.md §14.7), for files too
+// large to hold in memory or produced incrementally (logs, exports, line-by-line processing).
+//
+// `openRead` gives a `FileReader` (bytes, text chunks or lines); `openWrite` a buffered
+// `FileWriter`. Operations run on the runtime's blocking pool like the rest of std/fs and
+// throw `IoError`. Like std/net's `TcpStream`, both are Copy handles (so `await r.readLine()`
+// can be called repeatedly; async methods take `this` by copy) released by `close()`: an
+// unclosed handle leaks until exit; after `close()` through any copy, the others throw
+// `IoError` `EBADF` and closing again does nothing. A writer's `close()` also flushes and
+// reports write errors. On Windows the path is resolved as Node resolves it (`#fs-stream-path`).
+
+import { unwrapIo } from "velt/native/result";
+import { FileReader } from "velt/fs/file_reader";
+import { FileWriter } from "velt/fs/file_writer";
+import { OpenReadOptions } from "velt/fs/open_read_options";
+import { fsOpenRead, fsOpenReadRange, fsOpenWrite } from "#fs-rt";
+import { checkPathArg } from "velt/fs/path_arg";
+import { streamError, streamPath } from "#fs-stream-path";
+
+/** The options of `openWrite`. */
+export type OpenWriteOptions = {
+  /** Append to the file instead of truncating it. */
+  append?: bool;
+};
+
+/** Opens `path` for chunked reading: the whole file, or the bytes `start` to `end` (included). */
+export async function openRead(path: string, opts: OpenReadOptions = {}): Promise<FileReader> {
+  checkPathArg(path);
+  const opened = streamPath(path);
+  try {
+    if (opts.start == undefined && opts.end == undefined) {
+      return { handle: unwrapIo(await fsOpenRead(opened)) };
+    }
+    // The runtime's "to the end of the file" is the largest u64, a byte no file has.
+    const start = opts.start ?? 0;
+    const end = opts.end ?? (-1 as u64);
+    return { handle: unwrapIo(await fsOpenReadRange(opened, start, end)) };
+  } catch (e) {
+    throw streamError(e, opened, path);
+  }
+}
+
+/** Creates (or truncates, or with `append` extends) `path` for buffered writing. */
+export async function openWrite(path: string, opts: OpenWriteOptions = {}): Promise<FileWriter> {
+  checkPathArg(path);
+  const opened = streamPath(path);
+  try {
+    return { handle: unwrapIo(await fsOpenWrite(opened, opts.append ?? false)) };
+  } catch (e) {
+    throw streamError(e, opened, path);
+  }
+}

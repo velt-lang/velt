@@ -1,0 +1,5 @@
+b2.velt:3:20: error: mismatched types
+  = note: expected string, found i32
+
+b2.velt:1:1: error: `main` function not found in the root module
+exit 1

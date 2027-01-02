@@ -1,0 +1,155 @@
+// velt/encoding/json (internal): what `console.log` prints for a `JsonValue` (Node's
+// `util.inspect` of the parsed value: `{ a: 1, b: [ 2, 'x' ] }`, within its `depth` and
+// `maxArrayLength` limits), for either form of the value. Lowering calls it through
+// `JsonValue[JSON_INSPECT]` (velt_vir glue/format.rs) with the line's builder. Node's depth limit
+// bounds the walk: containers below it print as `[Array]` / `[Object]`. Also `String(v)` of a
+// `JsonValue` (`jsonValueString`, its `toString()`), which a template literal writes.
+
+import { JsonValue } from "velt/prelude/json/json_value";
+import {
+  HIDDEN,
+  inspectKey,
+  inspectLength,
+  inspectMore,
+  inspectStr,
+  pastDepth,
+} from "velt/lang/hooks/inspect";
+import { hookCall, strByteLen } from "velt/lang/intrinsics";
+
+/** The array elements Node shows before `... n more items`. */
+const MAX_ARRAY_LENGTH: i64 = 100;
+
+/**
+ * Appends what `console.log` prints for `v` to the builder `buf`: a string raw at the top level
+ * (`top`), quoted inside containers and when not `top` (a member of another printed value).
+ * `depth` is Node's depth of `v` (0 for a `console.log` argument). A container printed at the
+ * top level is broken across lines like any other value.
+ */
+export function inspectJsonValue(buf: string, v: JsonValue, top: bool, depth: u32): void {
+  if (top) {
+    const s = v.asString();
+    if (s != null) {
+      hookCall("str_append", buf, s);
+      return;
+    }
+  }
+  if (top && (v.isArray() || v.isObject())) {
+    const start = strByteLen(buf) as u64;
+    inspectAt(buf, v, depth);
+    // Broken across lines as Node breaks it (std/lang/hooks/inspect_layout.velt).
+    hookCall("inspect_layout", buf, start);
+    return;
+  }
+  inspectAt(buf, v, depth);
+}
+
+// `v` at Node's depth `depth`, on one line.
+function inspectAt(buf: string, v: JsonValue, depth: u32): void {
+  if (v.isNull()) {
+    hookCall("str_append", buf, "null");
+    return;
+  }
+  const b = v.asBool();
+  if (b != null) {
+    hookCall("str_append", buf, b ? "true" : "false");
+    return;
+  }
+  const n = v.asNumber();
+  if (n != null) {
+    // As Node prints the number: `-0`, `NaN`, `Infinity` (a value stored with `JsonValue.of`).
+    if (n == 0 && 1 / n < 0) {
+      hookCall("str_append", buf, "-0");
+    } else {
+      const text: string = hookCall("number_shortest", n);
+      hookCall("str_append", buf, text);
+    }
+    return;
+  }
+  const s = v.asString();
+  if (s != null) {
+    inspectStr(buf, s);
+    return;
+  }
+  const array = v.isArray();
+  const len = v.len();
+  // At `%o`'s depth an array shows its `[length]`, so it is printed (or cut) even when empty.
+  const hidden = array && (depth & HIDDEN) != 0;
+  if (len == 0 && !hidden) {
+    hookCall("str_append", buf, array ? "[]" : "{}");
+    return;
+  }
+  if (pastDepth(depth)) {
+    hookCall("str_append", buf, array ? "[Array]" : "[Object]");
+    return;
+  }
+  if (array) {
+    hookCall("str_append", buf, "[ ");
+    const shown = len < MAX_ARRAY_LENGTH ? len : MAX_ARRAY_LENGTH;
+    for (let i: i64 = 0; i < shown; i++) {
+      if (i > 0) {
+        hookCall("str_append", buf, ", ");
+      }
+      const e = v.at(i)!;
+      inspectAt(buf, e, depth + 1);
+    }
+    if (len > shown) {
+      inspectMore(buf, (len - shown) as u64);
+    }
+    if (hidden) {
+      inspectLength(buf, len as u64);
+    }
+    hookCall("str_append", buf, " ]");
+    return;
+  }
+  hookCall("str_append", buf, "{ ");
+  const keys = v.keys();
+  for (let i: usize = 0; i < keys.length; i++) {
+    if (i > 0) {
+      hookCall("str_append", buf, ", ");
+    }
+    inspectKey(buf, keys[i]);
+    hookCall("str_append", buf, ": ");
+    const m = v.at(i as i64)!;
+    inspectAt(buf, m, depth + 1);
+  }
+  hookCall("str_append", buf, " }");
+}
+
+/**
+ * `String(v)` and `${v}` of a `JsonValue`, as JavaScript converts the parsed value: a string is
+ * itself, a number its `String(n)` (`-0` is `0`), an array its elements joined with `,` (a null
+ * element as empty text, a nested array the same way) and an object `[object Object]`.
+ */
+export function jsonValueString(v: JsonValue): string {
+  const s = v.asString();
+  if (s != null) {
+    return s;
+  }
+  if (v.isArray()) {
+    let out = "";
+    const len = v.len();
+    for (let i: i64 = 0; i < len; i++) {
+      if (i > 0) {
+        out += ",";
+      }
+      const e = v.at(i)!;
+      if (!e.isNull()) {
+        out += jsonValueString(e);
+      }
+    }
+    return out;
+  }
+  if (v.isObject()) {
+    return "[object Object]";
+  }
+  if (v.isNull()) {
+    return "null";
+  }
+  const b = v.asBool();
+  if (b != null) {
+    return b ? "true" : "false";
+  }
+  const n = v.asNumber()!;
+  const text: string = hookCall("number_shortest", n);
+  return text;
+}

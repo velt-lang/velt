@@ -1,0 +1,4 @@
+const o: any = { ob: 5 };
+try { [1].forEach((x) => o.ob(x)); } catch (e) { console.log("caught", (e as Error).message); }
+function* g() { yield 1; o.ob(); }
+try { for (const v of g()) console.log(v); } catch (e) { console.log("caught", (e as Error).message); }

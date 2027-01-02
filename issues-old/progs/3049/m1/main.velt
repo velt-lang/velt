@@ -1,0 +1,3 @@
+declare generated("./gen") function hello<T>(): string;
+class User {}
+function main() { console.log(hello<User>()); }

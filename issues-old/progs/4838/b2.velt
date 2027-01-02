@@ -1,0 +1,6 @@
+interface T { x: number; toString(): string }
+const t: T = { x: 3, toString() { return "T" + this.x; } };
+console.log(`${t}`, String(t), t + "");  // T3 T3 T3  (as Node)
+console.log([t].join());
+// Velt: { x: 3, toString: [Function: toString] }
+// Node: T3

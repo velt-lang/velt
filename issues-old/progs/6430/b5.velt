@@ -1,0 +1,5 @@
+type Extra = { tag?: string };
+class K implements Ctx { name = "k"; run() { return 3; } }
+const k: Ctx = new K();
+(k as unknown as Extra).tag = "t";
+console.log((k as unknown as Extra).tag); // Node: t, Velt: undefined

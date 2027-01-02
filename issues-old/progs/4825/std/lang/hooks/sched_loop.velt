@@ -1,0 +1,465 @@
+// velt/lang/hooks (internal): the worker loop of the executor in Velt (sched.velt, #2649): a step
+// of the worker (`turn`: the inbox, the next ready task from its run queue, sched_queue.velt;
+// with none, work offered or borrowed from another worker, sched_spread.velt, or a park in the
+// reactor until a wake), the countdown to the reactor's look every few polls (sched_tick.velt),
+// and what other threads read of the worker (the monitor's progress and watch,
+// sched_monitor.velt). The poll of a task is sched_run.velt's.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as pr from "./process";
+import * as dbg from "./sched_debug";
+import * as ex from "./sched_exit";
+import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
+import * as mon from "./sched_monitor";
+import * as pk from "#sched-park";
+import * as q from "./sched_queue";
+import * as rx from "./sched_relax";
+import * as run from "./sched_run";
+import * as sf from "./sched_spawn_first";
+import * as sp from "./sched_spread";
+import * as tq from "./sched_take";
+import * as stop from "./sched_stop";
+import * as t from "./sched_task";
+import * as tick from "./sched_tick";
+import * as tw from "./sched_turn_work";
+import * as wk from "./sched_wake";
+import * as yr from "./sched_yield_round";
+
+/**
+ * One step of the worker: take the inbox, run the next ready task (sched_queue.velt), or, with
+ * none, take over or borrow work from another worker, or park until a wake (inlined in its
+ * loops). With other threads at the executor (`E_MODE`), the step also tells the monitor it
+ * makes progress and every few polls looks at the spread; what its poll printed is published at
+ * the poll's end (sched_wake.velt `publishPolled`).
+ */
+@inline("always")
+export function turn(e: usize): void {
+  const mode = modeOf(e);
+  if (stdUsed("spawns") && mode !== 0) {
+    turnShared(e, mode);
+    return;
+  }
+  turnSolo(e);
+}
+
+/**
+ * `turn` of the only thread at the executor (`E_MODE` 0, decided at its start: its loops call
+ * this directly): no lock, no one to tell, no count of the second queue; tasks woken from other
+ * threads (the runtime's) are taken when the queue runs out and at each look at the reactor.
+ */
+@inline("always")
+export function turnSolo(e: usize): void {
+  let k = q.pop(e, 0);
+  if (k === 0) {
+    k = fromInbox(e);
+    if (k === 0) {
+      idle(e, 0);
+      return;
+    }
+  }
+  run.run(e, k, 0);
+  polled(e);
+  ioCountdown(e, 0);
+}
+
+/**
+ * A lazy worker 0's look before each step (sched_task.velt `E_LAZY`): whether its queue is still
+ * its own. Read with an ordered load after the poll before (whose end stores its task's state,
+ * ordered): when the monitor saw that poll running after it made the queue shared, the look sees
+ * the shared mode, and the worker takes it on (`adopt`).
+ */
+@inline("always")
+export function alone(e: usize): bool {
+  if (m.load32(e + t.E_MODE) === 0) {
+    const any = m.ld(e + t.E_PANY);
+    if (any === t.PANY_FIRST) {
+      // Only the first task the poll woke: at the end of the second queue (`joinWoken`).
+      const k = m.ld(e + t.E_PWAKE);
+      m.st(e + t.E_PWAKE, 0);
+      m.st(e + t.E_PANY, 0);
+      q.pushRest(e, k, 0);
+    } else if (any !== 0) {
+      joinAll(e);
+    }
+    return true;
+  }
+  adopt(e);
+  return false;
+}
+
+/**
+ * What lazy worker 0 `e`'s last poll queued (`E_PANY`), joined to its queues; what it printed,
+ * published, before a task the monitor moves from now on prints on another thread (#2977).
+ */
+@noInline
+function joinAll(e: usize): void {
+  const any = m.ld(e + t.E_PANY);
+  m.st(e + t.E_PANY, 0);
+  if ((any & t.PANY_PRINTED) !== 0) {
+    // Its mark cleared too, so the next spawn or wake does not publish again (`publishPrinted`).
+    wk.publishPrinted(e);
+  }
+  if (m.ld(e + t.E_PWAKE) !== 0) {
+    joinWoken(e);
+  }
+  // A poll that spawned has its first spawn on `E_PREST` (with the mode still 0 the monitor
+  // took nothing from it), so the test covers `E_PLIST` too.
+  if ((m.loadRelaxed(e + t.E_PIO) | m.loadRelaxed(e + t.E_PREST)) !== 0) {
+    joinPending(e);
+    // The poll's spawns joined the second queue: input queued before runs after them.
+    sf.joined(e);
+  }
+}
+
+/**
+ * Queues the first task lazy worker 0 `e` woke during its last poll (sched_task.velt `E_PWAKE`):
+ * at the end of its second queue, ahead of the others it woke (`E_PREST`, joined next); in the
+ * input queue when tasks woke as input (`E_PIO`: none does during a poll, but the stack allows it).
+ */
+@inline("always")
+function joinWoken(e: usize): void {
+  const k = m.ld(e + t.E_PWAKE);
+  m.st(e + t.E_PWAKE, 0);
+  if (m.loadRelaxed(e + t.E_PIO) === 0) {
+    q.pushRest(e, k, modeOf(e));
+  } else {
+    q.pushIo(e, k);
+  }
+}
+
+/** Joins what lazy worker 0 `e` queued during its last poll to its queues (sched_task `pend`). */
+@noInline
+function joinPending(e: usize): void {
+  let k = q.reverse(m.takeStack(e + t.E_PIO));
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    q.pushIo(e, k);
+    k = next;
+  }
+  k = q.reverse(m.takeStack(e + t.E_PREST));
+  const mode = modeOf(e);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    q.pushRest(e, k, mode);
+    k = next;
+  }
+  // Then the spawns past the stacked ones, in order: spliced on (`adopt` counts the queue again).
+  m.st(e + t.E_PCOUNT, 0);
+  const first = m.ld(e + t.E_PLIST);
+  if (first !== 0) {
+    const tail = m.ld(e + t.E_TAIL);
+    if (tail === 0) {
+      m.st(e + t.E_HEAD, first);
+    } else {
+      m.st(tail + t.T_NEXT, first);
+    }
+    m.st(e + t.E_TAIL, m.ld(e + t.E_PLIST_TAIL));
+    m.st(e + t.E_PLIST, 0);
+    m.st(e + t.E_PLIST_TAIL, 0);
+  }
+}
+
+/**
+ * Worker 0 takes on the shared mode the monitor gave its queue during a stall: what it printed
+ * published, then its queue lock (the monitor may hold it, moving tasks), its queues counted, its
+ * progress published.
+ */
+@noInline
+function adopt(e: usize): void {
+  // What it printed while lazy (`PANY_PRINTED`), first: once the queue is unlocked below with the
+  // tasks it queued (`main` after its `await`, the spawns), a spare may take one and print before
+  // this thread runs on. Published at the end, a line `main` printed in the poll the rescue made
+  // shared came out after what the moved task printed next, or `main` itself on a spare (#4184).
+  pr.setLazyWorker(0);
+  wk.publishPrinted(e);
+  const mode = modeOf(e);
+  q.lock(e, mode);
+  // Not lazy any more before the stack is joined: a rescue that puts tasks back on it after the
+  // join sees that and sends them to the inbox (sched_monitor.velt `lazyRescue`).
+  m.swap(e + t.E_LAZY, 0);
+  m.st(e + t.E_PANY, 0);
+  if (m.ld(e + t.E_PWAKE) !== 0) {
+    joinWoken(e);
+  }
+  joinPending(e);
+  const again = m.ld(e + t.E_AGAIN);
+  if (again !== 0) {
+    m.st(e + t.E_AGAIN, 0);
+    q.pushRest(e, again, mode);
+  }
+  q.recount(e);
+  q.unlock(e, mode);
+  // A test holds worker 0 here, its tasks takeable (`VELT_SCHED_HANDLE_PAUSE=adopt`).
+  dbg.handlePause(4);
+  m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));
+}
+
+/**
+ * `turnSolo` of a lazy worker 0 (sched_task.velt `E_LAZY`), with the look right after the poll
+ * (`alone`): whether it is still alone. What its poll queues waits apart until then, so the
+ * monitor may take tasks from its queues while the poll runs; what happens after the look (the
+ * I/O, a park) runs with no poll the monitor could see.
+ */
+@inline("always")
+export function turnLazy(e: usize): bool {
+  let k = m.ld(e + t.E_AGAIN);
+  if (k !== 0) {
+    m.st(e + t.E_AGAIN, 0);
+  } else {
+    k = q.pop(e, 0);
+    if (k === 0) {
+      k = fromInbox(e);
+      if (k === 0) {
+        idle(e, 0);
+        return true;
+      }
+    }
+  }
+  run.run(e, k, t.M_LAZY);
+  polled(e);
+  if (!alone(e)) {
+    adopted(e);
+    return false;
+  }
+  ioCountdown(e, 0);
+  // The task woken during its poll (`E_AGAIN`) queues behind what is queued; with nothing queued it
+  // stays there and runs next, without a push and a pop.
+  const again = m.ld(e + t.E_AGAIN);
+  if (again !== 0 && (m.ld(e + t.E_HEAD) | m.ld(e + t.E_IHEAD)) !== 0) {
+    m.st(e + t.E_AGAIN, 0);
+    q.pushRest(e, again, 0);
+  }
+  return true;
+}
+
+/**
+ * Lazy worker 0 `e` took on the shared mode after a poll (`alone`): with a round of yields marked,
+ * that poll's end still counts down to the round's look, which would come after it
+ * (sched_yield_round.velt `lookNow`), as the shared turns' polls count down from here.
+ */
+@noInline
+function adopted(e: usize): void {
+  if (yr.marked(e)) {
+    ioCountdown(e, modeOf(e));
+  }
+}
+
+/** The queue ran out: the inbox's tasks, the first of them (0: none). */
+@noInline
+function fromInbox(e: usize): usize {
+  if (m.load(e + t.E_INBOX) === 0) {
+    return 0;
+  }
+  q.takeInbox(e);
+  return q.pop(e, 0);
+}
+
+/**
+ * `turn` with other threads at the executor (`mode`: its `E_MODE`). While a round of yields is
+ * marked, the inbox waits for the round's look (sched_tick.velt `ioTick` takes it), unless nothing
+ * else is queued: a Node timer's turn granted on another thread (the order's waiter, the monitor)
+ * wakes its task through the inbox, and it runs after the round, not between two of its yields
+ * (sched_yield_round.velt).
+ */
+@noInline
+function turnShared(e: usize, mode: u32): void {
+  // Worker 0 asked to leave the shared mode the rescue gave it (sched_relax.velt), or an exit due
+  // (sched_exit.velt `handToMain`: this ends the program on worker 0 and stops another).
+  if (m.load32Relaxed(e + t.E_RELAX) !== 0 && relaxOrExit(e)) {
+    return;
+  }
+  const again = m.ld(e + t.E_AGAIN);
+  if (again !== 0) {
+    m.st(e + t.E_AGAIN, 0);
+    if (m.load(e + t.E_INBOX) === 0 && q.ownEmpty(e)) {
+      runLocal(e, mode, again);
+      return;
+    }
+    // Something else queued meanwhile: it queues behind (what it printed was published at its
+    // poll's end, sched_run.velt `run`).
+    q.lock(e, mode);
+    q.pushRest(e, again, mode);
+  } else {
+    if (m.load(e + t.E_INBOX) === 0) {
+      const k = q.popNextOwn(e);
+      if (k !== 0) {
+        runLocal(e, mode, k);
+        return;
+      }
+    }
+    q.lock(e, mode);
+  }
+  if (m.load(e + t.E_INBOX) !== 0 && !yr.marked(e)) {
+    q.takeInbox(e);
+  }
+  let k = q.pop(e, mode);
+  if (k === 0 && m.load(e + t.E_INBOX) !== 0) {
+    // A round held the inbox back, and nothing else is queued.
+    q.takeInbox(e);
+    k = q.pop(e, mode);
+  }
+  let watched = false;
+  if (k !== 0 && (mode & t.M_MONITOR) !== 0) {
+    watched = before(e, k);
+  }
+  q.unlock(e, mode);
+  if (k === 0) {
+    idle(e, mode);
+    return;
+  }
+  run.run(e, k, mode);
+  after(e, mode, watched);
+  ioCountdown(e, mode);
+}
+
+/**
+ * Polls tasks this worker takes with no lock, from task `k` on, while nothing came from another
+ * thread (its inbox) and no relax is asked: a task woken during its own poll with nothing else
+ * queued (sched_run.velt `again`: it runs again without a push and a pop), or the slot's task,
+ * when `pop` would take it (`popNextOwn`: a task woken by the task before). Each poll published
+ * what it printed at its end, as every poll with other threads at the executor (sched_run.velt
+ * `run`): other threads see this one's effects through module state, shared objects and the
+ * process's end, not only when a task moves.
+ * Ends at anything else (the locked step takes it), and on worker 0 once the root of `main` is
+ * done (its loop looks at that between steps), or after each poll where a JS host drives it. Each poll counts as `after`'s; no watch: neither
+ * task is fresh.
+ */
+@inline("always")
+function runLocal(e: usize, mode: u32, first: usize): void {
+  const g = t.main();
+  // Worker 0's loop (sched.velt `schedBlockOn`) ends once the root of `main` is done, here or on
+  // another worker; the root stays alive while that loop runs.
+  const root = e === g ? m.ld(e + t.E_ROOT) : 0;
+  let k = first;
+  while (true) {
+    if ((mode & t.M_MONITOR) !== 0) {
+      m.st(e + t.E_PROGRESS, m.load(g + t.E_TICKS));
+    }
+    run.run(e, k, mode);
+    const own = m.ld(e + t.E_AGAIN) === k;
+    counted(e, mode);
+    const ticked = ioCountdown(e, mode);
+    if ((m.load(e + t.E_INBOX) | (m.load32Relaxed(e + t.E_RELAX) as usize)) !== 0) {
+      return;
+    }
+    if (root !== 0 && (m.load32(root + t.T_FLAGS) & t.ROOT_DONE) !== 0) {
+      return;
+    }
+    // A library: worker 0's turn looks at its time after each step (sched_foreign_loop_turn.velt),
+    // and another worker's loop stops it at the end (sched_stop.velt).
+    if (stdUsed("library") && (e === g || stop.ending())) {
+      return;
+    }
+    // Worker 0 of a JS host: its turn looks after each step whether the host waits for it
+    // (sched_host.velt), and takes this task on again with no lock either.
+    if (pk.ZERO_ALONE && e === g) {
+      return;
+    }
+    if (own) {
+      // The I/O tick may have queued tasks: then the step queues this one behind them. (Only one
+      // poll sooner than without this test: the next poll's `again` sees them and queues it.)
+      if (ticked && !q.ownEmpty(e)) {
+        return;
+      }
+      m.st(e + t.E_AGAIN, 0);
+    } else {
+      k = q.popNextOwn(e);
+      if (k === 0) {
+        return;
+      }
+    }
+  }
+}
+
+/**
+ * One word for the I/O, counting down: it reaches 0 every `IO_INTERVAL` polls of a busy worker,
+ * or after this one when the poll queued bytes with `writeLater` (sched_io.velt `due` set it to 1)
+ * or the second queue reached a round of yields (a marked round keeps it at 1:
+ * sched_yield_round.velt `lookNow`). Whether the I/O ran.
+ */
+@inline("always")
+function ioCountdown(e: usize, mode: u32): bool {
+  const n = m.ld(e + t.E_TICK) - 1;
+  m.st(e + t.E_TICK, n);
+  if (n === 0) {
+    if (yr.marked(e) && !yr.lookNow(e)) {
+      return false;
+    }
+    return tick.ioDue(e, mode);
+  }
+  return false;
+}
+
+/**
+ * Before the poll of task `k` (the queue locked, a monitor watching): the progress the monitor
+ * sees, and, for the first poll of a spawned task with fresh tasks behind it, a watch (whether
+ * one was published).
+ */
+@noInline
+function before(e: usize, k: usize): bool {
+  m.st(e + t.E_PROGRESS, m.load(t.main() + t.E_TICKS));
+  if (!t.fresh(k)) {
+    return false;
+  }
+  const behind = tq.freshBehind(e);
+  return behind > 0 && mon.watch(e, m.ld(e + t.E_POLLS), behind);
+}
+
+/**
+ * After a poll, with other threads at the executor: the watch ends; the poll is counted.
+ * (What the poll printed was published before its end: sched_wake.velt `publishPolled`.)
+ */
+@noInline
+function after(e: usize, mode: u32, watched: bool): void {
+  if (watched) {
+    m.swap(e + t.E_WATCH, 0);
+  }
+  counted(e, mode);
+}
+
+/** A poll of worker `e` counted (`E_POLLS`). */
+@inline("always")
+function polled(e: usize): void {
+  m.st(e + t.E_POLLS, m.ld(e + t.E_POLLS) + 1);
+}
+
+/** `polled`; every `HELP` polls or so (`nextLook`), the spread. */
+@inline("always")
+function counted(e: usize, mode: u32): void {
+  polled(e);
+  if (stdUsed("spawns") && (mode & t.M_SPREAD) !== 0) {
+    const left = m.ld(e + t.E_HELP) - 1;
+    if (left === 0) {
+      m.st(e + t.E_HELP, sp.nextLook(m.ld(e + t.E_POLLS)));
+      sp.maybeHelp(e, mode);
+    } else {
+      m.st(e + t.E_HELP, left);
+    }
+  }
+}
+
+/**
+ * Nothing queued: take over what a worker offers, or borrow input from a busy one; else park.
+ */
+@noInline
+function idle(e: usize, mode: u32): void {
+  // Holds nothing now (sched_turn_work.velt).
+  tw.looking(e);
+  if (stdUsed("spawns") && (mode & t.M_SPREAD) !== 0) {
+    if (sp.steal(e) || sp.borrow(e)) {
+      pk.tookWork(e);
+      return;
+    }
+    sp.saw(e, 0, 0);
+    sp.publishIdle(e);
+  }
+  pk.park(e);
+}
+
+/** `turnShared`'s look found worker `e`'s `E_RELAX` set: an exit due first, else the relax. */
+@noInline
+function relaxOrExit(e: usize): bool {
+  ex.takeExit(e);
+  return rx.relax(e);
+}

@@ -1,0 +1,71 @@
+// velt/lang/intrinsics (internal): heap futures (docs/internals/contracts/rt_abi_async.md §1),
+// for std's executor: a `VeltFut*` is the address of its header `{ poll, drop }`, and these
+// call through it, inline, as compiled code polls and drops a heap future.
+
+import { intrinsic } from "./decorators";
+
+/**
+ * Polls the heap future at `f` with the task context `cx`: `f->poll(f, cx)`, 1 when it is
+ * ready (its result at `f + 16`), 0 while pending. Unsafe: `f` must be a live heap future that
+ * has not completed, and `cx` the context of the task polling it.
+ */
+@intrinsic
+export declare unsafe function futPoll(f: usize, cx: usize): u32;
+
+/**
+ * Drops the heap future at `f`: `f->drop(f)`, which cancels it if still running and frees it
+ * (never the result). Unsafe: `f` must be a live heap future, not used after.
+ */
+@intrinsic
+export declare unsafe function futDrop(f: usize): void;
+
+/**
+ * Polls the compiled state machine at `state` with its poll function `poll` (the address
+ * lowering hands a task's spawn, rt_abi_async.md §1): `poll(state, cx)`, 1 when it is ready (its
+ * result at `state + 0`), 0 while pending. Unsafe: `poll` must be the poll function of the state
+ * at `state`, which has not completed, and `cx` the context of the task polling it.
+ */
+@intrinsic
+export declare unsafe function statePoll(poll: usize, state: usize, cx: usize): u32;
+
+/**
+ * Calls the C function `drop` at its address with `at`: a compiled state's drop function on its
+ * state (it drops the live locals of the current suspension point), or a result's drop glue on
+ * its slot. Unsafe: `drop` must be such a function and `at` what it takes.
+ */
+@intrinsic
+export declare unsafe function stateDrop(drop: usize, at: usize): void;
+
+/**
+ * Calls the C function `f` at its address with `a` and returns its result, both pointer-sized
+ * (a waker table's `clone`, rt_abi_async.md §1). Unsafe: `f` must take and return one
+ * pointer-sized value, and `a` be what it takes.
+ */
+@intrinsic
+export declare unsafe function addressCall(f: usize, a: usize): usize;
+
+/**
+ * Calls the C function `f` at its address with the 64-bit word `a`; it returns nothing (a weak
+ * map value's retain and release glue, rt_abi.md "Weak references"). Unsafe: `f` must take one
+ * 64-bit word and return nothing.
+ */
+@intrinsic
+export declare unsafe function addressCallWord(f: usize, a: u64): void;
+
+/**
+ * Calls the C function `f` at its address with `a`, `b` and `c`, each pointer-sized; it returns
+ * nothing (trace glue's `(obj, visit, ctx)`, rt_abi.md "Weak references"). Unsafe: `f` must take
+ * three pointer-sized values and return nothing.
+ */
+@intrinsic
+export declare unsafe function addressCall3(f: usize, a: usize, b: usize, c: usize): void;
+
+/**
+ * The address of the module-level function `f`, which C code may call with the C calling
+ * convention: a waker's table entries, a heap future's header (rt_abi_async.md §1). `f` is named
+ * directly, is not generic, async or throwing, and takes and returns only numbers, `bool` and C
+ * pointers (`Ptr<T>`, which is pointer-sized on every target where a `usize` is 64 bits) (sema
+ * checks it).
+ */
+@intrinsic
+export declare function fnAddress<F>(f: F): usize;

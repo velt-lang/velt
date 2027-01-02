@@ -1,0 +1,3 @@
+function named(a: number, b: number) {}
+console.log("%o", named);
+console.log("%o", () => 1);

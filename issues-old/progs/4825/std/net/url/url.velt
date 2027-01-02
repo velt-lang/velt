@@ -1,0 +1,294 @@
+// velt/net/url (internal): `URL`, a parsed absolute URL (JS `URL`) over the URL record
+// (std/net/url/record.velt) and its parser (std/net/url/parse.velt).
+
+import { FRAGMENT, QUERY, SPECIAL_QUERY, USERINFO, encodeSet } from "velt/net/url/encode";
+import { UrlError } from "velt/net/url/errors";
+import { parseHost } from "velt/net/url/host";
+import { parsePath } from "velt/net/url/path";
+import { parseUrl, removeTabNewline } from "velt/net/url/parse";
+import { UrlRecord, serializeStart } from "velt/net/url/record";
+import { defaultPort, isSpecial, validScheme } from "velt/net/url/scheme";
+import { URLSearchParams } from "velt/net/url/search_params";
+import { hostInput, portColon, setPort, userinfoOrPort } from "velt/net/url/setters";
+import { setFileHost } from "velt/net/url/authority";
+import { urlText } from "velt/net/url/inspect";
+import { INSPECT } from "velt/lang/hooks/keys";
+import { NamedInspect } from "velt/lang/typed_array/named_inspect";
+
+/** A parsed absolute URL (JS `URL`). */
+export class URL {
+  private rec: UrlRecord;
+  // `searchParams`, which holds the URL's query; the record's is only what was parsed.
+  private params: URLSearchParams = new URLSearchParams();
+
+  /** Parses `input`, resolved against `base` when it is relative; throws `UrlError`. */
+  constructor(input: string, base: string | null = null) {
+    this.rec = parseOrThrow(input, base);
+    this.params.setQuery(this.rec.query.clone(), this.rec.hasQuery);
+  }
+
+  /** Like the constructor, but null instead of throwing (JS `URL.parse`). */
+  static parse(input: string, base: string | null = null): URL | null {
+    try {
+      return new URL(input, base);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** Whether `new URL(input, base)` would succeed. */
+  static canParse(input: string, base: string | null = null): bool {
+    return URL.parse(input, base) != null;
+  }
+
+  /** The whole URL; assigning reparses it (throws `UrlError` if invalid). */
+  get href(): string {
+    return this.full();
+  }
+
+  set href(v: string) {
+    this.rec = parseOrThrow(v, null);
+    this.params.setQuery(this.rec.query.clone(), this.rec.hasQuery);
+  }
+
+  /** The scheme with its colon, e.g. `https:`. */
+  get protocol(): string {
+    return `${this.rec.scheme}:`;
+  }
+
+  /** Switches between schemes of the same kind (special or not), like JS. */
+  set protocol(value: string) {
+    const v = removeTabNewline(value);
+    const colon = v.indexOf(":");
+    const scheme = (colon >= 0 ? v.slice(0, colon) : v.clone()).toLowerCase();
+    if (!validScheme(scheme) || isSpecial(scheme) != isSpecial(this.rec.scheme)) {
+      return;
+    }
+    if (this.rec.port == defaultPort(scheme)) {
+      this.rec.port = "";
+    }
+    this.rec.scheme = scheme;
+  }
+
+  /** Percent-encoded user name ("" if none). */
+  get username(): string {
+    return this.rec.username.clone();
+  }
+
+  set username(v: string) {
+    if (this.canHaveCredentials()) {
+      this.rec.username = encodeSet(v, USERINFO);
+    }
+  }
+
+  /** Percent-encoded password ("" if none). */
+  get password(): string {
+    return this.rec.password.clone();
+  }
+
+  set password(v: string) {
+    if (this.canHaveCredentials()) {
+      this.rec.password = encodeSet(v, USERINFO);
+    }
+  }
+
+  /** `hostname:port`, or just the hostname when the port is absent or the scheme's default. */
+  get host(): string {
+    if (this.rec.port.length > 0) {
+      return `${this.rec.host}:${this.rec.port}`;
+    }
+    return this.rec.host.clone();
+  }
+
+  /**
+   * Takes the host (and a port after `:`) up to the first `/`, `?` or `#`; ignored when the
+   * host is invalid, or empty where the URL needs one (a special scheme, credentials or a port).
+   * An empty port keeps the current one.
+   */
+  set host(v: string) {
+    if (this.rec.opaque) {
+      return;
+    }
+    const text = hostInput(v, isSpecial(this.rec.scheme));
+    if (this.rec.scheme == "file") {
+      setFileHost(this.rec, text);
+      return;
+    }
+    const colon = portColon(text);
+    if (colon < 0) {
+      this.applyHost(text);
+      return;
+    }
+    if (colon == 0 || !this.applyHost(text.slice(0, colon))) {
+      return;
+    }
+    const port = text.slice(colon + 1);
+    if (port.length > 0) {
+      // The record's port, as in JS: a subclass's `port` setter is not called.
+      setPort(this.rec, port);
+    }
+  }
+
+  /** The host without the port (lowercased for special schemes; IPv6 keeps its brackets). */
+  get hostname(): string {
+    return this.rec.host.clone();
+  }
+
+  /** Like `host`, but a value with a port (`h:8`) is ignored. */
+  set hostname(v: string) {
+    if (this.rec.opaque) {
+      return;
+    }
+    const text = hostInput(v, isSpecial(this.rec.scheme));
+    if (this.rec.scheme == "file") {
+      setFileHost(this.rec, text);
+    } else if (portColon(text) < 0) {
+      this.applyHost(text);
+    }
+  }
+
+  /** The port as written ("" when absent or the scheme's default, e.g. 443 for https). */
+  get port(): string {
+    return this.rec.port.clone();
+  }
+
+  /**
+   * Takes the leading digits of `value` ("" clears the port); ignored when out of range or when
+   * the URL cannot have a port (no host, or `file:`).
+   */
+  set port(value: string) {
+    setPort(this.rec, value);
+  }
+
+  /** The path, e.g. `/a/b` (percent-encoded; for `mailto:x` it is `x`). */
+  get pathname(): string {
+    return this.rec.path.clone();
+  }
+
+  set pathname(v: string) {
+    if (!this.rec.opaque) {
+      const file = this.rec.scheme == "file";
+      this.rec.path = parsePath(removeTabNewline(v), [], isSpecial(this.rec.scheme), file);
+    }
+  }
+
+  /** `?` + the query, or "" when the query is absent or empty. */
+  get search(): string {
+    const query = this.params.withQuery("");
+    return query.length > 1 ? query : "";
+  }
+
+  set search(v: string) {
+    if (v.length == 0) {
+      this.params.setQuery("", false);
+      return;
+    }
+    const set = isSpecial(this.rec.scheme) ? SPECIAL_QUERY : QUERY;
+    const text = encodeSet(removeTabNewline(v.startsWith("?") ? v.slice(1) : v.clone()), set);
+    this.params.setQuery(text, true);
+  }
+
+  /** `#` + the fragment, or "" when it is absent or empty. */
+  get hash(): string {
+    return this.rec.fragment.length == 0 ? "" : `#${this.rec.fragment}`;
+  }
+
+  set hash(v: string) {
+    this.rec.hasFragment = v.length > 0;
+    this.rec.fragment = encodeSet(
+      removeTabNewline(v.startsWith("#") ? v.slice(1) : v.clone()),
+      FRAGMENT,
+    );
+  }
+
+  /**
+   * `scheme://host[:port]` for http(s), ws(s) and ftp; "null" for other schemes (JS). The host
+   * is read through `host`, as Node reads it: a subclass's `host` getter shows here.
+   */
+  get origin(): string {
+    if (!isSpecial(this.rec.scheme) || this.rec.scheme == "file") {
+      return "null";
+    }
+    return `${this.rec.scheme}://${this.host}`;
+  }
+
+  /**
+   * The query's pairs, the same object each time: a change of them is a change of the URL, and a
+   * new `search` or `href` shows in it.
+   */
+  get searchParams(): URLSearchParams {
+    return this.params;
+  }
+
+  /** Replaces the pairs with a copy of `p`'s (no query if `p` is empty). */
+  set searchParams(p: URLSearchParams) {
+    this.params.list = p.pairs().clone();
+  }
+
+  /** The whole URL, as `href` gives it (a subclass's `href` getter is not read, as in JS). */
+  toString(): string {
+    return this.full();
+  }
+
+  /** The whole URL (JS `toJSON`), from the record like `toString`. */
+  toJSON(): string {
+    return this.full();
+  }
+
+  /**
+   * How `console.log` shows the URL, like Node: `URL { href: '…', origin: '…', … }`, and
+   * `URL {}` past its depth limit (a subclass under its own name). The getters are read through `this`, so a subclass's getters
+   * show, as in Node.
+   */
+  [INSPECT](): NamedInspect {
+    const values = [this.href, this.origin, this.protocol, this.username, this.password];
+    values.push(this.host, this.hostname, this.port, this.pathname, this.search, this.hash);
+    return { text: urlText(values, this.searchParams.inspected()), cut: " {}" };
+  }
+
+  // Sets the (non-file) host from `text`, which has no port; false (URL unchanged) if it is
+  // invalid, or empty where WHATWG does not allow that: for special schemes, and when the URL
+  // has credentials or a port.
+  private applyHost(text: string): bool {
+    const special = isSpecial(this.rec.scheme);
+    if (text.length == 0 && (special || userinfoOrPort(this.rec))) {
+      return false;
+    }
+    const host = parseHost(text, special);
+    if (host == null) {
+      return false;
+    }
+    this.rec.hasHost = true;
+    this.rec.host = host;
+    return true;
+  }
+
+  // The URL's text ("URL serializer").
+  private full(): string {
+    let out = this.params.withQuery(serializeStart(this.rec));
+    if (this.rec.hasFragment) {
+      out += "#";
+      out += this.rec.fragment;
+    }
+    return out;
+  }
+
+  private canHaveCredentials(): bool {
+    return this.rec.host.length > 0 && this.rec.scheme != "file";
+  }
+}
+
+function parseOrThrow(input: string, base: string | null): UrlRecord {
+  let baseRec: UrlRecord | null = null;
+  if (base != null) {
+    baseRec = parseUrl(base, null);
+    if (baseRec == null) {
+      throw new UrlError(`Invalid base URL: ${base}`);
+    }
+  }
+  const rec = parseUrl(input, baseRec);
+  if (rec == null) {
+    throw new UrlError(`Invalid URL: ${input}`);
+  }
+  return rec;
+}

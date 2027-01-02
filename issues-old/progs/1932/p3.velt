@@ -1,0 +1,1 @@
+const id = setInterval(() => { console.log("tick"); clearInterval(id); }, 10);

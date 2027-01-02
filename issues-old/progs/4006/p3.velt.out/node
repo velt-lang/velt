@@ -1,0 +1,12 @@
+t.mts:1
+console.log(deepEqual(new Set([1,2,3]), new Set([3,2,1])), deepEqual(new Uint8Array([1]), new Uint8Array([1])));
+        ^
+
+ReferenceError: deepEqual is not defined
+    at <anonymous> (t.mts:1:9)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.24.0
+exit 1

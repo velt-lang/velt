@@ -1,0 +1,5 @@
+const K = "n" as const;
+interface F { n: number }
+function g(x: F): number { return x[K]; } // error: cannot index a value of type `F`
+const o: F = { n: 1 };
+console.log(g(o), o[K]);                  // the same error; Node: 1 1

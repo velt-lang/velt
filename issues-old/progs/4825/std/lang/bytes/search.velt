@@ -1,0 +1,277 @@
+// velt/lang/bytes (internal): searching and XOR-masking byte arrays sixteen bytes at a time with
+// SIMD vectors (std/prelude/bytes.velt): here in Velt so that they are compiled into their
+// caller, a long search in a function of its own.
+
+import { clz64 } from "velt/lang/intrinsics/bits";
+import { inline, noInline } from "velt/lang/intrinsics";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_load(from: u8[], at: u64): u8x16;
+declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_mask8x16_any(m: mask8x16): bool;
+declare function velt_simd_mask8x16_first(m: mask8x16): u64;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
+declare function velt_simd_u8x16_xor(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_ge(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_select(m: mask8x16, a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u64x2_splat(x: u64): u64x2;
+declare function velt_simd_u64x2_with_lane(v: u64x2, index: u64, x: u64): u64x2;
+declare function velt_simd_u64x2_as_u8x16(v: u64x2): u8x16;
+declare function velt_simd_u32x4_splat(x: u32): u32x4;
+declare function velt_simd_u32x4_as_u8x16(v: u32x4): u8x16;
+
+/**
+ * XORs `d[start..stop]` with the four bytes of `mask` (most significant first), repeating from
+ * `start`. 128 bytes per step, then 64, then sixteen; the last bytes are done by a vector ending
+ * at `stop`, which overlaps bytes already masked: it masks only its lanes past them, with the
+ * mask's bytes rotated to where that vector starts.
+ */
+export function xorMaskRange(d: u8[], mask: u32, start: usize, stop: usize) {
+  let i = start;
+  if (stop >= 16 && stop - 16 >= start) {
+    // The four mask bytes as one lane (the array's order is the lane's low byte first).
+    const lane = (mask >> 24) | ((mask >> 8) & 0xff00) | ((mask << 8) & 0xff0000) | (mask << 24);
+    const key = velt_simd_u32x4_as_u8x16(velt_simd_u32x4_splat(lane));
+    // 128 bytes per step, counted down: the loop's own counting is spread over eight vectors.
+    for (let blocks = (stop - i) >> 7; blocks > 0; blocks--) {
+      const v0 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, i as u64), key);
+      const v1 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 16) as u64), key);
+      const v2 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 32) as u64), key);
+      const v3 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 48) as u64), key);
+      const v4 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 64) as u64), key);
+      const v5 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 80) as u64), key);
+      const v6 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 96) as u64), key);
+      const v7 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 112) as u64), key);
+      velt_simd_u8x16_store(v0, d, i as u64);
+      velt_simd_u8x16_store(v1, d, (i + 16) as u64);
+      velt_simd_u8x16_store(v2, d, (i + 32) as u64);
+      velt_simd_u8x16_store(v3, d, (i + 48) as u64);
+      velt_simd_u8x16_store(v4, d, (i + 64) as u64);
+      velt_simd_u8x16_store(v5, d, (i + 80) as u64);
+      velt_simd_u8x16_store(v6, d, (i + 96) as u64);
+      velt_simd_u8x16_store(v7, d, (i + 112) as u64);
+      i += 128;
+    }
+    if (i + 64 <= stop) {
+      const v0 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, i as u64), key);
+      const v1 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 16) as u64), key);
+      const v2 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 32) as u64), key);
+      const v3 = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, (i + 48) as u64), key);
+      velt_simd_u8x16_store(v0, d, i as u64);
+      velt_simd_u8x16_store(v1, d, (i + 16) as u64);
+      velt_simd_u8x16_store(v2, d, (i + 32) as u64);
+      velt_simd_u8x16_store(v3, d, (i + 48) as u64);
+      i += 64;
+    }
+    while (i + 16 <= stop) {
+      const masked = velt_simd_u8x16_xor(velt_simd_u8x16_load(d, i as u64), key);
+      velt_simd_u8x16_store(masked, d, i as u64);
+      i += 16;
+    }
+    if (i < stop) {
+      const at = stop - 16;
+      const turn = (((at - start) & 3) * 8) as u32;
+      const turned = turn == 0 ? lane : (lane >> turn) | (lane << (32 - turn));
+      const tailKey = velt_simd_u32x4_as_u8x16(velt_simd_u32x4_splat(turned));
+      const low = velt_simd_u64x2_with_lane(
+        velt_simd_u64x2_splat(0x0f0e0d0c0b0a0908),
+        0,
+        0x0706050403020100,
+      );
+      const index = velt_simd_u64x2_as_u8x16(low);
+      const rest = velt_simd_u8x16_ge(index, velt_simd_u8x16_splat((i - at) as u8));
+      const old = velt_simd_u8x16_load(d, at as u64);
+      const masked = velt_simd_u8x16_select(rest, velt_simd_u8x16_xor(old, tailKey), old);
+      velt_simd_u8x16_store(masked, d, at as u64);
+    }
+    return;
+  }
+  let shift: u32 = 24;
+  while (i < stop) {
+    d[i] = d[i] ^ ((mask >> shift) as u8);
+    shift = (shift + 24) & 31;
+    i++;
+  }
+}
+
+// The position of the first set lane of `m`, a mask of the 16 bytes at `at`; 0 when the caller
+// only asks whether there is one (`position` false), so that the lane is not worked out at all.
+function hit(at: usize, m: mask8x16, position: bool): i64 {
+  return position ? (at + (velt_simd_mask8x16_first(m) as usize)) as i64 : 0;
+}
+
+/** Searches longer than this go to `indexOfByteLong`, so the caller's code stays small. */
+const SHORT_SEARCH: usize = 208;
+
+/**
+ * First position at or after `start` holding `byte`, or -1: one vector first (most searches end
+ * within a few bytes), then four per step with one test for all of them, and the last bytes in a
+ * vector ending at the array's end, which may overlap bytes already seen (none of them matched,
+ * so its first match is past them). Over `SHORT_SEARCH` bytes, the same in a function of its
+ * own (`indexOfByteLong`).
+ */
+export function indexOfByte(d: u8[], byte: u8, start: usize): i64 {
+  const n = d.length;
+  if (n - start > SHORT_SEARCH) {
+    return indexOfByteLong(d, byte, start);
+  }
+  return indexOfByteFrom(d, byte, start, true);
+}
+
+/** `indexOfByte` of a long search, not inlined into its callers. */
+@noInline
+function indexOfByteLong(d: u8[], byte: u8, start: usize): i64 {
+  return indexOfByteFrom(d, byte, start, true);
+}
+
+/**
+ * Whether a byte at or after `start` is `byte`: `indexOfByte`'s loops without the matching lane's
+ * position, which a test `indexOfByte(…) >= 0` leaves to the optimizer to drop (LLVM 22 keeps it
+ * on the found path).
+ */
+export function includesByte(d: u8[], byte: u8, start: usize): bool {
+  const n = d.length;
+  if (n - start > SHORT_SEARCH) {
+    return includesByteLong(d, byte, start);
+  }
+  return indexOfByteFrom(d, byte, start, false) >= 0;
+}
+
+/** `includesByte` of a long search, not inlined into its callers. */
+@noInline
+function includesByteLong(d: u8[], byte: u8, start: usize): bool {
+  return indexOfByteFrom(d, byte, start, false) >= 0;
+}
+
+// `indexOfByte`'s loops; with `position` false a match is 0 (`includesByte`).
+@inline("always")
+function indexOfByteFrom(d: u8[], byte: u8, start: usize, position: bool): i64 {
+  const n = d.length;
+  const needle = velt_simd_u8x16_splat(byte);
+  let i = start;
+  if (n - i >= 16) {
+    const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+    if (velt_simd_mask8x16_any(m)) {
+      return hit(i, m, position);
+    }
+    i += 16;
+    while (i + 64 <= n) {
+      const m0 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+      const m1 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 16) as u64), needle);
+      const m2 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 32) as u64), needle);
+      const m3 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 48) as u64), needle);
+      const any = velt_simd_mask8x16_or(
+        velt_simd_mask8x16_or(m0, m1),
+        velt_simd_mask8x16_or(m2, m3),
+      );
+      if (velt_simd_mask8x16_any(any)) {
+        if (velt_simd_mask8x16_any(m0)) {
+          return hit(i, m0, position);
+        }
+        if (velt_simd_mask8x16_any(m1)) {
+          return hit(i + 16, m1, position);
+        }
+        if (velt_simd_mask8x16_any(m2)) {
+          return hit(i + 32, m2, position);
+        }
+        return hit(i + 48, m3, position);
+      }
+      i += 64;
+    }
+    while (i + 16 <= n) {
+      const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+      if (velt_simd_mask8x16_any(m)) {
+        return hit(i, m, position);
+      }
+      i += 16;
+    }
+    if (i < n) {
+      const last = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (n - 16) as u64), needle);
+      if (velt_simd_mask8x16_any(last)) {
+        return hit(n - 16, last, position);
+      }
+    }
+    return -1;
+  }
+  while (i < n) {
+    if (d[i] == byte) {
+      return i as i64;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * Last position before `end` (at most the array's length) holding `byte`, or -1: `indexOfByte`
+ * from the end. Under 16 bytes byte by byte, else in `lastIndexOfByteLong`.
+ */
+export function lastIndexOfByte(d: u8[], byte: u8, end: usize): i64 {
+  if (end >= 16) {
+    return lastIndexOfByteLong(d, byte, end);
+  }
+  let i = end;
+  while (i > 0) {
+    i--;
+    if (d[i] == byte) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+// The position of the last set lane of `m` (one is set), a mask of the 16 bytes at `at`.
+function lastHit(at: usize, m: mask8x16): i64 {
+  return (at + 63 - clz64(velt_simd_mask8x16_bitmask(m))) as i64;
+}
+
+/**
+ * `lastIndexOfByte` of 16 bytes or more: the vector ending at `end` first, then four per step
+ * with one test for all of them, then one at a time; the first bytes are a vector at 0, which
+ * may overlap bytes already seen (none of them matched, so its last match is before them).
+ */
+@noInline
+function lastIndexOfByteLong(d: u8[], byte: u8, end: usize): i64 {
+  const needle = velt_simd_u8x16_splat(byte);
+  let i = end - 16;
+  const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+  if (velt_simd_mask8x16_any(m)) {
+    return lastHit(i, m);
+  }
+  while (i >= 64) {
+    i -= 64;
+    const m0 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+    const m1 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 16) as u64), needle);
+    const m2 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 32) as u64), needle);
+    const m3 = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, (i + 48) as u64), needle);
+    const any = velt_simd_mask8x16_or(velt_simd_mask8x16_or(m0, m1), velt_simd_mask8x16_or(m2, m3));
+    if (velt_simd_mask8x16_any(any)) {
+      if (velt_simd_mask8x16_any(m3)) {
+        return lastHit(i + 48, m3);
+      }
+      if (velt_simd_mask8x16_any(m2)) {
+        return lastHit(i + 32, m2);
+      }
+      if (velt_simd_mask8x16_any(m1)) {
+        return lastHit(i + 16, m1);
+      }
+      return lastHit(i, m0);
+    }
+  }
+  while (i >= 16) {
+    i -= 16;
+    const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, i as u64), needle);
+    if (velt_simd_mask8x16_any(m)) {
+      return lastHit(i, m);
+    }
+  }
+  if (i > 0) {
+    const m = velt_simd_u8x16_eq(velt_simd_u8x16_load(d, 0), needle);
+    if (velt_simd_mask8x16_any(m)) {
+      return lastHit(0, m);
+    }
+  }
+  return -1;
+}

@@ -1,0 +1,3 @@
+interface VNode { type: string; n: number }
+const o: any = { name: "x" };
+try { const v: VNode = o; console.log(v.n); } catch (e) { console.log(String(e)); }

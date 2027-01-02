@@ -1,0 +1,7 @@
+class Options { debug = false; }
+function merge(target: Record<string, any>, extra: Record<string, any>): void {
+  for (const k of Object.keys(extra)) target[k] = extra[k];
+}
+const o = new Options();
+merge(o as any, JSON.parse('{"debug":true,"level":3}'));
+console.log(o.debug, Object.keys(o));

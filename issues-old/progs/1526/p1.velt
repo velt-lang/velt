@@ -1,0 +1,4 @@
+const out: number[][] = []; out[0] = [1]; out[out.length] = [2]; console.log(out);
+const it = ["a"].entries(); console.log(it.next(), it.next());
+class Box<T> { constructor(public v: T) {} } class In { n = 1; }
+class Svc { b = new Box(new In()); m = new Map([["a", 1]]); } const s = new Svc(); console.log(s.b.v.n, s.m.get("a"));

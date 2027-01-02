@@ -1,0 +1,6 @@
+b1.velt:2:3: error: an operator method has plain parameters: `[Symbol.index]` takes no optional, default or rest parameter
+
+b1.velt:5:13: error: `R`'s `[Symbol.index]` takes one key, not 3
+  = note: to index an element of an element, write `a[i][j]`
+  = note: in TypeScript `a[x, j]` is the comma operator: it evaluates `x` and reads `a[j]`; in Velt the commas in an index separate its keys, so write `a[(x, j)]`
+exit 1

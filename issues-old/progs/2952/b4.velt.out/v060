@@ -1,0 +1,10 @@
+b4.velt:1:27: error: package `sigx` is not a dependency (add it with `velt add sigx`)
+
+b4.velt:2:26: error: cannot find module `../api.server`
+  = note: tried `../api.server.velt`
+  = note: tried `../api.server.ts`
+  = note: tried `../api.server.tsx`
+  = note: tried `../api.server/index.velt`
+  = note: tried `../api.server/index.ts`
+  = note: tried `../api.server/index.tsx`
+exit 1

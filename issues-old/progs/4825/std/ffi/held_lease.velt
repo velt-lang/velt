@@ -1,0 +1,67 @@
+// velt/ffi (internal): `HeldLease<T>`, a lease moved into an async C call (#2187 step 6,
+// docs/internals/design/c-ffi.md "Buffers C keeps"). Sema writes an async C function's lease
+// parameter `p` as `const held = __holdLease(p)` before the call goes to the library's pool, and
+// the pool's closure passes `held.lease` and returns `held.done(<what C returned>)` (velt_sema
+// `collect/c_async.rs`): the closure owns the hold, so the block stays and counts as lent until C
+// is done, whatever happens to the task (released on the pool's thread right after C returns,
+// before the result wakes the task, or dropped unrun when the task leaves the queue).
+
+import { Lease } from "./lease";
+import { ReadonlyLease } from "./readonly_lease";
+import { Ptr } from "./ptr";
+import { blockLend, blockOfData, blockReturn } from "./pinned_block";
+
+/** A `PinnedBuffer`'s elements lent to an async C call until the call's closure is dropped. */
+export class HeldLease<T> {
+  #block: usize;
+  #ptr: Ptr<T>;
+
+  constructor(ptr: Ptr<T>) {
+    // SAFETY: a lease's address is a block's elements (`blockOfData` checks the header), and the
+    // lease's buffer holds the block until `blockLend` below makes this a holder too.
+    const b = unsafe { blockOfData(Ptr.addressOf<T>(ptr)) };
+    blockLend(b);
+    this.#block = b;
+    this.#ptr = ptr;
+  }
+
+  /** The lease, for a C function taking `Lease<T>`. */
+  get lease(): Lease<T> {
+    return { ptr: this.#ptr } as Lease<T>;
+  }
+
+  /** The lease, for a C function taking `ReadonlyLease<T>`. */
+  get readonlyLease(): ReadonlyLease<T> {
+    return { ptr: this.#ptr } as ReadonlyLease<T>;
+  }
+
+  /**
+   * Gives the lease back, as C returned `result`, and returns it: the pool's closure calls this
+   * before it gives the result to the waiting task, which may use the buffer at once.
+   */
+  done<R>(result: R): R {
+    this.#release();
+    return result;
+  }
+
+  #release(): void {
+    if (this.#block != 0) {
+      blockReturn(this.#block);
+      this.#block = 0;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.#release();
+  }
+}
+
+/** `lease` held for an async C call (sema's form of a `Lease<T>` argument). */
+export function holdLease<T>(lease: Lease<T>): HeldLease<T> {
+  return new HeldLease<T>(lease.ptr);
+}
+
+/** `lease` held for an async C call (sema's form of a `ReadonlyLease<T>` argument). */
+export function holdReadonlyLease<T>(lease: ReadonlyLease<T>): HeldLease<T> {
+  return new HeldLease<T>(lease.ptr);
+}

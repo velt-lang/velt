@@ -1,0 +1,5 @@
+// d8
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+const e: [string, number][] = [["a", 1]];
+const v: readonly (Iterable<[string, number]> | readonly Json[])[] = [e];
+console.log((v[0] as readonly Json[]).length);

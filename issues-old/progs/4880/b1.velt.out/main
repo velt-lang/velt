@@ -1,0 +1,4 @@
+b1.velt:7:23: error: cannot use `key` here: this call may modify `target` through another argument
+  --> b1.velt:7:12: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

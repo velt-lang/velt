@@ -1,0 +1,2 @@
+function wrap<E>(g: () => number throws E): () => number { return g; }
+console.log(wrap(() => 1)());

@@ -1,0 +1,4 @@
+b3.velt:20:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  --> b3.velt:27:3: but it is passed to a function value or an interface method here, which may keep it
+  = note: the function it is passed to may keep it and run it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+exit 1

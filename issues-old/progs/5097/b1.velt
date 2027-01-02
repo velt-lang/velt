@@ -1,0 +1,3 @@
+// without.velt
+import { ForeignLoop } from "velt/task";
+const s1: string = ForeignLoop.fd();

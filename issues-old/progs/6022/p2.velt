@@ -1,0 +1,8 @@
+enum F { R = 1, W = 2 }
+const f: F = F.R | F.W;
+console.log(f, F.R | F.W, f & F.W);
+const a: any = 1;
+enum En { A = 1 }
+try { throw 2; } catch (e) { if (typeof e === "number") console.log(e + 1); }
+const u: string | En = En.A; if (typeof u === "number") console.log(u + 1);
+const xs: En[] = [En.A]; const ys: number[] = xs; console.log(ys);

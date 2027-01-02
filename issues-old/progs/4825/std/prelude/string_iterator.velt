@@ -1,0 +1,48 @@
+// Prelude: `StringIterator`, the iterator of a string: one character (code point) per step.
+
+import { byteSlice } from "velt/lang/string/byte_slice";
+import { strAsciiWords, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { iteratorDone } from "velt/lang/iterator/done";
+
+/**
+ * The iterator of a string (TS's `StringIterator<string>`): one character (code point) per
+ * step, as a string.
+ *
+ * It walks the string's bytes, not its UTF-16 positions, so it translates no position (#2816).
+ * The bytes are canonical WTF-8 (rt_abi.md "Strings"): a surrogate pair is always one 4-byte
+ * sequence and a lone surrogate a 3-byte one, so a character is exactly one sequence, its length
+ * read from its lead byte.
+ */
+export class StringIterator implements IterableIterator<string>, IteratorObject<string> {
+  private text: string;
+  /** The byte offset of the next character. */
+  private pos: u64 = 0;
+
+  /** An iterator over the characters of `text`. */
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  /** The next character (code point) as a string, or a `done` result at the end. */
+  next(): IteratorResult<string> {
+    const at = this.pos;
+    if (at >= (strByteLen(this.text) as u64)) {
+      return iteratorDone();
+    }
+    const b = strByteAt(this.text, at);
+    if (b < 0x80) {
+      this.pos = at + 1;
+      return { value: strAsciiWords(b as u64, 0, 0, 1), done: false };
+    }
+    const n: u64 = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
+    this.pos = at + n;
+    // One code point: two units for four bytes (a pair), else one; the runtime counts nothing.
+    const units: u64 = n == 4 ? 2 : 1;
+    return { value: byteSlice(this.text, at, at + n, units), done: false };
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<string> {
+    return this;
+  }
+}

@@ -1,0 +1,102 @@
+// velt/task (internal): running a function and catching the Velt panic that unwinds out of it
+// (docs/internals/design/unwinding.md), for the executor's catch at a started promise and for
+// `catchPanic`.
+
+import { stateDrop } from "velt/lang/intrinsics";
+import { catchUnwind, catchUnwindAt } from "velt/lang/intrinsics/unwind";
+import {
+  caughtPanic,
+  catchesPanics,
+  enterCatch,
+  leaveCatch,
+  takePanic,
+} from "velt/lang/hooks/unwind";
+import { dropRecover, dropState } from "velt/lang/hooks/drop_queue";
+import { xferEndAll } from "velt/lang/hooks/transfer";
+
+/**
+ * Whether `catchVeltPanic` catches here: false where generated code doesn't catch (WebAssembly,
+ * Windows on arm64, the `velt dev` JIT), where a panic in `f` ends the process.
+ */
+export function canCatchPanics(): bool {
+  return catchesPanics();
+}
+
+/**
+ * Calls `f`; returns null when it returns, or the panic's message when a Velt panic unwound out
+ * of it (the message is printed to stderr when it happens, as an uncaught one is). What `f` was
+ * doing is abandoned, not undone: the frames it unwound drop what they owned (their cleanup
+ * pads; on Windows, where calls have none, they leak it), but a half-made change stays half made
+ * and a lock they held stays held. Any other exception passes through. Where generated code
+ * doesn't catch (WebAssembly, Windows on arm64, the `velt dev` JIT), `f` is called plainly and a panic in it ends the process as any other does.
+ */
+export function catchVeltPanic(f: () => void): string | null {
+  // SAFETY: the exception object is taken once, below.
+  const e = unsafe { catchPanicRaw(f) };
+  if (e == 0) {
+    return null;
+  }
+  // SAFETY: `e` is the exception `catchPanicRaw` returned, taken here once.
+  return unsafe { takePanic(e) };
+}
+
+/**
+ * `catchVeltPanic`, with the exception object itself in place of the message: 0 when `f`
+ * returned. Unsafe: the caller owns the object (`panicText` reads its message, `takePanic` reads
+ * and frees it).
+ */
+export unsafe function catchPanicRaw(f: () => void): usize {
+  if (!enterCatch()) {
+    f();
+    return 0;
+  }
+  const drops = dropState();
+  // SAFETY: the exception object goes to the caller, who owns it.
+  const e = unsafe { catchUnwind(f) };
+  leaveCatch();
+  if (e != 0) {
+    caughtPanic();
+    caught(drops);
+  }
+  return e;
+}
+
+/**
+ * `catchPanicRaw` of the function at address `code` (an `fnAddress` taking one pointer-sized
+ * number) called with `arg`, with no function value to call through. Unsafe: as
+ * `catchPanicRaw`, and `code` must be such an address.
+ */
+export unsafe function catchPanicAt(code: usize, arg: usize): usize {
+  if (!enterCatch()) {
+    // SAFETY: the caller's statement: `code` takes one pointer-sized number, returns nothing.
+    unsafe {
+      stateDrop(code, arg);
+    }
+    return 0;
+  }
+  const drops = dropState();
+  // SAFETY: the exception object goes to the caller, who owns it.
+  const e = unsafe { catchUnwindAt(code, arg) };
+  leaveCatch();
+  if (e != 0) {
+    caughtPanic();
+    caught(drops);
+  }
+  return e;
+}
+
+/**
+ * After a caught panic: the state the panicked code left open on this thread is closed; `drops` is
+ * the drop state word when the catch began.
+ */
+function caught(drops: u32) {
+  // A panic in a drop (a `[Symbol.dispose]()`) left the depth of bounded drop nesting up, and
+  // maybe values queued: the depth goes back to the catch's, and the queue is dropped.
+  dropRecover(drops);
+  // A panic inside a transfer (a value going to `spawn` that can't, a copy that failed) left its
+  // depth up: every later transfer of this thread would nest in it. `f` runs as user code, where
+  // the depth is 0 (a transfer suspends around the user code it calls), so what is open is closed:
+  // its copies are forgotten and the references it deferred released, which belonged to the
+  // transfer, not to the abandoned frames.
+  xferEndAll();
+}

@@ -1,0 +1,42 @@
+// velt/net/udp (internal): the UDP functions where the executor in Velt doesn't run (the default
+// variant of `#net-udp`, std/imports.velt: WebAssembly), with the names and signatures of the
+// `std-scheduler` variant (std/net/udp/udp_sched.velt). No runtime has sockets there: `bind`
+// fails with `ENOTSUP`, and no handle is open.
+
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+
+/** A received datagram and its sender (`"ip:port"`). */
+export struct RawDatagram {
+  data: u8[];
+  addr: string;
+}
+
+/** The status of a closed handle. */
+function closed(): IoStatus {
+  return { code: 16, message: "handle is closed" };
+}
+
+export async function udpBind(addr: string): Promise<IoResult<u64>> {
+  return { code: 12, message: "operation not supported on this platform", value: 0 };
+}
+
+export function udpPort(u: u64): u32 {
+  return 0;
+}
+
+export async function udpSendTo(u: u64, data: u8[], addr: string): Promise<IoResult<u64>> {
+  const st = closed();
+  return { code: st.code, message: st.message, value: 0 };
+}
+
+export async function udpRecvFrom(u: u64, max: u64): Promise<IoResult<RawDatagram>> {
+  const st = closed();
+  return { code: st.code, message: st.message, value: { data: [], addr: "" } };
+}
+
+export function udpSetBroadcast(u: u64, on: bool): IoStatus {
+  return closed();
+}
+
+export function udpClose(u: u64) {}

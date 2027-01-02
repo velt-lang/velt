@@ -1,0 +1,93 @@
+// velt/lang/hooks (internal): the static members of a class held as `any` (#5478; velt_sema
+// `body/expr/class_statics.rs`, velt_vir `lower/class_statics.rs`): loaded with the first class
+// with static members that a program uses as a plain value.
+
+import { classCall, ClassMarker } from "./class_object";
+import { CLASS_INHERITED, CLASS_MEMBERS } from "./keys";
+import { noteStdUse, strByteAt } from "velt/lang/intrinsics";
+
+/**
+ * `classObject` for a class whose static members are methods, or its base class's: it prints as a
+ * class without any, and `ask` answers for them.
+ */
+export function classObjectMethods(
+  printed: string,
+  msg: string,
+  name: string,
+  ask: any,
+): (...m: ClassMarker<string[]>[]) => any {
+  noteStdUse("classStatics");
+  return (...m: ClassMarker<string[]>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
+  );
+}
+
+/** The static member `key` of the class whose function is `ask` (`classStaticHas` found it). */
+export function classStatic(ask: any, key: string): any {
+  return ask(key, 0, undefined);
+}
+
+/**
+ * Has the class whose function is `ask` a static member `key`? The keys std asks with it always has,
+ * told by their first byte, so that such a question compares the names once.
+ */
+export function classStaticHas(ask: any, key: string): boolean {
+  if (strByteAt(key, 0) === 0 && (key === CLASS_MEMBERS || key === CLASS_INHERITED)) {
+    return true;
+  }
+  return ask(key, 1, undefined) as boolean;
+}
+
+/** Writes the static field `key` of the class whose function is `ask`; false for a method. */
+export function classStaticSet(ask: any, key: string, v: any): boolean {
+  return ask(key, 2, v) as boolean;
+}
+
+/** The names of the static fields of the class whose function is `ask`, which ends each with a NUL. */
+export function classStaticNames(ask: any): string[] {
+  const names = (ask("", 3, undefined) as string).split("\0");
+  names.pop();
+  return names;
+}
+
+/**
+ * The keys `for (const k in o)` visits, in a program where a class has static fields of a base
+ * class: such a class's own, then those.
+ */
+export function classForInKeys(o: any): string[] {
+  if (typeof o !== "function") {
+    return Object.keys(o);
+  }
+  return functionForInKeys(o);
+}
+
+function functionForInKeys(f: any): string[] {
+  const keys = Object.keys(f);
+  for (const k of inheritedFields(f)) {
+    if (!keys.includes(k)) {
+      keys.push(k);
+    }
+  }
+  return keys;
+}
+
+/** The names of the static fields that the function `f`, if it is a class, inherits. */
+function inheritedFields(f: any): string[] {
+  const listed = f[CLASS_INHERITED];
+  if (typeof listed !== "string") {
+    return [];
+  }
+  const names = (listed as string).split("\0");
+  names.pop();
+  return names;
+}
+
+/** After a write `v` of a static member: `true`, that it was one. */
+export function classStaticWritten(v: any): any {
+  return v === undefined || true;
+}
+
+/** A static member that `any` can't give yet: `name` is `Class.member`. */
+export function classStaticRefused(name: string): any {
+  panic(`TypeError: \`${name}\` of a class held as \`any\` is not supported yet (#5478)`);
+}

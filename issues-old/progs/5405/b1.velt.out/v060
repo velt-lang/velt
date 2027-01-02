@@ -1,0 +1,5 @@
+b1.velt:2:28: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+b1.velt:2:43: error: expected a tuple of type `[string, _]` (2 elements)
+exit 1

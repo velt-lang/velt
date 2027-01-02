@@ -1,0 +1,4 @@
+interface R { n: number }
+const o: any = { n: 1, e: 0 };
+const r: R = o; r.n = 5;
+console.log({ ...r });

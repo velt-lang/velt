@@ -1,0 +1,4 @@
+function keep<T>(v: T): T { const q = v; console.log(typeof q); return v; }
+const m = new Mutex(0);
+const a = keep(m);
+console.log(m.with((n) => { n += 1; return n; }), a.with((n) => { n += 1; return n; }));

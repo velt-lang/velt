@@ -1,0 +1,2 @@
+p3.velt:4:14: error: cannot cast `[B, B]` as `(A | B)[]`
+exit 1

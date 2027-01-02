@@ -1,0 +1,6 @@
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError
+exit 0

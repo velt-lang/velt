@@ -1,0 +1,11 @@
+@inline("always")
+function changedBack<T>(was: any, n: any, now: T): bool {
+  if (was !== n) {
+    return true;
+  }
+  if (needsDrop(now) || n !== 0) {
+    return false;
+  }
+  const held: any = was as T;
+  return !Object.is(n, held);
+}

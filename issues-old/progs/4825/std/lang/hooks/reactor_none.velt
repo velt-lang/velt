@@ -1,0 +1,156 @@
+// velt/lang/hooks (internal): the executor's reactor where none is wired up yet (Windows' AFD
+// over an IOCP port is #2649 step 2's: owner decision (c)): no sockets (`SUPPORTED` false, so
+// velt/net keeps the runtime's), and the worker's idle wait spins until another thread wakes it.
+
+import { addressAtomicLoad, atomicSpinHint } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+
+/** Does this OS have the reactor? Not here: sockets stay the runtime's. */
+export const SUPPORTED: bool = false;
+
+export const EAGAIN: i32 = 11;
+export const EINPROGRESS: i32 = 115;
+export const EINTR: i32 = 4;
+/** A send on a stream whose peer is gone. */
+export const EPIPE: i32 = 32;
+/** `CLOCK_MONOTONIC`. */
+export const MONOTONIC: i32 = 1;
+/** `send`'s flags. */
+export const SEND_FLAGS: i32 = 0;
+/** `socket`'s extra type flags. */
+export const SOCKET_FLAGS: i32 = 0;
+/** `sysconf`'s name of the online cores (`_SC_NPROCESSORS_ONLN`; 0: none). */
+export const SC_NPROCESSORS_ONLN: i32 = 0;
+/** `pthread_attr_setdetachstate`'s detached state (`PTHREAD_CREATE_DETACHED`; 0: no pthreads). */
+export const PTHREAD_CREATE_DETACHED: i32 = 0;
+
+/** No `errno` to read here: 0. */
+export function errno(): i32 {
+  return 0;
+}
+
+/** A new reactor: its block, a word a wake sets. */
+export function open(): usize {
+  return m.lastingZeroed(16);
+}
+
+/** No sockets here: ENOTSUP's place, -1. */
+export function add(r: usize, fd: i32, source: usize): i32 {
+  return -1;
+}
+
+/** No sockets here: nothing to take out. */
+export function del(r: usize, fd: i32): void {}
+
+/** Spins until a wake (any timeout waits as long); no events. */
+export function wait(r: usize, timeoutMs: i64): usize {
+  if (timeoutMs === 0) {
+    return 0;
+  }
+  // SAFETY: the block's first word, changed atomically.
+  while (unsafe { addressAtomicLoad<u32>(r, "seqcst") } === 0) {
+    atomicSpinHint();
+  }
+  m.store32(r, 0);
+  return 0;
+}
+
+/** No events: 0. */
+export function source(r: usize, i: usize): usize {
+  return 0;
+}
+
+/** No events: 0. */
+export function bits(r: usize, i: usize): u32 {
+  return 0;
+}
+
+/** Wakes the worker spinning in `wait` (from any thread). */
+export function wake(r: usize): void {
+  m.store32(r, 1);
+}
+
+/** No sockets here: -1. */
+export function accept(fd: i32, addr: usize, len: usize): i32 {
+  return -1;
+}
+
+/** No sockets here: -1. */
+export function prepare(fd: i32): i32 {
+  return -1;
+}
+
+/** No OS wait here: returns at once (the caller spins). */
+export function wordWait(word: usize, expected: u32): void {}
+
+/** Nothing sleeps here. */
+export function wordWake(word: usize): void {}
+
+/** No threads to wait for: returns at once. */
+export function wordWaitFor(word: usize, expected: u32, us: u32): void {}
+
+/** No thread clock here: 0. */
+export function threadClock(): u64 {
+  return 0;
+}
+
+/** No thread clock here: 0 (unknown). */
+export function threadCpu(c: u64): u64 {
+  return 0;
+}
+
+/** Does `exitFd` give a descriptor to close? No: no child's exit is watched here. */
+export const EXIT_FD_OWNED: bool = false;
+
+/** No exit to watch here: -1. */
+export function exitFd(pid: i32): i32 {
+  return -1;
+}
+
+/** No exit to watch here: `ENOSYS`. */
+export function watchExit(r: usize, exit: i32, source: usize): i32 {
+  return 38;
+}
+
+/** `watchExit`'s answer for a child that has exited already (never here). */
+export const EXITED: i32 = -1;
+
+/** `posix_spawnattr_setflags`' extra flags for a child process: none here. */
+export const SPAWN_FLAGS: i16 = 0;
+
+/** No pipes here: -1. */
+export function pipeCloexec(fds: usize): i32 {
+  return -1;
+}
+
+/** Nothing to keep here. */
+export function spawnInherit(fa: usize, fd: i32): void {}
+
+/** Does an operation that finds a socket not ready call `rearm`? No: events come by edge. */
+export const REARMS: bool = false;
+
+/**
+ * Must a socket leave the reactor before it closes (`del`)? No: a closed descriptor leaves it by
+ * itself, with no event of it still to come.
+ */
+export const DEREGISTERS: bool = false;
+
+/** Nothing to ask again: the next edge reports the socket ready (0: no error). */
+export function rearm(r: usize, fd: i32, source: usize, bits: u32): i32 {
+  return 0;
+}
+
+/**
+ * Can a reactor wait in another (`nest`)? No: each worker waits in its own (sched_lead.velt).
+ */
+export const NESTS: bool = false;
+
+/** Not supported here (`NESTS`): an error. */
+export function nest(outer: usize, inner: usize, tag: usize): i32 {
+  return -1;
+}
+
+/** Not supported here (`NESTS`): an error. */
+export function rearmNest(outer: usize, inner: usize, tag: usize): i32 {
+  return -1;
+}

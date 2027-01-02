@@ -1,0 +1,5 @@
+const none: Error | null = null;
+function k(): void throws unknown { throw none; }
+try { k(); } catch (x) { console.log(x === null, x, typeof x, x == null); }
+const u: unknown = none;
+console.log(u === null);

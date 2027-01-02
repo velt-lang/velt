@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot convert a Symbol value to a string
+exit 1

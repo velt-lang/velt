@@ -1,0 +1,12 @@
+type One = { value: string; told: (now: string) => void };
+type Many = { values: string[]; told: (now: string[]) => void };
+
+function Pick(p: One): JSX.Element;
+function Pick(p: Many): JSX.Element;
+function Pick(_: any): JSX.Element {
+  return <p>picked</p>;
+}
+
+const called = Pick({ values: ["a"], told: (now) => console.log(now.length) });
+const written = <Pick values={["a"]} told={(now) => console.log(now.length)} />;
+console.log(called !== null, written !== null);

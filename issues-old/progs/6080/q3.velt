@@ -1,0 +1,2 @@
+function g<T>(x: string | T[]) { return x.length + " " + String(x[0]); }
+console.log(g("ab"), g([1]));

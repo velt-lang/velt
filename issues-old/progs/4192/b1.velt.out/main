@@ -1,0 +1,2 @@
+panic: TypeError: this.box is read before the constructor assigns it at b1.velt:6:16
+exit 101

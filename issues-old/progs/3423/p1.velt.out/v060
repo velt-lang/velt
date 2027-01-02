@@ -1,0 +1,2 @@
+p1.velt:2:20: error: `Buffer.from` is not a static method
+exit 1

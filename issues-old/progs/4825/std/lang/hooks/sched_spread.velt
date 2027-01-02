@@ -1,0 +1,424 @@
+// velt/lang/hooks (internal): when the executor in Velt uses another worker (sched.velt, #2649
+// step 3), ported in #2706 from the runtime's executor (its spread.rs and worker.rs; that
+// executor was deleted in #2649 D1).
+//
+// Work stays on the worker that made it: on a core that keeps up, spreading only adds
+// cross-thread wakes and splits the writes it could batch (#717). So a worker measures how long
+// its tasks wait. Every `HELP` polls, and when it runs out of work, it notes its queue's length;
+// at the end of each `WINDOW` it estimates the delay of its queue as the mean length noted times
+// the mean time of a task poll (wall time while awake). From `TARGET` on, or when it was awake
+// for nearly all of the window (`SATURATED`) with input waiting, it offers half of its queue to
+// the sleeping worker that did least, which takes the tasks over (their sockets follow them:
+// sched_io_table.velt). What counts is input; the whole queue once polls are long (`HEAVY`).
+//
+// A worker that runs out of work takes what is offered (its own offer first: what no helper
+// took comes back), then borrows half of the input waiting on an awake worker with at least
+// `BORROW_MIN` waiting, as tokio's work stealing does: the borrowed tasks keep their home (their
+// sockets stay registered there, their next wake goes there). Pinned tasks and tasks anchored to
+// their worker (sched_task.velt `ANCHORED`) are never borrowed; an offer takes an anchored one
+// only with its sleeps (sched_sleep_carry.velt), never one anchored for good (`FIXED`).
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
+import * as q from "./sched_queue";
+import * as sl from "./sched_sleep";
+import * as sc from "./sched_sleep_carry";
+import * as tq from "./sched_take";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+import * as workers from "./sched_workers";
+import * as ta from "./sched_turn_ack";
+import * as tt from "./sched_turn_transit";
+
+/** How long each measurement runs (nanoseconds). */
+export const WINDOW: usize = 10000000;
+/** The delay from which a worker takes on a helper (nanoseconds). */
+const TARGET: usize = 200000;
+/** The share of a window (percent) a worker must be awake for, with input waiting, to be saturated. */
+const SATURATED: usize = 95;
+/** Mean time per task poll from which all waiting tasks count, not only input (nanoseconds). */
+const HEAVY: usize = 20000;
+/** Task polls between two looks at the spread, about (`nextLook`). */
+export const HELP: usize = 16;
+/** Looks at the spread at most between two reads of the clock while a window runs. */
+const SKIP_MAX: usize = 8;
+/** Input waiting on a worker from which a worker that ran out of work borrows half. */
+export const BORROW_MIN: usize = 2;
+/**
+ * The polls a worker runs before workers try to borrow from it again when the older half of its
+ * input, which a borrower takes, was all pinned or anchored: a server's connections, pinned to
+ * the workers in turn, are never borrowed, and each try held the busy worker's queue lock while
+ * it waited for it.
+ */
+const NOBORROW_POLLS: usize = 32;
+
+/** The clock of the spread: nanoseconds since the process started. */
+@inline("always")
+export function now(): usize {
+  return sl.clock() as usize;
+}
+
+/**
+ * The polls until a worker that ran `polls` looks at the spread again: 12 to 19, `HELP` or nearly
+ * on average. Not the same number each time: a load that repeats every 112 polls was looked at in
+ * the same 7 places each time, and where none of them had input waiting, a worker busy without a
+ * pause kept all of it while the others slept.
+ */
+@inline("always")
+export function nextLook(polls: usize): usize {
+  return HELP - 4 + ((polls / HELP + polls / 256 + polls / 4096) & 7);
+}
+
+/** Notes worker `e`'s queue lengths, input and all, in its window. */
+export function saw(e: usize, input: usize, all: usize): void {
+  t.bump(e + t.E_W_INPUT, input);
+  t.bump(e + t.E_W_ALL, all);
+  t.bump(e + t.E_W_NOTED, 1);
+}
+
+/** Counts `ns` nanoseconds worker `e` slept in its window. */
+export function slept(e: usize, ns: usize): void {
+  t.bump(e + t.E_W_SLEPT, ns);
+}
+
+/**
+ * Once worker `e`'s window is over (at `nowNs`, after `polls` polls): whether its queue's delay
+ * reached `TARGET` or it was saturated (the next window starts); false while it runs.
+ */
+function windowEnd(e: usize, nowNs: usize, polls: usize): bool {
+  const started = m.ld(e + t.E_W_START);
+  const wall = nowNs > started ? nowNs - started : 0;
+  const p0 = m.ld(e + t.E_W_POLLS);
+  if (wall < WINDOW) {
+    // The looks until the clock is read again: half of those the window's rest takes at the
+    // polls' pace so far (sleeps count in it, so the estimate errs short), at most `SKIP_MAX`.
+    const ran = polls > p0 ? polls - p0 : 0;
+    if (ran !== 0 && wall !== 0) {
+      const skip = ((WINDOW - wall) * ran) / wall / 2 / HELP;
+      m.st(e + t.E_W_SKIP, skip < SKIP_MAX ? skip : SKIP_MAX);
+    }
+    return false;
+  }
+  const ran = polls > p0 + 1 ? polls - p0 : 1;
+  const sleptNs = m.ld(e + t.E_W_SLEPT);
+  const awake = wall > sleptNs ? wall - sleptNs : 0;
+  const perPoll = awake / ran;
+  const sum = perPoll >= HEAVY ? m.ld(e + t.E_W_ALL) : m.ld(e + t.E_W_INPUT);
+  const noted = m.ld(e + t.E_W_NOTED);
+  const waiting = sum / (noted === 0 ? 1 : noted);
+  const queued = perPoll * waiting;
+  m.st(e + t.E_W_START, nowNs);
+  m.st(e + t.E_W_POLLS, polls);
+  m.st(e + t.E_W_INPUT, 0);
+  m.st(e + t.E_W_ALL, 0);
+  m.st(e + t.E_W_NOTED, 0);
+  m.st(e + t.E_W_SLEPT, 0);
+  const saturated = awake * 100 >= wall * SATURATED && waiting >= 1;
+  return queued >= TARGET || saturated;
+}
+
+/**
+ * Every `HELP` polls of worker `e` (with other workers): publishes its work and queue length,
+ * notes its queue in the window, and once the window shows its tasks wait too long, offers half
+ * of them to a sleeping worker.
+ */
+@noInline
+export function maybeHelp(e: usize, mode: u32): void {
+  q.lock(e, mode);
+  const input = q.input(e);
+  const all = q.len(e);
+  q.unlock(e, mode);
+  const polls = m.ld(e + t.E_POLLS);
+  m.st(e + t.E_WORK, polls);
+  m.swap(e + t.E_QUEUED, all);
+  saw(e, input, all);
+  const skip = m.ld(e + t.E_W_SKIP);
+  if (skip !== 0) {
+    // Skipped until the monitor's next tick (seen at a poll's start): polls that turn slow
+    // after fast ones end the window a tick and `HELP` polls late at most.
+    if (m.ld(e + t.E_PROGRESS) === m.ld(e + t.E_W_TICK)) {
+      m.st(e + t.E_W_SKIP, skip - 1);
+      return;
+    }
+    m.st(e + t.E_W_SKIP, 0);
+  }
+  m.st(e + t.E_W_TICK, m.ld(e + t.E_PROGRESS));
+  if (!windowEnd(e, now(), polls) || all < 2) {
+    return;
+  }
+  const helper = helperOrNew(e);
+  if (helper !== 0) {
+    offer(e, mode, helper);
+  }
+}
+
+/** Publishes what other threads read of worker `e` before it idles: its work, its queue's length. */
+export function publishIdle(e: usize): void {
+  m.st(e + t.E_WORK, m.ld(e + t.E_POLLS));
+  m.swap(e + t.E_QUEUED, 0);
+}
+
+/** The sleeping worker (not `e`) that did least: one with nothing to do; 0 when none sleeps. */
+export function sleepingHelper(e: usize): usize {
+  const g = t.main();
+  const n = m.load(g + t.E_STARTED);
+  let best: usize = 0;
+  let least: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    // Not a spare retiring or retired (sched_relax.velt): it would hand the tasks back.
+    if (w === e || m.load32(w + t.E_PARK) !== 1 || (m.load32(w + t.E_RETIRED) & t.R_AWAY) !== 0) {
+      continue;
+    }
+    const work = m.ld(w + t.E_WORK);
+    if (best === 0 || work < least) {
+      best = w;
+      least = work;
+    }
+  }
+  return best;
+}
+
+/**
+ * Whether a configured worker has not started yet (sched_workers.velt `startNext`): one that
+ * `helperOrNew` can start.
+ */
+export function canStart(): bool {
+  const g = t.main();
+  return m.load(g + t.E_STARTED) < m.ld(g + t.E_COUNT);
+}
+
+/**
+ * A helper for worker `e`'s tasks: the sleeping worker that did least (`sleepingHelper`), else the
+ * next configured worker, whose thread starts now; 0 when none sleeps and all run.
+ */
+export function helperOrNew(e: usize): usize {
+  const s = sleepingHelper(e);
+  if (s !== 0 || !canStart()) {
+    return s;
+  }
+  const g = t.main();
+  return workers.startNext(g, m.ld(g + t.E_COUNT), m.load(g + t.E_TICKS), false);
+}
+
+/**
+ * Offers half of worker `e`'s waiting tasks (not pinned ones, nor anchored ones unless they can
+ * carry their sleeps: sched_sleep_carry.velt) and wakes `helper`.
+ */
+function offer(e: usize, mode: u32, helper: usize): void {
+  q.lock(e, mode);
+  let k = tq.takeHalf(e, false, sc.canCarry(e));
+  q.unlock(e, mode);
+  if (k === 0) {
+    return;
+  }
+  // Pushed oldest first: the helper's `steal` takes them in the order they waited.
+  k = q.reverse(k);
+  sc.carry(e, k);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.pushStack(e + t.E_OFFER, k, t.T_NEXT);
+    k = next;
+  }
+  // Its own offer, which its acknowledgement marks (sched_turn_ack.velt).
+  ta.stayed();
+  wk.unpark(helper);
+}
+
+/**
+ * Worker `e` finds its own offer there at an I/O tick (sched_tick.velt), its newest task `top`.
+ * Only a worker out of work takes an offer (`steal`): the helper woken for it may have found work
+ * of its own first, and while every worker stays busy nothing takes it, its tasks never polled.
+ * An offer gets a tick to be taken (`E_OFFER_SEEN`: the top seen at the last one); one still
+ * there a tick later wakes a sleeping worker for it again or, with none asleep, `e` takes it back.
+ */
+@noInline
+export function reclaim(e: usize, top: usize): void {
+  if (m.ld(e + t.E_OFFER_SEEN) !== top) {
+    m.st(e + t.E_OFFER_SEEN, top);
+    return;
+  }
+  const h = helperOrNew(e);
+  if (h !== 0) {
+    wk.unpark(h);
+    return;
+  }
+  steal(e);
+}
+
+/**
+ * Worker `e`, out of work, takes over what a worker offers (its own offer first): whether there
+ * was anything. The tasks' home becomes `e`. Inlined into the idle loop (sched_loop.velt `idle`),
+ * as `borrow` is, as LLVM did on its own before the offers carried sleeps (#3097).
+ */
+@inline("always")
+export function steal(e: usize): bool {
+  const g = t.main();
+  const n = m.load(g + t.E_STARTED);
+  for (let j: usize = 0; j <= n; j++) {
+    const w = j === 0 ? e : t.worker(j - 1);
+    if (j !== 0 && w === e) {
+      continue;
+    }
+    if (m.load(w + t.E_OFFER) !== 0 && stealFrom(e, w)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Worker `e` takes over worker `w`'s offer (`steal`): whether there was anything. */
+@inline("always")
+export function stealFrom(e: usize, w: usize): bool {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
+  const k = q.reverse(tt.takeAway(w, t.E_OFFER));
+  if (k === 0) {
+    return false;
+  }
+  stolen(e, k, moving);
+  return true;
+}
+
+/** Worker `e` queues chain `k`, an offer it took after `leaving` gave `moving` (`stealFrom`). */
+@inline("always")
+export function stolen(e: usize, k: usize, moving: usize): void {
+  const mode = modeOf(e);
+  q.lock(e, mode);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    m.st(k + t.T_HOME, e);
+    ta.carried(moving, k, e);
+    q.pushRest(e, k, mode);
+    k = next;
+  }
+  q.unlock(e, mode);
+  ta.landed(moving);
+}
+
+/**
+ * Takes the older half of worker `w`'s input for a borrower (`w`'s queue locked; the slot stays),
+ * a chain newest first, or 0. When that half held tasks and all of them were pinned or anchored,
+ * borrowers leave `w` alone for its next `NOBORROW_POLLS` polls (`E_NOBORROW`).
+ */
+export function lend(w: usize): usize {
+  if (m.ld(w + t.E_ILEN) / 2 === 0) {
+    return 0;
+  }
+  const k = tq.takeHalfInput(w);
+  if (k === 0) {
+    m.st(w + t.E_NOBORROW, m.ld(w + t.E_POLLS) + NOBORROW_POLLS);
+  }
+  return k;
+}
+
+/**
+ * Worker `e`, out of work, runs half of the input waiting on another awake worker (at least
+ * `BORROW_MIN` waiting), so a request waits for any core, not for its own worker's next time
+ * slice. The tasks keep their home: borrowing moves nothing for good. Sleeping workers lend
+ * nothing, so light load stays on one worker. Whether it borrowed anything.
+ */
+@inline("always")
+export function borrow(e: usize): bool {
+  const g = t.main();
+  const n = m.load(g + t.E_STARTED);
+  const me = m.ld(e + t.E_INDEX);
+  for (let j: usize = 1; j < n; j++) {
+    const w = t.worker((me + j) % n);
+    if (m.load32(w + t.E_PARK) === 1 || m.load(w + t.E_QUEUED) < BORROW_MIN) {
+      continue;
+    }
+    // Plain reads of its own counts: a hint (a late one costs one look more or less).
+    if (m.ld(w + t.E_POLLS) < m.ld(w + t.E_NOBORROW) || !q.tryLock(w)) {
+      continue;
+    }
+    if (borrowFrom(e, w)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Worker `e` runs half of the input of worker `w`, whose queue it locked (`borrow`), and unlocks
+ * it: whether it borrowed anything.
+ */
+@inline("always")
+export function borrowFrom(e: usize, w: usize): bool {
+  // The turn's work (sched_turn_ack.velt).
+  const moving = ta.leaving();
+  const k = lend(w);
+  m.store32(w + t.E_QLOCK, 0);
+  if (k === 0) {
+    return false;
+  }
+  borrowed(e, q.reverse(k), moving);
+  return true;
+}
+
+/** Worker `e` queues chain `k`, input it borrowed after `leaving` gave `moving` (`borrowFrom`). */
+@inline("always")
+export function borrowed(e: usize, k: usize, moving: usize): void {
+  const mode = modeOf(e);
+  q.lock(e, mode);
+  while (k !== 0) {
+    const next = m.ld(k + t.T_NEXT);
+    ta.carried(moving, k, e);
+    q.pushIo(e, k);
+    k = next;
+  }
+  q.unlock(e, mode);
+  ta.landed(moving);
+}
+
+/**
+ * The task being polled on this thread makes per-worker timer state (a sleep, a wait with a
+ * deadline): it is anchored to this worker (until an offer carries it with its sleeps), its
+ * home if it ran here off its home (no wake can queue it while it runs, so its home may change now).
+ */
+export function anchor(): void {
+  const e = t.exec();
+  if (e === 0) {
+    return;
+  }
+  const k = m.ld(e + t.E_CURRENT);
+  if (k === 0 || t.has(k, t.ANCHORED)) {
+    return;
+  }
+  anchorTo(e, k);
+}
+
+/** `anchor` on worker `e`, which the caller has at hand (sched_sleep.velt `sleepPoll`). */
+@inline("always")
+export function anchorOn(e: usize): void {
+  const k = m.ld(e + t.E_CURRENT);
+  if (k !== 0 && !t.has(k, t.ANCHORED)) {
+    anchorTo(e, k);
+  }
+}
+
+/**
+ * As `anchor`, for good (`FIXED`): a wait whose deadline lives in this worker's I/O block, or an
+ * unref'd timer's look; an offer never carries such a task.
+ */
+export function anchorFixed(): void {
+  const e = t.exec();
+  if (e === 0) {
+    return;
+  }
+  const k = m.ld(e + t.E_CURRENT);
+  if (k === 0 || t.has(k, t.FIXED)) {
+    return;
+  }
+  t.flags(k, t.FIXED, 0);
+  anchorTo(e, k);
+}
+
+@noInline
+function anchorTo(e: usize, k: usize): void {
+  t.flags(k, t.ANCHORED, 0);
+  if (m.ld(k + t.T_HOME) !== e) {
+    m.st(k + t.T_HOME, e);
+  }
+}

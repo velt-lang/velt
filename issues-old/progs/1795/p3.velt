@@ -1,0 +1,1 @@
+interface H { "content-type": string; "x-id"?: number } const h: H = { "content-type": "a" }; h["x-id"] = 4; console.log(h["content-type"], h["x-id"], h);

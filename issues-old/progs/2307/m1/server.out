@@ -1,0 +1,2 @@
+up
+request handler failed: TypeError: Invalid URL: http://[::1/f.txt

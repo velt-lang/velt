@@ -1,0 +1,9 @@
+const r: Record<string, number | string> = { a: 1 };
+let t = 0;
+for (const k in r) {
+  const v = r[k];
+  if (typeof v === "number") {
+    t += v;
+  }
+}
+console.log(t); // Node: 1

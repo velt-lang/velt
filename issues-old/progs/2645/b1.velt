@@ -1,0 +1,1 @@
+function f<T extends A | B>(t: T): string { const u: A | B = t; return u.kind; }

@@ -1,0 +1,4 @@
+class Even { static [Symbol.hasInstance](x: number): boolean { return x % 2 === 0; } }
+console.log((2 as any) instanceof Even);
+class Tagged { get [Symbol.toStringTag](): string { return "Tagged"; } }
+console.log(String(new Tagged()));

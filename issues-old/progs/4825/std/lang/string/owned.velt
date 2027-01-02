@@ -1,0 +1,27 @@
+// velt/lang/string (internal): a copy of a string that owns its bytes (#2196 track K): a borrowed
+// string, the static form (`w2` 0: a view of bytes another string or the program's data holds,
+// such as a JSON object key pointing into the text being parsed, or `strBorrowedWords`'s), is
+// copied into a string of its own; an inline or heap string is shared, as any copy of a string.
+// For a value kept after the memory it may borrow from is gone.
+
+import {
+  hookCall,
+  share,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { pushText } from "velt/lang/string/builder_push";
+
+/** `s`, owning its bytes: a borrowed string copied (an inline one when short), any other shared. */
+export function ownedText(s: string): string {
+  if (strWord2(s) != 0) {
+    return share(s);
+  }
+  const n = strByteLen(s) as u64;
+  const ascii = (strLen(s) as u64) == n;
+  let b: string = hookCall("strbuf_new", n);
+  pushText(b, strDataAddress(s) as u64, ascii ? n | (n << 32) : n);
+  return hookCall("strbuf_finish", b);
+}

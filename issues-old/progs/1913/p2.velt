@@ -1,0 +1,13 @@
+type V = { kind: "v"; props: number; name: string };
+type W = { kind: "w" };
+type U = V | W;
+function t(c: U) {
+  let n = 1;
+  try { n -= (c as V).props; console.log(n); } catch (e) { console.log("threw1"); }
+  try { console.log(-(c as V).props > 0); } catch (e) { console.log("threw2"); }
+  try { console.log((c as V).name < "m"); } catch (e) { console.log("threw3"); }
+  try { switch ((c as V).kind) { case "v": console.log("v"); break; default: console.log("other"); } } catch (e) { console.log("threw4"); }
+}
+t({ kind: "w" });
+function u(arr: (U | null)[]) { try { console.log((arr[0] as V)?.kind); } catch (e) { console.log("threw5"); } }
+u([null]);

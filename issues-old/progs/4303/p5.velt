@@ -1,0 +1,4 @@
+function fail(s: string): never { throw new Error(s); }
+const c = process.argv.length < 99;
+const f = c ? (s: string) => s.length : (s: string) => { fail(s); };
+console.log(f("ab"));

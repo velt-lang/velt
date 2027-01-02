@@ -1,0 +1,8 @@
+import { listen } from "velt/net";
+async function main() {
+  const a = await listen("127.0.0.1:0");
+  const b = await listen("127.0.0.1:0");
+  console.log("same port", a.port === b.port);
+  try { await listen("127.0.0.1:" + a.port); console.log("second ok"); } catch (e) { console.log("second", String(e)); }
+}
+main();

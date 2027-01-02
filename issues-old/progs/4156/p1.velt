@@ -1,0 +1,17 @@
+class Node { name: string; parent: weak Node | null = null; constructor(name: string) { this.name = name; } }
+function main() {
+  const root = new Node("root");
+  const b = new Node("b");
+  b.parent = b.parent ?? root;
+  console.log(b.parent?.name ?? "-");
+  const c = new Node("c"); const r2 = new Node("r2");
+  c.parent = c.name.length > 0 ? r2 : null;
+  console.log(c.parent?.name ?? "-");
+  const d = new Node("d"); const r3 = new Node("r3");
+  d.parent = d.parent || r3;
+  console.log(d.parent?.name ?? "-", root.name, r2.name, r3.name);
+  const e = new Node("e"); const r4 = new Node("r4");
+  e.parent = e.parent ?? r4;
+  console.log(e.parent?.name ?? "-");
+}
+main();

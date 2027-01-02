@@ -1,0 +1,8 @@
+const u = new Uint8Array([1, 2]);
+function at(i: number): number | undefined {
+  return u[i];
+}
+console.log(at(9));                    // Node: undefined; panic: index out of bounds
+const v: number | undefined = u[9];    // the same
+const w: Uint8Array | undefined = u;
+console.log(w?.[9] ?? 1);              // Node: 1; the same

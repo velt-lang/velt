@@ -1,0 +1,4 @@
+b1.velt:11:3: error: `o` is still used after `with` stored it in the locked value
+  --> b1.velt:10:47: stored here as itself: `C` owns a resource and has no `clone()`, so it cannot be copied
+  = note: other threads use it through the lock from here on, so using `o` outside it would share it without the lock; use it through the lock (`m.with((v) => …)`), or give `C` a `clone()` method that duplicates the resource and store `o.clone()`
+exit 1

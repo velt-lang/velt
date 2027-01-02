@@ -1,0 +1,3 @@
+const d = { n: 1, m: 2 };
+(d as { n: number }).n++;
+console.log(d.n, d.m);

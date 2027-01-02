@@ -1,0 +1,5 @@
+// A union narrowed by `typeof` in a conditional expression, read with `??` in the other branch.
+function text(year: number | string | undefined): string {
+    return typeof year === 'number' ? String(year) : year ?? '';
+}
+console.log(text(1972), text('1972'), JSON.stringify(text(undefined)));

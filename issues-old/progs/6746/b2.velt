@@ -1,0 +1,7 @@
+type In = { tag?: string; n: number };
+type T = { tag?: string };
+const z = Object.freeze({ tag: "f", n: 1 } as In); // any frozen object of the type
+const o: In = { tag: "a", n: 1 };
+const t = o as unknown as T;
+delete t.tag;
+console.log("tag" in o, z.n); // Node 22: false 1    Velt: true 1

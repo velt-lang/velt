@@ -1,0 +1,7 @@
+import { runEarly } from "early";
+
+async function main() {
+  await yieldNow();
+  console.log("main");
+  runEarly();
+}

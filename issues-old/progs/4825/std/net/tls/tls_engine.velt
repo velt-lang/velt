@@ -1,0 +1,426 @@
+// velt/net (internal): `TlsEngine`, a TLS 1.3 connection over any `ByteStream`: the client's
+// handshake driven by `ClientHandshake` (or the server's by `ServerHandshake`, without waiting),
+// the reading side of the record layer (RFC 8446 §5), and what comes after the handshake
+// (NewSessionTicket, KeyUpdate, alerts, close_notify).
+//
+// Built for throughput: `RecordReader` reads and decrypts records in place in one reused
+// buffer, and writes seal up to four records in place in a second reused buffer and go out in
+// one transport write (`RecordWriter`). Opening and sealing a record allocate nothing; each
+// transport read allocates its view of the buffer (3 blocks, all freed), `TlsStream.read` its
+// result, and the handshake and each post-handshake message allocate.
+
+import { IoError } from "velt/io/error";
+import { ByteStream } from "velt/net/byte_stream";
+import { DirectStream } from "velt/net/direct_stream";
+import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
+import * as cs from "velt/net/tls/client_steps";
+import { HandshakeBuffer } from "velt/net/tls/handshake_buffer";
+import { nextSecret } from "velt/net/tls/key_schedule";
+import { RecordCipher } from "velt/net/tls/record_cipher";
+import * as rr from "velt/net/tls/record_reader";
+import { RecordWriter } from "velt/net/tls/record_writer";
+import * as steps from "velt/net/tls/server_steps";
+import { checkKeyUpdate, isKeyUpdate } from "velt/net/tls/post_handshake";
+
+/** What `tryFill` found: nothing has arrived yet. */
+export const NOTHING_YET: u8 = 0;
+/** What `tryFill` found: application data is buffered. */
+export const DATA: u8 = 1;
+/** What `tryFill` found: the end of the stream. */
+export const ENDED: u8 = 2;
+
+/** One TLS 1.3 connection. */
+export class TlsEngine {
+  /** The reading half. */
+  r: rr.RecordReader;
+  /** The writing half. */
+  out: RecordWriter;
+  private hs: HandshakeBuffer;
+  private suite: usize = 0;
+  // The read keys' secret, once known.
+  private readSecret: u8[] | null = null;
+  /** The protocol chosen with ALPN, or null. */
+  alpn: string | null = null;
+  /** The server's certificate chain (DER, leaf first), unchecked with `verify: false`; null on a server. */
+  certificates: u8[][] | null = null;
+  /** Whether the handshake chose TLS 1.2. */
+  tls12: bool = false;
+
+  /** A connection over `t`, or over `direct` alone, before its handshake. */
+  constructor(t: ByteStream | null, direct: DirectStream | null = t?.tryStream() ?? null) {
+    this.r = new rr.RecordReader(t);
+    this.out = new RecordWriter(t, direct);
+    this.hs = new HandshakeBuffer();
+  }
+
+  /**
+   * Runs the client handshake `h`, waiting on the transport. A non-empty session id turns on
+   * middlebox compatibility (a ChangeCipherSpec before the second flight).
+   */
+  async connect(h: cs.ClientSteps): Promise<void> {
+    this.out.hold(true);
+    try {
+      this.startClient(h);
+      while (!this.clientStep(h)) {
+        await this.out.flush();
+        if (!(await this.r.readMore())) {
+          this.r.cut(false);
+        }
+      }
+      await this.out.flush();
+    } catch (e) {
+      throw await this.clientFailed(e);
+    }
+    this.out.hold(false);
+  }
+
+  // Ends `handshake` with failure `e`, after what was to be sent before it.
+  private async clientFailed(e: Error): Promise<IoError> {
+    try {
+      await this.out.flush();
+    } catch (ignored) {
+      // The transport's failure may be `e` itself; the first one is what matters.
+    }
+    this.out.hold(false);
+    return await this.out.failed(e);
+  }
+
+  /** Queues the ClientHello of handshake `h`, for `tryClientHandshake`. */
+  startClient(h: cs.ClientSteps) {
+    this.out.queue(rr.HANDSHAKE, h.hello(), true, false, 1);
+  }
+
+  /**
+   * Runs the client's handshake `h` (`startClient`) as far as what has arrived allows, without
+   * waiting, as `tryServerHandshake` runs the server's: true once it is done.
+   */
+  tryClientHandshake(h: cs.ClientSteps): bool throws IoError {
+    const t = this.out.tryTransport();
+    try {
+      while (!this.clientStep(h)) {
+        if (!this.tryMore(t, false)) {
+          return false;
+        }
+      }
+    } catch (e) {
+      throw this.out.failedNow(e);
+    }
+    return true;
+  }
+
+  // Takes the client's handshake `h` through the messages that were read, queueing what goes out:
+  // true once it is done, false when it needs more from the transport.
+  private clientStep(h: cs.ClientSteps): bool {
+    const r = this.r;
+    const out = this.out;
+    while (!h.done()) {
+      if (!this.hs.hasMessage()) {
+        const type = r.step();
+        if (type == rr.MORE) {
+          return false;
+        }
+        if (this.handshakeRecord(type)) {
+          this.switchKeys(h.ccs());
+        }
+        continue;
+      }
+      const step = h.onMessage(this.hs.take());
+      if (step == cs.SEND12) {
+        // TLS 1.2: the ClientKeyExchange, a ChangeCipherSpec, and the Finished under the new
+        // write keys.
+        out.queue(rr.HANDSHAKE, h.keyExchange12(), true);
+        out.cipher = h.writeCipher12();
+        out.queue(rr.HANDSHAKE, h.finished12(), false, true);
+      } else if (step == cs.DONE12) {
+        this.hs.checkEmpty();
+        this.tls12 = true;
+        out.tls12 = true;
+      } else if (step == cs.SEND_RETRY) {
+        if (h.compat()) {
+          out.queue(rr.CHANGE_CIPHER_SPEC, [1], true);
+          h.ccsSent = true;
+        }
+        out.queue(rr.HANDSHAKE, h.retryHello, true);
+      } else if (step == cs.HANDSHAKE_KEYS) {
+        this.hs.checkEmpty();
+        this.suite = h.suite;
+        r.cipher = new RecordCipher(h.suite, h.serverHandshake);
+        out.cipher = new RecordCipher(h.suite, h.clientHandshake);
+      } else if (step == cs.FINISHED_DONE) {
+        this.hs.checkEmpty();
+        // The ChangeCipherSpec (once, in compatibility mode) goes out with the flight.
+        out.queue(rr.HANDSHAKE, h.lastFlight, false, h.compat() && !h.ccsSent);
+        this.readSecret = h.serverApplication;
+        r.cipher = new RecordCipher(h.suite, this.readSecret!);
+        out.secret = h.clientApplication;
+        out.suite = h.suite;
+        out.cipher = new RecordCipher(h.suite, h.clientApplication);
+      }
+    }
+    r.handshaking = false;
+    this.alpn = h.alpn;
+    this.certificates = h.certificates;
+    return true;
+  }
+
+  /**
+   * Runs the server's handshake `h` as far as what has arrived allows, without waiting (over a
+   * transport that can): true once it is done. What goes out is queued on the transport for the
+   * task's next wait; when false, wait for the transport to be readable and call again.
+   */
+  tryServerHandshake(h: steps.ServerSteps): bool throws IoError {
+    const t = this.out.tryTransport();
+    const r = this.r;
+    r.peer = "client";
+    const out = this.out;
+    try {
+      while (!h.done()) {
+        if (!this.hs.hasMessage()) {
+          const step = r.step();
+          if (step == rr.MORE) {
+            if (!this.tryMore(t, false)) {
+              return false;
+            }
+          } else if (this.handshakeRecord(step)) {
+            this.switchKeys(h.ccs());
+          }
+          continue;
+        }
+        const action = h.onMessage(this.hs.take());
+        if (action == steps.S_SEND_PLAIN) {
+          // TLS 1.2: ServerHello to ServerHelloDone.
+          this.hs.checkEmpty();
+          out.queue(rr.HANDSHAKE, h.hello!, true);
+        } else if (action == steps.S_DONE12) {
+          // TLS 1.2: a ChangeCipherSpec and the Finished under the new write keys.
+          this.hs.checkEmpty();
+          this.suite = h.suite;
+          out.cipher = h.writeCipher;
+          out.tls12 = true;
+          out.queue(rr.HANDSHAKE, h.flight!, false, true);
+          r.handshaking = false;
+          this.alpn = h.alpn;
+          this.tls12 = true;
+        } else if (action == steps.S_SEND_RETRY) {
+          this.hs.checkEmpty();
+          out.queue(rr.HANDSHAKE, h.retry!, true);
+          if (h.compat) {
+            out.queue(rr.CHANGE_CIPHER_SPEC, [1], true);
+            h.ccsSent = true;
+          }
+        } else if (action == steps.S_SEND_FLIGHT) {
+          this.hs.checkEmpty();
+          this.suite = h.suite;
+          out.queue(rr.HANDSHAKE, h.hello!, true);
+          out.cipher = new RecordCipher(h.suite, h.serverHandshake!);
+          out.queue(rr.HANDSHAKE, h.flight!, false, h.compat && !h.ccsSent);
+          out.secret = h.serverApplication;
+          out.suite = h.suite;
+          out.cipher = new RecordCipher(h.suite, h.serverApplication!);
+          r.cipher = new RecordCipher(h.suite, h.clientHandshake!);
+        } else if (action == steps.S_DONE) {
+          this.hs.checkEmpty();
+          this.readSecret = h.clientApplication;
+          r.cipher = new RecordCipher(h.suite, this.readSecret!);
+          r.handshaking = false;
+          this.alpn = h.alpn;
+          const ticket = h.ticket;
+          if (ticket != null) {
+            out.queue(rr.HANDSHAKE, ticket, false);
+          }
+        }
+      }
+    } catch (e) {
+      throw this.out.failedNow(e);
+    }
+    return true;
+  }
+
+  /** Waits until application data is buffered: false at the end of the stream. */
+  async fill(): Promise<bool> {
+    const r = this.r;
+    while (r.available() == 0) {
+      const f = this.out.failure;
+      if (f != null) {
+        throw f;
+      }
+      if (r.ended) {
+        return false;
+      }
+      try {
+        const type = await r.next(true);
+        this.record(type);
+        while (this.hs.hasMessage()) {
+          await this.postHandshake(this.hs.take());
+        }
+      } catch (e) {
+        throw await this.out.failed(e);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * `fill` without waiting, over a transport that can: DATA, NOTHING_YET, or ENDED. The state
+   * changes only here, so whoever then waits on the transport and goes away leaves nothing half
+   * done.
+   */
+  tryFill(): u8 throws IoError {
+    const t = this.out.tryTransport();
+    const r = this.r;
+    try {
+      while (r.available() == 0) {
+        const f = this.out.failure;
+        if (f != null) {
+          throw f;
+        }
+        if (r.ended) {
+          return ENDED;
+        }
+        const step = r.step();
+        if (step == rr.MORE) {
+          if (!this.tryMore(t, true)) {
+            return NOTHING_YET;
+          }
+          continue;
+        }
+        const type = step as u8;
+        this.record(type);
+        while (this.hs.hasMessage()) {
+          this.noteHandshake(this.hs.take());
+        }
+      }
+    } catch (e) {
+      throw this.out.failedNow(e);
+    }
+    return DATA;
+  }
+
+  /**
+   * Whether `tryFill` has something to find without the transport: data, a record, or the end. When
+   * false, what comes next comes through the transport.
+   */
+  hasBuffered(): bool {
+    const r = this.r;
+    return r.available() > 0 || r.ended || this.out.failure != null || r.hasRecord();
+  }
+
+  /** Application data buffered by `fill`. */
+  available(): usize {
+    return this.r.available();
+  }
+
+  /** Copies `n` buffered bytes (at most `available()`) to `out[at..]` and consumes them. */
+  takeInto(out: u8[], at: usize, n: usize) {
+    this.r.takeInto(out, at, n);
+  }
+
+  /** The next `n` buffered bytes (at most `available()`), consumed. */
+  take(n: usize): u8[] {
+    return this.r.take(n);
+  }
+
+  /** Writes `bytes[from..to]` as application data, after the writes called before. */
+  async write(bytes: u8[], from: usize, to: usize): Promise<void> throws IoError {
+    await this.out.write(bytes, from, to);
+  }
+
+  /** Sends close_notify (once) and half-closes the transport: reading stays open (§6.1). */
+  async shutdown(): Promise<void> throws IoError {
+    await this.out.shutdown();
+  }
+
+  /** Closes the transport at once. */
+  close() {
+    this.out.close();
+  }
+
+  // Reads what `t` has now: false for nothing. Its end is a failure (`after`: after the handshake).
+  private tryMore(t: DirectStream, after: bool): bool {
+    const got = this.r.tryMore(t);
+    if (got == null) {
+      this.r.cut(after);
+    }
+    return got != 0;
+  }
+
+  // Takes the record of `type` just read after the handshake.
+  private record(type: u8) {
+    if (type == rr.APPLICATION_DATA) {
+      this.r.keepContent();
+    } else if (type == rr.HANDSHAKE) {
+      this.addHandshake();
+    } else if (type != rr.END) {
+      throw new TlsFailure(UNEXPECTED_MESSAGE, `unexpected record type ${type}`);
+    }
+  }
+
+  // Takes the record of `type` just read during a handshake: true for a ChangeCipherSpec, which is
+  // one byte, 1, and nothing else (RFC 8446 §5, middlebox compatibility).
+  private handshakeRecord(type: u16): bool {
+    if (type == (rr.HANDSHAKE as u16)) {
+      this.addHandshake();
+      return false;
+    }
+    if (type != (rr.CHANGE_CIPHER_SPEC as u16)) {
+      throw new TlsFailure(
+        UNEXPECTED_MESSAGE,
+        `unexpected record type ${type} during the handshake`,
+      );
+    }
+    const r = this.r;
+    if (r.cend - r.cstart != 1 || r.buf[r.cstart] != 1) {
+      throw new TlsFailure(UNEXPECTED_MESSAGE, "a malformed ChangeCipherSpec");
+    }
+    return true;
+  }
+
+  // TLS 1.2: `keys`, the peer's write keys from the next record on, after its ChangeCipherSpec
+  // (null: TLS 1.3, where it changes nothing).
+  private switchKeys(keys: RecordCipher | null) {
+    if (keys != null) {
+      this.hs.checkEmpty();
+      this.r.cipher = keys;
+    }
+  }
+
+  // Adds the last record's content, never empty (RFC 8446 §5.1), to the handshake messages.
+  private addHandshake() {
+    const r = this.r;
+    if (r.cstart == r.cend) {
+      throw new TlsFailure(UNEXPECTED_MESSAGE, "an empty handshake record");
+    }
+    this.hs.append(r.buf, r.cstart, r.cend);
+  }
+
+  private async postHandshake(m: u8[]): Promise<void> {
+    const peerClient = this.r.peer == "client";
+    if (isKeyUpdate(m, this.tls12, peerClient) && this.keyUpdate(m) && !this.out.shutDown) {
+      // After the writes in progress, which keep the old keys; the ones after it use the next.
+      await this.out.turns.turn();
+      try {
+        await this.out.updateWriteKey();
+      } finally {
+        this.out.turns.done();
+      }
+    }
+  }
+
+  // `postHandshake` for a reader that can't wait: the KeyUpdate it owes goes before the next write.
+  private noteHandshake(m: u8[]) {
+    const peerClient = this.r.peer == "client";
+    if (isKeyUpdate(m, this.tls12, peerClient) && this.keyUpdate(m) && !this.out.shutDown) {
+      this.out.updateOwed = true;
+    }
+  }
+
+  // Moves to the server's next read keys: whether it asked for a KeyUpdate back.
+  private keyUpdate(m: u8[]): bool {
+    checkKeyUpdate(m);
+    // New read keys from the next record on (RFC 8446 §4.6.3).
+    this.hs.checkEmpty();
+    this.readSecret = nextSecret(this.readSecret!);
+    this.r.cipher = new RecordCipher(this.suite, this.readSecret!);
+    return m[4] == 1;
+  }
+}

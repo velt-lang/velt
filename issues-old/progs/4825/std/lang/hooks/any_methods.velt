@@ -1,0 +1,261 @@
+// velt/lang/hooks (internal): the built-in methods of strings, numbers, booleans and promises called through `any`
+// (issue #924, https://veltlang.com/docs/reference/types/ "any and unknown"). A call `x.name(args)` on an `any`
+// is one call through the descriptor of the value held (`AnyCall`); for a string it runs
+// `anyStr_<name>(s, args)`, for an array of `T` `anyArr_<name><T>(a, args)`, for a number
+// `anyNum_<name>(n, args)`, for a boolean `anyBool_<name>(b, args)` and for a promise
+// `anyPromise_<name><T>(p, args)`: each a row of the compiler's hook table (velt_common
+// std_hooks/any_methods.rs, which velt_vir any_builtin.rs calls them by), so renaming one fails
+// the table's test. The arguments come as an `any[]` and are converted as JavaScript converts
+// them (`ToString`, `ToIntegerOrInfinity`); the result goes back as an `any`. A name without a
+// function here is a `TypeError` naming #924. Those that take a pattern (`replace`, `split`,
+// `match`, …) are in any_string_patterns.velt, arrays' and maps' in any_array_methods.velt.
+
+import { hookCall } from "velt/lang/intrinsics";
+import { anyIsRegExp } from "./any_string_patterns";
+import { anyConcatPlain, anyString, anyText } from "./any_text";
+
+/** Argument `k` of `args`, `undefined` when it was left out. */
+export function anyArg(args: any[], k: i64): any {
+  return k < (args.length as i64) ? args[k as usize] : undefined;
+}
+
+/** Argument `k` as JavaScript's `ToIntegerOrInfinity` makes it (`d` when left out or `undefined`). */
+export function anyIntArg(args: any[], k: i64, d: i64): i64 {
+  const v = anyArg(args, k);
+  if (v === undefined) {
+    return d;
+  }
+  const n: number = +v;
+  if (n !== n) {
+    return 0;
+  }
+  if (n >= 9007199254740992) {
+    return 9223372036854775807;
+  }
+  if (n <= -9007199254740992) {
+    return -9223372036854775807;
+  }
+  return Math.trunc(n) as i64;
+}
+
+/** Argument `k` as JavaScript's `ToString` writes it (`"undefined"` when left out). */
+export function anyStrArg(args: any[], k: i64): string {
+  return anyString(anyArg(args, k), "");
+}
+
+/** The function argument `k` of an array method, or Node's `TypeError`. */
+export function anyFnArg(args: any[], k: i64): any {
+  const f = anyArg(args, k);
+  if (typeof f !== "function") {
+    panic(`TypeError: ${anyCallbackText(f)} is not a function`);
+  }
+  return f;
+}
+
+/** A callback `f` that is no function as Node's `… is not a function` names it (`number 3`). */
+export function anyCallbackText(f: any): string {
+  const t = typeof f;
+  if (f === null || t === "number" || t === "boolean") {
+    return `${t} ${anyText(f, "")}`;
+  }
+  return t === "string" ? `string "${anyText(f, "")}"` : t;
+}
+
+/** The message of Node's `TypeError` for a comparison `f` of `sort` that is no function. */
+export function anyComparatorError(f: any): string {
+  return `The comparison function must be either a function or undefined: ${anyText(f, "")}`;
+}
+
+/** That of string method `method` for a regular expression, which it doesn't search for. */
+export function anyNoRegExpError(method: string): string {
+  return `First argument to String.prototype.${method} must not be a regular expression`;
+}
+
+// Strings.
+
+export function anyStr_trim(s: string, args: any[]): any {
+  return s.trim();
+}
+
+export function anyStr_trimStart(s: string, args: any[]): any {
+  return s.trimStart();
+}
+
+export function anyStr_trimEnd(s: string, args: any[]): any {
+  return s.trimEnd();
+}
+
+export function anyStr_toUpperCase(s: string, args: any[]): any {
+  return s.toUpperCase();
+}
+
+export function anyStr_toLowerCase(s: string, args: any[]): any {
+  return s.toLowerCase();
+}
+
+export function anyStr_toString(s: string, args: any[]): any {
+  return s;
+}
+
+export function anyStr_valueOf(s: string, args: any[]): any {
+  return s;
+}
+
+export function anyStr_slice(s: string, args: any[]): any {
+  return s.slice(anyIntArg(args, 0, 0), anyIntArg(args, 1, 9223372036854775807));
+}
+
+export function anyStr_substring(s: string, args: any[]): any {
+  return s.substring(anyIntArg(args, 0, 0), anyIntArg(args, 1, 9223372036854775807));
+}
+
+export function anyStr_indexOf(s: string, args: any[]): any {
+  return s.indexOf(anyStrArg(args, 0), anyIntArg(args, 1, 0)) as number;
+}
+
+export function anyStr_lastIndexOf(s: string, args: any[]): any {
+  // JS reads a `NaN` position as +∞ here (where the other methods read it as 0), as it does an
+  // omitted one.
+  const from = anyArg(args, 1);
+  const n: number = from === undefined ? NaN : +from;
+  const at = n !== n ? 9223372036854775807 : anyIntArg(args, 1, 9223372036854775807);
+  return s.lastIndexOf(anyStrArg(args, 0), at) as number;
+}
+
+/** Node's `TypeError` of `method` for a regular expression, which it doesn't search for. */
+function noRegExp(args: any[], method: string) {
+  if (anyIsRegExp(anyArg(args, 0))) {
+    panic(`TypeError: ${anyNoRegExpError(method)}`);
+  }
+}
+
+export function anyStr_includes(s: string, args: any[]): any {
+  noRegExp(args, "includes");
+  const from = anyIntArg(args, 1, 0);
+  return s.indexOf(anyStrArg(args, 0), from < 0 ? 0 : from) >= 0;
+}
+
+export function anyStr_startsWith(s: string, args: any[]): any {
+  noRegExp(args, "startsWith");
+  const from = anyIntArg(args, 1, 0);
+  return s.slice(from < 0 ? 0 : from).startsWith(anyStrArg(args, 0));
+}
+
+export function anyStr_endsWith(s: string, args: any[]): any {
+  noRegExp(args, "endsWith");
+  const end = anyIntArg(args, 1, 9223372036854775807);
+  return s.slice(0, end < 0 ? 0 : end).endsWith(anyStrArg(args, 0));
+}
+
+/** `s[i]`: the code unit at `i` as a string; `undefined` where `s` has none. */
+export function anyCharIndex(s: string, i: number): any {
+  const at = i as i64;
+  if ((at as number) !== i || at < 0 || at >= (s.length as i64)) {
+    return undefined;
+  }
+  return s.charAt(at);
+}
+
+export function anyStr_charAt(s: string, args: any[]): any {
+  return s.charAt(anyIntArg(args, 0, 0));
+}
+
+export function anyStr_charCodeAt(s: string, args: any[]): any {
+  const i = anyIntArg(args, 0, 0);
+  if (i < 0 || i >= (s.length as i64)) {
+    return NaN;
+  }
+  return s.charCodeAt(i) as number;
+}
+
+export function anyStr_codePointAt(s: string, args: any[]): any {
+  return s.codePointAt(anyIntArg(args, 0, 0));
+}
+
+export function anyStr_at(s: string, args: any[]): any {
+  return s.at(anyIntArg(args, 0, 0));
+}
+
+export function anyStr_repeat(s: string, args: any[]): any {
+  const n = anyIntArg(args, 0, 0);
+  if (n < 0 || n === 9223372036854775807) {
+    panic(`RangeError: Invalid count value: ${anyText(anyArg(args, 0), "")}`);
+  }
+  return s.repeat(n);
+}
+
+export function anyStr_padStart(s: string, args: any[]): any {
+  const fill = anyArg(args, 1) === undefined ? " " : anyStrArg(args, 1);
+  return s.padStart(anyIntArg(args, 0, 0), fill);
+}
+
+export function anyStr_padEnd(s: string, args: any[]): any {
+  const fill = anyArg(args, 1) === undefined ? " " : anyStrArg(args, 1);
+  return s.padEnd(anyIntArg(args, 0, 0), fill);
+}
+
+export function anyStr_concat(s: string, args: any[]): any {
+  let out = s;
+  for (let k: i64 = 0; k < (args.length as i64); k++) {
+    // JS's `ToString`, which rejects a symbol (as `string.concat` does): `anyConcatPlain`'s
+    // `TypeError`, a fault this glue-called method doesn't throw on (velt_common `text_faults`).
+    if (typeof args[k] === "symbol") {
+      anyConcatPlain(args[k], "");
+    }
+    out += anyStrArg(args, k);
+  }
+  return out;
+}
+
+// Numbers and booleans.
+
+/**
+ * `n.toFixed(digits)` through `any`, by the exact printer (velt/lang/hooks/number_digits) called
+ * by role rather than std's `toFixed` (velt/lang/number/to_fixed): this module is in every
+ * program, and the printer is loaded only for one that calls this.
+ */
+export function anyNum_toFixed(n: number, args: any[]): any {
+  const digits = anyIntArg(args, 0, 0);
+  if (digits < 0 || digits > 100) {
+    panic("RangeError: toFixed() digits argument must be between 0 and 100");
+  }
+  return hookCall("number_to_fixed", n, digits);
+}
+
+export function anyNum_toString(n: number, args: any[]): any {
+  const radix = anyArg(args, 0);
+  if (radix === undefined) {
+    return anyText(n, "");
+  }
+  return n.toString(anyIntArg(args, 0, 10) as number);
+}
+
+export function anyNum_toPrecision(n: number, args: any[]): any {
+  const p = anyArg(args, 0);
+  if (p === undefined) {
+    return anyText(n, "");
+  }
+  return n.toPrecision(+p);
+}
+
+export function anyNum_valueOf(n: number, args: any[]): any {
+  return n;
+}
+
+export function anyBool_toString(b: boolean, args: any[]): any {
+  return b ? "true" : "false";
+}
+
+export function anyBool_valueOf(b: boolean, args: any[]): any {
+  return b;
+}
+
+/** A promise's `toString()`: `Object.prototype.toString`'s text for it, as in JavaScript. */
+export function anyPromise_toString<T>(p: Promise<T>, args: any[]): any {
+  return "[object Promise]";
+}
+
+/** A promise's `valueOf()`: the promise itself, as in JavaScript. */
+export function anyPromise_valueOf<T>(p: Promise<T>, args: any[]): any {
+  return p;
+}

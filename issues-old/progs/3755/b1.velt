@@ -1,0 +1,5 @@
+function gen<T>(x: T): T[] { return [x]; }
+function wrap(f: (x: number) => number[]): number[] { return f(3); }
+function main() {
+  console.log(wrap(gen<number>));
+}

@@ -1,0 +1,4 @@
+p3.velt:1:40: error: `f` throws `TypeError`, which its `throws` clause does not allow
+  --> p3.velt:1:27: declared here
+  = note: add `TypeError` to the `throws` clause, or catch it
+exit 1

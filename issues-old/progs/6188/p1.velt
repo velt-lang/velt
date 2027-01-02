@@ -1,0 +1,9 @@
+const o: { n: number } = Object.freeze({ n: 1 });
+const p = new Proxy(o, {});
+function f(): void { p.n = 4; }
+try { f(); } catch (e) { console.log("f", (e as Error).message); }
+async function g(): Promise<void> { p.n = 3; }
+await g().catch((e) => { console.log("g", (e as Error).message); });
+const a: any = o;
+function h(): void { a.n = 4; }
+try { h(); } catch (e) { console.log("h", (e as Error).message); }

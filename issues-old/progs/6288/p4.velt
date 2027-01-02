@@ -1,0 +1,2 @@
+async function f(): Promise<Promise<number>> { return 3; }
+console.log(await f());

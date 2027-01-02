@@ -1,0 +1,15 @@
+MyURL {
+  href: 'https://a/',
+  origin: 'https://a',
+  protocol: 'https:',
+  username: '',
+  password: '',
+  host: 'a',
+  hostname: 'a',
+  port: '',
+  pathname: '/',
+  search: '',
+  searchParams: URLSearchParams {},
+  hash: ''
+}
+exit 0

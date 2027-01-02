@@ -1,0 +1,34 @@
+// velt/lang/intrinsics (internal): symbols the compiler makes at compile time (velt/lang/symbol;
+// rt_abi.md "Symbols").
+
+import { intrinsic } from "./decorators";
+
+/**
+ * The address of a read-only symbol record made at compile time: one record per `id` in a
+ * program, whatever the call site, so every evaluation gives the same symbol. Ids below 64 are
+ * the well-known symbols (`Symbol.iterator`), ids from 64 the module constants initialized with
+ * `Symbol()` / `Symbol("d")`, and ids from 2^40 the registry's symbols of module constants
+ * initialized with `Symbol.for("k")` (`description` is the key). With `described` false the
+ * symbol has no description (`description` is `""`). All three are literals.
+ */
+@intrinsic
+export declare function symbolStatic(id: i64, description: string, described: bool): symbol;
+
+/**
+ * The address of the program's read-only table of the registry's records (the `symbolStatic`
+ * records with ids from 2^40), one per 8-byte slot, ending with a null slot (on wasm32 an
+ * address takes a slot's first half): typed `symbol`, its address read with `symbolAddress`.
+ */
+@intrinsic
+export declare function symbolRegistry(): symbol;
+
+/** The address of `s`'s record (a symbol is that address). */
+@intrinsic
+export declare unsafe function symbolAddress(s: symbol): usize;
+
+/**
+ * The symbol whose record is at `address`. Unsafe: a record must be there (rt_abi.md
+ * "Symbols"), one that lives as long as the program.
+ */
+@intrinsic
+export declare unsafe function symbolAt(address: usize): symbol;

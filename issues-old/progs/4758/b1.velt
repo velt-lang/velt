@@ -1,0 +1,37 @@
+class TrapError extends Error {}
+type Cfg = { port: number; host: string };
+function get<T extends object, K extends keyof T>(s: T, k: K): T[K] {
+  return s[k];
+}
+const cfg: Cfg = { port: 80, host: "h" };
+class S {
+  toString(): string {
+    return `${get(cfg, "host")}:${get(cfg, "port")}`;
+  }
+}
+const g: any = new Proxy({ port: 1 }, {
+  get(t, k, r) {
+    if (k === "port") {
+      throw new TrapError("x");
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+class Inner {
+  toString(): string {
+    try {
+      return `${get(g, "port")}`;
+    } catch (e) {
+      return "inner caught h";
+    }
+  }
+}
+function main(): void {
+  console.log(`${new S()}`);
+  try {
+    console.log(get(g, "port"));
+  } catch (e) {
+    console.log("caught", e instanceof TrapError);
+  }
+  console.log(`${new Inner()}`);
+}

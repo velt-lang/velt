@@ -1,0 +1,6 @@
+const K: unique symbol = Symbol("k");
+const s: any = Symbol("z");
+try { const t = s as string | typeof K; console.log(typeof t); } catch (e) { console.log("caught3", e instanceof TypeError); }
+const h: any = "s";
+try { const n = h as f16; console.log(n); } catch (e) { console.log("caught5", e instanceof TypeError); }
+try { const n = h as boolean; console.log(n); } catch (e) { console.log("caught6", e instanceof TypeError); }

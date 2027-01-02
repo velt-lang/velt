@@ -1,0 +1,4 @@
+b1.velt:1:39: error: cannot find `viaK` in this scope
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

@@ -1,0 +1,391 @@
+// velt/text (internal): escaping text for HTML output, one pass over the bytes where the string
+// keeps them. Only ASCII bytes are rewritten, so UTF-8 sequences pass through untouched. `std/jsx`
+// writes the apostrophe as react-dom does; everything else is the same.
+
+import { clz64, ctz64 } from "velt/lang/intrinsics/bits";
+import {
+  addressCopy,
+  addressStore,
+  inline,
+  noInline,
+  share,
+  strbufPushAsciiWord,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strLoadPartialU8x16,
+  strLoadU8x16,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { appendBytes } from "velt/lang/string/append";
+import { isOnly, LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { countUnits } from "velt/lang/string/builder_push";
+import { loneOf } from "velt/lang/string/text_parts";
+import { SLICE } from "velt/lang/string/value_bits";
+import { writtenBuffer, writtenText } from "velt/lang/string/written_text";
+import { StringBuilder } from "velt/text/string_builder";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_select(m: mask8x16, a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
+declare function velt_simd_u64x2_lane(v: u64x2, lane: u64): u64;
+declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
+declare function velt_simd_mask8x16_any(m: mask8x16): bool;
+declare function velt_simd_mask8x16_count(m: mask8x16): u64;
+
+const AMP: u8 = 0x26;
+const APOS: u8 = 0x27;
+const LT: u8 = 0x3c;
+const GT: u8 = 0x3e;
+const QUOTE: u8 = 0x22;
+// Bytes a store may write past the text's end: a block of 16 starting at its last byte.
+const SLACK: usize = 16;
+// The longest text stored block by block as it is looked at (`appendHtml`).
+const SHORT: usize = 64;
+
+// The lanes of `v` to escape. `&` and `'` differ in one bit, as do `<` and `>`, so three
+// comparisons cover the five bytes.
+function marks(v: u8x16): mask8x16 {
+  return velt_simd_mask8x16_or(
+    velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(QUOTE)),
+    velt_simd_mask8x16_or(
+      velt_simd_u8x16_eq(
+        velt_simd_u8x16_or(v, velt_simd_u8x16_splat(1)),
+        velt_simd_u8x16_splat(0x27),
+      ),
+      velt_simd_u8x16_eq(
+        velt_simd_u8x16_or(v, velt_simd_u8x16_splat(2)),
+        velt_simd_u8x16_splat(GT),
+      ),
+    ),
+  );
+}
+
+// The index of the first set lane of `m`, which has one: the mask's two halves as integers, one
+// byte per lane (a bitmask of the lanes takes several instructions on NEON).
+function firstLane(m: mask8x16): usize {
+  const halves = velt_simd_u8x16_as_u64x2(
+    velt_simd_u8x16_select(m, velt_simd_u8x16_splat(0xff), velt_simd_u8x16_splat(0)),
+  );
+  const low = velt_simd_u64x2_lane(halves, 0);
+  if (low != 0) {
+    return ctz64(low) >> 3;
+  }
+  return 8 + (ctz64(velt_simd_u64x2_lane(halves, 1)) >> 3);
+}
+
+// The first byte of `s` (`n` bytes) from `from` to escape, or `n`. The last bytes are a partial
+// block, zero in the lanes past them (zero is not a byte to escape).
+@inline("always")
+function nextSpecial(s: string, from: usize, n: usize): usize {
+  let i = from;
+  while (i + 16 <= n) {
+    const m = marks(strLoadU8x16(s, i as u64));
+    if (velt_simd_mask8x16_any(m)) {
+      return i + firstLane(m);
+    }
+    i += 16;
+  }
+  if (i < n) {
+    const m = marks(strLoadPartialU8x16(s, i as u64, (n - i) as u64));
+    if (velt_simd_mask8x16_any(m)) {
+      return i + firstLane(m);
+    }
+  }
+  return n;
+}
+
+// The 16 bytes of `s` (`n` bytes) from `i`, which is below `n`: a partial block at the end.
+function block(s: string, i: usize, n: usize): u8x16 {
+  return i + 16 <= n ? strLoadU8x16(s, i as u64) : strLoadPartialU8x16(s, i as u64, (n - i) as u64);
+}
+
+// `s` (`n` bytes), whose first byte to escape is at `first`, written straight into the buffer of
+// the result, which is allocated once at the escaped length (`extraBytes` counts it first) plus
+// `SLACK`. The text is copied in 16-byte blocks, each stored whole: a block holding a byte to
+// escape is overwritten from there by its entity, and the entity by the plain run after it. No
+// store starts past the text's last byte, so each fits in the slack. Compiled into its two entry
+// points, `escapeFromPlain` and `escapeFromHex`, each with `hexApos` fixed.
+@inline("always")
+function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
+  const extra = extraBytes(s, first, n, hexApos);
+  const len = n + extra;
+  const cap = len + SLACK;
+  // ASCII stays ASCII; otherwise the result needs a header (it may hold a lone surrogate).
+  const units = strLen(s);
+  const ascii = units == n;
+  const data = writtenBuffer(cap, ascii);
+  let i: usize = 0;
+  while (i < first) {
+    storeBlock(data + i, block(s, i, n));
+    i += 16;
+  }
+  writeEscaped(s, first, n, data, hexApos);
+  // Each entity is one code unit's byte grown to ASCII bytes, as many units as bytes.
+  return writtenText(data, cap, len, units + extra, ascii);
+}
+
+// `s` (`n` bytes) from `first`, a byte to escape, written from `data + first` on, as `escapeFrom`
+// says; the bytes before it are there.
+@inline("always")
+function writeEscaped(s: string, first: usize, n: usize, data: usize, hexApos: bool) {
+  let i = first;
+  let o = first;
+  while (i < n) {
+    o = writeEntity(data, o, strByteAt(s, i as u64), hexApos);
+    i++;
+    let run = true;
+    while (run && i < n) {
+      const v = block(s, i, n);
+      const m = marks(v);
+      storeBlock(data + o, v);
+      const k = velt_simd_mask8x16_any(m) ? firstLane(m) : 16;
+      const step = k < n - i ? k : n - i;
+      i += step;
+      o += step;
+      run = k == 16;
+    }
+  }
+}
+
+// The bytes the entities add to `s` (`n` bytes) from `first`: 3 for each byte to escape, one more
+// for `&` and `'` (`&amp;`, `&#39;`), two more for `"` (`&quot;`), and with `'` as `&#x27;` one
+// more for `'`. Per 16-byte block, the lanes of each kind counted; the three comparisons are
+// `marks`'s.
+function extraBytes(s: string, first: usize, n: usize, hexApos: bool): usize {
+  let extra: u64 = 0;
+  let i = first;
+  while (i < n) {
+    const v = block(s, i, n);
+    const quote = velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(QUOTE));
+    const ampApos = velt_simd_u8x16_eq(
+      velt_simd_u8x16_or(v, velt_simd_u8x16_splat(1)),
+      velt_simd_u8x16_splat(APOS),
+    );
+    const ltGt = velt_simd_u8x16_eq(
+      velt_simd_u8x16_or(v, velt_simd_u8x16_splat(2)),
+      velt_simd_u8x16_splat(GT),
+    );
+    const all = velt_simd_mask8x16_or(quote, velt_simd_mask8x16_or(ampApos, ltGt));
+    extra +=
+      3 * velt_simd_mask8x16_count(all) +
+      velt_simd_mask8x16_count(ampApos) +
+      2 * velt_simd_mask8x16_count(quote);
+    if (hexApos) {
+      extra += velt_simd_mask8x16_count(velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(APOS)));
+    }
+    i += 16;
+  }
+  return extra as usize;
+}
+
+// The 16 bytes of `v` at `at`, as two words (unaligned).
+function storeBlock(at: usize, v: u8x16) {
+  const halves = velt_simd_u8x16_as_u64x2(v);
+  // SAFETY: `at` and the 15 bytes after it lie in the buffer `escapeFrom` writes, which nothing
+  // else reads or writes until it becomes the result.
+  unsafe {
+    addressStore<u64>(at, velt_simd_u64x2_lane(halves, 0));
+    addressStore<u64>(at + 8, velt_simd_u64x2_lane(halves, 1));
+  }
+}
+
+// Writes the entity of byte `b` at `data + o`, as one 8-byte store of its bytes (the rest of the
+// word is overwritten by what follows, or lies in the slack); the position after it.
+function writeEntity(data: usize, o: usize, b: u8, hexApos: bool): usize {
+  const word = entityWord(b, hexApos);
+  // SAFETY: as `storeBlock`: `o` is at most the text's last byte, so the word fits in the slack.
+  unsafe {
+    addressStore<u64>(data + o, word);
+  }
+  return o + 8 - (clz64(word) >> 3);
+}
+
+// The entity of byte `b`, its bytes in a word from the lowest (all targets are little-endian).
+function entityWord(b: u8, hexApos: bool): u64 {
+  if (b == AMP) {
+    return 0x3b706d6126; // &amp;
+  }
+  if (b == LT) {
+    return 0x3b746c26; // &lt;
+  }
+  if (b == GT) {
+    return 0x3b746726; // &gt;
+  }
+  if (b == QUOTE) {
+    return 0x3b746f757126; // &quot;
+  }
+  return hexApos ? 0x3b3732782326 : 0x3b39332326; // &#x27; or &#39;
+}
+
+// `escapeFrom` with `'` as `&#39;`. Out of line (as are the other entry points): each caller would
+// otherwise compile its own copy of the loops. One per apostrophe, so that each is compiled with
+// its flag fixed, also where its object is compiled once for every program (the std cache).
+@noInline
+function escapeFromPlain(s: string, first: usize, n: usize): string {
+  return escapeFrom(s, first, n, false);
+}
+
+// `escapeFrom` with `'` as `&#x27;`.
+@noInline
+function escapeFromHex(s: string, first: usize, n: usize): string {
+  return escapeFrom(s, first, n, true);
+}
+
+/**
+ * `s` with `&`, `<`, `>`, `"` and `'` replaced by `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`:
+ * safe inside element content and in single- or double-quoted attribute values. Other
+ * characters (including non-ASCII) are kept as they are. `s` itself, shared, when it has none of
+ * them: the share keeps `s` borrowed (returning `s` would move it, and callers would copy a field
+ * they pass in).
+ */
+@noInline
+export function escapeHtml(s: string): string {
+  const n = strByteLen(s);
+  const first = nextSpecial(s, 0, n);
+  if (first == n) {
+    return share(s);
+  }
+  return escapeFromPlain(s, first, n);
+}
+
+/** As `escapeHtml`, with `'` as `&#x27;`, as react-dom writes it (std/jsx). */
+@noInline
+export function escapeHtmlHexApos(s: string): string {
+  const n = strByteLen(s);
+  const first = nextSpecial(s, 0, n);
+  if (first == n) {
+    return share(s);
+  }
+  return escapeFromHex(s, first, n);
+}
+
+/**
+ * Appends `text` to `out` with the characters `escapeHtml` replaces replaced: the same as
+ * `out.append(escapeHtml(text))`, in one pass and with no string made in between.
+ */
+@noInline
+export function appendHtml(out: StringBuilder, text: string): void {
+  appendInto(out.buf, text);
+}
+
+@inline("always")
+function appendInto(buf: Mut<string>, text: string): void {
+  const n = strByteLen(text);
+  const cap = strWord2(buf);
+  // A plain heap buffer (its capacity, from 1 to below the slice bit) that nothing else holds, with
+  // room for the text and the slack of its last block: a short text's blocks are stored past the
+  // builder's text as they are looked at, and the builder is made longer once all are there. A
+  // longer one is copied at once, which costs less than a store for each block.
+  // (That nothing else holds it is for std code that may share a builder's buffer: a string taken
+  // with `toString()` knows its own length and never reads past it, and copies before it grows.)
+  if (cap != 0 && cap < SLICE) {
+    const w1 = strWord1(buf);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(buf) as usize;
+    const units = strLen(text);
+    if (len + n + SLACK <= (cap as usize) && fits(text, n, units, w1) && isOnly(data)) {
+      const end = data + len;
+      const first = n <= SHORT ? storedUpTo(text, n, end) : copiedUpTo(text, n, end);
+      if (first < n) {
+        appendEscaped(buf, text, first, n);
+        return;
+      }
+      // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer, written above.
+      unsafe {
+        strStoreWords(buf, data as u64, w1 + (((units as u64) << 32) | (n as u64)), cap);
+      }
+      return;
+    }
+  }
+  appendRuns(buf, text, n);
+}
+
+// Stores `text` (`n` bytes) at `at` block by block up to one with a byte to escape: where that is, or
+// `n`.
+@inline("always")
+function storedUpTo(text: string, n: usize, at: usize): usize {
+  let i: usize = 0;
+  while (i < n) {
+    const v = block(text, i, n);
+    storeBlock(at + i, v);
+    const m = marks(v);
+    if (velt_simd_mask8x16_any(m)) {
+      return i + firstLane(m);
+    }
+    i += 16;
+  }
+  return n;
+}
+
+// As `storedUpTo`, the text looked at first and then copied up to there.
+@noInline
+function copiedUpTo(text: string, n: usize, at: usize): usize {
+  const first = nextSpecial(text, 0, n);
+  // SAFETY: the builder's only reference, with room for `n` bytes past its text; `text` keeps its
+  // own.
+  unsafe {
+    addressCopy(at, strDataAddress(text), first);
+  }
+  return first;
+}
+
+// May `text` (`n` bytes, `units` units) be written past the text of a heap buffer whose second
+// word is `w1`? ASCII may; other text where the buffer has a header (its text isn't ASCII) and
+// `text` has no lone surrogate, which could join the one before it and is counted there.
+@inline("always")
+function fits(text: string, n: usize, units: usize, w1: u64): bool {
+  return units == n || ((w1 >> 32) != (w1 & 0xffffffff) && loneOf(text) == 0);
+}
+
+// `appendHtml` of a text whose first byte to escape is at `first`, into a buffer as it says there,
+// which has the bytes before it past its text already.
+@noInline
+function appendEscaped(buf: Mut<string>, text: string, first: usize, n: usize): void {
+  const extra = extraBytes(text, first, n, false);
+  const data = strWord0(buf) as usize;
+  const w1 = strWord1(buf);
+  const cap = strWord2(buf);
+  const len = (w1 & 0xffffffff) as usize;
+  if (len + n + extra + SLACK > (cap as usize)) {
+    appendRuns(buf, text, n);
+    return;
+  }
+  writeEscaped(text, first, n, data + len, false);
+  const grow = (((strLen(text) + extra) as u64) << 32) | ((n + extra) as u64);
+  // SAFETY: the same buffer and capacity, longer by what was just written: an entity is ASCII
+  // and takes the place of one unit.
+  unsafe {
+    strStoreWords(buf, data as u64, w1 + grow, cap);
+  }
+}
+
+// `appendHtml` into any other builder: the runs of plain text as an append writes them, which
+// makes room, and an entity after each.
+@noInline
+function appendRuns(buf: Mut<string>, text: string, n: usize): void {
+  const at = strDataAddress(text);
+  const ascii = strLen(text) == n;
+  const lone: u64 = ascii || loneOf(text) == 0 ? 0 : LONE_UNKNOWN;
+  let i: usize = 0;
+  while (i < n) {
+    const end = nextSpecial(text, i, n);
+    const run = end - i;
+    const units = ascii ? run : countUnits(at + i, run);
+    // (An ASCII run has none, and the buffer it goes into no place to note one.)
+    appendBytes(buf, at + i, run, units, units == run ? 0 : lone);
+    if (end == n) {
+      return;
+    }
+    const word = entityWord(strByteAt(text, end as u64), false);
+    strbufPushAsciiWord(buf, word, 8 - (clz64(word) >> 3));
+    i = end + 1;
+  }
+}

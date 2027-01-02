@@ -1,0 +1,6 @@
+function addX<T extends (number | string)[][]>(xs: T): void {
+  const row = xs[0];
+  row.push("x");
+}
+function main(): void { const a: number[][] = [[1]]; addX(a); console.log(a[0].length); }
+main();

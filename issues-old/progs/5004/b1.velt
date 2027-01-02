@@ -1,0 +1,12 @@
+function r(t: readonly [string, number]): void {
+  t[0] = "z"; // TS2540
+}
+function w(t: [string, number]): void {
+  t[0] = "w";
+}
+const a: readonly [string, number] = ["a", 1];
+r(a);
+console.log(a[0]);
+const b: readonly [string, number] = ["b", 2];
+w(b); // TS4104
+console.log(b[0]);

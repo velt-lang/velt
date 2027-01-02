@@ -1,0 +1,115 @@
+// velt/lang/hooks (internal): the blocks standard output's buffers live in
+// (std/lang/hooks/stdout_buffer.velt): from the C library's allocator, a header of their
+// length and their size (the room after the header), then the bytes. They live as long as their thread or the process, outside the leak counters.
+
+import { rawAlloc, rawFree, rawRealloc } from "./out_mem_c";
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressAtomicLoad,
+  addressAtomicStore,
+  addressLoad,
+  addressStore,
+  inline,
+} from "velt/lang/intrinsics";
+
+declare c("c") function memcpy$out(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+
+/** A block's header: its length, then its size. */
+export const HEADER: usize = 16;
+
+/** The length of the block at `b`. */
+@inline("always")
+export function lenOf(b: usize): usize {
+  // SAFETY: `b` is a block of this module: its header's first word.
+  return unsafe { addressLoad<u64>(b) } as usize;
+}
+
+/** `setLen` after the bytes it counts, for another thread's `lenSeen` (stdout_threads.velt). */
+@inline("always")
+export function storeLen(b: usize, n: usize): void {
+  // SAFETY: as `lenOf`.
+  unsafe {
+    addressAtomicStore<u64>(b, n as u64, "release");
+  }
+}
+
+/** `lenOf` from another thread: the bytes it counts are there (`storeLen`). */
+export function lenSeen(b: usize): usize {
+  // SAFETY: as `lenOf`.
+  return unsafe { addressAtomicLoad<u64>(b, "acquire") } as usize;
+}
+
+@inline("always")
+export function setLen(b: usize, n: usize): void {
+  // SAFETY: as `lenOf`.
+  unsafe {
+    addressStore<u64>(b, n as u64);
+  }
+}
+
+/** The room after the header of the block at `b`. */
+@inline("always")
+export function sizeOf(b: usize): usize {
+  // SAFETY: as `lenOf`: the header's second word.
+  return unsafe { addressLoad<u64>(b + 8) } as usize;
+}
+
+/** A new block with room for `n` bytes, or 0 when the allocator has none. */
+export function newBlock(n: usize): usize {
+  const b = rawAlloc(HEADER + n);
+  if (b === 0) {
+    return 0;
+  }
+  setLen(b, 0);
+  // SAFETY: the fresh block's header.
+  unsafe {
+    addressStore<u64>(b + 8, n as u64);
+  }
+  return b;
+}
+
+/** The block at `b` with room for `need` bytes at least (moved, perhaps), or 0 if out of memory. */
+export function grow(b: usize, need: usize): usize {
+  let n = sizeOf(b) * 2;
+  if (n < need) {
+    n = need;
+  }
+  // `b` is this module's block, of its header and its size.
+  const moved = rawRealloc(b, HEADER + sizeOf(b), HEADER + n);
+  if (moved === 0) {
+    return 0;
+  }
+  // SAFETY: the block's header.
+  unsafe {
+    addressStore<u64>(moved + 8, n as u64);
+  }
+  return moved;
+}
+
+/** Appends the `n` bytes at `p` to the block at `b`; returns the block (moved, perhaps) or 0. */
+export function put(b: usize, p: usize, n: usize): usize {
+  const len = lenOf(b);
+  let to = b;
+  if (len + n > sizeOf(b)) {
+    to = grow(b, len + n);
+    if (to === 0) {
+      return 0;
+    }
+  }
+  // SAFETY: the block has room for `len + n` bytes; `p` holds `n` (the caller's).
+  unsafe {
+    memcpy$out(Ptr.orNull<u8>(to + HEADER + len), Ptr.orNull<u8>(p), n);
+  }
+  setLen(to, len + n);
+  return to;
+}
+
+/** Gives back the block at `b`. */
+export function freeBlock(b: usize): void {
+  // This module's block, of its header and its size, given back once.
+  rawFree(b, HEADER + sizeOf(b));
+}

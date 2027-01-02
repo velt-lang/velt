@@ -1,0 +1,2 @@
+b2.velt:1:26: error: package `early` is not a dependency (add it with `velt add early`)
+exit 1

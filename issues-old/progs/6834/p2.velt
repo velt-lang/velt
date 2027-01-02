@@ -1,0 +1,2 @@
+class Box<T> { value: T | undefined; }
+console.log(new Box<number>().value);

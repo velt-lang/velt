@@ -1,0 +1,9 @@
+type Factory = (props: { n: number }) => string;
+type Sub = { Item: Factory };
+
+const Parent: Factory = (p) => "parent " + p.n;
+const a: any = Parent;
+a.Item = Parent;
+const Menu = a as Factory & Sub;
+const m: any = Menu;
+console.log(m === Parent, m === a);

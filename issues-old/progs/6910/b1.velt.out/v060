@@ -1,0 +1,5 @@
+b1.velt:3:67: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of function `id`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

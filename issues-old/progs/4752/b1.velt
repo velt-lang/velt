@@ -1,0 +1,7 @@
+const fns: any = Object.create(null);
+fns.join = (...xs: any[]): any => xs.join("+");
+interface F { join: (...xs: number[]) => string; }
+const f = fns as F;
+console.log(f.join(1, 2));
+console.log(fns.join(1, 2));
+const px: any = new Proxy({a: 1}, {}); console.log(px.a);

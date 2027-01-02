@@ -1,0 +1,2 @@
+panic: TypeError: the value is not an Idle (it is an object)
+exit 101

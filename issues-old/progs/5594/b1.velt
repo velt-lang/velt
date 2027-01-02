@@ -1,0 +1,12 @@
+type O = { n: number } & Record<string, unknown>;
+
+function read(o: O): number {
+  return o.n;
+}
+
+const r: Record<string, unknown> = {};
+try {
+  console.log(read(r as O));
+} catch (e) {
+  console.log("caught");
+}

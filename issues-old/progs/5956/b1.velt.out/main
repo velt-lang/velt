@@ -1,0 +1,4 @@
+true
+false
+Uncaught TypeError: type assertion failed: the value is not of type `Pt` at b1.velt:8:14
+exit 1

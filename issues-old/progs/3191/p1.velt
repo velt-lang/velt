@@ -1,0 +1,3 @@
+const m = new Map<string, (x: readonly number[]) => number>([["a", (x) => x.length]]);
+const v: Map<string, (x: number[]) => number> = m;
+console.log(v.get("a")!([1, 2]));

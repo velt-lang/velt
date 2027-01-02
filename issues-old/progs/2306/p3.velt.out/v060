@@ -1,0 +1,9 @@
+p3.velt:2:23: error: mismatched types
+  = note: expected (string, i64) => string, found (string, f64) => string
+
+p3.velt:3:30: error: type annotations needed for parameter `arr`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p3.velt:3:23: error: mismatched types
+  = note: expected (f64, i64) => _, found (f64, i64, _) => _
+exit 1

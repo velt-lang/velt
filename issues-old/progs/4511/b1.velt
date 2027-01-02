@@ -1,0 +1,8 @@
+class P { x = 1; }
+const r = new P() as any as Record<string, any>;
+try {
+  r["z"] = 5;
+} catch (e) {
+  console.log((e as Error).message); // Cannot add property z, object is not extensible
+}
+console.log("after");

@@ -1,0 +1,6 @@
+pool 0
+S dispose 0
+S dispose 1
+S dispose 2
+panic: a [Symbol.dispose]() of cyclic garbage stored an object of that garbage where the program still reaches it at std/lang/hooks/cycles.velt:271:10
+exit 101

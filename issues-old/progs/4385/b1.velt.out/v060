@@ -1,0 +1,8 @@
+b1.velt:3:22: error: mismatched types
+  = note: expected void, found f64
+
+b1.velt:8:27: error: mismatched types
+  = note: expected void, found f64
+
+b1.velt:11:13: error: cannot print a value of type `void[]`
+exit 1

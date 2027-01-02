@@ -1,0 +1,21 @@
+let kept: Res | null = null;
+let calls = 0;
+class Res {
+  id: number;
+  constructor(id: number) { this.id = id; }
+  [Symbol.dispose]() {
+    calls++;
+    console.log(`dispose ${this.id} call ${calls}`);
+    kept = this;
+  }
+}
+function f(): void {
+  using r = new Res(1);
+  console.log("body");
+}
+function main() {
+  f();
+  console.log(`kept ${kept!.id}`);
+  kept = null;
+  console.log(`calls ${calls}`);
+}

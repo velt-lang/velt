@@ -1,0 +1,3 @@
+function map1<T, R>(f: (x: T) => R, v: T): R { return f(v); }
+const h: <T, R>(f: (x: T) => R, v: T) => R = map1;   // same with `typeof map1`
+console.log(h((x: number) => x * 2, 3));             // Node: 6

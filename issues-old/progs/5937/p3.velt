@@ -1,0 +1,4 @@
+function* g(): Generator<string> { throw new Error("z"); }
+const m: any = { a: g() };
+const r = m as Record<string, Generator<string>>;
+try { for (const v of r["a"]!) console.log(v); } catch (e) { console.log((e as Error).message); }

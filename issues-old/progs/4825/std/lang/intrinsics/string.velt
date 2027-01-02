@@ -1,0 +1,118 @@
+// velt/lang/intrinsics (internal): a string's UTF-8 bytes, read where the string keeps them.
+// The public surface is velt/encoding's `utf8Length`, `utf8ByteAt` and `utf8Substring`.
+
+import { intrinsic } from "./decorators";
+import type { Mut } from "./modes";
+
+/** The length of `s`'s UTF-8, which a string stores (no call). */
+@intrinsic
+export declare function strByteLen(s: string): usize;
+
+/** `s.length`. */
+@intrinsic
+export declare function strLen(s: string): usize;
+
+/**
+ * Byte `i` of `s`'s UTF-8, unchecked: the caller checks `i` against `strByteLen(s)` first.
+ */
+@intrinsic
+export declare function strByteAt(s: string, i: u64): u8;
+
+/**
+ * The three words of the string value `s` (rt_abi.md "Strings"): `w0`, a heap or static
+ * string's data pointer; `w1`, its `units << 32 | len`; `w2`, its form (inline when the top bit
+ * is set, the text then in the words themselves). What the runtime's position translation
+ * (breadcrumbs, the recent-translation cache) reads from a string (#2778). No call.
+ */
+@intrinsic
+export declare function strWord0(s: string): u64;
+
+/** The second word of `s`'s value: see `strWord0`. */
+@intrinsic
+export declare function strWord1(s: string): u64;
+
+/** The third word of `s`'s value: see `strWord0`. */
+@intrinsic
+export declare function strWord2(s: string): u64;
+
+/**
+ * The address of `s`'s UTF-8 bytes: inside the value for an inline string, the buffer
+ * otherwise. Valid while `s` is alive and unchanged; read with `addressLoad`. One select, so a
+ * loop reads its bytes through one pointer (#2778). No call. `s` must be a variable (a local or a
+ * parameter): the address of a temporary would outlive its string (#2794); `strWord0` alike.
+ */
+@intrinsic
+export declare function strDataAddress(s: string): usize;
+
+/**
+ * Another reference to the string whose three words are at `address` (rt_abi.md "Strings"),
+ * which stays there (a count increment for a heap string, no call): a symbol record's
+ * description (velt/lang/symbol). Unsafe: a string must be there, alive while it is read.
+ */
+@intrinsic
+export declare unsafe function strAt(address: usize): string;
+
+/** The byte at `i`, or -1 when `i` is out of range; inline code, no call. */
+@intrinsic
+export declare function strCharCodeAt(s: string, i: i64): i64;
+
+/**
+ * The ASCII string of `len` bytes (at most 23) held in three words, byte `i` in bits
+ * `8 * (i % 8)` of word `i / 8`; every byte past `len` must be 0. No call and no allocation:
+ * the string's inline form.
+ */
+@intrinsic
+export declare function strAsciiWords(w0: u64, w1: u64, w2: u64, len: usize): string;
+
+/**
+ * The static (borrowed) string of the `len` bytes at `ptr`, `w1` being `units << 32 | len`
+ * (rt_abi.md "Strings"): no call, no count, and nothing to free. The bytes must stay alive and
+ * unchanged while the string or any copy of it is used, so std makes one only from a sub-range
+ * of a static string (a literal, or a view the runtime already handed out as static), which has
+ * that lifetime. `strBorrowedWords(0, 0)` is the empty string.
+ */
+@intrinsic
+export declare function strBorrowedWords(ptr: u64, w1: u64): string;
+
+/**
+ * The string whose value is the three words `w0`, `w1`, `w2`, in any of its forms (rt_abi.md
+ * "Strings"), owned: a heap or slice form takes over one reference to its buffer, which dropping
+ * the string gives back. No call. Unsafe: the words must be a valid string value, and a heap
+ * form's reference must be the caller's to hand over (std's string core, #2196 track K).
+ */
+@intrinsic
+export declare unsafe function strFromWords(w0: u64, w1: u64, w2: u64): string;
+
+/**
+ * Stores the three words `w0`, `w1`, `w2` as the value of `s`, in place, without dropping what
+ * `s` held. No call. Unsafe: the words must be a valid string value, and the reference `s` held
+ * must have been given back or moved into them (std's string core: a builder's new length after
+ * text was copied in, its buffer after it grew, #2196 track K).
+ */
+@intrinsic
+export declare unsafe function strStoreWords(s: Mut<string>, w0: u64, w1: u64, w2: u64): void;
+
+/**
+ * Appends the first `len` bytes (at most 24, ASCII) of the three words, byte `i` in bits
+ * `8 * (i % 8)` of word `i / 8`, to the builder `buf` (a string the runtime's builder functions
+ * append to): inline stores when its buffer has room, a runtime call when it must grow. The words'
+ * bytes past `len` must be 0 where the text may still be inline (under 24 bytes in all): an
+ * inline string's bytes past its text are 0, and the next append counts on it. `buf`
+ * is `Mut`: a function that passes its own parameter here modifies it (no `readonly`).
+ */
+@intrinsic
+export declare function strbufPushAsciiWords(
+  buf: Mut<string>,
+  w0: u64,
+  w1: u64,
+  w2: u64,
+  len: usize,
+): void;
+
+/**
+ * Appends the first `len` bytes (at most 8, ASCII) of the word `w`, byte `i` in bits `8 * i`, to
+ * the builder `buf`: as `strbufPushAsciiWords`, with less to do for a short text (a number below
+ * 10^4).
+ */
+@intrinsic
+export declare function strbufPushAsciiWord(buf: Mut<string>, w: u64, len: usize): void;

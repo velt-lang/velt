@@ -1,0 +1,3 @@
+// Global (loaded when a module names it): `StringBuilder`, building a string in place
+// (https://veltlang.com/docs/std/text/string_builder/).
+export { StringBuilder } from "velt/text/string_builder";

@@ -1,0 +1,9 @@
+p1.velt:3:9: error: mismatched types
+  = note: expected string, found { why: f64 }
+
+p1.velt:7:9: error: mismatched types
+  = note: expected string, found f64
+
+p1.velt:11:9: error: mismatched types
+  = note: expected string, found Error
+exit 1

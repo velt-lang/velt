@@ -1,0 +1,4 @@
+p1.velt:3:8: error: cannot use `x` here: this call may modify it through another argument
+  --> p1.velt:3:5: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

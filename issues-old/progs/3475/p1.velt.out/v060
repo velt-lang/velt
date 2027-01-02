@@ -1,0 +1,4 @@
+p1.velt:3:18: error: mismatched types
+  = note: expected any, found Promise<f64>
+  = note: `Promise<f64>` does not declare `implements any`
+exit 1

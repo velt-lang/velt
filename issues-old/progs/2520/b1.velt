@@ -1,0 +1,7 @@
+type M = <N extends "a" | "b">(n: N, ...r: N extends "a" ? [number] : []) => void;
+const f: (name: "a" | "b", ...x: any[]) => void = (name, ...x) => {};
+const a: M = f; // mismatched types: a parameter of a literal union, from `N`
+const g = async (name: string, ...x: any[]): Promise<void> => {};
+const b: M = g; // mismatched types: an async function for a `void` result
+function dflt(name: string, x = 5): void {}
+const c: M = dflt; // mismatched types: the function value doesn't carry its default

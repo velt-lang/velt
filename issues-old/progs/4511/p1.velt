@@ -1,0 +1,5 @@
+class User { name = "ann"; }
+const u = new User();
+const r = u as any as Record<string, any>;
+r["age"] = 30;
+console.log(r["age"], u.name);

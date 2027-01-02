@@ -1,0 +1,6 @@
+function outer(n: number): number {
+  const add = (a: number, b = 10): number => a + b + n;
+  const g = add;
+  return g(0);   // Node 22, tsc --strict: 10 + n.  Velt: this function takes 2 arguments but 1 argument was supplied
+}
+console.log(outer(1)); // 11

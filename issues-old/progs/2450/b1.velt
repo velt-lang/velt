@@ -1,0 +1,5 @@
+const counting = (next: Handler): Handler => {
+  const hits = new Map<string, i64>();
+  return (req) => { hits.set("n", (hits.get("n") ?? 0) + 1); return next(req); };
+};
+serve(opts, counting(ok));

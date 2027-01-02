@@ -1,0 +1,6 @@
+async function run(all: (() => void)[]) { for (const f of all) { f(); } }
+export async function later(cb: () => void): Promise<void> {
+  const all: (() => void)[] = [];
+  all.push(cb);
+  await spawn(run(all));
+}

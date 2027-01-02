@@ -1,0 +1,6 @@
+p3.velt:2:119: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p3.velt:2:47: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p3.velt:2:86: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+exit 1

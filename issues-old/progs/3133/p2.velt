@@ -1,0 +1,4 @@
+interface Ctx { update(): void; }
+function rewire<T extends Ctx>(t: T): void { t.update = () => console.log("rewired"); }
+const c: Ctx = { update() { console.log("old"); } };
+rewire(c); c.update();

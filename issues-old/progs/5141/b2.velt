@@ -1,0 +1,2 @@
+lock.write((x) => { x.owner = o; });
+o.items = [];

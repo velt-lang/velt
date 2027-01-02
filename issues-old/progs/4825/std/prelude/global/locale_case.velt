@@ -1,0 +1,6 @@
+// Global, conditional (crates/velt_loader/src/globals): `s.toLocaleUpperCase(locales)` and
+// `s.toLocaleLowerCase(locales)` (velt/lang/string/case_locale), with their table, for a program
+// that mentions one of them; other programs don't load the table for them.
+// load when std/prelude/string uses: toLocaleUpperCase toLocaleLowerCase
+import "velt/lang/string/case_locale";
+import "velt/lang/hooks/locale_case";

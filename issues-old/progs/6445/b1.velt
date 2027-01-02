@@ -1,0 +1,3 @@
+function neverWrap<T extends object>(t: T): T {
+  return new Proxy(t as any, { get: (o: any, k: any) => o[k] }) as T;
+}

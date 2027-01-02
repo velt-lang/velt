@@ -1,0 +1,5 @@
+b1.velt:11:18: error: the props of component <Pick> must have an object type, found `any`
+
+b1.velt:11:45: error: type annotations needed for parameter `now`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

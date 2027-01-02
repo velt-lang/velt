@@ -1,0 +1,5 @@
+p4.velt:2:13: error: cannot cast `string | () => string throws Error` as `() => string throws RangeError`
+
+p4.velt:5:112: error: this `instanceof` test is always false: no `RangeError` value is a `TypeError`
+  = note: `RangeError` values are instances of `RangeError` or of its subclasses, and `TypeError` is neither
+exit 1

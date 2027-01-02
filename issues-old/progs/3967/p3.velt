@@ -1,0 +1,5 @@
+const o: any = { ob: 5 };
+interface I { run(): void; }
+class C implements I { run() { o.ob(); } }
+const i: I = new C();
+try { i.run(); } catch (e) { console.log("caught", (e as Error).message); }

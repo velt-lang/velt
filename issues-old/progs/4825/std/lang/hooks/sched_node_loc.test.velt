@@ -1,0 +1,55 @@
+// velt/lang/hooks (tests): where a finished promise's error was thrown (sched_node_loc.velt), on
+// a node built by hand. An error kept with no location (`Promise.reject(e)`'s: nothing in user
+// code threw it) makes the thread's location none when it is claimed or reported, so a `throw`
+// the program caught since does not stand in for it (#4329).
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as loc from "velt/lang/hooks/sched_node_loc";
+
+/** A node's three words: flags, the kept location, a result slot whose tag is 1 (an error). */
+function errorNode(): usize {
+  const n = m.zeroed(24);
+  m.st32(n + 16, 1);
+  return n;
+}
+
+describe("a finished promise's error location", () => {
+  it("is none when it was kept without one, whatever this thread threw since", () => {
+    const n = errorNode();
+    // A location string of its own, empty: a `throw` the program caught since.
+    const caught = m.zeroed(8);
+    loc.restore(0);
+    loc.keep(n, n + 16, n + 8);
+    expect(m.load32(n) & loc.NOLOC).toBe(loc.NOLOC);
+    loc.restore(caught);
+    loc.claim(m.load32(n), n + 8);
+    expect(loc.current()).toBe(0);
+    m.release(caught, 8);
+    m.release(n, 24);
+  });
+
+  it("is the one it was kept with", () => {
+    const n = errorNode();
+    const thrown = m.zeroed(8);
+    loc.restore(thrown);
+    loc.keep(n, n + 16, n + 8);
+    expect(m.load32(n) & (loc.LOC | loc.NOLOC)).toBe(loc.LOC);
+    loc.restore(0);
+    loc.claim(m.load32(n), n + 8);
+    expect(loc.current()).toBe(thrown);
+    loc.restore(0);
+    m.release(thrown, 8);
+    m.release(n, 24);
+  });
+
+  it("is not kept for a promise that fulfilled", () => {
+    const n = m.zeroed(24);
+    const thrown = m.zeroed(8);
+    loc.restore(thrown);
+    loc.keep(n, n + 16, n + 8);
+    expect(m.load32(n) & (loc.LOC | loc.NOLOC)).toBe(0);
+    loc.restore(0);
+    m.release(thrown, 8);
+    m.release(n, 24);
+  });
+});

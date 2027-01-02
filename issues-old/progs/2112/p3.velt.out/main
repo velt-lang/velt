@@ -1,0 +1,3 @@
+p3.velt:3:30: error: generic method `put` is overridden in `Sub`, so calling it on a `Base` would need dynamic dispatch
+  = note: generic methods are dispatched statically; call it on the concrete class, or make the method non-generic
+exit 1

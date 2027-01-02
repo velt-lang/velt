@@ -1,0 +1,2 @@
+const u: any = new Uint8Array([7, 8]);
+console.log(u[0], u["0"], u.at(1)); // Node: 7 7 8. Velt: undefined undefined 8

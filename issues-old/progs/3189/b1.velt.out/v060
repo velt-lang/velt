@@ -1,0 +1,50 @@
+first
+panic: f1 at b1.velt:16:3
+  caught true
+middle
+panic: m2 at b1.velt:16:3
+  caught true
+last
+panic: l3 at b1.velt:16:3
+  caught true
+finished
+  freed d1.local
+  freed d2.local
+panic: d3 at b1.velt:16:3
+  caught true
+all ok
+  freed k1.local
+  freed k2.local
+  freed k1.result8
+  freed k2.result8
+  freed k.all
+  result 25
+nested
+panic: nib at b1.velt:16:3
+  caught true
+nested inline
+panic: nib at b1.velt:16:3
+  caught true
+  freed nia.waits
+  freed nic.waits
+  freed nid.waits
+race
+panic: r2 at b1.velt:16:3
+  caught true
+  freed r1.waits
+  freed r3.waits
+any
+panic: y2 at b1.velt:16:3
+  caught true
+  freed y1.waits
+allSettled
+panic: s2 at b1.velt:16:3
+  freed s1.waits
+  caught true
+function values
+panic: v2 at b1.velt:16:3
+  caught true
+done
+immediate
+panic: i2 at b1.velt:16:3
+exit 101

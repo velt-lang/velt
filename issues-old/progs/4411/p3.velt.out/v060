@@ -1,0 +1,2 @@
+p3.velt:5:29: error: cannot find `h` in this scope
+exit 1

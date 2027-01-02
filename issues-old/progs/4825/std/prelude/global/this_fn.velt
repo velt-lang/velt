@@ -1,0 +1,10 @@
+// Global (loaded when a module has a function expression with a `this` parameter whose body uses
+// `this` or `arguments`, crates/velt_loader/src/globals): velt/lang/this_fn, the value such
+// an expression makes and the calls that pass it a `this`. It names nothing a program can use:
+// the compiler calls them (velt_common `std_hooks.rs`).
+// load for: a function expression with a `this` parameter
+import "velt/lang/this_fn";
+// The one value of each declared such function (`function f(this: any) { ... }` read as a value).
+import "velt/lang/this_fn/declared";
+// `JSON.stringify(value, f)` of such a function `f`, whose `this` is the member's holder.
+import "velt/prelude/json/this_walk";

@@ -1,0 +1,2 @@
+class B { base = 2; m(k: string, n = k.length, b = this.base) { return n + b; } }
+console.log(new B().m("ab"));

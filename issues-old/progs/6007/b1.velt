@@ -1,0 +1,5 @@
+const steps = { run: (n: number): number => (n <= 0 ? 4 : step(n - 1)) };
+function step(n: number): number {
+  return n <= 0 ? 3 : steps.run(n - 1);
+}
+console.log(steps.run(3)); // Node: 3

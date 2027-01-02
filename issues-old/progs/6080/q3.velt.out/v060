@@ -1,0 +1,8 @@
+q3.velt:1:43: error: no field `length` on type `string | (T)[]`
+  = note: `string | (T)[]` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+q3.velt:1:65: error: cannot index a value of type `string | (T)[]`
+
+q3.velt:2:13: error: cannot infer type parameter `T` of function `g`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

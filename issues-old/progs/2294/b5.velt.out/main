@@ -1,0 +1,11 @@
+b5.velt:2:11: error: cannot find `step` in this scope
+
+b5.velt:2:36: error: cannot find `step` in this scope
+
+b5.velt:2:60: error: cannot find `step` in this scope
+
+b5.velt:3:1: error: cannot find `busy` in this scope
+
+b5.velt:4:32: error: type annotations needed for parameter `<all item>`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

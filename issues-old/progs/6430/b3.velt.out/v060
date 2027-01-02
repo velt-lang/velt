@@ -1,0 +1,5 @@
+b3.velt:2:11: error: cannot find `mk` in this scope
+
+b3.velt:6:15: error: no field `tag` on type `{ more: f64 }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

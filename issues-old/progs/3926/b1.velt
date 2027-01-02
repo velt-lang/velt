@@ -1,0 +1,11 @@
+class Box {
+  get x(): number {
+    throw new Error("getter");
+  }
+  set x(v: number) {
+    throw new Error("setter");
+  }
+}
+const b: any = new Box();
+try { console.log(b.x); } catch (e) { console.log("caught", (e as Error).message); }
+try { b.x = 1; } catch (e) { console.log("caught", (e as Error).message); }

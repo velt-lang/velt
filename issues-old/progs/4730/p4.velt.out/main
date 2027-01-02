@@ -1,0 +1,5 @@
+p4.velt:5:24: error: a value of type `{ a: f64; z: f64 }` converts to `P` by copying its fields, and this program lists the keys of a `{ a: f64 }`: Node would show the original object's fields, in its order
+  --> p4.velt:6:13: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `P` made from a `{ a: f64; z: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ a: o.a }` (a new object in TypeScript too), or declare the parameter or variable as `{ a: f64; z: f64 }`
+exit 1

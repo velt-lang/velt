@@ -1,0 +1,4 @@
+class C {}
+const x = new C();
+console.log(x.constructor === C);
+console.log(typeof x.constructor);

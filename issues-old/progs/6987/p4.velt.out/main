@@ -1,0 +1,3 @@
+p4.velt:3:26: error: `bind` with this `this` is not supported yet: a method read as a value keeps the object it was read from
+  = note: call the method on the object or class it should run on (`o.m(x)`); a function that doesn't use `this` takes `null`
+exit 1

@@ -1,0 +1,6 @@
+b1.velt:2:28: error: using `pair` (the tuple `[T, T]`) as `readonly T[]` is not supported yet in generic code
+  = note: copy it: `[...pair]`
+
+b1.velt:8:10: error: using `pair` (the tuple `[A, B]`) as `readonly (A | B)[]` is not supported yet in generic code
+  = note: copy it: `[...pair]`
+exit 1

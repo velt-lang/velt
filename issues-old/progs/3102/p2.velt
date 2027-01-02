@@ -1,0 +1,3 @@
+class Foo { x = 1; }
+const b: any = new Foo();
+console.log(String(b), Object.prototype.toString.call(b));

@@ -1,0 +1,4 @@
+const o = { a: 1, b: 2 };
+const c = o as unknown as { a: number };
+Object.freeze(c);
+console.log(Object.isFrozen(o));

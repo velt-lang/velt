@@ -1,0 +1,5 @@
+class KS<T> { constructor(public t: T) {} valueOf(): T { return this.t; } }
+class N { valueOf(): number | null { return null; } }
+class F { valueOf: () => number = () => 6; }
+class D { valueOf(k = 3) { return k; } }
+console.log("" + new KS<number>(4), "" + new N(), "" + new F(), "" + new D());

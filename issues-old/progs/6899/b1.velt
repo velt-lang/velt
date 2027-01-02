@@ -1,0 +1,7 @@
+function inc(k: number): number {
+  return k + 1;
+}
+function eq(x: (k: number) => number throws Error, y: (k: number) => number): boolean {
+  return x === y;
+}
+console.log(eq(inc, inc)); // false; the one function in JavaScript: true

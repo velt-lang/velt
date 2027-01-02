@@ -1,0 +1,4 @@
+class Bag<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
+async function bags<A>(bs: Bag<Promise<A>>[]) { … }
+await bags([new Bag([r(1)]), new Bag([rej("b1")])]);  // cannot infer type parameter `A`: found (Bag<Promise<f64>> | Bag<Promise<never, Error>>)[]
+await bags([new Bag([r(1)]), new Bag([bad("b2")])]);  // found (Bag<Promise<f64, Error>> | Bag<Promise<f64>>)[]

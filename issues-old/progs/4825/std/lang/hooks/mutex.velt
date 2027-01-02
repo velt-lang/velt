@@ -1,0 +1,33 @@
+// velt/lang/hooks (internal): a `Mutex`'s lock (#2196), which lowering calls for `m.with(f)` on
+// every target (velt_vir `rw_calls.rs`). The lock is the `Mutex`'s 8-byte lock word (its bits:
+// mutex_slow.velt). An uncontended lock or unlock is one compare-and-swap here; the slow paths
+// (mutex_slow.velt, by role, so that their prebuilt object serves) run only when the lock is held
+// (it spins a little, then the thread sleeps; on WebAssembly's one thread the lock is its own, a
+// deadlock's panic) or when threads are asleep on it (the unlock wakes one). `with` callbacks
+// never await and are short, so a thread that holds the lock releases it soon on the thread that
+// took it. The lock counts no `Mutex`es for the module lock (sched_module.velt never read the
+// count). Standard input's buffer locks with it too (std/process/stdin_buffer.velt).
+
+import { addressAtomicCas, hookCall, inline } from "velt/lang/intrinsics";
+
+/** The lock word's held bit (the others are mutex_slow.velt's). */
+const LOCKED: u64 = 1;
+
+/** Locks the `Mutex` whose lock word is at `p`. */
+@inline("always")
+export function mutexLock(p: usize): void {
+  // SAFETY: `p` is a `Mutex`'s lock word, changed only atomically.
+  if (unsafe { addressAtomicCas<u64>(p, 0, LOCKED, "acquire", "relaxed") } !== 0) {
+    hookCall("mutex_lock_slow", p);
+  }
+}
+
+/** Unlocks the `Mutex` whose lock word is at `p`, which this thread locked. */
+@inline("always")
+export function mutexUnlock(p: usize): void {
+  // SAFETY: as `mutexLock`. A word that is not `LOCKED` alone has threads parked on it, one
+  // of which the slow path wakes.
+  if (unsafe { addressAtomicCas<u64>(p, LOCKED, 0, "release", "relaxed") } !== LOCKED) {
+    hookCall("mutex_unlock_slow", p);
+  }
+}

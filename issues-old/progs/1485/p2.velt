@@ -1,0 +1,4 @@
+function el(s: unknown) { const r = s as any; return r && typeof r.then === "function"; } console.log(el(Promise.resolve(1)), el({}), el(null));
+type Slot<T> = string | undefined | T | readonly Slot<T>[]; const q: Slot<number> = ["a", 1, [2, "b"]]; console.log(JSON.stringify(q));
+interface N { m: number } function h(x: N | { a: string } | null) { return x !== null && "a" in x ? x.a : x === null ? "null" : String(x.m); } console.log(h(null), h({ a: "q" }), h({ m: 1 }));
+class VN { constructor(public type: string) {} } interface Ty { type: string } const an: any = new VN("t"); const ty: Ty = an; console.log(ty.type);

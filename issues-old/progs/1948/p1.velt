@@ -1,0 +1,5 @@
+const u = new Uint8Array([1,2,3,4]);
+const a: u8[] = [1,2,3,4];
+class A {} class B extends A { bField = 5; }
+function f(a: A) { const isB = a instanceof B; if (isB) console.log(a.bField); }
+f(new B());

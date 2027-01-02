@@ -1,0 +1,102 @@
+// velt/lang/hooks (internal): the panic path in std and Velt's exception
+// (docs/internals/design/unwinding.md). Loaded only in a program that calls `catchUnwind`: then
+// lowering calls `panicRaise` for every panic instead of `panicExit` (panic.velt).
+//
+// How the exception is raised and taken depends on the target (`#unwind-raise`, std/imports.velt):
+// with the Itanium unwinder (macOS, Linux) unwind_itanium.velt raises it with
+// `_Unwind_RaiseException`; on Windows unwind_seh.velt raises it with `RaiseException`; on
+// WebAssembly unwind_none.velt raises nothing and names no unwinder function, and `catchUnwind`
+// is a plain call there.
+
+import { abortProcess, raise } from "#unwind-raise";
+import { writePanicLine } from "#panic-line";
+import { panicExit } from "./panic";
+import { flushBounded, flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
+
+export { freePanic, livePanics, panicText, takePanic, unwoundFramesDrop } from "#unwind-raise";
+import { endProcess } from "./exit";
+
+/** 1 where `catchUnwind` catches (its `velt_eh_try` has a landing pad), 0 where it is a plain
+ * call (the JIT, Windows on arm64, WebAssembly): defined by the backend (`velt_vir::eh::CATCHES`). */
+declare function velt_eh_catches(): u8;
+
+/**
+ * How many `catchUnwind`s that catch are running on this thread (`enterCatch` / `leaveCatch`).
+ * Above 0, a `velt_eh_try` frame with a landing pad is live on this stack, so a raised exception
+ * is claimed by it: only then does `panicRaise` raise.
+ */
+const CATCHING = new ThreadLocal<u32>(0);
+
+/**
+ * Whether a Velt exception raised on this thread is unwinding: set just before the raise, cleared
+ * by `caughtPanic` when the catch has it. A panic while it is set comes from a drop in a cleanup
+ * pad (design "A panic during a cleanup"): its unwind would drop again what the cleanup is
+ * dropping, so it aborts, as Rust does for a panic while panicking.
+ */
+const UNWINDING = new ThreadLocal<bool>(false);
+
+/**
+ * Every panic of a program that calls `catchUnwind`: with a catch running on this thread, prints
+ * the message as `panicExit` does and raises Velt's exception; otherwise `panicExit`, which ends
+ * the process as in any other program.
+ */
+export function panicRaise(msg: string): never {
+  if (CATCHING.get() != 0) {
+    // Never a wait without end for a thread blocked in a write: the program goes on.
+    flushBounded();
+    writePanicLine(msg);
+    if (UNWINDING.get()) {
+      writeStrCold(STDERR_NOW, "panic while unwinding: aborting\n");
+      abortProcess();
+    }
+    UNWINDING.set(true);
+    raise(msg);
+    UNWINDING.set(false);
+    // Not claimed: only possible when a frame between the raise and the catch ended the search
+    // (the design's "hole", a runtime `catchPanic` polled inside `catchUnwind`, aborts in Rust
+    // before this) or the allocation failed. End as an uncaught panic, whose message is printed.
+    endProcess(101);
+  }
+  panicExit(msg, true);
+}
+
+/**
+ * A panic that was caught already (its message printed then), raised again where its result was
+ * awaited (the executor in Velt's panicked promise, std/task/catch_sched.velt): with a catch
+ * running on this thread it raises Velt's exception; otherwise it ends the process as an uncaught
+ * panic does, without printing the message a second time.
+ */
+export function raiseAgain(msg: string): never {
+  if (CATCHING.get() != 0) {
+    raise(msg);
+  }
+  flushForExit();
+  endProcess(101);
+}
+
+/**
+ * Whether a `catchUnwind` starting now catches; if so, panics raise Velt's exception until the
+ * matching `leaveCatch`. Where it doesn't catch, nothing changes: a panic takes `panicExit`.
+ */
+export function enterCatch(): bool {
+  if (velt_eh_catches() == 0) {
+    return false;
+  }
+  CATCHING.set(CATCHING.get() + 1);
+  return true;
+}
+
+/** Whether `catchUnwind` catches in this program (its `velt_eh_try` has a landing pad). */
+export function catchesPanics(): bool {
+  return velt_eh_catches() != 0;
+}
+
+/** The catch took the exception: the unwind is over (`UNWINDING`). */
+export function caughtPanic(): void {
+  UNWINDING.set(false);
+}
+
+/** The `catchUnwind` that `enterCatch` announced (and returned true for) ended. */
+export function leaveCatch(): void {
+  CATCHING.set(CATCHING.get() - 1);
+}

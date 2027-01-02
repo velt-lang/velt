@@ -1,0 +1,1 @@
+export const zz = 1; console.log([zz, { a: zz }]);

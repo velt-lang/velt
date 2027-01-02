@@ -1,0 +1,33 @@
+class Neg extends Error {}
+class Box {
+  constructor(public v: number) {}
+  get(): number {
+    if (this.v < 0) {
+      throw new Neg("neg");
+    }
+    return this.v;
+  }
+}
+function sorts(): void {
+  const b: any = new Box(-1);
+  const xs: number[] = [3, 1, 2];
+  xs.sort((a, c) => b.get() + a - c);
+  console.log(xs.join(","));
+}
+function sortsCopy(): void {
+  const b: any = new Box(-1);
+  const g: any = () => b.get();
+  const xs: number[] = [3, 1, 2];
+  const t = xs.toSorted((a, c) => g() + a - c);
+  console.log(t.join(","));
+}
+try {
+  sorts();
+} catch (e) {
+  console.log("outer", e instanceof Neg);
+}
+try {
+  sortsCopy();
+} catch (e) {
+  console.log("outer copy", e instanceof Neg);
+}

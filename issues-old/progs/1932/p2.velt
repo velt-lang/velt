@@ -1,0 +1,3 @@
+const x = 1;
+const f = () => { (x as any) = 2; };
+try { f(); console.log("ran", x); } catch (e) { console.log("threw"); }

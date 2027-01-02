@@ -1,0 +1,3 @@
+import type { S } from "./b";
+
+console.log(1);

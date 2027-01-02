@@ -1,0 +1,14 @@
+interface Ctx { hello(): string; }
+class Raw { other(): string { return "x"; } }
+function f(o: any): string {
+  try {
+    try {
+      return (o as Ctx).hello();
+    } finally {
+      console.log("finally");
+    }
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+console.log(f(new Raw()));

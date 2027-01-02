@@ -1,0 +1,15 @@
+async function main(): Promise<void> {
+  const s = new ReadableStream<number>({
+    start: (c) => { c.enqueue(1); },
+    cancel: (reason) => { throw new Error("boom"); },
+  });
+  try {
+    for await (const v of s) {
+      break;
+    }
+    console.log("no error");
+  } catch (e) {
+    console.log(`caught ${e}`);
+  }
+}
+main();

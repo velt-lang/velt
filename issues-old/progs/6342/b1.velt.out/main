@@ -1,0 +1,8 @@
+b1.velt:1:45: error: `Error` is not an interface but a class: a class used as an interface is not supported yet (#6342)
+  = note: write the members you need out in an interface without `Error`, with a method, which the classes then `implements` (an interface of fields only is a data type, and no class instance is one)
+
+b1.velt:5:17: error: function `isServerFnError` must return a value of type `boolean` on every path
+  = note: expected boolean, found void
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

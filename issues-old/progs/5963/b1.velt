@@ -1,0 +1,11 @@
+type R = { s: string; n: number };
+const fs: ((x: number) => number)[] = [(n) => n + 1];
+function table(): (x: number) => number {
+  const own: R[] = [];
+  return (x) => {
+    if (own.length < 200) { own.push({ s: "row " + x, n: x }); }
+    let t = 0;
+    for (const r of own) { t += fs[0](r.n) + r.s.length; }
+    return t;
+  };
+}

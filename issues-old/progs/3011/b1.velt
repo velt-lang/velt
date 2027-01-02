@@ -1,0 +1,8 @@
+const c = new AbortController();
+c.abort();
+console.log(c.signal.reason === c.signal.reason);                              // Node: true
+try { c.signal.throwIfAborted(); } catch (e) { console.log(e === c.signal.reason); } // Node: true
+const why = { why: 1 };
+const c2 = new AbortController();
+c2.abort(why);
+console.log(c2.signal.reason === why);                                         // Node: true

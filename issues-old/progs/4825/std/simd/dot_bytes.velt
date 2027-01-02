@@ -1,0 +1,50 @@
+// velt/simd (internal): the dot product of two `i8[]`, the inner loop of quantized (int8) inference.
+// A plain loop, because that is what LLVM vectorizes best: the same code as Rust's
+// `a.iter().zip(b).map(|(x, y)| *x as i32 * *y as i32).sum()`, 10 instructions per 64 bytes on an
+// arm64 CPU with `sdot` and a clang as new as rustc's LLVM, where four `i32x4.dotAdd`s in a `fits`
+// loop take 14.
+
+import { noInline } from "velt/lang/intrinsics";
+
+/**
+ * The dot product of `a` and `b`: `a[0] * b[0] + a[1] * b[1] + …`, the products of signed bytes,
+ * summed in `i32`, wrapping on overflow as `+` on `i32` does (131,072 pairs of -128 already make
+ * 2^31 and wrap). Panics with a RangeError when the lengths differ.
+ */
+@noInline
+export function dotI8(a: i8[], b: i8[]): i32 {
+  const n: usize = a.length;
+  if (n != b.length) {
+    panic(`RangeError: dotI8: the arrays have lengths ${n} and ${b.length}`);
+  }
+  let sum: i32 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    sum += (a[i] as i32) * (b[i] as i32);
+  }
+  return sum;
+}
+
+/**
+ * The dot product of `count` elements of `a` from index `aAt` and of `b` from index `bAt`, as
+ * `dotI8` of those two ranges without copying them out: row `r` of a flat `rows × dim` array
+ * against a query is `dotI8At(rows, r * dim, query, 0, dim)`. Panics with a RangeError when a
+ * range passes the end of its array.
+ */
+@noInline
+export function dotI8At(a: i8[], aAt: usize, b: i8[], bAt: usize, count: usize): i32 {
+  if (aAt > a.length || count > a.length - aAt) {
+    panic(
+      `RangeError: dotI8At: ${count} values from index ${aAt} pass the end (length ${a.length})`,
+    );
+  }
+  if (bAt > b.length || count > b.length - bAt) {
+    panic(
+      `RangeError: dotI8At: ${count} values from index ${bAt} pass the end (length ${b.length})`,
+    );
+  }
+  let sum: i32 = 0;
+  for (let i: usize = 0; i < count; i++) {
+    sum += (a[aAt + i] as i32) * (b[bAt + i] as i32);
+  }
+  return sum;
+}

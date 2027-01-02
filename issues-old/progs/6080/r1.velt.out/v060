@@ -1,0 +1,4 @@
+r1.velt:2:13: error: cannot find `Array` in this scope
+
+r1.velt:2:30: error: cannot apply unary operator `+` to type `E`
+exit 1

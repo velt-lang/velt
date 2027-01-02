@@ -1,0 +1,2 @@
+p4.velt:1:12: error: invalid suffix `n` for number literal
+exit 1

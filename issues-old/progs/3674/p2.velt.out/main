@@ -1,0 +1,6 @@
+p2.velt:1:33: error: mismatched types
+  = note: expected string, found string[][]
+
+p2.velt:2:33: error: mismatched types
+  = note: expected string, found { a: string }
+exit 1

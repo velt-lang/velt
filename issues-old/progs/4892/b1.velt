@@ -1,0 +1,11 @@
+class A {
+  tag = "A";
+  who(): string {
+    return "who:" + this.tag;
+  }
+}
+const a = new A();
+const w = a.who;
+console.log(w()); // Velt: who:A; Node: TypeError: Cannot read properties of undefined (reading 'tag')
+const { run } = { run: a.who };
+console.log(run()); // the same

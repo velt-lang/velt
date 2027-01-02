@@ -1,0 +1,3 @@
+type M = <N extends "a">(n: N, ...r: N extends "a" ? [void | number] : []) => number;
+const m: M = (n, ...r) => r.length;
+m("a"); // this function takes 2 arguments but 1 argument was supplied

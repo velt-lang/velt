@@ -1,0 +1,3 @@
+2229/m1/src/p3.velt:7:62: error: this async closure changes `out` of a value reached from captured `app` (through `c.out.…(…)`), so it must stay on the task that created it
+  --> 2229/m1/src/p3.velt:6:19: but it is passed here to a function that runs it on other threads
+  = note: each call runs on another thread with its own copy of `app`, so the change would be lost: share the object, `const app = shared(new Mutex(new App(…)))` changed with `app.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

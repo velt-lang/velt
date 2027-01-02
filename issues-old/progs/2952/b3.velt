@@ -1,0 +1,30 @@
+// u03 with a generic `relay<T>`, used as a value only in a static field's initializer.
+import { channel } from "velt/sync";
+type Job = () => Promise<void>;
+type Sink = (j: Job) => void;
+const ch = channel<Job>(4);
+class Hooks {
+  static sink: Sink = (j: Job) => {
+    void ch.send(j);
+  };
+}
+function relay<T>(f: (x: T) => void, j: T): void {
+  f(j);
+}
+class K {
+  static r: (f: Sink, j: Job) => void = relay;
+}
+async function main() {
+  let n = 0;
+  const job: Job = async () => {
+    n++;
+  };
+  relay<Job>((j: Job): void => {
+    void j();
+  }, async () => {
+    console.log("safe");
+  });
+  K.r(Hooks.sink, job);
+  await sleep(10);
+  console.log(`n ${n}`);
+}

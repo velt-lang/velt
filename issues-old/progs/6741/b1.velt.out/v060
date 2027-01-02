@@ -1,0 +1,2 @@
+b1.velt:7:14: error: `Partial` needs an object type; found `I`
+exit 1

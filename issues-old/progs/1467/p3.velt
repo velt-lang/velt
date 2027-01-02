@@ -1,0 +1,2 @@
+function val<T>(x: T | (() => string)): string { if (typeof x === "function") return (x as () => string)(); return "v"; } console.log(val(1), val(() => "fn"));
+function v2(x: number | (() => string)): string { return typeof x === "function" ? x() : "v"; } console.log(v2(1), v2(() => "fn"));

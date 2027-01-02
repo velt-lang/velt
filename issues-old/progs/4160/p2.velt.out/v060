@@ -1,0 +1,3 @@
+p2.velt:4:19: error: `using` needs a value with a `[Symbol.dispose]()` method, found `I`
+  = note: declare it with `const` if it needs no cleanup
+exit 1

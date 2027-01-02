@@ -1,0 +1,3 @@
+p5.velt:1:15: error: mismatched types
+  = note: expected {  }, found f64
+exit 1

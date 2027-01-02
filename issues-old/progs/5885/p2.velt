@@ -1,0 +1,2 @@
+class Bag<T> implements Iterable<T> { xs: T[] = []; *[Symbol.iterator](): Generator<T> { yield* this.xs; } }
+const b = new Bag<number>(); b.xs.push(1); console.log([...b]);

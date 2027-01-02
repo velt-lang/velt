@@ -1,0 +1,3 @@
+const xs: string[] = [];
+class C { f = (s: string) => xs.push(s); }
+new C().f("a"); console.log(xs);

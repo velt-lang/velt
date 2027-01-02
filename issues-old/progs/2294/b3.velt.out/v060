@@ -1,0 +1,16 @@
+b3.velt:2:11: error: cannot find `step` in this scope
+
+b3.velt:2:36: error: cannot find `step` in this scope
+
+b3.velt:2:61: error: cannot find `step` in this scope
+
+b3.velt:2:86: error: cannot find `step` in this scope
+
+b3.velt:3:1: error: cannot find `busy` in this scope
+
+b3.velt:4:20: error: cannot infer type parameter `T` of `Promise.all`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+b3.velt:4:41: error: cannot infer type parameter `T` of `Promise.all`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

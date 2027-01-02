@@ -1,0 +1,15 @@
+// velt/gpu (internal): how a texture of depths is compared with.
+
+/**
+ * How `compare` of a texture of depths compares. For a `@gpu` function on the graphics card a library
+ * makes the card's own sampler, from this value or from its own.
+ */
+export struct CompareSampler {
+  /** When `depth` passes: `"less-equal"` is `depth <= pixel`, in the light of a shadow map. */
+  compare: "less" | "less-equal" | "greater" | "greater-equal" | "equal" | "not-equal" | "always" | "never" =
+    "less-equal";
+  /** `"linear"` compares the four pixels around the place and mixes, `"nearest"` the closest one. */
+  filter: "linear" | "nearest" = "linear";
+  /** Outside the texture: its edge, the texture again, or the texture mirrored. */
+  wrap: "repeat" | "clamp" | "mirror" = "clamp";
+}

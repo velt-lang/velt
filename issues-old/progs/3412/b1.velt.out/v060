@@ -1,0 +1,3 @@
+b1.velt:8:29: error: `await` needs a promise, found `unknown`
+  = note: only `Promise<T>` values (async calls, `spawn`, `sleep`, ...) can be awaited
+exit 1

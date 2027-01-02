@@ -1,0 +1,8 @@
+p1.velt:4:21: error: type `Box` takes 1 type argument(s) but 0 were supplied
+
+p1.velt:4:44: error: type `Map` takes 2 type argument(s) but 0 were supplied
+
+p1.velt:2:44: error: no method named `next` found for type `[usize, string][]`
+
+p1.velt:2:55: error: no method named `next` found for type `[usize, string][]`
+exit 1

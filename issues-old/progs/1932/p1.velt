@@ -1,0 +1,4 @@
+const x = 1;
+const f = () => { x = 2; };
+f();
+console.log(x);

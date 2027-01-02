@@ -1,0 +1,3 @@
+import { first } from "./lib";
+function local<M, K extends keyof M>(k: K): keyof M { return first<M, K>(k); }
+console.log(local<{ a: number }, "a">("a"));

@@ -1,0 +1,4 @@
+const b1: any = new ArrayBuffer(2), b2: any = new ArrayBuffer(2);
+console.log(deepEqual(b1, b2));
+class Tagged extends DataView { tag = "t"; constructor(b: ArrayBuffer) { super(b); } }
+console.log(new Tagged(new ArrayBuffer(2)));

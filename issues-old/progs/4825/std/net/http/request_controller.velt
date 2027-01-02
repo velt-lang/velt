@@ -1,0 +1,41 @@
+// velt/net/http (internal): `RequestController`, what aborts the signal of a request a server received.
+
+import { AbortSignal } from "velt/task";
+import { PLAIN_ABORT } from "velt/task/signal";
+import { signalAbort, signalEndFollowing, signalFollowing } from "velt/task/signal_sched";
+
+/**
+ * For a server: makes the signal of one request and aborts it. The server closing (`stopped`) aborts
+ * it too, with that signal's reason.
+ */
+export class RequestController {
+  /** The request's signal. */
+  readonly signal: AbortSignal;
+  // Valid as long as `signal` is; 0 once the request is over.
+  #handle: u64;
+
+  constructor(stopped: AbortSignal) {
+    const handle = signalFollowing(stopped.handle());
+    this.signal = AbortSignal.follower(handle, stopped);
+    this.#handle = handle;
+  }
+
+  /** Aborts the signal, if it isn't aborted: the client went away. */
+  abort() {
+    if (this.#handle != 0) {
+      signalAbort(this.#handle, PLAIN_ABORT);
+    }
+  }
+
+  /**
+   * The request is over: nothing aborts its signal any more, neither `abort` nor the server closing.
+   * A function the handler left waiting for it is given up, as JavaScript collects it. Without this
+   * call (a connection that outlives its request, a WebSocket's) the server closing still aborts it.
+   */
+  end() {
+    if (this.#handle != 0) {
+      signalEndFollowing(this.#handle);
+      this.#handle = 0;
+    }
+  }
+}

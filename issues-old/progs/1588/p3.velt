@@ -1,0 +1,2 @@
+function f() { return 1; }
+Object.defineProperties(f, { val: { get() { return 42; }, enumerable: true } }); console.log((f as any).val);

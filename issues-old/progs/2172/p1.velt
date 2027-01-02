@@ -1,0 +1,11 @@
+interface R { render(): { chunks: AsyncGenerator<string>; shell: Promise<string> }; }
+async function bad(x: number): Promise<string> { if (x > 5) throw new Error("no"); return "s"; }
+const r: R = {
+  render() {
+    async function* c(): AsyncGenerator<string> { yield await bad(1); }
+    return { chunks: c(), shell: bad(1) };
+  },
+};
+const o = r.render();
+for await (const s of o.chunks) console.log(s);
+console.log(await o.shell);

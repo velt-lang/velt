@@ -1,0 +1,3 @@
+class A { #call: number = 1; }
+const x: any = new A();
+console.log(typeof x);

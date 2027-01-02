@@ -1,0 +1,3 @@
+b1.velt:7:10: error: mismatched types
+  = note: expected string, found { why: f64 }
+exit 1

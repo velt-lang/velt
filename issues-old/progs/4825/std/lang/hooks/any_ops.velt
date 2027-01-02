@@ -1,0 +1,348 @@
+// velt/lang/hooks (internal): operators on `any` values holding objects and functions (issue
+// #924, https://veltlang.com/docs/reference/types/ "any and unknown"). Sema converts primitives itself; an object
+// goes through JavaScript's `ToPrimitive` here first (`anyToPrimitive`), and the operator then
+// runs on the primitive it gives.
+
+import { cold } from "velt/lang/intrinsics/decorators";
+import {
+  anyIsList,
+  anyIsBuffer,
+  anyIsPromise,
+  anyMethodCalled,
+  anyPromise,
+  anyToPrimitive,
+  share,
+  stdUsed,
+} from "velt/lang/intrinsics";
+import { anyBigAdd, anyBigCompare, anyBigLooseEq, anyBigNumber, TO_NUMBER } from "./any_bigint";
+import { anyBuiltinText, anyJoin, anyOwnFn, anyPrimText, anyText } from "./any_text";
+
+// Past this many arguments Node's stack is out, and past `ANY_LIST_MAX` its array is.
+const ANY_LIST_STACK = 150000;
+const ANY_LIST_MAX = 268435456;
+
+/** `ToLength` of a list's `length`, with the `RangeError` Node gives for one too long to pass. */
+export function anyListLength(n: any): number {
+  const v = Number(n);
+  if (!(v > 0)) {
+    return 0;
+  }
+  const len = Math.floor(v);
+  if (len >= ANY_LIST_MAX) {
+    throw new RangeError("Invalid array length");
+  }
+  if (len > ANY_LIST_STACK) {
+    throw new RangeError("Maximum call stack size exceeded");
+  }
+  return len;
+}
+
+/**
+ * The arguments `f.apply(self, args)` passes (JavaScript's `CreateListFromArrayLike`): `length`
+ * and each element of `args`, read as a program reads them, so an array of any element type and an
+ * array-like work, and a proxy's traps run. An `any[]` itself is the list, with nothing to read.
+ */
+export function anyArgList(args: any): any[] {
+  if (anyIsList(args)) {
+    const held: any[] = args;
+    return held;
+  }
+  const t = typeof args;
+  if (t !== "object" && t !== "function") {
+    throw new TypeError("CreateListFromArrayLike called on non-object");
+  }
+  const len = anyListLength(args.length);
+  const list: any[] = [];
+  for (let i = 0; i < len; i++) {
+    // An array's element by number, an array-like's by its name.
+    list.push(Array.isArray(args) ? args[i] : args[`${i}`]);
+  }
+  return list;
+}
+
+/** The list of `f.apply(self, list)`, read before the call. Another `apply` keeps its argument. */
+export function anyApplyList(f: any, list: any): any {
+  if (anyIsList(list)) {
+    return list;
+  }
+  return anyApplyOther(f, list);
+}
+
+function anyApplyOther(f: any, list: any): any {
+  if (typeof f !== "function" || list == null) {
+    return list;
+  }
+  return anyArgList(list);
+}
+
+/**
+ * JavaScript's `ToPrimitive(v, hint)` of an `any` holding an object or a function (`hint` is
+ * `"string"`, `"default"` or `"number"`; a primitive is its own, which the callers keep, so
+ * this only borrows `v`): an object's `[Symbol.toPrimitive](hint)`, else its
+ * `valueOf()` and `toString()` (`toString()` first for `"string"`), the first primitive one
+ * returns kept as it is (a number stays a number). Sema writes the dispatch over the program's
+ * classes into this body (any_prim.rs); other values go to `anyPrimitivePlain`.
+ */
+export function anyPrimitive(v: any, hint: string, at: string): any {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204). A
+  // subclass's `valueOf()` or `toString()` is what the call runs; where one has a
+  // `[Symbol.toPrimitive]` (noted by the dispatch) the dispatch comes first.
+  if (stdUsed("Date") && !stdUsed("datePrimitive") && v instanceof Date) {
+    return dateToPrimitive(v as Date, hint);
+  }
+  return anyToPrimitive(v, hint, at);
+}
+
+/** `ToPrimitive(d, hint)` of a date: `"default"` is `"string"` for it. */
+function dateToPrimitive(d: Date, hint: string): any {
+  if (hint === "number") {
+    return d.valueOf();
+  }
+  return d.toString();
+}
+
+/**
+ * JavaScript's `ToPropertyKey(k)` of an `any` that holds no string, the key of a record's read or
+ * write in a program that has symbols: a string, or the symbol `k` or its object's primitive is.
+ * Cold: next to it the caller's code for a string, the common key, stays the hot code.
+ */
+@cold
+export function anyPropertyKey(k: any, at: string): any {
+  const p: any = typeof k === "object" && k !== null ? anyPrimitive(k, "string", at) : k;
+  if (typeof p === "symbol") {
+    return p;
+  }
+  return anyText(p, at);
+}
+
+/**
+ * `ToPrimitive(v, hint)` of an object that is no class instance with a `[Symbol.toPrimitive]`,
+ * `valueOf()` or `toString()`: a `Date` by its `valueOf()` for `"number"` and by its `toString()`
+ * otherwise, `"default"` too (a subclass may override both), an array as its `join`, an object
+ * literal by its own `valueOf` / `toString` in the hint's order, another object as
+ * `Object.prototype.toString` writes it. A function's `ToPrimitive` is its source text, which a
+ * compiled function doesn't keep: `NaN` stands for it where only its number counts (`"number"`,
+ * and `==`, which `"default"` is for here, because the text is never a number or a boolean).
+ */
+export function anyPrimitivePlain(v: any, hint: string, at: string): any {
+  if (stdUsed("datePrimitive") && v instanceof Date) {
+    return dateToPrimitive(v as Date, hint);
+  }
+  if (typeof v === "function") {
+    if (hint === "string") {
+      return anyText(v, at);
+    }
+    return NaN;
+  }
+  if (Array.isArray(v)) {
+    if (anyIsBuffer(v)) {
+      return anyBuiltinText(v);
+    }
+    return anyJoin(v, ",", at);
+  }
+  // A promise: its `valueOf()` is itself, its `toString()` `Object.prototype.toString`'s (#924).
+  if (anyIsPromise(v)) {
+    return "[object Promise]";
+  }
+  if (hint !== "string" && anyOwnFn(v, "valueOf")) {
+    const r: any = v.valueOf();
+    if (!anyHoldsObject(r)) {
+      return r;
+    }
+  }
+  if (anyOwnFn(v, "toString")) {
+    const r: any = v.toString();
+    if (!anyHoldsObject(r)) {
+      return r;
+    }
+    if (hint === "string" && anyOwnFn(v, "valueOf")) {
+      return anyPrimKeep(v.valueOf(), at);
+    }
+    throw new TypeError("Cannot convert object to primitive value");
+  }
+  return anyText(v, at);
+}
+
+/** What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, which must be a primitive. */
+export function anyPrimKeep(r: any, at: string): any {
+  if (anyHoldsObject(r)) {
+    throw new TypeError("Cannot convert object to primitive value");
+  }
+  return r;
+}
+
+/** Node's `TypeError` for `ToNumber` of a symbol. */
+const SYMBOL_NUMBER = "Cannot convert a Symbol value to a number";
+
+/**
+ * `ToNumber` of an object, a function or a symbol an `any` holds, for an operator on it (`-`,
+ * `*`, `<`, `+x`): `ToPrimitive` with hint `"number"`, then `ToNumber` (`[5]` is 5, `[]` 0, `{}`
+ * NaN, a `Date` its time, an object its `valueOf()`); a symbol throws Node's `TypeError`, which a
+ * `catch` of the caller's takes (velt_common `std_hooks::text_faults`, #4376).
+ */
+export function anyObjectNumber(v: any, at: string): number {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    panic(TO_NUMBER);
+  }
+  return +anyPrimitive(v, "number", at);
+}
+
+/**
+ * `Number(v)` of an object, a function or a bigint an `any` holds: `anyObjectNumber`, but a
+ * bigint, also one an object's `ToPrimitive` gives, is its nearest number (`Number(2n)` is 2), as
+ * JavaScript's `Number` converts it.
+ */
+export function anyNumberOf(v: any, at: string): number {
+  if (stdUsed("anyBigint")) {
+    return anyNumberOfBig(v, at);
+  }
+  return anyObjectNumber(v, at);
+}
+
+/** `anyNumberOf` in a program that can hold a bigint as `any`. */
+function anyNumberOfBig(v: any, at: string): number {
+  const p = anyHoldsObject(v) ? anyPrimitive(v, "number", at) : share(v);
+  if (typeof p === "bigint") {
+    const n: number = p.toNumber();
+    return n;
+  }
+  return +p;
+}
+
+/**
+ * `anyObjectNumber(v)` of an operand of a binary arithmetic operator whose other operand is
+ * `other`: a bigint stops, with Node's TypeError beside a value that is no bigint
+ * (`anyBigNumber`).
+ */
+export function anyOperandNumber(v: any, other: any, at: string): number {
+  if (typeof v === "symbol") {
+    throw new TypeError(SYMBOL_NUMBER);
+  }
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    anyBigNumber(other);
+  }
+  return +anyPrimitive(v, "number", at);
+}
+
+/**
+ * The `any` operand `v` of an arithmetic operator whose other operand is a bigint (`b - v`,
+ * which TypeScript types `bigint`): `v`, when it holds a bigint too; else Node's TypeError, which
+ * stops (`anyBigAdd`'s).
+ */
+export function anyBigOperand(v: any): any {
+  if (typeof v !== "bigint") {
+    anyBigNumber(v);
+  }
+  return v;
+}
+
+/**
+ * `a + b` of dynamic values one of which holds a string, an object, a function or a symbol
+ * (sema adds numbers itself): JavaScript's `+`. Each side's `ToPrimitive` (hint `"default"`) is
+ * taken; when either is a string the two are concatenated as `String` writes them, else they
+ * are added as numbers.
+ */
+export function anyAdd(a: any, b: any, at: string): any {
+  if (typeof a === "function" || typeof b === "function") {
+    // The text of a function is its source, which a compiled function doesn't keep.
+    anyText(typeof a === "function" ? a : b, at);
+  }
+  const pa = anyHoldsObject(a) ? anyPrimitive(a, "default", at) : a;
+  const pb = anyHoldsObject(b) ? anyPrimitive(b, "default", at) : b;
+  if (typeof pa === "string" || typeof pb === "string") {
+    return anyPrimText(pa, at) + anyPrimText(pb, at);
+  }
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
+    return anyBigAdd(pa, pb);
+  }
+  return +pa + +pb;
+}
+
+/**
+ * `a < b` (`op` 0), `a > b` (1), `a <= b` (2) or `a >= b` (3) of dynamic values one of which
+ * holds an object or a function: JavaScript's comparison after `ToPrimitive` with hint
+ * `"number"`, so `[2] < 10` is true, `[2] < "10"` compares strings and an object with a
+ * `valueOf()` compares by the number it returns.
+ */
+export function anyRelational(a: any, b: any, op: i64, at: string): boolean {
+  const pa = anyHoldsObject(a) ? anyPrimitive(a, "number", at) : a;
+  const pb = anyHoldsObject(b) ? anyPrimitive(b, "number", at) : b;
+  let lt = false;
+  let gt = false;
+  if (stdUsed("anyBigint") && (typeof pa === "bigint" || typeof pb === "bigint")) {
+    const c = anyBigCompare(pa, pb);
+    lt = c < 0;
+    gt = c > 0;
+    if (c !== c) {
+      return false;
+    }
+  } else if (typeof pa === "string" && typeof pb === "string") {
+    const x = pa as string;
+    const y = pb as string;
+    lt = x < y;
+    gt = x > y;
+  } else {
+    const x: number = +pa;
+    const y: number = +pb;
+    if (x !== x || y !== y) {
+      return false;
+    }
+    lt = x < y;
+    gt = x > y;
+  }
+  return op === 0 ? lt : op === 1 ? gt : op === 2 ? !gt : !lt;
+}
+
+/**
+ * `a == b` of an object and a boolean, number or string (velt_vir any_eq.rs): the object's
+ * `ToPrimitive` (hint `"default"`) compared loosely with the other (`[] == 0`,
+ * `[1, 2] == "1,2"`, an object by its `valueOf()`).
+ */
+export function anyLooseEq(a: any, b: any, at: string): boolean {
+  if (
+    stdUsed("anyBigint") &&
+    (typeof a === "bigint" || typeof b === "bigint") &&
+    !anyHoldsObject(a) &&
+    !anyHoldsObject(b)
+  ) {
+    // Shares of the values, which the comparison takes (`a` and `b` are borrowed).
+    return anyBigLooseEq(share(a), share(b));
+  }
+  if (anyHoldsObject(a)) {
+    return anyPrimitive(a, "default", at) == b;
+  }
+  return a == anyPrimitive(b, "default", at);
+}
+
+/** Does `v` hold an object or a function? */
+export function anyHoldsObject(v: any): boolean {
+  const t = typeof v;
+  return (t === "object" && v !== null) || t === "function";
+}
+
+/**
+ * What `await value` waits for when `value` is an `any` or `unknown` (#924): the promise it
+ * holds, settling with that promise's value or reason as `unknown` and taking no turn more than
+ * awaiting it would, or else `value` itself after one turn, as JavaScript awaits a value that is
+ * not a promise. An object with a `then` member stops before this is called (velt_sema
+ * `await_value.rs`, #3412).
+ */
+export function awaitAny(value: unknown): Promise<unknown> {
+  const held = anyPromise(value);
+  if (held !== undefined) {
+    return held;
+  }
+  return Promise.resolve(value);
+}
+
+/**
+ * Whether the program can call `call`, `apply` or `bind` through `any`: what a proxy of a
+ * function answers for them is compiled only then (velt/lang/proxy/calls).
+ */
+export function anyFnMethodCalled(): boolean {
+  return anyMethodCalled("call") || anyMethodCalled("apply") || anyMethodCalled("bind");
+}

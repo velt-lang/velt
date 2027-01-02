@@ -1,0 +1,5 @@
+function f(v: any): string {
+  const a = ["x", v, "y"];
+  return a.join("|");
+}
+console.log(f(1));

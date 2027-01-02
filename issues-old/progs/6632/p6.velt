@@ -1,0 +1,3 @@
+const o: any = { items: [{ x: 1, e: 0 }], z: 1 };
+const t = o as { items: ({ x: number } | { y: string })[] }; t.items.push({ y: "k" });
+console.log(JSON.stringify(o));

@@ -1,0 +1,4 @@
+[ [ 1 ], [ 2 ] ]
+{ value: [ 0, 'a' ], done: false } { value: undefined, done: true }
+1 1
+exit 0

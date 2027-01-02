@@ -1,0 +1,4 @@
+async function load(): Promise<number> { return 3; }
+async function timed<T>(fn: () => T): Promise<T> { const r = fn(); return r; }
+const v = await timed(() => load());
+console.log(v + 1);

@@ -1,0 +1,455 @@
+// velt/net (internal): `RecordWriter`, the writing half of a TLS 1.3 connection: records sealed in
+// place, the write keys and their limit, and how the connection fails.
+//
+// Writes take turns (`Turns`): records carry implicit sequence numbers, so each write
+// seals and sends its records while no other does, in the order the writes were called; a
+// KeyUpdate and close_notify wait their turn the same way. `writeLater` and `tryWrite` don't wait,
+// so they refuse to run during a turn.
+//
+// The functions here and in record_reader.velt say what they throw. A transport can be a
+// `TlsStream` itself, so they are recursive, and what a recursive function throws is known only
+// once it is checked: left out, every program with a TLS connection would be checked twice
+// (`velt_sema`'s `recursion_found_late`; #5249).
+
+import { CryptoError } from "velt/crypto/errors";
+import { IoError } from "velt/io/error";
+import { ByteStream } from "velt/net/byte_stream";
+import { DirectStream } from "velt/net/direct_stream";
+import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
+import { KEY_UPDATE } from "velt/net/tls/message_types";
+import { nextSecret } from "velt/net/tls/key_schedule";
+import { plain } from "velt/net/tls/plain_record";
+import { protectedRecords } from "velt/net/tls/protected_records";
+import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
+import {
+  ALERT,
+  APPLICATION_DATA,
+  CHANGE_CIPHER_SPEC,
+  HANDSHAKE,
+  MAX_PLAIN,
+} from "velt/net/tls/record_reader";
+import { transportError } from "velt/net/tls/transport_error";
+import { Turns } from "velt/net/tls/turns";
+import { arrayMove } from "velt/lang/intrinsics/array";
+import { bytesAt } from "velt/net/tls/bytes_at";
+import { keyUsedUp, noHandshake, onlyWaits } from "velt/net/tls/writer_errors";
+
+// Records sealed per transport write, and the room each takes.
+const BATCH: usize = 4;
+// (The larger of TLS 1.3's inner content type and TLS 1.2 AES-GCM's explicit nonce, 1 and 8.)
+const RECORD: usize = 5 + 8 + 16384 + 16;
+// Records one write key seals before a KeyUpdate: AES-GCM is good for about 2^24.5 full-size
+// records (RFC 8446 §5.5), which leaves room for the alerts and KeyUpdates sent besides them.
+// Both suites follow this one rule; the peer's records are for the peer to count.
+const KEY_RECORDS: u64 = 16777216;
+
+/** What goes out on one TLS 1.3 connection. */
+export class RecordWriter {
+  // The transport, for the writes that wait: null behind a handle, which has none.
+  private t: ByteStream | null;
+  /** `t`, when it can read and write without waiting. */
+  direct: DirectStream | null;
+  /** The write keys (null before the handshake keys). */
+  cipher: RecordCipher | null = null;
+  /** The application secret the write keys came from, and their suite. */
+  secret: u8[] | null = null;
+  suite: usize = 0;
+  /** Records one write key seals before a KeyUpdate (in TLS 1.2, before the connection ends). */
+  writeLimit: u64;
+  /** TLS 1.2 was negotiated: no KeyUpdate. */
+  tls12: bool = false;
+  private buf: u8[];
+  // How much of its input the last `seal` took.
+  private sealedPlain: usize = 0;
+  /** The size of the records `sealNext` sealed (at `sealedAt()`). */
+  sealed: usize = 0;
+  /** What `queue` puts out while the client's handshake waits between its steps (`flush`). */
+  private held: u8[][] | null = null;
+  /** Whose turn it is to write. */
+  turns: Turns;
+  /** `shutdown` or `close` was called. */
+  shutDown: bool = false;
+  /** The server asked for a KeyUpdate: it goes before the next application data (§4.6.3). */
+  updateOwed: bool = false;
+  /** Why the connection failed. */
+  failure: IoError | null = null;
+
+  /** The writing half of a connection over `t`, or `direct` where it writes without waiting. */
+  constructor(t: ByteStream | null, direct: DirectStream | null) {
+    this.t = t;
+    this.direct = direct;
+    this.writeLimit = KEY_RECORDS;
+    // Not zeroed: only what a record is sealed into is ever written out, and the pages a
+    // handshake-only connection never fills are never touched.
+    this.buf = Buffer.allocUnsafe(BATCH * RECORD);
+    this.turns = new Turns();
+  }
+
+  /** Writes `bytes[from..to]` as application data, after the writes called before. */
+  async write(bytes: u8[], from: usize, to: usize): Promise<void> throws IoError {
+    this.checkWritable();
+    await this.turns.turn();
+    try {
+      // The connection may have failed while this write waited (a shutdown since lets the
+      // writes called before it finish first).
+      const f = this.failure;
+      if (f != null) {
+        throw f;
+      }
+      const current = this.cipher;
+      if (current == null) {
+        throw noHandshake();
+      }
+      let writer: RecordCipher = current;
+      const limit = this.writeLimit;
+      let off = from;
+      while (off < to) {
+        if (writer.seq >= limit || this.updateOwed) {
+          writer = await this.updateWriteKey();
+        }
+        const n = this.seal(writer, bytes, off, to);
+        off += this.sealedPlain;
+        await this.t!.writeBytes(this.buf, 0, n as number);
+      }
+    } catch (e) {
+      // The sealed records are gone and the sequence has moved on: nothing after them would open.
+      throw await this.failed(e);
+    } finally {
+      this.turns.done();
+    }
+  }
+
+  // Seals up to BATCH records of `bytes[from..to]` at the front of `buf` and returns their size;
+  // `sealedPlain` says how much of `bytes` that took.
+  private seal(
+    writer: RecordCipher,
+    bytes: u8[],
+    from: usize,
+    to: usize,
+  ): usize throws CryptoError | TlsFailure {
+    const limit = this.writeLimit;
+    const buf = this.buf;
+    let off = from;
+    let n: usize = 0;
+    for (let r: usize = 0; r < BATCH && off < to && writer.seq < limit; r++) {
+      const len = to - off < MAX_PLAIN ? to - off : MAX_PLAIN;
+      arrayMove(buf, n + HEADER + writer.prefix, bytes, off, len);
+      n += writer.sealRecord(buf, n, len, APPLICATION_DATA);
+      off += len;
+    }
+    this.sealedPlain = off - from;
+    return n;
+  }
+
+  /**
+   * Seals `bytes[from..to]` and queues the records on the transport for this task's next wait: the
+   * bytes the transport has left to send. Over a transport that can; not during a `write`.
+   */
+  writeLater(bytes: u8[], from: usize, to: usize): i64 {
+    const t = this.tryTransport();
+    let writer = this.writerForNow();
+    const limit = this.writeLimit;
+    let off = from;
+    try {
+      if (off >= to) {
+        return t.writeBytesLater(this.buf, 0, 0);
+      }
+      let left: i64 = 0;
+      while (off < to) {
+        if (writer.seq >= limit || this.updateOwed) {
+          t.writeBytesLater(this.limitRecord(), 0);
+          writer = this.nextWriter();
+        }
+        const n = this.seal(writer, bytes, off, to);
+        off += this.sealedPlain;
+        left = t.writeBytesLater(this.buf, 0, n as number);
+      }
+      return left;
+    } catch (e) {
+      throw this.failedNow(e);
+    }
+  }
+
+  /**
+   * Seals the first records of `bytes`, for a caller that moves them itself: how many of the bytes
+   * that took, the `sealed` bytes of records at `sealedAt()` until the next call. 0 when a KeyUpdate
+   * was queued on the transport instead, which goes first: call it again. Not during a `write`.
+   */
+  sealNext(bytes: u8[]): usize throws IoError {
+    const writer = this.writerForNow();
+    try {
+      if (writer.seq >= this.writeLimit || this.updateOwed) {
+        this.tryTransport().writeBytesLater(this.limitRecord(), 0);
+        this.nextWriter();
+        return 0;
+      }
+      this.sealed = this.seal(writer, bytes, 0, bytes.length);
+      return this.sealedPlain;
+    } catch (e) {
+      throw this.failedNow(e);
+    }
+  }
+
+  /** Where `sealNext`'s records are. */
+  sealedAt(): usize {
+    return bytesAt(this.buf, 0);
+  }
+
+  /**
+   * Seals `bytes[from..to]` and writes the records now, for a last
+   * small message: what the socket doesn't take now is queued behind what it holds already, as
+   * `writeLater` does, so records go whole and in order. The bytes taken, all of them. Over a
+   * transport that can; not during a `write`.
+   */
+  tryWrite(bytes: u8[], from: usize, to: usize): i64 {
+    const t = this.tryTransport();
+    let writer = this.writerForNow();
+    if (from >= to) {
+      return 0;
+    }
+    try {
+      // Record by record, as `writeLater` seals them: a KeyUpdate goes before the first record
+      // past the write key's limit, wherever in the message that is.
+      const limit = this.writeLimit;
+      let out: u8[] = [];
+      let off = from;
+      while (off < to) {
+        if (writer.seq >= limit || this.updateOwed) {
+          out = out.concat(this.limitRecord());
+          writer = this.nextWriter();
+        }
+        const n = this.seal(writer, bytes, off, to);
+        off += this.sealedPlain;
+        const sealed = this.buf.slice(0, n as i64);
+        out = out.length == 0 ? sealed : out.concat(sealed);
+      }
+      const sent = t.tryWrite(out, 0);
+      if ((sent as usize) < out.length) {
+        t.writeBytesLater(out, sent as number);
+      }
+    } catch (e) {
+      throw this.failedNow(e);
+    }
+    return (to - from) as i64;
+  }
+
+  /** The transport, for the operations that don't wait. */
+  tryTransport(): DirectStream throws IoError {
+    const t = this.direct;
+    if (t == null) {
+      throw onlyWaits();
+    }
+    return t;
+  }
+
+  // The write keys, for a write that takes no turn.
+  private writerForNow(): RecordCipher throws IoError {
+    this.checkWritable();
+    if (this.turns.busy) {
+      throw new IoError("EBUSY", "TLS stream: a write is in progress");
+    }
+    const writer = this.cipher;
+    if (writer == null) {
+      throw noHandshake();
+    }
+    return writer;
+  }
+
+  /** Sends close_notify (once) and half-closes the transport: reading stays open (§6.1). */
+  async shutdown(): Promise<void> throws IoError {
+    if (this.shutDown || this.cipher == null || this.failure != null) {
+      return;
+    }
+    this.shutDown = true;
+    await this.turns.turn();
+    try {
+      await this.sendProtected(ALERT, [1, CLOSE_NOTIFY]);
+      await this.t!.halfClose();
+    } catch (e) {
+      throw await this.failed(e);
+    } finally {
+      this.turns.done();
+    }
+  }
+
+  /** Closes the transport at once. */
+  close() {
+    this.shutDown = true;
+    this.closeTransport();
+  }
+
+  private closeTransport() {
+    this.t?.close();
+    if (this.t == null) {
+      this.direct?.close();
+    }
+  }
+
+  /**
+   * Sends KeyUpdate(update_not_requested) under the current write key and moves to the next,
+   * which it returns. Only during a write's turn.
+   */
+  async updateWriteKey(): Promise<RecordCipher> throws CryptoError | IoError | TlsFailure {
+    await this.send(this.limitRecord());
+    return this.nextWriter();
+  }
+
+  // What goes out when the write key reaches its limit: a KeyUpdate, or in TLS 1.2, which has
+  // none, close_notify (as rustls does).
+  private limitRecord(): u8[] throws CryptoError | IoError | TlsFailure {
+    if (this.tls12) {
+      return this.protect(ALERT, [1, CLOSE_NOTIFY]);
+    }
+    return this.protect(HANDSHAKE, [KEY_UPDATE, 0, 0, 1, 0]);
+  }
+
+  // The next write keys; in TLS 1.2 the connection ends instead, after `limitRecord`.
+  private nextWriter(): RecordCipher throws CryptoError | IoError {
+    if (this.tls12) {
+      this.shutDown = true;
+      throw keyUsedUp();
+    }
+    this.secret = nextSecret(this.secret!);
+    const next = new RecordCipher(this.suite, this.secret!);
+    this.cipher = next;
+    this.updateOwed = false;
+    return next;
+  }
+
+  // Throws the connection's failure, or EPIPE after `shutdown` or `close`.
+  private checkWritable(): void throws IoError {
+    const f = this.failure;
+    if (f != null) {
+      throw f;
+    }
+    if (this.shutDown) {
+      throw new IoError("EPIPE", "TLS stream: write after shutdown()");
+    }
+  }
+
+  // Writes `records` on the transport. What the transport throws is the `IoError` that `failed`
+  // makes of it, so this says what it throws whatever the transport is (see the top of the file).
+  private async send(records: u8[]): Promise<void> throws IoError {
+    try {
+      await this.t!.writeBytes(records, 0);
+    } catch (e: unknown) {
+      throw transportError(e as Error);
+    }
+  }
+
+  /**
+   * Queues for the task's next wait, without waiting (over a transport that can, or while
+   * `hold` is on): `content` in plaintext records of `type` (`plaintext`; record version 0x0301
+   * for the first ClientHello, `minor` 1, else 0x0303), else in protected records after a
+   * ChangeCipherSpec when `ccs`.
+   */
+  queue(type: u8, content: u8[], plaintext: bool, ccs: bool = false, minor: u8 = 3) {
+    const held = this.held;
+    const t = held == null ? this.tryTransport() : null;
+    const records = plaintext ? plain(type, content, minor) : this.protect(type, content, ccs);
+    if (t != null) {
+      t.writeBytesLater(records, 0);
+    } else {
+      this.held!.push(records);
+    }
+  }
+
+  /** Whether from here `queue` keeps what it is given for `flush`: over a transport that waits. */
+  hold(on: bool) {
+    this.held = on ? [] : null;
+  }
+
+  /** Sends what `queue` kept, one transport write for each. */
+  async flush(): Promise<void> throws IoError {
+    while (true) {
+      const next = this.held?.shift();
+      if (next == null) {
+        return;
+      }
+      await this.send(next);
+    }
+  }
+
+  /** Queues close_notify (once) for the task's next wait, without waiting. */
+  shutdownNow() {
+    if (this.shutDown || this.cipher == null || this.failure != null) {
+      return;
+    }
+    this.shutDown = true;
+    this.queue(ALERT, [1, CLOSE_NOTIFY], false);
+  }
+
+  /** Sends `protect`'s records, all in one transport write. */
+  async sendProtected(
+    type: u8,
+    content: u8[],
+    ccs: bool = false,
+  ): Promise<void> throws CryptoError | IoError | TlsFailure {
+    await this.send(this.protect(type, content, ccs));
+  }
+
+  // `content` of `type` in protected records under the current write keys, after a ChangeCipherSpec
+  // record when `ccs`.
+  private protect(
+    type: u8,
+    content: u8[],
+    ccs: bool = false,
+  ): u8[] throws CryptoError | IoError | TlsFailure {
+    const writer = this.cipher;
+    if (writer == null) {
+      throw new IoError("ENOTCONN", "ICE: TLS: no write keys");
+    }
+    return protectedRecords(writer, type, content, ccs);
+  }
+
+  /**
+   * Records the failure `e` (sending its alert when it has one to send), closes the
+   * transport, and returns the error to throw.
+   */
+  async failed(e: Error): Promise<IoError> {
+    const err = transportError(e);
+    if (this.failure == null) {
+      this.failure = err;
+      // The alert only when no write is in progress: it may wait on the transport for good.
+      if (e instanceof TlsFailure && e.sendAlert && !this.shutDown && !this.turns.busy) {
+        try {
+          if (this.cipher != null) {
+            await this.sendProtected(ALERT, [2, e.alert]);
+          } else {
+            await this.send(plain(ALERT, [2, e.alert], 3));
+          }
+        } catch (ignored) {
+          // The peer may be gone already; the failure is what matters.
+        }
+      }
+      this.closeTransport();
+    }
+    return err;
+  }
+
+  /**
+   * `failed` for a caller that can't wait: the alert is written now as far as the socket takes it
+   * (the transport closes next), and the rest queued whole behind it.
+   */
+  failedNow(e: Error): IoError {
+    const err = transportError(e);
+    if (this.failure == null) {
+      this.failure = err;
+      const t = this.direct;
+      if (
+        t != null && e instanceof TlsFailure && e.sendAlert && !this.shutDown && !this.turns.busy
+      ) {
+        try {
+          const alert =
+            this.cipher != null ? this.protect(ALERT, [2, e.alert]) : plain(ALERT, [2, e.alert], 3);
+          const sent = t.tryWrite(alert, 0);
+          t.writeBytesLater(alert, sent as number);
+        } catch (ignored) {
+          // The peer may be gone already; the failure is what matters.
+        }
+      }
+      this.closeTransport();
+    }
+    return err;
+  }
+}

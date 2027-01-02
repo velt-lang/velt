@@ -1,0 +1,2 @@
+const o: any = { a: 1 };
+try { const g: any = Reflect.get(o, "a"); g(); } catch (e) { console.log("caught", e instanceof TypeError); }

@@ -1,0 +1,6 @@
+import { later } from "lib";
+async function main() {
+  let n = 0;
+  await later(() => { n++; });
+  console.log(n);
+}

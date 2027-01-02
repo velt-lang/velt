@@ -1,0 +1,6 @@
+b1.velt:2:19: error: mismatched types
+  = note: expected f64, found En
+
+b1.velt:3:20: error: mismatched types
+  = note: expected En, found f64
+exit 1

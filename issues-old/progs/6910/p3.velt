@@ -1,0 +1,4 @@
+class A { id: number = 3; }
+function id<T extends { id: number }>(t: T) { return t.id; }
+function f<T extends A>(t: T) { return id(t); }
+console.log(f(new A()));

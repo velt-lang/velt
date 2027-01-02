@@ -1,0 +1,6 @@
+function f(c: boolean): string {
+  const [n, s] = c ? [1, "up"] : [2, "down"];
+  return n.toFixed(1) + s.length;   // no method named `toFixed` found for type `string | f64`
+}
+const [k, [m, t]] = Math.random() > 2 ? [1, [2, "in"]] : [3, [4, "out"]];
+// cannot destructure a value of type `f64 | (string | f64)[]` with `[...]`

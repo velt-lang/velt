@@ -1,0 +1,1 @@
+export const zz = 1; const bs: string = "s"; console.log(bs, [bs], { bs });

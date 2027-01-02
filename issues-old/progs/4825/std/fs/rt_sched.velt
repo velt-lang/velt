@@ -1,0 +1,53 @@
+// velt/fs (internal): the native variant of #fs-rt. Separate re-exports let a whole-file
+// read leave out directory operations, path operations and streams.
+
+export {
+  readTextSync,
+  readText,
+  readBytesSync,
+  readBytes,
+  writeSync,
+  write,
+  statSync,
+  stat,
+  existsSync,
+  exists,
+} from "./rt_files";
+
+export {
+  readDirSync,
+  readDir,
+  readDirEntriesSync,
+  readDirEntries,
+  mkdirSync,
+  mkdir,
+  removeSync,
+  remove,
+} from "./rt_dirs";
+
+export {
+  renameSync,
+  rename,
+  copyFileSync,
+  copyFile,
+  symlinkSync,
+  symlink,
+  readlinkSync,
+  readlink,
+  realpathSync,
+  realpath,
+} from "./rt_paths";
+
+export {
+  fsOpenRead,
+  fsOpenReadRange,
+  fsOpenWrite,
+  fsReaderClose,
+  fsReaderOpenedStats,
+  fsReaderRead,
+  fsWriterClose,
+  fsWriterFlush,
+  fsWriterWrite,
+  fsWriterFree,
+  fsWriterWriteBytes,
+} from "./stream_sched";

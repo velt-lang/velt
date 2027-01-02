@@ -1,0 +1,3 @@
+class A {} class B extends A { bField = 5; }
+function f(a: A) { if ("bField" in a) console.log(a.bField); }
+f(new B());

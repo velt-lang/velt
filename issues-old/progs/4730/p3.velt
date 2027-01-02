@@ -1,0 +1,5 @@
+interface P { a: number; b?: number }
+const p: P = new Proxy({ a: 1, b: 2 } as P, { deleteProperty(t: P, k: string | symbol): boolean { return false; } });
+try { delete p.b; console.log("deleted"); } catch (e) { console.log("caught", e instanceof TypeError); }
+const q: P = new Proxy({ a: 1 } as P, { get(t: P, k: string | symbol): any { throw new Error("trap"); } });
+try { JSON.stringify(q); } catch (e) { console.log("caught", (e as Error).message); }

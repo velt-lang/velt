@@ -1,0 +1,14 @@
+b1.velt:5:11: error: cannot destructure a value of type `f64 | (string | f64)[]` with `[...]`
+
+b1.velt:5:7: error: module-level constant refers to itself
+
+b1.velt:5:7: error: module-level constant refers to itself
+
+b1.velt:3:12: error: no method named `toFixed` found for type `string | f64`
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+b1.velt:3:27: error: no field `length` on type `string | f64`
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

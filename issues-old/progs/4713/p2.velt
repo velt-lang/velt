@@ -1,0 +1,11 @@
+import { channel } from "velt/sync";
+const ch = channel<() => void>();
+class Api { send(f: () => void): void { ch.send(f); } }
+function main() {
+  let n = 0;
+  const hit = (): void => { n += 1; };
+  const o: any = { send: (f: () => void) => { ch.send(f); } };
+  const { send } = o;
+  send(hit);
+  console.log("compiled", n);
+}

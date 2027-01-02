@@ -1,0 +1,254 @@
+// velt/text (internal): `RegExpMatch`, one match of a `RegExp` (JS's match array).
+
+import { INSPECT } from "velt/lang/hooks/keys";
+import { hookCall } from "velt/lang/intrinsics";
+import { inspectNested } from "velt/lang/intrinsics/report";
+import { GROUP, LEFT, RIGHT } from "velt/text/regex/replacement_parts";
+import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
+
+/** A text as `console.log` shows it inside the match (`'a'`), or `undefined` for null. */
+function shown(c: string | null): string {
+  if (c == null) {
+    return "undefined";
+  }
+  let out = "";
+  inspectNested(out, c, 1);
+  return out;
+}
+
+/**
+ * `entries` between `open` and `close` in Node's `console.log` layout at indentation `lvl`
+ * (`reduceToSingleString`): on one line when they fit in its 80 columns (`isBelowBreakLength`)
+ * and none spans lines, else one per line, indented.
+ */
+function laidOut(entries: string[], open: string, close: string, lvl: i64): string {
+  const n = entries.length as i64;
+  const start = n + lvl + (open.length as i64) + 10;
+  let total = n + start;
+  let oneLine = total + n <= 80;
+  for (const e of entries) {
+    total += e.length as i64;
+    oneLine = oneLine && !e.includes("\n");
+  }
+  if (oneLine && total <= 80) {
+    return open + " " + entries.join(", ") + " " + close;
+  }
+  const ind = " ".repeat(lvl);
+  return open + "\n" + ind + "  " + entries.join(",\n" + ind + "  ") + "\n" + ind + close;
+}
+
+/** One match: the matched text, where it is, and its capture groups. */
+export class RegExpMatch {
+  /** Position of the match in the subject (code units). */
+  index: number;
+  /** Position just past the match. */
+  end: number;
+  /** The matched text (JS `m[0]`). */
+  value: string;
+  /** Groups 1.. (JS `m[1]`, `m[2]`, …); null for a group that did not take part. */
+  captures: (string | null)[];
+  /** Name of each group in `captures` ("" when unnamed). */
+  names: string[];
+  /** The subject the match was found in (JS `m.input`). */
+  input: string;
+
+  constructor(
+    index: number,
+    end: number,
+    value: string,
+    captures: (string | null)[],
+    names: string[],
+    input: string,
+  ) {
+    this.index = index;
+    this.end = end;
+    this.value = value;
+    this.captures = captures;
+    this.names = names;
+    this.input = input;
+  }
+
+  /** `m.length`: the number of groups plus one, as JS's match array has. */
+  get length(): number {
+    return (this.captures.length + 1) as number;
+  }
+
+  /**
+   * `m.groups`: the named groups that took part, by name; `undefined` when the pattern names
+   * none, as in JS. (A named group that did not take part is left out, where JS keeps its key
+   * with the value `undefined`: reading it gives `undefined` either way.)
+   */
+  get groups(): Record<string, string> | undefined {
+    if (!this.names.some((n) => n != "")) {
+      return undefined;
+    }
+    const out: Record<string, string> = {};
+    for (let i: usize = 0; i < this.names.length; i++) {
+      const c = this.captures[i];
+      if (this.names[i] != "" && c != null) {
+        out[this.names[i]] = c.clone();
+      }
+    }
+    return out;
+  }
+
+  /** `String(m)`: the groups joined with `,`, "" for one that did not take part, as JS's array. */
+  toString(): string {
+    let out = this.value.clone();
+    for (const c of this.captures) {
+      out += "," + (c ?? "");
+    }
+    return out;
+  }
+
+  /**
+   * `m[n]`: group `n` (0 = the whole match), "" if it did not take part or does not exist.
+   * `m[n] === undefined`, `m[n] == null` and `m[n] ?? d` test whether the group took part, as
+   * in JS (velt_sema `never_null.rs`), and a read through `any` is `undefined`.
+   */
+  [Symbol.index](n: usize): string {
+    return this.group(n) ?? "";
+  }
+
+  /** `m[n]` in a text (`${m[1]}`, `String(m[1])`): `undefined` for a group that took no part. */
+  indexText(n: usize): string {
+    return this.group(n) ?? "undefined";
+  }
+
+  /** `m[n]` where `undefined` is told from a text (`console.log(m[1])`). */
+  indexOrUndefined(n: usize): string | undefined {
+    return this.group(n) ?? undefined;
+  }
+
+  /**
+   * `m.at(n)`: group `n` (0 = the whole match, a negative `n` counted from the end), `undefined`
+   * if it did not take part or does not exist, as JS's `Array.prototype.at`. A read `m[n]`
+   * through `any` reads this (velt_vir `any_index_match.rs`).
+   */
+  at(n: number): string | undefined {
+    const len = (this.captures.length + 1) as number;
+    // JS's `ToIntegerOrInfinity`: NaN is 0, the rest truncated, before a negative is counted back.
+    const r = n != n ? 0 : Math.trunc(n);
+    const k = r < 0 ? r + len : r;
+    if (!(k >= 0 && k < len)) {
+      return undefined;
+    }
+    return this.group(k as usize) ?? undefined;
+  }
+
+  /**
+   * The arguments JS gives a replacer function for this match of `s`, from argument `from` on:
+   * the match, each group (`undefined` for one that did not take part), the offset, `s`, and the
+   * named groups when the pattern names any. What `(m, ...args) => …` holds in `args`.
+   */
+  replacerArgs(from: usize, s: string): any[] {
+    const all: any[] = [this.value];
+    for (const c of this.captures) {
+      all.push(c ?? undefined);
+    }
+    all.push(this.index as number);
+    all.push(s);
+    if (this.names.some((n) => n != "")) {
+      const groups: Record<string, any> = {};
+      for (let i: usize = 0; i < this.names.length; i++) {
+        if (this.names[i] != "") {
+          groups[this.names[i].clone()] = this.captures[i] ?? undefined;
+        }
+      }
+      all.push(groups);
+    }
+    return all.slice(from as i64);
+  }
+
+  /** Group `n` (0 = the whole match); null if it did not take part or does not exist. */
+  group(n: usize): string | null {
+    if (n == 0) {
+      return this.value.clone();
+    }
+    if (n > this.captures.length) {
+      return null;
+    }
+    return this.captures[n - 1].clone();
+  }
+
+  /**
+   * `replacement` for this match of `s`, with `$&`, `$1`…`$99`, `$<name>`, `` $` ``, `$'` and
+   * `$$` expanded as JS's `replace` does.
+   */
+  substitute(s: string, replacement: string): string {
+    const list: u64 = hookCall(
+      "regex_places",
+      replacement,
+      this.captures.length as u64,
+      this.names.some((n) => n != ""),
+    );
+    const n = wordsIn(list);
+    let out = "";
+    for (let k: usize = 0; k < n; k += 2) {
+      const a = slotAt(list, k);
+      const b = slotAt(list, k + 1);
+      if (a >= 0) {
+        out += hookCall("regex_text", replacement, a as u64, b as u64);
+      } else if (a == GROUP) {
+        out += b == 0 ? this.value : (this.captures[(b - 1) as usize] ?? "");
+      } else if (a == LEFT) {
+        out += hookCall("regex_slice", s, 0, this.index as u64);
+      } else if (a == RIGHT) {
+        out += hookCall("regex_slice", s, this.end as u64, s.length as u64);
+      } else {
+        k += 2;
+        const from = slotAt(list, k) as u64;
+        const name: string = hookCall("regex_text", replacement, from, slotAt(list, k + 1) as u64);
+        out += this.named(name) ?? "";
+      }
+    }
+    freeWords(list);
+    return out;
+  }
+
+  /** `JSON.stringify(m)`: JS's match array, a group that did not take part as `null`. */
+  toJSON(): (string | null)[] {
+    const out: (string | null)[] = [this.value.clone()];
+    for (const c of this.captures) {
+      out.push(c.clone());
+    }
+    return out;
+  }
+
+  /**
+   * How `console.log` shows a match, as Node does: `[ 'b', undefined, index: 1, input: 'ab',
+   * groups: undefined ]`, a group that did not take part as `undefined`. (Node's columns for a
+   * match of many short groups are not made, and lines are measured as at the top level.)
+   */
+  [INSPECT](): string {
+    const entries: string[] = [shown(this.value)];
+    for (const c of this.captures) {
+      entries.push(shown(c));
+    }
+    entries.push("index: " + this.index);
+    entries.push("input: " + shown(this.input));
+    if (!this.names.some((n) => n != "")) {
+      entries.push("groups: undefined");
+      return laidOut(entries, "[", "]", 0);
+    }
+    const named: string[] = [];
+    for (let i: usize = 0; i < this.names.length; i++) {
+      if (this.names[i] != "") {
+        named.push(this.names[i] + ": " + shown(this.captures[i]));
+      }
+    }
+    // Inside the match, at Node's indentation 2.
+    entries.push("groups: " + laidOut(named, "[Object: null prototype] {", "}", 2));
+    return laidOut(entries, "[", "]", 0);
+  }
+
+  /** The named group `(?<name>…)`; null if it did not take part or does not exist. */
+  named(name: string): string | null {
+    for (let i: usize = 0; i < this.names.length; i++) {
+      if (this.names[i] == name) {
+        return this.captures[i].clone();
+      }
+    }
+    return null;
+  }
+}

@@ -1,0 +1,5 @@
+const failC = (): never => { throw new Error("c"); };
+function a(): number { failC(); }
+function b(): number { (failC()); }
+try { a(); } catch (e) { console.log("caught"); }
+try { b(); } catch (e) { console.log("caught"); }

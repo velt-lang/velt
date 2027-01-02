@@ -1,0 +1,5 @@
+const f: any = () => 1; const n: any = 5; const b: any = true; const s: any = "x";
+console.log(f.zap, n.zap, b.zap, s.zap, f.foo?.());
+try { f["zap"](); } catch (e) { console.log((e as Error).message); }
+const k: any = "zap"; try { f[k](); } catch (e) { console.log((e as Error).message); }
+const g: any = function g() { return 1; }; console.log(g.length, g.name);

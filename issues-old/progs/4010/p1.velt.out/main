@@ -1,0 +1,8 @@
+p1.velt:3:69: error: cannot move `m` out of its `using` declaration
+  --> p1.velt:3:46: declared with `using` here
+  = note: `m` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+
+p1.velt:3:46: error: use of moved value `m`
+  --> p1.velt:3:69: value moved here
+  = note: `m` has a type that is not Copy; use it before moving it, pass it to a function instead (a borrow), or move a copy: `m.clone()`
+exit 1

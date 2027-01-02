@@ -1,0 +1,6 @@
+b2.velt:3:16: error: cannot format a value of type `T` in a template literal
+
+b2.velt:3:28: error: cannot format a value of type `T` in `String(x)`
+
+b2.velt:3:32: error: cannot format a value of type `T` in a string concatenation
+exit 1

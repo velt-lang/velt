@@ -1,0 +1,6 @@
+type N = (x: number) => number;
+type W = (x: number) => unknown;
+const inc: N = (x) => x + 1;
+const ps: N[] = [inc];
+const ws: W[] = ps;          // Velt: "mismatched types"; tsc: OK
+console.log(ws[0](1));       // Node: 2

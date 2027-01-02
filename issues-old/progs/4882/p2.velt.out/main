@@ -1,0 +1,3 @@
+p2.velt:2:12: error: this shares a `Mutex` held by value, which would make it a second lock
+  = note: use the variable holding it in place, or share the lock itself: `shared(new Mutex(…))`
+exit 1

@@ -1,0 +1,3 @@
+p1.velt:1:67: error: mismatched types
+  = note: expected () => f64, found () => f64 throws E
+exit 1

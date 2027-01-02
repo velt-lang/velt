@@ -1,0 +1,2 @@
+p1.velt:5:49: error: the async callbacks of `then(onFulfilled, onRejected)` must give the same type; found `(f64) => Promise<f64>` and `(never) => Promise<string>`
+exit 1

@@ -1,0 +1,13 @@
+t.mts:4
+  const lk = shared(new RwLock<L>(new L()));
+             ^
+
+ReferenceError: shared is not defined
+    at sum (t.mts:4:14)
+    at tick (t.mts:8:53)
+    at Timeout._onTimeout (t.mts:10:21)
+    at listOnTimeout (node:internal/timers:585:17)
+    at process.processTimers (node:internal/timers:521:7)
+
+Node.js v22.24.0
+exit 1

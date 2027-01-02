@@ -1,0 +1,4 @@
+function k(): void { throw null; }
+try { k(); } catch (e) { console.log(e === null); }
+const g = (): void => { throw null; };
+try { g(); } catch (e) { console.log(e === null); }

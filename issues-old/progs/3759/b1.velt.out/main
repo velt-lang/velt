@@ -1,0 +1,2 @@
+Uncaught TypeError: reading 'add' through `any` is not supported for this value yet (#924) at b1.velt:5:15
+exit 1

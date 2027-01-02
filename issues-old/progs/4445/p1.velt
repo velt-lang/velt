@@ -1,0 +1,8 @@
+function log(s: string): void {}
+const o = { k: log("a") };
+console.log(typeof o.k === "undefined");
+const m = new Map<string, void>();
+m.set("k", log("b"));
+console.log(m.get("k") === undefined);
+function isU<T>(x: T) { return x === undefined; }
+console.log(isU(log("c")), isU(o.k));

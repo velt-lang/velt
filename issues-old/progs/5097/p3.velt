@@ -1,0 +1,2 @@
+const a = 5n;
+const s: string = a.compareTo(a);

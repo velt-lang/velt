@@ -1,0 +1,100 @@
+// velt/lang/intrinsics (internal): an owned value moved into and out of raw memory, for std's
+// one-shot hand-off and its channel (#2649). The memory and the state that says whether it holds
+// a value are the caller's; these move the value's bytes with the ownership accounting the
+// compiler does for any move. `slotSize<T>()` says how many bytes a `T` takes; `rawAlloc` and
+// `rawFree` give out and take back such memory on every target. That memory is aligned to 8
+// bytes, enough for every type: the compiler aligns a value to at most 8 bytes, and stops with
+// an internal error if a slot's type ever needs more.
+
+import { inline, intrinsic } from "./decorators";
+import type { Owned } from "./modes";
+
+/**
+ * The bytes the first type argument of the enclosing generic function's instance (or its
+ * class's) takes (0 for none); outside one, an internal compiler error. Exported as every
+ * intrinsic is; call `slotSize<T>()` instead, which names the type.
+ */
+@intrinsic
+export declare function slotSizeOfFirst(): usize;
+
+/**
+ * Whether a promise of the first type argument of the enclosing generic function's instance may
+ * reject: then its result has room for an error (velt_vir can_throw/promises.rs). Known when the
+ * program is compiled, so an `if` on it keeps one branch.
+ */
+@intrinsic
+export declare function promiseRejectsOfFirst(): bool;
+
+/** The bytes a `T` takes in a slot (0 for none). */
+@inline("always")
+export function slotSize<T>(): usize {
+  return slotSizeOfFirst();
+}
+
+/**
+ * Moves `value` into the memory at `at`, which must have `slotSize<T>()` bytes, aligned to 8,
+ * holding no value. The value crosses to whichever task takes it, as a channel send's does: moved
+ * when this task held the only reference, else copied, and a resource still shared here stops
+ * the program (#2613). Unsafe: the memory and its state are the caller's.
+ */
+@intrinsic
+export declare unsafe function slotPut<T>(at: usize, value: Owned<T>): void;
+
+/**
+ * `value` made safe for whichever task takes it, as `slotPut` makes it before it stores it (the
+ * same move or copy, the same #2613 stop, and the same compile-time checks of a channel send),
+ * so the caller can do that work before it takes a lock and store the result with `slotStore`.
+ */
+@intrinsic
+export declare function slotTransfer<T>(value: Owned<T>): T;
+
+/**
+ * Moves `value`, which `slotTransfer` returned, into the memory at `at` as it is (no transfer).
+ * Unsafe: as `slotPut`'s memory, and a value not from `slotTransfer` would share objects
+ * between tasks.
+ */
+@intrinsic
+export declare unsafe function slotStore<T>(at: usize, value: Owned<T>): void;
+
+/**
+ * Moves the value out of the memory at `at`, which then holds none: the caller owns it (and
+ * drops it when it is done). Unsafe: a value must be there, and taken once.
+ */
+@intrinsic
+export declare unsafe function slotTake<T>(at: usize): T;
+
+/**
+ * Gives up `value` without dropping it: no code runs, and nothing it owns is freed. For a value
+ * `slotTake` copied out of memory that still owns it, read and then left there, so a read writes
+ * nothing back (std/math/bigint_store.velt). Unsafe: something else must still own what `value`
+ * owns, or it leaks.
+ */
+@intrinsic
+export declare unsafe function slotForget<T>(value: Owned<T>): void;
+
+/**
+ * The heap future at `f` (rt_abi_async.md §1: its header, its `T` result at `f + 16`) as a
+ * promise the caller owns: awaiting it polls the header's poll, dropping it calls its drop.
+ * Unsafe: `f` must be such a future, given up by the caller.
+ */
+@intrinsic
+export declare unsafe function promiseAt<T>(f: usize): Promise<T>;
+
+/**
+ * `n` bytes, aligned to 8, from the allocator compiled code uses (on every target; the leak
+ * counters count it). Panics when memory runs out.
+ */
+@intrinsic
+export declare function rawAlloc(n: usize): usize;
+
+/** Gives back the block `rawAlloc(n)` returned. Unsafe: `p` is such a block, freed once. */
+@intrinsic
+export declare unsafe function rawFree(p: usize, n: usize): void;
+
+/**
+ * The block `rawAlloc(old)` returned at `p`, resized to `n` bytes: its new address, with the
+ * first `min(old, n)` bytes kept. The old address is given up (freed when the block moves).
+ * Unsafe: `p` is such a block of `old` bytes, not used after. Panics when memory runs out.
+ */
+@intrinsic
+export declare unsafe function rawRealloc(p: usize, old: usize, n: usize): usize;

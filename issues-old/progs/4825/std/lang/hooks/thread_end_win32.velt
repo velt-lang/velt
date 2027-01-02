@@ -1,0 +1,49 @@
+// velt/lang/hooks (internal): a C function called when a thread ends (rw_reader.velt, #4086), on
+// Windows: one fiber-local index for the process (`FlsAlloc`, kernel32), made by the first
+// thread that asks, with that function as its callback; each thread sets its value with
+// `FlsSetValue`. Windows calls the callback with the value of each thread that ends with one set
+// (a thread without fibers has one fiber), and of the thread that ends the process.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+// `PFLS_CALLBACK_FUNCTION` is a `void f(void*)` (`NTAPI` is the C convention on x64 and arm64),
+// passed as a pointer; `FlsSetValue`'s `BOOL` an `i32`.
+declare c("c") function FlsAlloc(callback: Ptr<void> | null): u32;
+declare c("c") function FlsFree(index: u32): i32;
+declare c("c") function FlsSetValue(index: u32, value: Ptr<void> | null): i32;
+
+/** `FlsAlloc`'s failure. */
+const FLS_OUT_OF_INDEXES: u32 = 0xffffffff;
+
+/** The index plus one, or 0 before the first thread asked. */
+const INDEX = new Atomic<u64>(0);
+
+/**
+ * When this thread ends, C function `end` (an `@export`ed `void f(void*)`) is called with
+ * `value` (not 0). Whether it will be: false when Windows has no index left. Every call passes
+ * the same `end`.
+ */
+export function watch(value: usize, end: usize): bool {
+  let k = INDEX.load("acquire");
+  if (k === 0) {
+    // SAFETY: `end` is a C function of the callback's signature.
+    const i = unsafe { FlsAlloc(m.ptrTo<void>(end)) };
+    if (i === FLS_OUT_OF_INDEXES) {
+      return false;
+    }
+    const made = (i as u64) + 1;
+    // Another thread may have made one first: this one goes, and its index is used.
+    const was = INDEX.compareExchange(0, made, "acqrel", "acquire");
+    if (was !== 0) {
+      // SAFETY: the index just made, which no thread has a value for (its callback runs for
+      // none).
+      unsafe {
+        FlsFree(i);
+      }
+    }
+    k = was !== 0 ? was : made;
+  }
+  // SAFETY: an index `FlsAlloc` made; the value is passed back to `end` unread.
+  return unsafe { FlsSetValue((k - 1) as u32, m.ptrTo<void>(value)) } !== 0;
+}

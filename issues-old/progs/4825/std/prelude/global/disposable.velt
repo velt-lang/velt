@@ -1,0 +1,3 @@
+// Global (loaded when a module names `Disposable` or `AsyncDisposable`, crates/velt_loader/src/globals):
+// what `using` and `await using` take, as TypeScript's lib.esnext.disposable declares them.
+export { AsyncDisposable, Disposable } from "velt/lang/disposable/disposable";

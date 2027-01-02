@@ -1,0 +1,8 @@
+b2.velt:1:23: error: cannot find module `./c`
+  = note: tried `c.velt`
+  = note: tried `c.ts`
+  = note: tried `c.tsx`
+  = note: tried `c/index.velt`
+  = note: tried `c/index.ts`
+  = note: tried `c/index.tsx`
+exit 1

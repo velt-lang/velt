@@ -1,0 +1,16 @@
+type L = (n: number) => string | Promise<string>;
+async function main() {
+  const a: (n: number) => string | Promise<string> = async (n) => { if (n > 1) throw new Error("a"); return "a"; };
+  const b: L = async (n) => { if (n > 1) throw new RangeError("b"); return "b"; };
+  // each by itself, with the array awaited in a loop afterwards:
+  const l: readonly L[] = [a, b];
+  let m: L[] = []; m = [a, b];
+  const o: (L | undefined)[] = [a, b]; // also `| null`
+  const c: L[] = [Math.random() < 2 ? a : b, b];
+  const t: [L, L] = [a, b];
+  const u = [a, b];
+  const s: L[] = [...[a], b];
+  const r: L[] = [a, b].reverse();
+  const p = new Map<string, L>([["a", a], ["b", b]]);
+}
+main();

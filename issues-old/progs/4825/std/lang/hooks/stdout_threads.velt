@@ -1,0 +1,168 @@
+// velt/lang/hooks (internal): the threads' stdout buffers, listed for an uncaught error on a C
+// library's thread (out_await.velt `awaitOutput`) in a program that hands C Velt code to call
+// (`trackThreads`, at its start): when the program's threads print nothing within the wait, the
+// exiting thread writes what their buffers hold, after the shared one, as their next line would.
+//
+// Each listed buffer has an owner and a state in its slot: its address, `BUSY` while the owner
+// publishes, moves or frees it (stdout_buffer.velt's slow paths, `own`/`done`), and `TAKEN` once
+// the exiting thread took it (`takeAll`). The exiting thread waits for `BUSY` to clear before it
+// takes a buffer, then only reads it; an owner that finds its buffer `TAKEN` drops what it writes
+// and never moves or frees it again. So no line is written twice, none printed before the error
+// is lost, and nothing printed after it goes out. The wait for `BUSY` has no limit: an owner's
+// publish is one bounded write, and one blocked on a full pipe would block the exit's write too.
+// The owner's fast path (stdout_buffer.velt `append`) only writes past the length, which it
+// stores with release after the bytes, and the exiting thread reads with acquire (`lenSeen`):
+// the bytes it writes are the ones the length counts. Programs that don't track pay a load per
+// slow-path write. `add`, `own` and `done` stay calls: the writer's slow paths in every program call
+// them, and their code is not copied there (crates/veltc/tests/start_up_ir_size.rs).
+
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  atomicSpinHint,
+  noInline,
+} from "velt/lang/intrinsics";
+import { pauseMs } from "#stdout-os";
+import { HEADER, freeBlock, lenOf, lenSeen } from "./stdout_block";
+import { osOut, publish, writeLast } from "./stdout_shared";
+
+declare c("c") function calloc$out(n: usize, size: usize): Ptr<u8> | null;
+
+/** Buffers listed at most: more threads than that print unlisted (their lines are not kept). */
+const SLOTS: usize = 256;
+const BUSY: usize = 1;
+const TAKEN: usize = 2;
+
+/** The table (0: buffers are not tracked). */
+const TABLE = new Atomic<usize>(0);
+/** This thread's slot + 1 (0: none). */
+const SLOT = new ThreadLocal<u64>(0);
+
+/** Buffers are tracked from now (the program's start): the table, never freed. */
+export function enable(): void {
+  // SAFETY: no precondition (0 when there is no room: nothing is tracked).
+  TABLE.store(Ptr.addressOf(unsafe { calloc$out(SLOTS, 8) }), "release");
+}
+
+function at(t: usize, i: usize): usize {
+  // SAFETY: a word of the table, which is never freed.
+  return unsafe { addressAtomicLoad<usize>(t + i * 8, "acquire") };
+}
+
+function cas(t: usize, i: usize, from: usize, to: usize): bool {
+  // SAFETY: as `at`.
+  return unsafe { addressAtomicCas<usize>(t + i * 8, from, to, "acqrel", "acquire") } === from;
+}
+
+/** This thread's new buffer `b` is listed, `BUSY` (its owner is making it: `done` follows). */
+@noInline
+export function add(b: usize): void {
+  const t = TABLE.load("acquire");
+  if (t === 0 || SLOT.get() !== 0) {
+    return;
+  }
+  for (let i: usize = 0; i < SLOTS; i++) {
+    if (cas(t, i, 0, b | BUSY)) {
+      SLOT.set((i + 1) as u64);
+      return;
+    }
+  }
+}
+
+/** This thread may change its buffer (a slow path): false when the exiting thread took it. */
+@noInline
+export function own(): bool {
+  const s = SLOT.get() as usize;
+  const t = TABLE.load("relaxed");
+  if (s === 0 || t === 0) {
+    return true;
+  }
+  const v = at(t, s - 1);
+  return (v & TAKEN) === 0 && cas(t, s - 1, v, v | BUSY);
+}
+
+/** The end of `own`'s change: this thread's buffer is at `now` (0: given back, the slot freed). */
+@noInline
+export function done(now: usize): void {
+  const s = SLOT.get() as usize;
+  const t = TABLE.load("relaxed");
+  if (s === 0 || t === 0) {
+    return;
+  }
+  // SAFETY: as `at`; this thread owns its slot while it is `BUSY`.
+  unsafe {
+    addressAtomicStore<usize>(t + (s - 1) * 8, now, "release");
+  }
+  if (now === 0) {
+    SLOT.set(0);
+  }
+}
+
+/**
+ * The end of a thread that wrote stdout and gave no buffer back (a C library's, which calls no
+ * `threadEnd`): the buffer at `b` published and given back, unless the exiting thread took it.
+ * The thread passes it: its thread-local values may be gone by now. While the process ends
+ * (`exiting`) it never waits for the shared lock forever (`flushForExit`).
+ */
+export function endThread(b: usize, exiting: bool): void {
+  if (!ownAt(b)) {
+    return;
+  }
+  if (lenOf(b) > 0) {
+    if (exiting) {
+      writeLast(b, false);
+    } else {
+      publish(b + HEADER, lenOf(b));
+    }
+  }
+  freeBlock(b);
+}
+
+/** Buffer `b`'s slot given back from its thread's end; false when the exiting thread took it. */
+function ownAt(b: usize): bool {
+  const t = TABLE.load("acquire");
+  for (let i: usize = 0; t !== 0 && i < SLOTS; i++) {
+    if ((at(t, i) & ~(BUSY | TAKEN)) === b) {
+      return cas(t, i, b, 0);
+    }
+  }
+  return true;
+}
+
+/**
+ * The exiting thread takes every other listed buffer (waiting for an owner's publish to end) and
+ * writes the shared buffer, then what each holds; never again written by its owner.
+ */
+export function takeAll(): void {
+  const t = TABLE.load("acquire");
+  if (t === 0) {
+    return;
+  }
+  const mine = SLOT.get() as usize;
+  for (let i: usize = 0; i < SLOTS; i++) {
+    let spins: u32 = 0;
+    let v = at(t, i);
+    while (i + 1 !== mine && v !== 0 && (v & TAKEN) === 0) {
+      if ((v & BUSY) === 0 && cas(t, i, v, v | TAKEN)) {
+        break;
+      }
+      spins++;
+      if (spins < 1000) {
+        atomicSpinHint();
+      } else {
+        pauseMs();
+      }
+      v = at(t, i);
+    }
+  }
+  writeLast(0, false);
+  for (let i: usize = 0; i < SLOTS; i++) {
+    const v = at(t, i);
+    const b = v & ~(BUSY | TAKEN);
+    if (i + 1 !== mine && (v & TAKEN) !== 0 && b !== 0) {
+      osOut(b + HEADER, lenSeen(b));
+    }
+  }
+}

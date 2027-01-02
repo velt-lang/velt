@@ -1,0 +1,6 @@
+class P { toString(): string { throw new RangeError("prim string"); } }
+function conv(v: any): string {
+  try { return `${v}`; } catch (e) { return "caught " + (e instanceof RangeError); }
+}
+console.log(conv(new P()));
+console.log("after");

@@ -1,0 +1,3 @@
+console.log(deepEqual(new Set([1,2,3]), new Set([3,2,1])), deepEqual(new Uint8Array([1]), new Uint8Array([1])));
+const a: any = { x: 1 }, b: any = { x: 1 };
+console.log(deepEqual(a, b), deepEqual(0, -0));

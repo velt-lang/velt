@@ -1,0 +1,2 @@
+{ items: <ref *1> [ { items: [Circular *1], n: 1 } ], n: 1 }
+exit 0

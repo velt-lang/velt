@@ -1,0 +1,423 @@
+// velt/lang/proxy: JavaScript's `Proxy` and `Reflect` (issue #823; https://veltlang.com/docs/reference/types/ "Proxy
+// and Reflect"), globals loaded when a module names one of them (std/prelude/global/proxy.velt).
+//
+// A proxy is a dynamic value: `new Proxy(target, handler)` has the type `any` and holds a
+// `Proxy` object. Its descriptor slots (velt_vir `lower/any_proxy.rs`) call the keyed methods
+// below, so `p.k` runs the handler's `get` trap, `p.k = v` its `set` trap and `"k" in p` its
+// `has` trap, each with the target, the key and the proxy itself as the receiver. A trap the
+// handler leaves out forwards to the target, as in JavaScript. A proxy of a function is a
+// function: `p(x)` runs the `apply` trap with the target, `this` and the arguments
+// (velt/lang/proxy/calls). `Reflect.get` / `set` / `has`
+// do what the operations do on a plain value, and pass the receiver on to a proxy target.
+//
+// Its bodies use dynamic operations without making the program pay for them: sema counts a
+// program as using `any` members only when its own code constructs a `Proxy` or calls `Reflect`.
+// A program that never names them doesn't load this module, and its operations on `any` don't
+// test for a proxy (velt/lang/hooks/proxy).
+//
+// A program whose casts make views (velt_vir `lower/any_view.rs`) loads it too, for a `Proxy`
+// that never has a trap. `stdUsed("proxy")` tells the two apart: each `new Proxy` outside this
+// module notes it (the program's own in velt_sema `proxy.rs`), and what runs a trap is in a
+// block it guards, which a program with views alone doesn't compile (velt/lang/proxy/view).
+
+import { ArrayMethod, proxyArrayInvoke } from "velt/lang/proxy/array";
+import { proxyApply, proxyCallee, proxyFnMethod, proxyIsFunction } from "velt/lang/proxy/calls";
+import {
+  PROXY_APPLY,
+  PROXY_ARRAY_CALL,
+  THIS_FN_APPLY,
+  PROXY_CALLEE,
+  PROXY_DEFINE_PROPERTY,
+  PROXY_DEFINES,
+  PROXY_DELETE,
+  PROXY_DELETE_PROPERTY,
+  PROXY_FN_METHOD,
+  PROXY_GET,
+  PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
+  PROXY_HAS,
+  PROXY_HAS_GET,
+  PROXY_HAS_OWN,
+  PROXY_IS_ARRAY,
+  PROXY_IS_FUNCTION,
+  PROXY_IS_VIEW,
+  PROXY_JSON,
+  PROXY_KEYS,
+  PROXY_OWN_KEYS,
+  PROXY_PLAIN,
+  PROXY_RECEIVE,
+  PROXY_SELF,
+  PROXY_SET,
+  PROXY_TARGET,
+  PROXY_VIEW,
+} from "velt/lang/hooks/keys";
+import { stdUsed } from "velt/lang/intrinsics";
+import { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
+import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
+import { Reflect } from "velt/lang/proxy/reflect";
+import {
+  proxyDefine,
+  proxyDeleteProperty,
+  proxyJson,
+  proxyKeys,
+  proxyOwnDescriptor,
+  proxyOwnKeys,
+  proxyReceive,
+} from "velt/lang/proxy/traps";
+import { viewDelete, viewGet, viewHas, viewSet } from "velt/lang/proxy/view";
+import { anyHasOwn } from "velt/lang/hooks/any_object";
+import { frozenOther, proxyDeleteRefused } from "velt/lang/hooks/proxy_delete";
+
+export { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
+export { symbolKeyName } from "velt/lang/proxy/keys";
+export { Reflect } from "velt/lang/proxy/reflect";
+
+/**
+ * A proxy for another object: the operations on it run the handler's traps. Create one with
+ * `new Proxy(target, handler)`; the result is an `any`.
+ */
+export class Proxy {
+  #target: any;
+  #handler: ProxyHandler<any>;
+  #view: boolean;
+  // Does a view stop where a read reaches a number the field's integer type can't hold (one a
+  // write through `any` made, velt_vir lower/any_kept.rs), where a cast's truncates it?
+  #kept: boolean;
+  #wroteFrozen: boolean; // `[PROXY_SET]` refused a `true` of the trap for a frozen key.
+
+  /**
+   * A proxy of `target` whose operations run the traps of `handler`; no object is a `TypeError`.
+   */
+  constructor(target: any, handler: ProxyHandler<any>) {
+    if (
+      stdUsed("proxy") &&
+      (target === null || (typeof target !== "object" && typeof target !== "function"))
+    ) {
+      panic("TypeError: Cannot create proxy with a non-object as target or handler");
+    }
+    this.#target = target;
+    this.#handler = handler;
+    this.#view = false;
+    this.#kept = false;
+    this.#wroteFrozen = false;
+  }
+
+  /**
+   * A view of `target`, held by an `any`, as another object type (velt_vir `lower/any_view.rs`).
+   * It has no traps, so every read and write reaches the target, and converted back to `any` it
+   * is the target itself, as in Node. Called only for an object without a live view.
+   */
+  static [PROXY_VIEW](target: any): Proxy {
+    // Without proxies, a read or a write of it is one of the nothing (view.velt): the same error.
+    if (stdUsed("proxy") && target == null) {
+      return Proxy.#nothing(target);
+    }
+    const p = new Proxy(target, {});
+    p.#view = true;
+    return p;
+  }
+
+  /**
+   * A view of `null` or of `undefined` (`target`), what a `Foo` slot holds after `null!` (velt_vir
+   * `lower/any_view.rs`, which makes two of them `===`). As in Node, only a read or write of a
+   * member is a `TypeError`: thrown by the read itself to a `catch` of its function, else it stops
+   * here (a trap that throws would make every proxy read throwing).
+   */
+  static #nothing(target: any): Proxy {
+    const word = target === null ? "null" : "undefined";
+    // Made over an array, as the constructor takes no other target. (A `{}` held as an `any` may
+    // get properties: programs with proxies would keep every object's added keys for it.)
+    const p = new Proxy([], {
+      get(_t: any, key: string | symbol, _r: any): any {
+        panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
+      },
+      set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
+        panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
+      },
+    });
+    p.#target = target;
+    p.#view = true;
+    return p;
+  }
+
+  /** Whether this proxy is a view (`[PROXY_VIEW]`). */
+  [PROXY_IS_VIEW](): boolean {
+    return this.#view;
+  }
+
+  /**
+   * Whether the handler has no `get`, `set` or `has` trap: then a method call through this
+   * proxy is the call on the target (`[PROXY_TARGET]`), since the method's reads and writes of `this`
+   * could not tell the difference. (The key traps, `ownKeys`, `deleteProperty`, ..., don't run
+   * for a method call.) An array target's methods run through the proxy (`[PROXY_ARRAY_CALL]`).
+   * A target that is a proxy with a `get` trap on its chain reads the method through that trap,
+   * as JavaScript's `[[Get]]` forwards it: no call on the target then.
+   */
+  [PROXY_PLAIN](): boolean {
+    if (stdUsed("proxy")) {
+      return this.#plain();
+    }
+    return true;
+  }
+
+  #plain(): boolean {
+    const h = this.#handler;
+    return (
+      h.get == null &&
+      h.set == null &&
+      h.has == null &&
+      !this[PROXY_IS_ARRAY]() &&
+      !this.targetGets()
+    );
+  }
+
+  // Whether the target is a proxy with a `get` trap, on it or on a proxy it targets.
+  private targetGets(): boolean {
+    const t = this.#target;
+    if (t instanceof Proxy) {
+      return t.#handler.get != null || t.targetGets();
+    }
+    return false;
+  }
+
+  /**
+   * Whether the handler has a `get` trap: a method called on a typed proxy needs it to read
+   * the method (not supported yet, #823).
+   */
+  [PROXY_HAS_GET](): boolean {
+    return stdUsed("proxy") && this.#handler.get != null;
+  }
+
+  /** `Array.isArray(p)`: whether the target, through proxies of proxies, is an array. */
+  [PROXY_IS_ARRAY](): boolean {
+    const t = this.#target;
+    if (stdUsed("proxy") && t instanceof Proxy) {
+      return t[PROXY_IS_ARRAY]();
+    }
+    return Array.isArray(t);
+  }
+
+  /** This proxy, as an `any`. */
+  [PROXY_SELF](): any {
+    return this;
+  }
+
+  /** The target. */
+  [PROXY_TARGET](): any {
+    return this.#target;
+  }
+
+  /** `typeof p` is `"function"`: whether the target, through proxies of proxies, is one. */
+  [PROXY_IS_FUNCTION](): boolean {
+    if (stdUsed("proxy")) {
+      return proxyIsFunction(this);
+    }
+    return typeof this.#target === "function";
+  }
+
+  /** What a call of this proxy runs (velt/lang/proxy/calls `proxyCallee`). */
+  [PROXY_CALLEE](): any {
+    if (stdUsed("proxy")) {
+      return proxyCallee(this);
+    }
+    return typeof this.#target === "function" ? this.#target : undefined;
+  }
+
+  /** The call of this proxy with `this` = `thisArg` through its first `apply` trap. */
+  [PROXY_APPLY](thisArg: any, args: any[]): any {
+    if (stdUsed("proxy")) {
+      return proxyApply(this, thisArg, args);
+    }
+    return undefined;
+  }
+
+  /** `p.call(…)`, `p.apply(…)` and `p.bind(…)` (`key`) of a proxy with an `apply` trap. */
+  [PROXY_FN_METHOD](key: any, args: any[]): any {
+    if (stdUsed("proxy")) {
+      return proxyFnMethod(this, key, args);
+    }
+    return undefined;
+  }
+
+  // The traps (std only: the trap bodies in traps.velt read them).
+  private handlerOf(): ProxyHandler<any> {
+    return this.#handler;
+  }
+
+  // The `apply` trap, without a copy of the handler (std only: velt/lang/proxy/calls).
+  private applyTrap(): ((target: any, thisArg: any, argArray: any[]) => any) | undefined {
+    return this.#handler.apply;
+  }
+
+  /** `receiver[key]` where the read reached this proxy: the `get` trap. */
+  [PROXY_GET](key: any, receiver: any): any {
+    if (stdUsed("proxy")) {
+      return this.#trapGet(key, receiver);
+    }
+    return viewGet(this.#target, key as string);
+  }
+
+  // A view needs no receiver: an accessor of its target runs on the target, the one object there is
+  // in Node (only that one has the private fields its class declares).
+  #trapGet(key: any, receiver: any): any {
+    const trap = this.#handler.get;
+    if (trap == null) {
+      if (this.#view) {
+        return viewGet(this.#target, key as string);
+      }
+      return Reflect.get(this.#target, key, receiver);
+    }
+    if (typeof key === "string") {
+      return trap(this.#target, key, receiver);
+    }
+    return trap(this.#target, proxyKey(key), receiver);
+  }
+
+  // Read by `proxySetRefused`.
+  private wroteFrozen(): boolean {
+    return this.#wroteFrozen;
+  }
+
+  /** `receiver[key] = value` where the write reached this proxy: the `set` trap. */
+  [PROXY_SET](key: any, value: any, receiver: any): boolean {
+    if (stdUsed("proxy")) {
+      return this.#trapSet(key, value, receiver);
+    }
+    return viewSet(this.#target, key as string, value);
+  }
+
+  #trapSet(key: any, value: any, receiver: any): boolean {
+    const trap = this.#handler.set;
+    if (trap == null) {
+      if (this.#view) {
+        return viewSet(this.#target, key as string, value);
+      }
+      return Reflect.set(this.#target, key, value, receiver);
+    }
+    if (stdUsed("frozenTarget")) {
+      const done = trap(this.#target, proxyKey(key), value, receiver);
+      this.#wroteFrozen = done && frozenOther(this.#target, key, value);
+      return done && !this.#wroteFrozen;
+    }
+    if (typeof key === "string") {
+      return trap(this.#target, key, value, receiver);
+    }
+    return trap(this.#target, proxyKey(key), value, receiver);
+  }
+
+  /** `key in` this proxy: the `has` trap. */
+  [PROXY_HAS](key: any): boolean {
+    if (stdUsed("proxy")) {
+      return this.#trapHas(key);
+    }
+    return viewHas(this.#target, key as string);
+  }
+
+  #trapHas(key: any): boolean {
+    const trap = this.#handler.has;
+    if (trap == null) {
+      return Reflect.has(this.#target, key);
+    }
+    if (typeof key === "string") {
+      return trap(this.#target, key);
+    }
+    return trap(this.#target, proxyKey(key));
+  }
+
+  /** `Reflect.deleteProperty(p, key)`: the `deleteProperty` trap; whether the key is gone. */
+  [PROXY_DELETE_PROPERTY](key: any): boolean {
+    if (stdUsed("proxy")) {
+      return proxyDeleteProperty(this, key);
+    }
+    return viewDelete(this.#target, key as string);
+  }
+
+  /** `delete p[key]` (strict code): `[PROXY_DELETE_PROPERTY]`, and Node's `TypeError` on `false`. */
+  [PROXY_DELETE](key: any): boolean {
+    if (!this[PROXY_DELETE_PROPERTY](key)) {
+      panic(`TypeError: ${proxyDeleteRefused(this, key)}`);
+    }
+    return true;
+  }
+
+  /**
+   * The own keys of this proxy (`[[OwnPropertyKeys]]`): the `ownKeys` trap's answer, checked as
+   * Node checks it (an array of strings and symbols, each at most once).
+   */
+  [PROXY_OWN_KEYS](): (string | symbol)[] {
+    return proxyOwnKeys(this);
+  }
+
+  /**
+   * The own property `key` of this proxy (`[[GetOwnProperty]]`): the `getOwnPropertyDescriptor`
+   * trap's answer, completed (an attribute left out is `false`). A target's properties are all
+   * configurable, so a trap may not report one that is not (Node's `TypeError`).
+   */
+  [PROXY_GET_OWN_PROPERTY_DESCRIPTOR](key: any): PropertyDescriptor | undefined {
+    return proxyOwnDescriptor(this, key);
+  }
+
+  /** `Reflect.defineProperty(p, key, attributes)`: the `defineProperty` trap. */
+  [PROXY_DEFINE_PROPERTY](key: any, attributes: PropertyDescriptor): boolean {
+    return proxyDefine(this, key, attributes);
+  }
+
+  /**
+   * `Object.keys(p)`: the string keys `[PROXY_OWN_KEYS]` lists whose property
+   * (`[PROXY_GET_OWN_PROPERTY_DESCRIPTOR]`) exists and is enumerable, in that order.
+   */
+  [PROXY_KEYS](): string[] {
+    if (stdUsed("proxy")) {
+      return proxyKeys(this);
+    }
+    return Object.keys(this.#target);
+  }
+
+  /** Whether the handler has a `getOwnPropertyDescriptor` or `defineProperty` trap. */
+  [PROXY_DEFINES](): boolean {
+    return this.#handler.getOwnPropertyDescriptor != null || this.#handler.defineProperty != null;
+  }
+
+  /**
+   * `Reflect.set(target, key, value, p)` of a plain target with this proxy as the receiver
+   * (JavaScript's OrdinarySet): the property is described (`getOwnPropertyDescriptor`) and then
+   * defined (`defineProperty`) on this proxy; an existing one that is not writable is not.
+   */
+  [PROXY_RECEIVE](key: any, value: any): boolean {
+    return proxyReceive(this, key, value);
+  }
+
+  /**
+   * `JSON.stringify` of this proxy: the value Node serializes in its place, read through the
+   * traps in Node's order: `toJSON` (a function there is not supported yet), then for an array
+   * target `length` and each element, else the keys (`ownKeys`), whether each is enumerable
+   * (`getOwnPropertyDescriptor`) and then their values. `self` is this proxy, the receiver.
+   */
+  [PROXY_JSON](self: any): any {
+    if (stdUsed("proxy")) {
+      return proxyJson(this, self);
+    }
+    return this.#target;
+  }
+
+  /**
+   * `p.m(...args)` where the `get` trap answered an array method `m` (`ArrayMethod`, velt_vir's
+   * proxy call slot): the method's generic algorithm with `receiver` (the proxy) as `this`.
+   */
+  [PROXY_ARRAY_CALL](m: any, args: any[], receiver: any): any {
+    if (stdUsed("proxy") && m instanceof ArrayMethod) {
+      if (stdUsed("fnMethods") && m.apart) {
+        return m[THIS_FN_APPLY](receiver, args);
+      }
+      return proxyArrayInvoke(this, m.name, args, receiver);
+    }
+    return undefined;
+  }
+
+  /** `Object.hasOwn(p, key)`: whether `[PROXY_GET_OWN_PROPERTY_DESCRIPTOR]` finds the property. */
+  [PROXY_HAS_OWN](key: any): boolean {
+    if (stdUsed("proxy")) {
+      return this[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](key) !== undefined;
+    }
+    return anyHasOwn(this.#target, key);
+  }
+}

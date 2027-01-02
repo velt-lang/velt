@@ -1,0 +1,13 @@
+p1.velt:3:50: error: `get` is used before `b`, a local it uses, is declared: not supported yet
+  = note: JS allows this when the function runs after `b` is set; declare `b` before the first use of the function
+
+p1.velt:1:81: error: module constant `Q` depends on itself through `helper`
+
+p1.velt:1:70: error: cannot move out of module constant `Q`
+  = note: `Q` is evaluated at each use: `Q` taken here would be a copy, where TypeScript shares one object
+  = note: read `Q` where the value is used instead of keeping it, or declare `Q` with `let` to keep one shared object
+
+p1.velt:2:66: error: `K` cannot be captured by a nested function
+  = note: nested declarations cannot use the local variables of enclosing functions
+  = note: use an arrow function instead: `const f = (...) => { ... };`
+exit 1

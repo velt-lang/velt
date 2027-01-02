@@ -1,0 +1,4 @@
+b1.velt:2:10: error: cannot cast a value of type `{ n: number }` to a type with a member `m`, which `{ n: number }` doesn't have
+  --> b1.velt:5:11: the value is a `{ n: number }` at this call
+  = note: in this generic function the cast is checked when the program runs; at this instantiation the value's type lacks the member, so the check could only fail (TypeScript doesn't check a cast, and leaves the member `undefined`)
+exit 1

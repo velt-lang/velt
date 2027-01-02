@@ -1,0 +1,2 @@
+interface O { a?: number; b: number; c?: number } const o: O = { b: 1 }; o.c = 2; o.a = 3; console.log(o, Object.keys(o), JSON.stringify(o));
+function* gen(n: number) { yield n; } const gv = gen; console.log([...gv(3)]);

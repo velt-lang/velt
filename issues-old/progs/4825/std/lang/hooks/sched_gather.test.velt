@@ -1,0 +1,70 @@
+// velt/lang/hooks (tests): gather-back's hand-back decision (sched_gather.velt `give`, #4090),
+// run by `velt test std/`. An idle worker hands only an anchored task that can carry its sleeps
+// back to worker 0; a task that may move (a fan-out's spawned block) stays where it is, and so
+// does one pinned, anchored for good, or with a sleep due. The decision reads the task's flags,
+// its due list and the worker's timer block, so hand-made blocks pin it down exactly, which a
+// count of where a fan-out's blocks ran (crates/veltc/tests/std_scheduler_gather.rs) can't: that
+// count depends on how the OS runs the worker threads.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as t from "velt/lang/hooks/sched_task";
+import { give } from "velt/lang/hooks/sched_gather";
+
+/** Bytes of a hand-made task block: past every field `give` reads or writes. */
+const TASK: usize = 256;
+
+/** A task block on worker `home` with flags `flags`, nothing else set. */
+function task(home: usize, flags: u32): usize {
+  const k = m.zeroed(TASK);
+  m.st32(k + t.T_FLAGS, flags);
+  m.st(k + t.T_HOME, home);
+  return k;
+}
+
+/** A worker block with an empty inbox and no timers (so it can carry any task's sleeps). */
+function worker(): usize {
+  return m.zeroed(t.E_SIZE);
+}
+
+/** Whether idle worker `e` hands a task with flags `flags` to worker 0 (`g`), and where it ends. */
+function handBack(flags: u32, due: bool): [bool, bool, bool] {
+  const e = worker();
+  const g = worker();
+  const k = task(e, flags);
+  if (due) {
+    // A sleep due on the task: its due list is where it would carry the others.
+    m.st(k + t.T_TIMERS, k);
+  }
+  // No turn's checks on (sched_turn_ack.velt `leaving` gives 0): the token only marks what a
+  // move carries, never the decision (sched_turn_moves.test.velt covers it with the checks on).
+  const gave = give(e, g, k, 0);
+  const home = m.ld(k + t.T_HOME) === g;
+  const inbox = m.ld(g + t.E_INBOX) === k;
+  m.release(k, TASK);
+  m.release(e, t.E_SIZE);
+  m.release(g, t.E_SIZE);
+  return [gave, home, inbox];
+}
+
+describe("gather-back's hand-back", () => {
+  it("leaves a task that may move on its worker", () => {
+    expect(handBack(0, false)).toEqual([false, false, false]);
+    // A spawned block that ran already: still a task that may move.
+    expect(handBack(t.STARTED, false)).toEqual([false, false, false]);
+  });
+
+  it("hands an anchored task that can carry its sleeps to worker 0's inbox", () => {
+    expect(handBack(t.ANCHORED, false)).toEqual([true, true, true]);
+    expect(handBack(t.ANCHORED | t.STARTED, false)).toEqual([true, true, true]);
+  });
+
+  it("leaves an anchored task that is pinned, anchored for good, or has a sleep due", () => {
+    expect(handBack(t.ANCHORED | t.PINNED, false)).toEqual([false, false, false]);
+    expect(handBack(t.ANCHORED | t.FIXED, false)).toEqual([false, false, false]);
+    expect(handBack(t.ANCHORED, true)).toEqual([false, false, false]);
+  });
+
+  it("leaves a pinned task that is not anchored", () => {
+    expect(handBack(t.PINNED, false)).toEqual([false, false, false]);
+  });
+});

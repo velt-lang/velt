@@ -1,0 +1,5 @@
+interface T { d?: number }
+const src = (n: number): any => ({ x: "a" + n, d: n });
+let p: T = new Proxy(src(1), {});
+p = src(2);
+console.log(JSON.stringify(p), JSON.stringify({ ...p, n: 1 }));

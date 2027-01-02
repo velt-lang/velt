@@ -1,0 +1,4 @@
+const arr: any[] = [{ v: 1 }, { v: 2 }];
+const xs = arr as { v: number }[];
+arr[1] = 42;
+try { xs.forEach(x => console.log(x.v)); } catch (e) { console.log('caught'); } // stops the program

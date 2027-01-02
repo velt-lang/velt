@@ -1,0 +1,5 @@
+p2.velt:3:19: error: mismatched types
+  = note: expected string, found f64
+
+p2.velt:1:1: error: `main` function not found in the root module
+exit 1

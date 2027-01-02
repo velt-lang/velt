@@ -1,0 +1,7 @@
+function F(this: any, x: number) { this.x = x; }
+const f: any = F;
+try { const o = new f(4); console.log(o.x); } catch (e) { console.log(String(e)); }
+const fe: any = function (this: any) { this.y = 2; };
+try { console.log(new fe().y); } catch (e) { console.log(String(e)); }
+const M: any = Map;
+try { console.log(new M().size); } catch (e) { console.log(String(e)); }

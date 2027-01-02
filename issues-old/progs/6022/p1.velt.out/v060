@@ -1,0 +1,46 @@
+p1.velt:2:19: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:4:23: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:4:29: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:5:18: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:5:38: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:5:44: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:5:51: error: cannot cast `En` as `f64`
+
+p1.velt:7:20: error: mismatched types
+  = note: expected En, found f64
+
+p1.velt:7:27: error: mismatched types
+  = note: expected En, found f64
+
+p1.velt:7:30: error: cannot apply binary operator `<` to type `En`
+
+p1.velt:7:46: error: mismatched types
+  = note: expected En, found f64
+
+p1.velt:8:19: error: cannot apply `++` to type `En`
+
+p1.velt:9:19: error: mismatched types
+  = note: expected f64, found En
+
+p1.velt:10:16: error: array index must be an integer, found `En`
+
+p1.velt:10:28: error: no method named `toFixed` found for type `En`
+
+p1.velt:13:19: error: no method named `toUpperCase` found for type `St`
+
+p1.velt:14:34: error: cannot cast `f64` as `En`
+
+p1.velt:14:43: error: `En` is a type, not a value
+exit 1

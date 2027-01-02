@@ -1,0 +1,86 @@
+// velt/net/http (internal): the text of `Headers` (headers.velt): HTTP whitespace, header names
+// compared, and the entries in iteration order.
+//
+// The list of a `Headers`: lookups scan the list: a message has a handful of headers, for which
+// a scan beats hashing. A received request's headers stay with its server (its `RequestSource`)
+// until something needs all of them: `get` and `has` look one name up there. The headers of a
+// response made here start with the `content-type` its body implies held as a number (`implied`),
+// which the server writes as it is; it becomes the list's first entry when something reads or
+// changes `content-type` or needs the whole list. The first header added to an empty `Headers` is
+// kept as it was given, outside the list (a new response usually gets one or two:
+// `res.headers.set("server", "velt")` makes no list and lowercases nothing); anything else moves it
+// into the list first.
+
+import { inline } from "velt/lang/intrinsics/decorators";
+import { Headers } from "velt/net/http/fetch/headers";
+
+/** HTTP whitespace (tab, LF, CR, space) around `v` removed; other spaces (U+00A0, …) stay. */
+export function trimHttp(v: string): string {
+  const n = v.length as i64;
+  // Most values have nothing to trim: two reads tell (HTTP whitespace is below 33).
+  if (n == 0 || (v.charCodeAt(0) > 32 && v.charCodeAt(n - 1) > 32)) {
+    return v;
+  }
+  let start: i64 = 0;
+  let end: i64 = n;
+  while (start < end && isHttpSpace(v.charCodeAt(start))) {
+    start++;
+  }
+  while (end > start && isHttpSpace(v.charCodeAt(end - 1))) {
+    end--;
+  }
+  return start == 0 && end == n ? v : v.slice(start, end);
+}
+
+function isHttpSpace(c: i64): bool {
+  return c == 9 || c == 10 || c == 13 || c == 32;
+}
+
+/** Whether `name` is `content-type`, in any case. */
+export function isContentType(name: string): bool {
+  return name.length == 12 && name.toLowerCase() == "content-type";
+}
+
+/** Whether two header names are the same (names are case-insensitive). */
+@inline("always")
+export function sameName(a: string, b: string): bool {
+  return a.length == b.length && (a == b || a.toLowerCase() == b.toLowerCase());
+}
+
+/**
+ * `[name, value]` pairs of `h` as iteration yields them: sorted by name, repeats joined,
+ * `set-cookie` values one by one. Read from the list, as in JS: a subclass's `get` and
+ * `getSetCookie` are not called.
+ */
+export function sortedHeaders(h: Headers): [string, string][] {
+  const list = h.items();
+  // Where each name is in the list, sorted by name, those of one name in their order: the values of a
+  // name are neighbours then, and no name is looked for among the others.
+  const at: usize[] = [];
+  for (let i: usize = 0; i < list.length; i += 2) {
+    at.push(i);
+  }
+  at.sort((a, b) => {
+    if (list[a] != list[b]) {
+      return list[a] < list[b] ? -1 : 1;
+    }
+    return a < b ? -1 : 1;
+  });
+  const out: [string, string][] = [];
+  let k: usize = 0;
+  while (k < at.length) {
+    const n = list[at[k]];
+    let value = list[at[k] + 1].clone();
+    k++;
+    if (n != "set-cookie" && k < at.length && list[at[k]] == n) {
+      const values: string[] = [value];
+      while (k < at.length && list[at[k]] == n) {
+        values.push(list[at[k] + 1].clone());
+        k++;
+      }
+      value = values.join(", ");
+    }
+    out.push([n.clone(), value]);
+  }
+  return out;
+}

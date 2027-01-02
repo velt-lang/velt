@@ -1,0 +1,4 @@
+p1.velt:7:13: error: method `index]` takes 2 arguments but 1 argument was supplied
+
+p1.velt:8:1: error: method `setIndex]` takes 3 arguments but 2 arguments were supplied
+exit 1

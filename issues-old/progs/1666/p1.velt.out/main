@@ -1,0 +1,4 @@
+p1.velt:2:53: error: the value parameter of a callback of `JSON.stringify` must be written `v: JsonValue` (#924)
+  = note: the callback gets each value as a `JsonValue`, not as a JavaScript value: `typeof`, arithmetic and comparisons on it would not do what they do in Node until `any` has its JavaScript meaning (#924)
+  = note: write `(key, v: JsonValue) => …` and read the value with `v.isNumber()`, `v.asNumber()` and the other `JsonValue` methods
+exit 1

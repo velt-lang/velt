@@ -1,0 +1,13 @@
+class Holder { p: Promise<number> | undefined = undefined; }
+const h = new Holder();
+async function open(): Promise<number> { await Promise.resolve(0); return 1; }
+function store(): Promise<number> { h.p ??= open(); return h.p; }
+const order: string[] = [];
+async function use(n: string): Promise<void> { await store(); order.push(n); }
+async function main() {
+  await Promise.all([use("a"), use("b"), use("c")]);
+  console.log(order.join());
+  h.p = Promise.reject(new Error("closed"));
+  try { await store(); } catch (e) { console.log((e as Error).message); }
+}
+main();

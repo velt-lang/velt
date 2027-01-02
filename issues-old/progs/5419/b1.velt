@@ -1,0 +1,7 @@
+interface E { a: number; b: string }
+
+function g<T extends E>(s: T): Record<string, number | string> {
+  return Object.assign({} as Record<string, number | string>, s);
+}
+
+console.log(JSON.stringify(g({ a: 1, b: "x" })));

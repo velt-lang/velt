@@ -1,0 +1,2 @@
+class Base { put<T>(x: T): void {} }
+class Sub extends Base { put<T>(x: T): void {} }   // TS: fine

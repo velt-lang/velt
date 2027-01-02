@@ -1,0 +1,77 @@
+// velt/fs (internal): `FileReader`, a file open for reading in chunks or lines.
+
+import { IoError } from "velt/io/error";
+import { unwrapIo } from "velt/native/result";
+import { Stats } from "velt/fs/stats";
+import { DROP, EOF, GOT, op, takeLine } from "velt/fs/line_buffer";
+import { bytesOf, lineOf, textOf } from "velt/fs/line_reads";
+import { fsReaderClose, fsReaderOpenedStats } from "#fs-rt";
+
+/** A file open for reading. */
+export struct FileReader {
+  private handle: u64;
+
+  /** The next 1..max bytes; empty at end of file (`max` 0 = up to 64 KiB). */
+  async read(max: u64 = 0): Promise<u8[]> {
+    // After lines, the bytes read ahead of them come first.
+    return await bytesOf(this.handle, max);
+  }
+
+  /**
+   * The next chunk as UTF-8 text ("" at end of file); a character split between chunks is
+   * completed by the next call.
+   */
+  async readString(max: u64 = 0): Promise<string> {
+    return await textOf(this.handle, max);
+  }
+
+  /** The next line without "\n" / "\r\n", or null at end of file. */
+  async readLine(): Promise<string | null> {
+    const t = takeLine(this.handle);
+    if (t.status == GOT) {
+      return t.text;
+    }
+    if (t.status == EOF) {
+      return null;
+    }
+    return await lineOf(this.handle, t);
+  }
+
+  /**
+   * The remaining lines, as `readLine` reads them: `for await (const line of r.lines())`.
+   * Leaving the loop early keeps the reader open at the next line.
+   */
+  async *lines(): AsyncGenerator<string> {
+    while (true) {
+      const t = takeLine(this.handle);
+      if (t.status == GOT) {
+        yield t.text;
+        continue;
+      }
+      if (t.status == EOF) {
+        return;
+      }
+      const line = await lineOf(this.handle, t);
+      if (line == null) {
+        return;
+      }
+      yield line;
+    }
+  }
+
+  /**
+   * The file's metadata when it was opened (taken with the open, so this costs no I/O): the
+   * size and modification time of the file this reader reads, even if its path was renamed,
+   * replaced or removed since. `size` is the whole file's, whatever range `openRead` was given;
+   * a file that grows after the open isn't seen to (`stat(path)` reads it now).
+   */
+  openedStats(): Stats {
+    return unwrapIo(fsReaderOpenedStats(this.handle));
+  }
+
+  /** Closes the file (reads in flight finish first). */
+  close() {
+    op(this.handle, DROP, 0, null);
+    fsReaderClose(this.handle);
+  }
+}

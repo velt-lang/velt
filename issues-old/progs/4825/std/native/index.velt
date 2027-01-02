@@ -1,0 +1,6 @@
+// velt/native: `IoResult<T>` and `IoStatus`, the C layouts the runtime's I/O functions return,
+// and `unwrapIo` / `checkIo`, which turn a failed one into an `IoError`.
+
+export { IoResult, unwrapIo } from "velt/native/result";
+export { checkIo, IoStatus } from "velt/native/status";
+export { errorCodeName, ioError } from "velt/native/error";

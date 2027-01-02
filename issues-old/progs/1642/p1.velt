@@ -1,0 +1,3 @@
+const s = Symbol("s"); const r: Record<string | symbol, number> = { a: 1 }; r[s] = 2; console.log(r, r[s], Object.keys(r));
+function put<K extends string | symbol>(q: Record<K, number>, k: K, v: number) { q[k] = v; } put(r, s, 5); console.log(r[s]);
+const k: any = Symbol("t"); const a: any = {}; a[k] = 3; a[s] = 4; console.log(a[k], a[s], s in a); r[k] = 6; console.log(Reflect.ownKeys(r).length);

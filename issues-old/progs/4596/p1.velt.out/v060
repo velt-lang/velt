@@ -1,0 +1,2 @@
+p1.velt:2:14: error: cannot cast `f64 | undefined` as `f64`
+exit 1

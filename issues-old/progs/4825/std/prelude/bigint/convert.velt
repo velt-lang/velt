@@ -1,0 +1,56 @@
+// Prelude, loaded with the `BigInt` global (std/prelude/global/bigint.velt): JS's `BigInt(x)` of a
+// number, a string and a boolean, and the ordering of a bigint and a number, which the compiler
+// calls (sema `bigint_call.rs`); no program can name them.
+
+import { BigInt } from "velt/math/bigint";
+
+/** `BigInt(x)` of a number: a `RangeError` unless `x` is an integer, as in JS. */
+function bigIntOfNumber(x: number): BigInt {
+  if (!Number.isInteger(x)) {
+    throw new RangeError(
+      `The number ${x} cannot be converted to a BigInt because it is not an integer`,
+    );
+  }
+  return BigInt.fromNumber(x);
+}
+
+/**
+ * `BigInt(s)` of a string, as JS's StringToBigInt: surrounding whitespace, then nothing (`0n`), a
+ * decimal integer with an optional sign, or `0x` / `0o` / `0b` and digits without one; anything
+ * else is a `SyntaxError`.
+ */
+function bigIntOfString(s: string): BigInt {
+  const t = s.trim();
+  if (t.length == 0) {
+    return new BigInt(0);
+  }
+  let radix = 10;
+  let digits = t;
+  if (t.length > 1 && t[0] == "0") {
+    const p = t[1].toLowerCase();
+    radix = p == "x" ? 16 : p == "o" ? 8 : p == "b" ? 2 : 10;
+    if (radix != 10) {
+      digits = t.slice(2);
+    }
+  }
+  const lead = digits.length > 0 ? digits[0] : "";
+  if (radix == 10 || (lead != "+" && lead != "-" && lead.trim() == lead)) {
+    try {
+      return BigInt.parse(digits, radix);
+    } catch (e) {}
+  }
+  throw new SyntaxError(`Cannot convert ${s} to a BigInt`);
+}
+
+/** `BigInt(b)` of a boolean: `1n` or `0n`. */
+function bigIntOfBoolean(b: boolean): BigInt {
+  return new BigInt(b ? 1 : 0);
+}
+
+/**
+ * `b < x` of a bigint and a number, as JS compares them (by value: `10n < 10.5`): -1, 0 or 1 as
+ * `b` is less than, equal to or greater than `x`, `NaN` for a `NaN` (no ordering holds).
+ */
+function bigIntCompareNumber(b: BigInt, x: number): number {
+  return b.compareNumber(x);
+}

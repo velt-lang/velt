@@ -1,0 +1,2 @@
+const m = new Map<string, number>();
+console.log((m.get("z") as number) ?? 0);

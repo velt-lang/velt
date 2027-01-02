@@ -1,0 +1,15 @@
+t.mts:3
+  [1, 2, 3].forEach((n) => { total += n; });
+                             ^
+
+TypeError: Assignment to constant variable.
+    at <anonymous> (t.mts:3:30)
+    at Array.forEach (<anonymous>)
+    at main (t.mts:3:13)
+    at <anonymous> (t.mts:6:1)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.24.0
+exit 1

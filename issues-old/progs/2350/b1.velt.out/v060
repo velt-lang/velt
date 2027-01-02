@@ -1,0 +1,2 @@
+panic: TypeError: calling this function through `any` is not supported yet (#924)
+exit 101

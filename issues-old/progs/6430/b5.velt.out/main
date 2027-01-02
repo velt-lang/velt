@@ -1,0 +1,4 @@
+b5.velt:2:20: error: cannot find type `Ctx` in this scope
+
+b5.velt:3:10: error: cannot find type `Ctx` in this scope
+exit 1

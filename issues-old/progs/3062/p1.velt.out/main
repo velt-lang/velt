@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a "a" | "b" (it is a string)
+exit 1

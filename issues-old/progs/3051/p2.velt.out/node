@@ -1,0 +1,12 @@
+t.mts:1
+async function fail(m: string): Promise<number> { await new Promise<void>((r) => setTimeout(r, 1)); throw new Error(m); }
+                                                                                                          ^
+
+Error: first
+    at fail (t.mts:1:107)
+    at runNextTicks (node:internal/process/task_queues:64:5)
+    at listOnTimeout (node:internal/timers:547:9)
+    at process.processTimers (node:internal/timers:521:7)
+
+Node.js v22.24.0
+exit 1

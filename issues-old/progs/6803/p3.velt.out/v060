@@ -1,0 +1,4 @@
+p3.velt:4:42: error: the method `c.later` may use `this`, so it cannot be the value of an object-literal property
+  = note: TypeScript allows this, but `this` is then the object the property is called on (`o.m()` calls it with `o`), while Velt keeps the object the method was read from
+  = note: call it from a method or an arrow function: `(...) => c.later(...)`, or write the method in the literal
+exit 1

@@ -1,0 +1,4 @@
+type Link = { next?: Ctx };
+const c = mk("c");
+(c as unknown as Link).next = mk("d");
+console.log((c as unknown as Link).next?.name); // Node: d, Velt: undefined

@@ -1,0 +1,4 @@
+try { new Array(-1).fill(0); } catch (e) { console.log("caught", (e as Error).name); }
+const xs: number[] = [];
+try { xs.length = 2 ** 53; } catch (e) { console.log("caught", (e as Error).name); }
+try { Buffer.alloc(2 ** 60); } catch (e) { console.log("caught", (e as Error).name); }

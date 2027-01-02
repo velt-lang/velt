@@ -1,0 +1,7 @@
+interface S { get(): number | string; list(): (number | string)[]; f(): () => number | string; readonly p: object; m(x: number): unknown }
+class K { get(): number { return 1; } list(): number[] { return [2]; } f(): () => number { return () => 3; } p = { a: 1 }; m(x: number | string): never { throw new Error("n"); } }
+const s: S = new K();
+console.log(s.get(), s.list(), s.f()(), s.p);
+abstract class B { abstract make(): Promise<{ a: number }>; abstract wide(x: string): string | number; }
+class D extends B { async make(): Promise<{ a: number; b: string }> { return { a: 1, b: "x" }; } wide(x: string | null): number { return 2; } }
+const d: B = new D(); console.log(await d.make(), d.wide("q"));

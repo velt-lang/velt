@@ -1,0 +1,6 @@
+const c = Math.random() > 2; const a1 = c ? "x" : "y";
+const n: "x" | "y" | "z" = (() => { const q = c ? a1 : "z"; return q; })();
+function f<T extends { m: "x" | "y" | "z" }>(t: T): T { return t; }
+const r: "x" | "y" = f({ m: a1 }).m;
+type D = 0 | 1; const x: D = 1; const xs = [5, 6];
+console.log(n, r, xs[x], -x);

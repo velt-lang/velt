@@ -1,0 +1,4 @@
+interface V { readonly value: number }
+let n = 0; const o = { get value() { return ++n; } };
+const c = o as V; console.log(c.value, c.value);
+const d: V = o; console.log(d.value, d.value);

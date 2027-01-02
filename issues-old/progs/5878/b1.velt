@@ -1,0 +1,4 @@
+type M = Record<string, Missing>;
+function a(m: M): void {}
+function b(m: M): void {}
+function c(m: M): void {}

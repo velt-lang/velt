@@ -1,0 +1,21 @@
+const p: any = new Proxy([1, 2, 3], {
+  get(t, k, r) {
+    if (typeof k === "string") {
+      console.log("get " + k);
+    }
+    if (k === "nope") {
+      throw new Error("no");
+    }
+    return Reflect.get(t, k, r);
+  },
+});
+function arg(n: number): number {
+  console.log("arg " + n);
+  return n;
+}
+p.push(arg(4));
+try {
+  p.nope(arg(5));
+} catch (e) {
+  console.log("caught");
+}

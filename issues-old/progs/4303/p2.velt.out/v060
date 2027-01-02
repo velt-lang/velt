@@ -1,0 +1,2 @@
+p2.velt:2:15: error: cannot infer the type of field `f` from its initializer; write `f: T = ...`
+exit 1

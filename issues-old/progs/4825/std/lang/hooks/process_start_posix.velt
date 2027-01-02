@@ -1,0 +1,25 @@
+// velt/lang/hooks (internal): the process's start on macOS and Linux (`#process-start`). Writing
+// to a pipe or socket whose reader is gone must fail with `EPIPE`, not kill the process: std writes
+// a child's stdin and, on Linux, sockets with plain `write`, and a server whose client hung up died
+// of `SIGPIPE`. So `SIGPIPE` is ignored, as Rust programs do at their start. std's writer of stdout
+// ends the program as the signal would on its own `EPIPE` (out_posix.velt), and a child gets the
+// default back (spawn_posix.velt).
+
+import { Ptr } from "velt/ffi/ptr";
+
+// `handler` and the result: function pointers (`Ptr<void>` until `CFunction`).
+declare c("c") function signal$start(sig: i32, handler: Ptr<void> | null): Ptr<void> | null;
+
+/** `SIGPIPE` on macOS and Linux. */
+const SIGPIPE: i32 = 13;
+
+/** `SIG_IGN`, `(void (*)(int))1` on macOS and Linux. */
+const SIG_IGN: usize = 1;
+
+/** Ignores `SIGPIPE`. */
+export function startProcess(): void {
+  // SAFETY: setting a signal's disposition to `SIG_IGN` has no precondition.
+  unsafe {
+    signal$start(SIGPIPE, Ptr.orNull<void>(SIG_IGN));
+  }
+}

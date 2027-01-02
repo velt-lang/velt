@@ -1,0 +1,2 @@
+b1.velt:8:22: error: cannot cast `() => f64 | Promise<f64>` as `any`
+exit 1

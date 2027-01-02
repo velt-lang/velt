@@ -1,0 +1,4 @@
+function rec(a: any): string { return String(a); }
+class Holder { g: <N>(n: N) => string = rec; }
+const h = new Holder();
+console.log(h.g(2));

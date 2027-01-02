@@ -1,0 +1,10 @@
+{
+  x: {
+    y: DataView {
+      [byteLength]: 4,
+      [byteOffset]: 0,
+      [buffer]: [ArrayBuffer]
+    }
+  }
+}
+exit 0

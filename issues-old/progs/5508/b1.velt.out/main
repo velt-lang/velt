@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a string (it is a number) at b1.velt:5:22
+exit 1

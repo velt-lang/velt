@@ -1,0 +1,19 @@
+p2.velt:1:59: error: cannot apply binary operator `+` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Add<T>`
+
+p2.velt:1:66: error: cannot apply binary operator `-` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Sub<T>`
+
+p2.velt:1:73: error: cannot apply binary operator `*` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Mul<T>`
+
+p2.velt:1:80: error: cannot apply binary operator `<` to type `T`
+
+p2.velt:1:87: error: cannot apply unary operator `-` to type `T`
+
+p2.velt:3:75: error: mismatched types
+  = note: expected f64, found T
+
+p2.velt:2:6: error: mismatched types
+  = note: expected 1, found 2
+exit 1

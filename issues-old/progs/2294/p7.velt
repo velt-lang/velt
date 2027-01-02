@@ -1,0 +1,5 @@
+async function step(name: string, ms: number): Promise<string> { await sleep(ms as i64); console.log(name); return name; }
+function busy(ms: number): void { const t = Date.now(); while (Date.now() - t < ms) {} }
+const a = step("a", 0); const b = step("b", 10); const c = step("c", 20); const d = step("d", 30);
+busy(60);
+await Promise.all([Promise.all([c, a]), Promise.all([d, b])]);

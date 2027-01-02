@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): the layout of `sigaction` for the executor in Velt's signals
+// (sched_signal.velt, #2649 step 4) on macOS: the handler, a 4-byte `sigset_t` and `sa_flags`
+// (16 bytes).
+
+/** Can signals be watched here? */
+export const SUPPORTED: bool = true;
+/** The size of `struct sigaction` (with room to spare), and where the handler and `sa_flags` are. */
+export const ACTION_SIZE: usize = 256;
+export const HANDLER_AT: usize = 0;
+export const FLAGS_AT: usize = 12;
+/** `SA_RESTART`: a system call a handler interrupts goes on. */
+export const SA_RESTART: i32 = 2;
+/** `SIGUSR1` (the tests raise it). */
+export const SIGUSR1: i32 = 30;
+/**
+ * `SIGBUS`: a read of a mapped page that is not in its file any more
+ * (std/fs/mapped_posix.velt).
+ */
+export const SIGBUS: i32 = 10;
+/** `SA_SIGINFO`: the handler takes the signal's `siginfo_t` (whose `si_code` is at byte 8). */
+export const SA_SIGINFO: i32 = 64;
+/**
+ * `SIGSEGV`, `SA_ONSTACK` and where `si_addr` is in `siginfo_t`: std's checking allocator's
+ * fault handler (std/lang/hooks/heap_check_guard_posix.velt).
+ */
+export const SIGSEGV: i32 = 11;
+export const SA_ONSTACK: i32 = 1;
+export const SI_ADDR_AT: usize = 24;
+/** `mmap`'s `MAP_ANONYMOUS` and `MAP_NORESERVE` (the checking allocator's guard range). */
+export const MAP_ANON: i32 = 4096;
+export const MAP_NORESERVE: i32 = 64;

@@ -1,0 +1,11 @@
+const r: Record<string, number> = new Proxy({ q: 1 } as Record<string, number>, {
+  deleteProperty(t: Record<string, number>, k: string | symbol): boolean {
+    return false;
+  },
+});
+try {
+  delete r.q;
+  console.log("deleted");
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message);
+}

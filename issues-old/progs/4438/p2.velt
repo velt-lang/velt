@@ -1,0 +1,5 @@
+class P { toString(): string { throw new RangeError("boom"); } }
+function conv(p: P): string {
+  try { return `${p}`; } finally { console.log("finally"); }
+}
+console.log(conv(new P()));

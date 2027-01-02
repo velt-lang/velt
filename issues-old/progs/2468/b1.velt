@@ -1,0 +1,11 @@
+class Counter {
+  n: number = 1;
+  bump(): number {
+    this.n++;
+    return this.n;
+  }
+}
+function callOn(o: any, name: string): any {
+  return o[name]();
+}
+console.log(callOn(new Counter(), "bu" + "mp")); // Node: 2

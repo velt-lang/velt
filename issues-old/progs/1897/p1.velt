@@ -1,0 +1,9 @@
+import { expect } from "velt/test";
+interface I { v: number; get(): number }
+class C implements I { v: number; constructor(v: number) { this.v = v; } get() { return this.v; } }
+class D implements I { v: number; constructor(v: number) { this.v = v; } get() { return this.v; } }
+class Animal { name: string; constructor(n: string) { this.name = n; } }
+class Cat extends Animal {}
+expect(new C(1) as I).toEqual(new D(1) as I);
+expect(new Animal("rex")).toEqual(new Cat("rex") as Animal);
+console.log("passed");

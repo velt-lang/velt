@@ -1,0 +1,57 @@
+// velt/fs (internal): flushing, truncating and describing an open file (`fsyncSync`,
+// `fdatasyncSync`, `ftruncateSync`, `fstatSync`).
+
+import { Stat } from "velt/fs/fd/system";
+import { fstatFd, lastError, syncAll, syncData, truncateFd } from "#fd-system";
+import { descriptor, integer, MAX_SAFE } from "velt/fs/fd/args";
+import { osError } from "velt/fs/errors";
+import { Stats } from "velt/fs/stats";
+
+/** Flushes the file's data and metadata to the disk (Node's `fs.fsyncSync`). */
+export function fsyncSync(fd: number) {
+  if (syncAll(descriptor(fd)) != 0) {
+    throw osError(lastError(), "fsync");
+  }
+}
+
+/** Flushes the file's data to the disk (Node's `fs.fdatasyncSync`). */
+export function fdatasyncSync(fd: number) {
+  if (syncData(descriptor(fd)) != 0) {
+    throw osError(lastError(), "fdatasync");
+  }
+}
+
+/** Sets the file's size to `len` bytes, cutting or extending it with zeros (Node's `fs.ftruncateSync`). */
+export function ftruncateSync(fd: number, len: number = 0) {
+  const f = descriptor(fd);
+  const n = integer("len", len, -MAX_SAFE, MAX_SAFE);
+  if (truncateFd(f, n < 0 ? 0 : n) != 0) {
+    throw osError(lastError(), "ftruncate");
+  }
+}
+
+/**
+ * The metadata of the open file `fd` (Node's `fs.fstatSync`): its size, modification time and
+ * type, from the system's `fstat`.
+ */
+export function fstatSync(fd: number): Stats {
+  const f = descriptor(fd);
+  const got = fstatFd(f);
+  if (got == null) {
+    throw osError(lastError(), "fstat");
+  }
+  const st: Stat = got;
+  return statsOf(st);
+}
+
+/** The `Stats` of `struct stat`'s fields: the size, the modification time (`sec * 1e3 + nsec / 1e6`, as
+ * Node's `mtimeMs`), `st_mode` and the owners. */
+export function statsOf(st: Stat): Stats {
+  return {
+    mode: st.st_mode,
+    uid: st.st_uid,
+    gid: st.st_gid,
+    size: st.st_size as u64,
+    mtimeMs: (st.st_mtime as number) * 1000 + (st.st_mtime_nsec as number) / 1e6,
+  };
+}

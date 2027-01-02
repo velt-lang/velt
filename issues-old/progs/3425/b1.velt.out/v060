@@ -1,0 +1,8 @@
+b1.velt:7:22: error: mismatched types
+  = note: expected unknown, found Promise<f64>
+  = note: `Promise<f64>` does not declare `implements unknown`
+
+b1.velt:9:60: error: mismatched types
+  = note: expected unknown, found Promise<f64>
+  = note: `Promise<f64>` does not declare `implements unknown`
+exit 1

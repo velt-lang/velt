@@ -1,0 +1,9 @@
+interface A {
+  a: f64;
+}
+interface B {
+  b: string;
+}
+type R = Readonly<A | B>;
+const r: R = { a: 1.0 };
+console.log(r);

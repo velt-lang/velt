@@ -1,0 +1,18 @@
+b1.velt:6:35: error: `Partial` needs an object type; found `Ctx`
+
+b1.velt:6:59: error: `Partial` needs an object type; found `Ctx`
+
+b1.velt:6:74: error: `Partial` needs an object type; found `Ctx`
+
+b1.velt:16:22: error: `Partial` needs an object type; found `Ctx`
+
+b1.velt:21:27: error: `Object.create` with a prototype other than `null` is not supported yet
+  = note: Velt objects get their prototype from their type: a class instance from its class, any other object from `Object.prototype`
+
+b1.velt:7:25: error: `Partial` needs an object type; found `Ctx`
+
+b1.velt:7:46: error: `Object.create` with a prototype other than `null` is not supported yet
+  = note: Velt objects get their prototype from their type: a class instance from its class, any other object from `Object.prototype`
+
+b1.velt:8:46: error: `keyof Ctx` is not supported yet (#936): `keyof` works on object types
+exit 1

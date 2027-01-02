@@ -1,0 +1,4 @@
+2
+end not printed
+Uncaught Failed [Error]: lost at b1.velt:4:16
+exit 1

@@ -1,0 +1,4 @@
+b1.velt:3:29: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+b1.velt:4:31: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+exit 1

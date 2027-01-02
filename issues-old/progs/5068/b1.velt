@@ -1,0 +1,10 @@
+interface HasA { a: number }
+function forms<T extends HasA>(x: T | null): string {
+  if (x) {
+    const c = { ...x };
+    return String(c.a);
+  }
+  return "none";
+}
+console.log(forms<never>(null));
+console.log(forms({ a: 1225 }));

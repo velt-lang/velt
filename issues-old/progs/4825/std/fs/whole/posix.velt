@@ -1,0 +1,98 @@
+// velt/fs (internal): reading, writing and describing whole files on macOS, Linux and WASI (the
+// default variant of `#fs-whole`, std/imports.velt), over the C library's file descriptors
+// (`#fs-file-calls`). The errors are Node's: a failed `open` names the path (`ENOENT: no such
+// file or directory, open 'x'`), a failed `read` or `write` doesn't, and reading a directory fails at the
+// read (`EISDIR: illegal operation on a directory, read`). A call a signal interrupted is made
+// again. Each function takes the path as C bytes (checked on the caller's thread) and as
+// the text its error names.
+
+import { closeFd, fstatFd, lastError, statPath } from "#fs-file-calls";
+import { openRetry, readFlags, writeAll, writeFlags } from "velt/fs/whole/posix_calls";
+import { statsOf } from "velt/fs/fd/sync";
+import { osError } from "velt/fs/errors";
+import { Stats } from "velt/fs/stats";
+import { Done } from "velt/fs/whole/done";
+import { readAll } from "velt/fs/whole/read_all";
+import { utf8Encode } from "velt/encoding/utf8";
+
+/** The rest of `fd` (std/fs/whole/read_all.velt), from the size `fstat` gives. */
+function readRest(fd: i32): Done<u8[]> {
+  const st = fstatFd(fd);
+  const hint: usize = st === null || st.st_size < 0 ? 0 : st.st_size as usize;
+  const bytes = readAll(hint, { fd: fd, handle: null, failed: [] });
+  if (bytes === null) {
+    // errno is this thread's slot, stored right after the failed read.
+    return { value: null, error: osError(lastError(), "read") };
+  }
+  return { value: bytes, error: null };
+}
+
+/** The bytes of the file at `c` (`path` in errors). */
+export function readBytes(c: readonly u8[], path: string): Done<u8[]> {
+  const fd = openRetry(c, readFlags());
+  if (fd < 0) {
+    return { value: null, error: osError(lastError(), "open", path) };
+  }
+  const r = readRest(fd);
+  closeFd(fd);
+  return r;
+}
+
+/** The text of the file at `c`, UTF-8 with an invalid sequence as U+FFFD (as Node decodes). */
+export function readText(c: readonly u8[], path: string): Done<string> {
+  const r = readBytes(c, path);
+  const bytes = r.value;
+  if (bytes === null) {
+    return { value: null, error: r.error };
+  }
+  return { value: bytes.utf8Slice(), error: null };
+}
+
+/** `path` as [`textNamed`] opens it. */
+export function openName(path: string): string {
+  return path;
+}
+
+/** [`readText`] of the file `name` ([`openName`]). */
+export function textNamed(name: string): Done<string> {
+  return readText(cBytes(name), name);
+}
+
+/** Writes `bytes[start..end]` to the file at `c`, created if missing, truncated (or `append`ed to). */
+export function writeRange(
+  c: readonly u8[],
+  path: string,
+  bytes: readonly u8[],
+  start: usize,
+  end: usize,
+  append: bool,
+): Done<bool> {
+  const fd = openRetry(c, writeFlags(append));
+  if (fd < 0) {
+    return { value: null, error: osError(lastError(), "open", path) };
+  }
+  const error = writeAll(fd, bytes, start, end);
+  closeFd(fd);
+  return error === null ? { value: true, error: null } : { value: null, error: error };
+}
+
+/** `stat` (`follow`) or `lstat` of the path at `c`. */
+export function statOf(c: readonly u8[], path: string, follow: bool): Done<Stats> {
+  const st = statPath(c, follow);
+  if (st === null) {
+    return { value: null, error: osError(lastError(), follow ? "stat" : "lstat", path) };
+  }
+  return { value: statsOf(st), error: null };
+}
+
+/** Whether anything is at `c`, following symlinks (a broken one is not there). */
+export function existsAt(c: readonly u8[], path: string): bool {
+  return statPath(c, true) !== null;
+}
+
+/** `path` as the C bytes the functions here take: its UTF-8 and a 0 (it holds no 0). */
+export function cBytes(path: string): u8[] {
+  const c = utf8Encode(path);
+  c.push(0);
+  return c;
+}

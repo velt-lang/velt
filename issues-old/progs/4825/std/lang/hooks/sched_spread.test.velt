@@ -1,0 +1,51 @@
+// velt/lang/hooks (tests): when a worker looks at its queue for the spread (sched_spread.velt
+// `nextLook`), run by `velt test std/`. A load often repeats: every round of calls takes the same
+// number of polls. The looks have to come at different places of the round, or a worker whose
+// input waits only between them never sees that it is overloaded.
+import { describe, expect, it } from "velt/test";
+import { HELP, nextLook } from "velt/lang/hooks/sched_spread";
+
+/** How many places of a round of `round` polls the looks of a worker see that starts at `start`. */
+function places(round: usize, start: usize): number {
+  const seen: bool[] = [];
+  for (let k: usize = 0; k < round; k++) {
+    seen.push(false);
+  }
+  for (let polls = start; polls < 20000 + 100 * round; polls += nextLook(polls)) {
+    seen[(polls % round) as number] = true;
+  }
+  return seen.filter((s) => s).length as number;
+}
+
+describe("the looks at the spread", () => {
+  it("see more than half of the places of a round, short or long", () => {
+    // The long ones are those that fall in step with `nextLook` most.
+    const rounds: usize[] = [512, 1024, 2048];
+    for (let round: usize = 2; round < 400; round++) {
+      rounds.push(round);
+    }
+    const missed: usize[] = [];
+    for (const round of rounds) {
+      for (let start: usize = 0; start < HELP; start++) {
+        if (places(round, start) * 2 <= (round as number)) {
+          missed.push(round);
+          break;
+        }
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it("come every `HELP` polls or nearly, on average", () => {
+    let looks = 0;
+    let polls: usize = 0;
+    while (polls < 100000) {
+      const next = nextLook(polls);
+      expect(next >= 12 && next <= 19).toBe(true);
+      polls += next;
+      looks++;
+    }
+    const mean = (polls as number) / looks;
+    expect(mean > 15 && mean < 17).toBe(true);
+  });
+});

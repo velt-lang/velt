@@ -1,0 +1,2 @@
+p2.velt:3:68: error: cannot cast `M` as `Sub`
+exit 1

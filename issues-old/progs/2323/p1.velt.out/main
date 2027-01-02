@@ -1,0 +1,8 @@
+p1.velt:2:65: error: `keyof "a"` is not supported yet (#5165): `keyof` works on object types
+
+p1.velt:2:65: error: `keyof "b"` is not supported yet (#5165): `keyof` works on object types
+
+p1.velt:2:130: error: `an indexed access type` needs an object type; found `"a"`
+
+p1.velt:2:130: error: `an indexed access type` needs an object type; found `"b"`
+exit 1

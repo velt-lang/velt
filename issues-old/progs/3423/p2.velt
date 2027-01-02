@@ -1,0 +1,5 @@
+const s: any = ["9", true];
+const u = new Uint8Array(2); u.set(s); console.log(u.join(","));
+const n: any = "9";
+console.log(new Uint8Array(2).fill(n).join(","));
+console.log(Buffer.alloc(2).fill(n).join(","));

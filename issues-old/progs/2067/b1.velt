@@ -1,0 +1,4 @@
+const m = new Map<string, [number, string]>();
+m.set("a", [1, "x"]);
+m.get("a")![0] = 2;   // Velt: error "a tuple that is a temporary value"; Node: fine
+console.log(m.get("a"));  // Node: [ 2, 'x' ]

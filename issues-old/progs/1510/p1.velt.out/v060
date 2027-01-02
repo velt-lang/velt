@@ -1,0 +1,8 @@
+p1.velt:3:11: error: a `{ get value(): f64 }` converts to `{ value: f64 }` only as the object it holds, and this program also makes `{ get value(): f64 }` values of an object literal with accessors, which is no `{ value: f64 }`
+  = note: a `{ get value(): f64 }` made from a `{ value: f64 }` (an object literal of values, or a value of that type) converts back as the same object; one made from a class or from a literal with accessors would need a copy, which Velt does not make here
+  = note: build the object explicitly from the `{ get value(): f64 }`'s members, or keep the value a `{ value: f64 }`
+
+p1.velt:4:14: error: a `{ get value(): f64 }` converts to `{ value: f64 }` only as the object it holds, and this program also makes `{ get value(): f64 }` values of an object literal with accessors, which is no `{ value: f64 }`
+  = note: a `{ get value(): f64 }` made from a `{ value: f64 }` (an object literal of values, or a value of that type) converts back as the same object; one made from a class or from a literal with accessors would need a copy, which Velt does not make here
+  = note: build the object explicitly from the `{ get value(): f64 }`'s members, or keep the value a `{ value: f64 }`
+exit 1

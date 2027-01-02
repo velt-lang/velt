@@ -1,0 +1,1 @@
+interface T { é: number } const t: T = { é: 1 }; console.log(t.é);

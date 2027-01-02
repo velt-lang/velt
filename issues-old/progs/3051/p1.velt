@@ -1,0 +1,8 @@
+async function fail(m: string): Promise<number> { await sleep(1); throw new Error(m); }
+async function main() {
+  const a = spawn(fail("first"));
+  const b = spawn(fail("second"));
+  await sleep(20);
+  console.log("end");
+}
+main();

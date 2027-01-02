@@ -1,0 +1,2 @@
+function t<T>(m: T | string) { return typeof m === "number" ? "num" : typeof m; } console.log(t<number>(1), t("a"), t(true)); const u: unknown = undefined; console.log(JSON.stringify(u));
+function fz<T>(o: { v?: T }): string { return String(o.v ?? "z"); } console.log(fz<unknown>({ v: null })); const w: { v?: unknown } = { v: 2 }; console.log(fz<unknown>(w));

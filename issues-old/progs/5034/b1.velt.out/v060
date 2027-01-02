@@ -1,0 +1,6 @@
+b1.velt:2:28: error: mismatched types
+  = note: expected T[], found [T, T]
+
+b1.velt:8:10: error: mismatched types
+  = note: expected (A | B)[], found [A, B]
+exit 1

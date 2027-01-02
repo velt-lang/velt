@@ -1,0 +1,12 @@
+b4.velt:1:18: error: cannot find type `Conn` in this scope
+
+b4.velt:4:15: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+
+b4.velt:5:5: error: cannot find `h` in this scope
+
+b4.velt:5:13: error: type annotations needed for parameter `v`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+b4.velt:1:1: error: `main` function not found in the root module
+exit 1

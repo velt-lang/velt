@@ -1,0 +1,3 @@
+function read(): number { return late; }
+try { const early = read(); console.log(early); } catch (e) { console.log("threw"); }
+const late = ({ late: 1 }).late;

@@ -1,0 +1,7 @@
+type A = { readonly kind: "a"; readonly n: number };
+type B = { readonly kind: "b"; readonly s: string };
+type C = { readonly kind: "c" };
+let reads = 0;
+const src: any = { get kind() { reads++; return "a"; }, n: 1 };
+const v = src as A | B | C;
+console.log(v.kind, reads); // Node: a 1 (the read here); Velt: a 2 at the conversion

@@ -1,0 +1,3 @@
+const k = { a: 1 };
+const wm = new WeakMap<object, number>([[k, 1]]); console.log(wm.get(k));
+const ws = new WeakSet<object>([k]); console.log(ws.has(k));

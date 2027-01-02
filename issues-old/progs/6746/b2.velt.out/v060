@@ -1,0 +1,6 @@
+b2.velt:3:25: error: `Object.freeze` of a `In` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+
+b2.velt:6:1: error: cannot `delete` from a value of type `T`
+  = note: `delete` only removes keys from a `Record<string, V>`
+exit 1

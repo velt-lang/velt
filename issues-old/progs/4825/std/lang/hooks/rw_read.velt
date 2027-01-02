@@ -1,0 +1,315 @@
+// velt/lang/hooks (internal): `RwLock.read` and its unlock, the runtime's shared.rs in Velt. An
+// `RwLock<T>` starts with 19 words of lock (`WORDS`), zero when unlocked: `lock` (rw_lock.velt),
+// on which writers take turns, then on a cache line of its own `state`, `until` and `inhibit`.
+//
+// While the lock is *biased* (`state` 0) readers write nothing other threads read (Dice and Kogan,
+// "BRAVO: Biased Locking for Reader-Writer Locks", 2019): a reader names the lock in its thread's
+// slot (rw_reader.velt) and goes ahead while `state` stays 0; a writer sets `REVOKING`, waits for
+// the slots naming the lock to clear, sets `MUTEX`, and only then takes `lock` (rw_write.velt). That
+// *revokes* the bias: until `until` (nanoseconds on the monotonic clock) readers take `lock` too,
+// shared, so readers still run at once and a lock written often costs about what a `Mutex` does. A
+// writer that holds new readers back on `lock` does not hold back a read nested in another, so
+// readers nesting reads of two locks in opposite orders don't wait for each other's writers. A
+// reader holding `lock` after `until` biases it again (a thread looks at the clock after waiting
+// for `lock` and on every 1024th such read). How long a revocation lasts (`inhibit`) adapts:
+// twice the last when the bias it ended lasted less than that, else half (at least nine times
+// what waiting for the readers took, as in BRAVO), at most `MAX_INHIBIT`.
+//
+// A read returns how it went in, in the low 3 bits beside this thread's record (`how`), so its
+// unlock needs no thread-local lookup: a read callback never awaits, so it ends on its thread.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { monotonicNs } from "#clock";
+import { yieldCore } from "#sched-os";
+import { SUPPORTED as THREADS } from "#sched-thread";
+import * as l from "./rw_lock";
+import * as h from "./rw_reader";
+import * as m from "./mem_raw";
+import { freeWaiting } from "./read_mode";
+
+/** The words an `RwLock<T>` starts with, and where its `state`, `until` and `inhibit` are. */
+export const WORDS: usize = 19;
+export const W_STATE: usize = 128;
+export const W_UNTIL: usize = 136;
+export const W_INHIBIT: usize = 144;
+
+/** `state`: a writer revokes the bias (waits for the readers' slots); readers take `lock`. */
+export const REVOKING: u64 = 1;
+/** `state`: the bias is revoked; readers take `lock` too, and writers holding it write. */
+export const MUTEX: u64 = 2;
+
+/** The longest a revoked bias stays revoked, in nanoseconds. */
+export const MAX_INHIBIT: u64 = 10000000;
+
+/** Tags of a slot naming an `RwLock`: the read holds its `lock`; it is nested in a read of it. */
+const HELD: usize = 1;
+const NESTED: usize = 2;
+
+/** How a read went in (`how`'s low bits): named in its slot; holding `lock`; nested in a read of the lock. */
+const FAST: usize = 0;
+const TOOK: usize = 1;
+const INSIDE: usize = 2;
+const HOW: usize = 7;
+
+/** How often an outermost read holding `lock` looks at the bias when it did not wait. */
+const LOOK_EVERY: u32 = 1024;
+
+/** Rounds of backing off before blocking (64 spins to 4096, about 0.7 ms in all). */
+const BACKOFF_ROUNDS: u32 = 24;
+
+/** How `lockSlow` takes `lock`. */
+export const SHARED: u32 = 0;
+export const NESTED_SHARED: u32 = 1;
+export const EXCLUSIVE: u32 = 2;
+
+function state(p: usize): u64 {
+  return ld64(p + W_STATE);
+}
+
+/** A word of an `RwLock`'s lock, alive while a thread reads or writes it, changed atomically. */
+export function ld64(a: usize): u64 {
+  // SAFETY: as above.
+  return unsafe { addressAtomicLoad<u64>(a, "relaxed") };
+}
+
+export function ld64Acq(a: usize): u64 {
+  // SAFETY: as `ld64`.
+  return unsafe { addressAtomicLoad<u64>(a, "acquire") };
+}
+
+export function ld64Sc(a: usize): u64 {
+  // SAFETY: as `ld64`.
+  return unsafe { addressAtomicLoad<u64>(a, "seqcst") };
+}
+
+/** Makes the lock word at `a` `to` if it is `from`; what it was. */
+export function cas64(a: usize, from: u64, to: u64): u64 {
+  // SAFETY: as `ld64`.
+  return unsafe { addressAtomicCas<u64>(a, from, to, "relaxed", "relaxed") };
+}
+
+export function cas64Rel(a: usize, from: u64, to: u64): u64 {
+  // SAFETY: as `ld64`.
+  return unsafe { addressAtomicCas<u64>(a, from, to, "release", "relaxed") };
+}
+
+export function cas64Sc(a: usize, from: u64, to: u64): u64 {
+  // SAFETY: as `ld64`.
+  return unsafe { addressAtomicCas<u64>(a, from, to, "seqcst", "relaxed") };
+}
+
+/**
+ * `rw.read(f)` on the `RwLock` at `p`: the value read beside other readers. `reader` is this
+ * thread's record, as an earlier read on this thread returned it, or 0. The common reads
+ * (outermost, biased or revoked) run here; everything else in a function of its own.
+ */
+export function rwRead(p: usize, reader: usize): usize {
+  const r = reader !== 0 ? reader : h.reader();
+  if (m.ld32(r + h.R_DEPTH) !== 0) {
+    return r | readNested(r, p);
+  }
+  // A lock this thread last found revoked: `lock` at once, leaving `state` unread.
+  if (m.ld(r + h.R_REVOKED) !== p) {
+    if (state(p) === 0) {
+      const s = h.slot0(r);
+      if (nameBiased(s, p)) {
+        m.st32(r + h.R_DEPTH, 1);
+        return r | FAST;
+      }
+    }
+    m.st(r + h.R_REVOKED, p);
+  }
+  if (!l.tryLockShared(p)) {
+    return readWaiting(r, p);
+  }
+  m.st32(r + h.R_DEPTH, 1);
+  m.st(r + h.R_HOLDS, p);
+  const n = m.ld32(r + h.R_TOOK) + 1;
+  m.st32(r + h.R_TOOK, n);
+  if (n % LOOK_EVERY === 0) {
+    look(r, p);
+  }
+  return r | TOOK;
+}
+
+/**
+ * A read of the `RwLock` at `p`, which it found biased, names it in its slot at `s`, then looks at
+ * `state` again: whether the bias still holds, so the read goes ahead. If not, a writer revokes
+ * it and may wait for this slot, which is cleared (the read has read nothing). Both looks are
+ * needed: the first keeps reads of a revoked lock from writing the slot writers scan, the second
+ * is what orders the read against a revoker's scan.
+ */
+@inline("always")
+export function nameBiased(s: usize, p: usize): bool {
+  h.nameSc(s, p);
+  if (ld64Sc(p + W_STATE) === 0) {
+    return true;
+  }
+  h.nameRel(s, 0);
+  return false;
+}
+
+/** An outermost read whose `lock` a writer holds: one that waited looks at the bias at once. */
+@noInline
+function readWaiting(r: usize, p: usize): usize {
+  lockSlow(p, SHARED);
+  m.st32(r + h.R_DEPTH, 1);
+  m.st(r + h.R_HOLDS, p);
+  look(r, p);
+  return r | TOOK;
+}
+
+/** An outermost read holding `lock`: is the bias back, or due back (`rebias`)? */
+@noInline
+function look(r: usize, p: usize): void {
+  if (state(p) === 0 || rebias(p)) {
+    m.st(r + h.R_REVOKED, 0);
+  }
+}
+
+/** A reader holding `lock` of a revoked `RwLock`: after `until`, bias it again (true). */
+export function rebias(p: usize): bool {
+  const now = monotonicNs();
+  const until = ld64(p + W_UNTIL);
+  // `until` is all ones while a writer revoked and does not hold `lock` yet.
+  if (now < until || cas64(p + W_UNTIL, until, now) !== until) {
+    return false;
+  }
+  return cas64Rel(p + W_STATE, MUTEX, 0) === MUTEX;
+}
+
+/** A read nested in another: how it went in. */
+@noInline
+function readNested(r: usize, p: usize): usize {
+  // Inside a read of the same lock: already safe from writers.
+  if (h.reads(r, p)) {
+    const s = h.push(r);
+    if (s !== 0) {
+      h.name(s, p | NESTED);
+    }
+    return INSIDE;
+  }
+  if (state(p) === 0) {
+    const s = h.push(r);
+    if (s === 0) {
+      tooDeep();
+    }
+    if (nameBiased(s, p)) {
+      return FAST;
+    }
+    h.leave(r);
+  }
+  // Past a waiting writer, as a recursive read is: a writer waiting for it would wait for this
+  // thread's outer read, which another writer may hold new readers back on.
+  if (!l.tryLockSharedNested(p)) {
+    lockSlow(p, NESTED_SHARED);
+  }
+  if (h.depth(r) === 0) {
+    m.st32(r + h.R_DEPTH, m.ld32(r + h.R_DEPTH) + 1);
+    m.st(r + h.R_HOLDS, p);
+  } else {
+    const s = h.push(r);
+    if (s === 0) {
+      tooDeep();
+    }
+    h.name(s, p | HELD);
+  }
+  return TOOK;
+}
+
+@noInline
+function tooDeep(): never {
+  h.stop("`read` callbacks of more than 16 different `RwLock`s nested in each other");
+}
+
+/**
+ * `lock` of the `RwLock` at `p` is busy: waits for it as `take` says, backing off. A waiter that
+ * rarely tries lets the holder lock it again where it is, so short callbacks taking turns run
+ * several in a row (Anderson's exponential backoff). Each round gives the core away; after the
+ * rounds it parks (a writer parked there holds new readers back). Where the program has one
+ * thread (WebAssembly) the lock is this thread's own, which it would wait for forever: it stops.
+ */
+@noInline
+export function lockSlow(p: usize, take: u32): void {
+  if (!THREADS) {
+    h.stop(
+      take === EXCLUSIVE
+        ? "deadlock: RwLock written while held"
+        : "deadlock: RwLock read while written",
+    );
+  }
+  for (let i: u32 = 0; i < BACKOFF_ROUNDS; i++) {
+    const spins: u32 = (1 as u32) << (i + 6 < 12 ? i + 6 : 12);
+    for (let k: u32 = 0; k < spins; k++) {
+      atomicSpinHint();
+    }
+    yieldCore();
+    if (
+      take === SHARED
+        ? l.tryLockShared(p)
+        : take === NESTED_SHARED ? l.tryLockSharedNested(p) : l.tryLockExclusive(p)
+    ) {
+      return;
+    }
+  }
+  if (take === SHARED) {
+    l.lockShared(p);
+  } else if (take === NESTED_SHARED) {
+    l.lockSharedNested(p);
+  } else {
+    l.lockExclusive(p);
+  }
+}
+
+/** The end of the innermost `rwRead` of the `RwLock` at `p`, which returned `how`. */
+export function rwReadUnlock(p: usize, how: usize): void {
+  const r = how & ~HOW;
+  const tag = how & HOW;
+  if (m.ld32(r + h.R_DEPTH) !== 1) {
+    readUnlockNestedIn(r, p, tag);
+    return;
+  }
+  readUnlockOutermost(r, p, tag);
+}
+
+/** The end of a thread's outermost read. */
+function readUnlockOutermost(r: usize, p: usize, tag: usize): void {
+  m.st32(r + h.R_DEPTH, 0);
+  if (tag === FAST) {
+    // A writer waits for a slot naming `p` itself: clearing it publishes the read.
+    h.nameRel(h.slot0(r), 0);
+  } else {
+    m.st(r + h.R_HOLDS, 0);
+    l.unlockShared(p);
+  }
+}
+
+/** The end of a read nested in another; or of the outermost read with objects waiting. */
+@noInline
+function readUnlockNestedIn(r: usize, p: usize, tag: usize): void {
+  if (m.ld32(r + h.R_DEPTH) === (h.FREES_WAIT | 1)) {
+    readUnlockOutermost(r, p, tag);
+    freeWaiting(r);
+    return;
+  }
+  if (tag === FAST) {
+    const s = h.pop(r);
+    if (s !== 0) {
+      h.nameRel(s, 0);
+    }
+    return;
+  }
+  h.leave(r);
+  if (h.depth(r) === 0) {
+    m.st(r + h.R_HOLDS, 0);
+  }
+  if (tag === TOOK) {
+    l.unlockShared(p);
+  }
+}

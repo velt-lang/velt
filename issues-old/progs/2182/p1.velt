@@ -1,0 +1,14 @@
+function* r(n: number): Generator<number> { if (n < 0) throw new RangeError("r"); yield n; }
+function* resilient(): Generator<number> {
+  try { yield 1; } catch (e) { console.log("inner caught", (e as Error).message); yield 99; }
+  yield 3;
+}
+function drive(g: Generator<number>): void {
+  try {
+    console.log(JSON.stringify(g.next()));
+    console.log(JSON.stringify(g.throw(new Error("inject"))));
+    console.log(JSON.stringify(g.next()));
+  } catch (x) { console.log("outer caught", (x as Error).message); }
+}
+drive(r(-1));
+drive(resilient());

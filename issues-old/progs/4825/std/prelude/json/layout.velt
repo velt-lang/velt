@@ -1,0 +1,154 @@
+// Prelude, loaded on use: `JSON.stringify(value, replacer, space)` (the compiler calls these, with
+// the arguments evaluated): the value's text laid out again with the replacer array's keys and
+// `space` (`jsonLaidOut`).
+
+import { JSON } from "velt/prelude/json/json";
+import { JsonValue } from "velt/prelude/json/json_value";
+import { propertyList, relayout } from "velt/encoding/json/relayout";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
+import { lent } from "velt/lang/intrinsics/decorators";
+import { jsonFaulted } from "velt/lang/hooks/json_fault";
+import { jsonThrowKept, writeJsonTop } from "velt/encoding/json/generated";
+import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
+import { StringBuilder } from "velt/text/string_builder";
+
+// `JSON.stringify(value, replacer, space)` (the compiler calls these): `text` is
+// `JSON.stringify(value)`; `keys` the replacer array's JSON text, applied when `filter`; `gap`
+// the indent `jsonGapOfString` made of a string `space` (empty: no whitespace).
+/**
+ * A replacer function of `JSON.stringify(value, replacer, space)`: called with each key and the
+ * JSON form of its value (the value passed itself under the key `""` first), it returns the
+ * value to write there, or `undefined` to leave a member out (an array element is then `null`).
+ * As in JavaScript, a value's `toJSON(key)` runs just before the replacer is called for its
+ * key, so the replacer of a parent sees a member of a class with one as its fields (a `Date` as
+ * its text: its `toJSON` is std's).
+ */
+export type JsonReplacer = (key: string, value: JsonValue) => JsonValue | undefined;
+
+// `JSON.stringify(value, replacer)` (the compiler calls it): `value` walked as JavaScript walks
+// it, `toJSON` and the replacer per key (velt/encoding/json/replace_ops.velt). `undefined` for
+// the value itself throws a `TypeError` (JavaScript returns `undefined`; this returns a string).
+// By role: only a program that passes a replacer function loads the walk (#3807).
+@lent("replacer")
+function jsonStringifyReplaced<T>(value: T, replacer: JsonReplacer): string {
+  return hookCall("json_stringify_replaced", value, replacer);
+}
+
+// The text `JSON.stringify(value)` wrote laid out again with JS's property list (`keys`, the
+// replacer array's JSON text, applied when `filter`; `""` from `jsonAnyKeys` filters nothing)
+// and `space` (`jsonSpaceOfString`, `jsonSpaceOfNumber`).
+function jsonLaidOut(text: string, keys: string, filter: bool, space: [string, bool]): string {
+  const filtered = filter && keys.length > 0;
+  if (!filtered && !space[1]) {
+    return text;
+  }
+  return relayout(text, filtered ? propertyList(keys) : null, space[1], space[0]);
+}
+
+// What the layout makes of a string `space`: its gap (`jsonGapOfString`), and whether lines
+// break (a gap is not empty).
+function jsonSpaceOfString(space: string): [string, bool] {
+  const gap = jsonGapOfString(space);
+  return [gap, gap.length > 0];
+}
+
+// The same for a number `space`: as in V8, any `space > 0` breaks lines, so one below 1 gives
+// line breaks with an empty indent.
+function jsonSpaceOfNumber(space: f64): [string, bool] {
+  return [jsonGapOfNumber(space), space > 0];
+}
+
+// `JSON.stringify(value, replacer, space)`, called by the compiler with its arguments evaluated,
+// as JS reads them all before it writes the value, and so before any `toJSON` or replacer call.
+// With no replacer (`null`): the value's text laid out with `space`.
+function jsonStringifySpaced<T>(value: T, space: [string, bool]): string {
+  return jsonLaidOut(JSON.stringify<T>(value), "", false, space);
+}
+
+// With a replacer array (its JSON text, `""` for no filter): the value's text, written while the
+// list applies, so that a member it leaves out is not read (#3767), laid out with the list.
+function jsonStringifyListed<T>(value: T, keys: string, space: [string, bool]): string {
+  return jsonLaidOut(jsonListedText<T>(value, keys), keys, true, space);
+}
+
+// With a replacer function: its walk (`jsonStringifyReplaced`), laid out with `space`.
+@lent("replacer")
+function jsonStringifyReplacedSpaced<T>(
+  value: T,
+  replacer: JsonReplacer,
+  space: [string, bool],
+): string {
+  let text = "";
+  try {
+    text = jsonStringifyReplaced<T>(value, replacer);
+  } catch (e) {
+    // What the program's code threw is thrown by `jsonChecked`.
+    if (jsonFaulted()) {
+      return "";
+    }
+    throw e;
+  }
+  return jsonLaidOut(text, "", false, space);
+}
+
+// `JSON.stringify(value)` written while the replacer array `keys` applies (velt/encoding/json/
+// key_list).
+function jsonListedText<T>(value: T, keys: string): string {
+  noteStdUse("jsonKeyList");
+  const w = new StringBuilder();
+  const prev = jsonKeyListBegin(keys.length > 0 ? propertyList(keys) : null);
+  writeJsonTop<T>(w, value);
+  jsonKeyListEnd(prev);
+  jsonThrowKept<T>();
+  return w.take();
+}
+
+// A replacer array of strings as `propertyList` reads it.
+function jsonKeys(keys: string[]): string {
+  return JSON.stringify(keys);
+}
+
+// A replacer array of numbers: JS lists each as `String(n)`.
+function jsonNumberKeys(keys: f64[]): string {
+  return JSON.stringify(keys.map((k) => `${k}`));
+}
+
+// A replacer only known at run time, or an array of mixed or other number types, as an `any`:
+// Node's property list of an array (a string entry as it is, a number as `String(n)`, any other
+// entry ignored), or `""` (no filter) for anything else that is not a function. A function
+// behind an `any` can't be called as a replacer: a `TypeError`.
+function jsonAnyKeys(replacer: any): string {
+  if (typeof replacer == "function") {
+    throw new TypeError(
+      "JSON.stringify: a replacer function must be typed `JsonReplacer`, not passed as `any`",
+    );
+  }
+  if (!Array.isArray(replacer)) {
+    return "";
+  }
+  // Indexed through the `any`: an array of any element type.
+  const keys: string[] = [];
+  const n = replacer.length as f64;
+  for (let i = 0; i < n; i++) {
+    const k = replacer[i];
+    if (typeof k == "string") {
+      keys.push(k as string);
+    } else if (typeof k == "number") {
+      keys.push(String(k));
+    }
+  }
+  return JSON.stringify(keys);
+}
+
+// JS's gap for a number `space`: `min(10, trunc(space))` spaces, empty below 1 (or for NaN).
+function jsonGapOfNumber(space: f64): string {
+  if (!(space >= 1)) {
+    return "";
+  }
+  return " ".repeat(space >= 10 ? 10 : (space as i64));
+}
+
+// JS's gap for a string `space`: its first 10 code units.
+function jsonGapOfString(space: string): string {
+  return space.slice(0, 10);
+}

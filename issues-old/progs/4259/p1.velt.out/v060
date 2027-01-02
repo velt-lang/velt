@@ -1,0 +1,6 @@
+p1.velt:3:23: error: `Object.freeze` of a `f64[]` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+
+p1.velt:5:23: error: `Object.freeze` of a `{ a: f64 }` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+exit 1

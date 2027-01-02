@@ -1,0 +1,9 @@
+interface C { (n: number): string; key: string }
+const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
+function a(): void {
+  const find = (b: boolean): C | undefined => (b ? o : (w as C | undefined));
+  const w = find(true) as C;
+  w.key = "a";
+}
+a();
+console.log(o.key);

@@ -1,0 +1,3 @@
+b2.velt:1:6: error: type alias `U` refers to itself
+  = note: a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class
+exit 1

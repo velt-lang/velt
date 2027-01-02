@@ -1,0 +1,9 @@
+function outer(n: number): number {
+  function add(a: number, b = 10): number { return a + b + n; }
+  const g = add;
+  const h = g;
+  return g(0) + h(1) + g(0, 2);
+}
+console.log(outer(1));
+function o2(n: number): number { const add = (a: number, b?: number): number => a + (b ?? 5) + n; const g = add; return g(0); }
+console.log(o2(1));

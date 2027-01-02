@@ -1,0 +1,8 @@
+p1.velt:3:11: error: missing member `__key` of `{ #call: (string) => void, __key: string }`
+  = note: a function cast to `{ #call: (string) => void, __key: string }` gets its members from the property writes right after the declaration (`f.__key = …;`), or from `Object.assign(fn, { __key })`
+
+p1.velt:2:70: error: this generic function converts a `{ (never): unknown; __key: string }` to a dynamic type at this instantiation, and it holds a function with properties whose call can't be made: not supported yet
+  --> p1.velt:5:1: `logAll` is instantiated here
+  = note: the function is seen through a type that can't call it, and a dynamic value would be called through that type: pass the original function, or convert it to `unknown` before the call (#4885)
+  = note: in `logAll` at this instantiation: `T = { (never): unknown; __key: string }`
+exit 1

@@ -1,0 +1,5 @@
+function busy(ms: number): void { const t = Date.now(); while (Date.now() - t < ms) {} }
+setTimeout(() => { console.log("timeout 1"); busy(60); }, 0);
+setTimeout(() => console.log("timeout 2"), 0);
+await sleep(30);
+console.log("after sleep");

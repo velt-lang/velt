@@ -1,0 +1,6 @@
+outer caught r
+{"value":1,"done":false}
+inner caught inject
+{"value":99,"done":false}
+{"value":3,"done":false}
+exit 0

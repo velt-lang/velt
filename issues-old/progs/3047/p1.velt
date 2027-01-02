@@ -1,0 +1,14 @@
+import { bindUdp } from "velt/net/udp";
+async function main() {
+  try { const s = await bindUdp("1.2.3.4:0"); console.log("bound"); }
+  catch (e) { console.log((e as any).code); }
+  const s = await bindUdp("127.0.0.1:0");
+  try { await s.sendTo(Buffer.from("x".repeat(70000)), "127.0.0.1:" + s.port); console.log("sent"); }
+  catch (e) { console.log((e as any).code); }
+  const x = s.recvFrom(); const y = s.recvFrom();
+  await s.sendTo(Buffer.from("one"), "127.0.0.1:" + s.port);
+  await s.sendTo(Buffer.from("two"), "127.0.0.1:" + s.port);
+  console.log((await x).text(), (await y).text());
+  s.close();
+}
+main();

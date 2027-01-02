@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): the walk of a `for...of` through `any`, which `anyWalk`
+// (std/lang/hooks/any_walk.velt) makes. A step may run the program's code: a helper's callback, the
+// `get` trap of a proxied array. What it throws reaches the loop's `catch`
+// (`velt_common::std_modules::ANY_CALL_MODULES` and `PROXY_MODULES`).
+
+import { ANY_NEXT, ANY_VALUE, MAP_STEP } from "velt/lang/hooks/keys";
+
+/** A loop's walk over the value held in an `any` (`anyWalk`). */
+export class AnyWalk {
+  // The value walked.
+  private src: any;
+  // An array (walked by index) or an iterator (which steps itself).
+  private array: bool;
+  // How many of the array's elements were visited.
+  private index: usize = 0;
+
+  /** A walk over `src`: an array when `array`, else an iterator. */
+  constructor(src: any, array: bool) {
+    this.src = src;
+    this.array = array;
+  }
+
+  /** Moves to the next value; false once there is none. */
+  next(): bool {
+    if (this.array) {
+      const length = this.src.length as number;
+      if (this.index >= length) {
+        return false;
+      }
+      this.index++;
+      return true;
+    }
+    return this.src[ANY_NEXT]() as bool;
+  }
+
+  /** The value `next()` moved to. */
+  value(): any {
+    if (this.array) {
+      return this.src[this.index - 1];
+    }
+    return this.src[ANY_VALUE]();
+  }
+
+  /** Closes the helper walked (a loop over it was left early, as `for...of` calls `return()`). */
+  close() {
+    // `IteratorHelper.return` throws nothing. The `catch` tells the check so: the loop closes the
+    // helper in a `finally`, which must not throw in a generator.
+    try {
+      this.src[MAP_STEP](true);
+    } catch {}
+  }
+}

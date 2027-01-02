@@ -1,0 +1,4 @@
+interface Loud { cry(): string }
+const lit = { n: 2, cry(): string { return "lit" + this.n; } };
+const loud: Loud = new Proxy(lit, {});
+console.log(loud.cry()); // Node: lit2

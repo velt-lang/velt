@@ -1,0 +1,4 @@
+class C { n = 1; }
+type T = C | { c: number };
+const x: { t: T } = { t: new C() };
+console.log(x.t instanceof C ? x.t.n : "other");

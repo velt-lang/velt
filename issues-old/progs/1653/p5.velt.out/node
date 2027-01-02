@@ -1,0 +1,7 @@
+{
+  the: 2,
+  constructor: 'function Object() { [native code] }1',
+  of: 1,
+  toString: 'function toString() { [native code] }1'
+}
+exit 0

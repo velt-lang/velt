@@ -1,0 +1,3 @@
+class C { get type(): "a" { return "a"; } }
+function f<T extends { type: string }>(t: T) { return t.type; }
+console.log(f(new C()));

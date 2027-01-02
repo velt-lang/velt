@@ -1,0 +1,2 @@
+const t = new ThreadLocal<u32>(0);
+console.log(t.get());

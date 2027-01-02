@@ -1,0 +1,6 @@
+b1.velt:6:5: error: no field `apply` on type `{ get?: (any, string | symbol, any) => any, set?: (any, string | symbol, any, any) => boolean, has?: (any, string | symbol) => boolean, deleteProperty?: (any, string | symbol) => boolean, ownKeys?: (any) => any, getOwnPropertyDescriptor?: (any, string | symbol) => PropertyDescriptor | undefined, defineProperty?: (any, string | symbol, PropertyDescriptor) => boolean }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+b1.velt:16:21: error: `await` needs a promise, found `any`
+  = note: only `Promise<T>` values (async calls, `spawn`, `sleep`, ...) can be awaited
+exit 1

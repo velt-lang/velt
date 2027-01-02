@@ -1,0 +1,4 @@
+import { InstanceRequest, Output } from "velt/generate";
+export function hello(req: InstanceRequest, out: Output): void {
+  out.line(`return ${out.literal("hi " + req.model.type(req.args[0]).display)};`);
+}

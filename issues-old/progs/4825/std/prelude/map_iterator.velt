@@ -1,0 +1,151 @@
+// Prelude: `MapIterator<T>`, what a `Map`'s `keys()`, `values()` and `entries()` return.
+
+import {
+  ANY_NEXT,
+  ANY_VALUE,
+  INSPECT,
+  MAP_ADVANCE,
+  MAP_CURSOR,
+  MAP_KEY_AT,
+  MAP_LOAD,
+  MAP_STEP,
+  MAP_STORE,
+} from "velt/lang/hooks/keys";
+import { IteratorCursor, loadCursor, MapCursor, storeCursor } from "velt/lang/map/cursor";
+import { IteratorShown, MapWalk } from "velt/lang/map/walk";
+import { iteratorDone } from "velt/lang/iterator/done";
+
+/**
+ * The iterator of a `Map` (TS's `MapIterator<T>`): `keys()` gives a `MapIterator<K>`, `values()`
+ * a `MapIterator<V>`, `entries()` (and `[Symbol.iterator]()`) a `MapIterator<[K, V]>`. It walks
+ * the map live, as JS does: it reads the map as it is at each `next()`, so an entry added while
+ * it runs is visited and one deleted before it is reached is not. It holds the map (another
+ * reference, not a copy); once it reported `done` it stays done. Like JS's, it has no
+ * `return()`: a loop left early leaves it where it was. Only a map makes one.
+ */
+export class MapIterator<T> implements IterableIterator<T>, IteratorObject<T> {
+  #walk: MapWalk<T>;
+  #at: IteratorCursor;
+  #finished: bool = false;
+
+  /** An iterator reading `walk` from `at` (std only: a map's methods make these). */
+  constructor(walk: MapWalk<T>, at: IteratorCursor) {
+    this.#walk = walk;
+    this.#at = at;
+  }
+
+  /** The next entry's key, value or pair, or a `done` result past the end. */
+  next(): IteratorResult<T> {
+    if (this.#finished) {
+      return iteratorDone();
+    }
+    if (!this.#walk.advance(this.#at)) {
+      this.#finished = true;
+      return iteratorDone();
+    }
+    return { value: this.#walk.read(this.#at), done: false };
+  }
+
+  /**
+   * The values it has left, as an array, leaving it done (ES2025's `Iterator.prototype.toArray`).
+   * A spread or `Array.from` of the iterator takes its values this way, in one pass.
+   */
+  toArray(): T[] {
+    if (this.#finished) {
+      return [];
+    }
+    this.#finished = true;
+    return this.#walk.rest(this.#at);
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): Iterator<T> {
+    return this;
+  }
+
+  /** `"[object Map Iterator]"`, as `Object.prototype.toString` writes JS's map iterators. */
+  toString(): string {
+    return "[object Map Iterator]";
+  }
+
+  // A `for...of` over an iterator held in a place walks it through these, as one over a map
+  // does (`velt_sema` `for_map.rs`): its own cursor, so the loop moves the iterator.
+
+  /** The iterator's cursor (the same object: moving it moves the iterator). */
+  [MAP_CURSOR](): IteratorCursor {
+    return this.#at;
+  }
+
+  /** Moves `c` (the iterator's cursor) to the next value; false once done. */
+  [MAP_ADVANCE](c: IteratorCursor): bool {
+    if (this.#finished) {
+      return false;
+    }
+    if (!this.#walk.advance(c)) {
+      this.#finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  // A loop over the iterator that walks its map directly (`velt_sema` `for_map.rs`) moves a cursor of
+  // its own, which each step brings to where the iterator is (the body may call `next()`) and back.
+
+  /** Puts `c` where the iterator is; false once it is done. */
+  [MAP_LOAD](c: MapCursor): bool {
+    if (this.#finished) {
+      return false;
+    }
+    loadCursor(c, this.#at);
+    return true;
+  }
+
+  /** Leaves the iterator done unless `more`, whether the map's `[MAP_ADVANCE](c)` found a value. */
+  [MAP_STEP](more: bool): bool {
+    if (!more) {
+      this.#finished = true;
+    }
+    return more;
+  }
+
+  /** Puts the iterator where `c` found a value. */
+  [MAP_STORE](c: MapCursor) {
+    storeCursor(this.#at, c);
+  }
+
+  // A loop through `any` steps it by these (std/lang/hooks/any_walk.velt), which take
+  // no cursor.
+
+  /** Moves the iterator to its next value; false once done. */
+  [ANY_NEXT](): bool {
+    if (this.#finished) {
+      return false;
+    }
+    if (!this.#walk.advance(this.#at)) {
+      this.#finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** The value it is at, boxed here where its type is known, for values of any type. */
+  [ANY_VALUE](): any {
+    const v: any = this.#walk.read(this.#at);
+    return v;
+  }
+
+  /** The value `c` is at. */
+  [MAP_KEY_AT](c: IteratorCursor): T {
+    return this.#walk.read(c);
+  }
+
+  /**
+   * How `console.log` shows it, as Node does (`[Map Iterator] { 1, 2 }`, `[Map Entries] { … }`):
+   * what is left to visit, without moving it (velt_vir's format glue prints it).
+   */
+  [INSPECT](): IteratorShown<T> {
+    const items = this.#finished ? [] : this.#walk.rest({ place: this.#at.place });
+    const shown: IteratorShown<T> = { pairs: this.#walk.pairs(), items: items };
+    return shown;
+  }
+}

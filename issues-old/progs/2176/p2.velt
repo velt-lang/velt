@@ -1,0 +1,1 @@
+interface P { a?: { b: number } } const p: P = {}; const s = JSON.stringify(p.a); console.log(s);

@@ -1,0 +1,3 @@
+class_delete.velt:9:1: error: cannot `delete` from a value of type `{ x: f64; opt?: f64 }`
+  = note: `delete` only removes keys from a `Record<string, V>`
+exit 1

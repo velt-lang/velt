@@ -1,0 +1,7 @@
+const KEY = Symbol("s");
+const o: any = { [KEY]: 2, a: 1 };
+console.log(Object.hasOwn(o, KEY), KEY in o); // Node 22: true true, Velt: false true
+
+const d: any = {};
+Object.defineProperty(d, "x", { value: 1 });
+console.log(Object.hasOwn(d, "x"), "x" in d); // Node 22: true true, Velt: false true

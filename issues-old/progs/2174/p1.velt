@@ -1,0 +1,3 @@
+type Point = { x: number };
+function f(o: object | undefined) { const p = o as Point; console.log(p); }
+f(undefined);

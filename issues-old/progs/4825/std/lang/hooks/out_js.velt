@@ -1,0 +1,60 @@
+// velt/lang/hooks (internal): standard output's and standard error's writes on a JS host
+// (`#stdout-os`): the glue's `write`, which takes every byte (it hands them to the host's own
+// streams). One thread and no C library: no thread keys, no sleeps at the writer's lock, no thread
+// ends to watch, and no `atexit`: every end of the program flushes first (`velt_main`'s end and
+// exit_js.velt's `exitProcess`).
+
+export { wordWait, wordWake } from "./word_wait_none";
+
+declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
+
+/** No `atexit` on a JS host: the program's ends flush themselves. */
+export function registerAtExit(f: usize): void {}
+
+/** One thread: no other thread to give the core to. */
+export function yieldThread(): void {}
+
+/** A JS host's stdout is never a terminal the program sees. */
+export function stdoutIsTerminal(): bool {
+  return false;
+}
+
+/** The tests' handshake with an exit (out_posix.velt): the tests that use it run on POSIX only. */
+export function exitHandshake(w: i32, r: i32): void {}
+
+/** The exit flush's wait for the writer's lock: one thread never waits for it. */
+export function pauseMs(): u32 {
+  return 1;
+}
+
+/** The program's end runs the flush itself, never a thread's end. */
+export function endIsExit(): bool {
+  return false;
+}
+
+/** A write of standard output's buffer begins: nothing to note. */
+export function writeStarts(): void {}
+
+/** How far that write got: only the process's end on Windows asks (`endIsExit`). */
+export function writeReached(): u32 {
+  return 2;
+}
+
+/** One thread: no thread ends to watch. */
+export function registerThreadEnd(f: usize): void {}
+
+/** One thread: its buffer is given back at the program's end. */
+export function watchThreadExit(b: usize): void {}
+
+/** One thread: nothing to cover. */
+export function coverThreadExit(): void {}
+
+/** One thread: nothing to unwatch. */
+export function unwatchThreadExit(): void {}
+
+/** Writes the `n` bytes at `p` to stream `fd` (1 or 2): the glue takes them all. */
+export function osWrite(fd: i32, p: usize, n: usize): void {
+  if (n > 0) {
+    write(fd as u32, p as u32, n as u32);
+  }
+}

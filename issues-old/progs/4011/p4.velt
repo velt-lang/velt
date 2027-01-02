@@ -1,0 +1,4 @@
+const source = new Promise<number>((res) => res(1));
+const conv: Promise<number | string> = source;
+source.then(() => console.log("p1"));
+conv.then(() => console.log("c1"));

@@ -1,0 +1,21 @@
+b1.velt:7:13: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+
+b1.velt:9:13: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+
+b1.velt:11:13: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+
+b1.velt:12:13: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+
+b1.velt:13:13: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+
+b1.velt:15:17: error: mismatched types
+  = note: expected S[], found (S | undefined)[]
+
+b1.velt:17:14: error: value of type `S | undefined` may be undefined
+  = note: use `?.value` or check `!= null` first
+exit 1

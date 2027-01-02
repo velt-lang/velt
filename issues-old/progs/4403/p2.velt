@@ -1,0 +1,4 @@
+async function main() {
+  try { const all = await Promise.all([Promise.resolve([Promise.reject(new Error("pa"))]), Promise.resolve([Promise.resolve(1)])]); console.log(all.length); } catch (e) { console.log("c"); }
+}
+main();

@@ -1,0 +1,8 @@
+b2.velt:2:41: error: cannot use `e` (`f64[]`) as `(string | f64)[]`
+  = note: TypeScript allows this, but other code still sees `e` as `f64[]`: storing a `string | f64` that is not a `f64` into it through the `(string | f64)[]` would break that
+  = note: convert a copy instead: `[...e]` or `e.map((x): string | f64 => x)` (a new `(string | f64)[]`)
+
+b2.velt:4:65: error: cannot use `t` (`(string | f64)[][]`) as `(f64[] | (string | f64)[])[]`
+  = note: TypeScript allows this, but other code still sees `t` as `(string | f64)[][]`: storing a `f64[] | (string | f64)[]` that is not a `(string | f64)[]` into it through the `(f64[] | (string | f64)[])[]` would break that
+  = note: convert a copy instead: `[...t]` or `t.map((x): f64[] | (string | f64)[] => x)` (a new `(f64[] | (string | f64)[])[]`)
+exit 1

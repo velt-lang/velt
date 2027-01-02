@@ -1,0 +1,2 @@
+p2.velt:1:41: error: cannot index a value of type `string[] | f64[]`
+exit 1

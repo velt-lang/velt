@@ -1,0 +1,5 @@
+p3.velt:1:11: error: a generator must declare its return type
+  = note: TypeScript allows this (it infers `Generator<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `Generator<T>`, where `T` is the type of the values it yields
+
+p3.velt:3:20: error: cannot find `c` in this scope
+exit 1

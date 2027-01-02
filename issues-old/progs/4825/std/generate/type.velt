@@ -1,0 +1,115 @@
+// velt/generate (internal): a type of the model a generator reads (`Type`).
+
+import { EnumMember } from "velt/generate/enum_member";
+import { Field } from "velt/generate/field";
+import { Method } from "velt/generate/method";
+
+/** One type of the model: what a generator may know about it. */
+export class Type {
+  id: i64 = 0;
+  /**
+   * `number`, `boolean`, `string`, `void`, `never`, `symbol`, `literal`, `enum`, `array`,
+   * `tuple`, `option`, `union`, `object`, `class`, `struct`, `interface`, `map`, `record`,
+   * `set`, `shared`, `date`, `function` (also a function with properties), `generator`, `any`,
+   * `unknown`, `promise` or `opaque`.
+   */
+  kind: string = "";
+  /** As messages show it (`User`, `number[]`). */
+  display: string = "";
+  /** `<module path>::<name>` of a declared type, else "". */
+  qualifiedName: string = "";
+  /** How generated code writes the type ("" when it cannot be named). */
+  spelling: string = "";
+  /** `f64`, `i32`, … for numbers. */
+  repr: string = "";
+  /**
+   * Element (`array`, `set`), payload (`option`, `promise`, `shared`), key and value (`map`,
+   * `record`), tuple elements or type arguments, by kind.
+   */
+  args: i64[] = [];
+  /** The members of a union, in order. */
+  arms: i64[] = [];
+  /**
+   * The indices of a union's `arms` in the order its declaration (an alias's body, a class's or
+   * interface's field) first in source order writes its members, or with none, its first
+   * spelling, when that is not the order of `arms` (which is the same in every program). Empty:
+   * the order of `arms`.
+   */
+  armOrder: i64[] = [];
+  /** Fields of objects, classes and structs, inherited ones first. */
+  fields: Field[] = [];
+  /**
+   * The indices of an object's or struct's declared `fields` in the order JavaScript lists its
+   * keys when that is not the order of `fields`: the order the program's object literals write
+   * them in, when they all agree on one. Empty: the order of `fields`.
+   */
+  keyOrder: i64[] = [];
+  /**
+   * Each object of this object type lists its keys in an order of its own (its literals write
+   * them in different orders, or an optional key is assigned later): generated code reads it
+   * with `__keyOrder(v)`, a word holding the count of the listed keys in its low 4 bits and
+   * then each key's index in `fields`, 4 bits each. `keyOrder` is then empty.
+   */
+  perObject: bool = false;
+  /**
+   * A class's base class (-1: none) and the classes of the program that extend it, also those
+   * that extend a `map` or a `set`, directly or not. A generic subclass is listed when each of
+   * its type parameters is solved from the base type's arguments; one with a parameter that does
+   * not appear there (`class P<T> extends Map<string, number> { x: T }`) is not.
+   */
+  base: i64 = -1;
+  subclasses: i64[] = [];
+  /**
+   * The generic classes `subclasses` leaves out, each with `any` for its type arguments. An object
+   * of one is told by `instanceof` with that type's `spelling`, and what it holds by reading it as
+   * an `any`, which has the object's own class.
+   */
+  genericSubclasses: i64[] = [];
+  /** Members of an enum. */
+  members: EnumMember[] = [];
+  /**
+   * The value of a literal type as JavaScript source (`"a"`, `1`, `true`); a string is also its
+   * JSON text. For an `option`: what it holds when empty (`null`, `undefined` or `null | undefined`).
+   * For an `array`: `rest` when it is a tuple with an array rest (`readonly [X, ...T[]]`).
+   */
+  literal: string = "";
+  /**
+   * The methods std's operations call by name (`toJSON`, `toString`, the inspect hook keyed by
+   * `Symbol.for("nodejs.util.inspect.custom")`).
+   */
+  methods: Method[] = [];
+  /**
+   * Whether a value of this type may be a typed `Proxy` standing for it (a class or object type
+   * in a program that uses `Proxy`): only then does a generator need a path for proxies.
+   */
+  mayBeProxy: bool = false;
+  /**
+   * Whether an object of this type may have keys the type lacks, kept from the object it was
+   * converted from (`keepsKeys(v)` tells for one): `Object.keys` through `any` lists them.
+   */
+  keepsKeys: bool = false;
+  /** A `function` with properties (`Object.assign(f, { … })`). */
+  hasProperties: bool = false;
+  /** A class used as a value (`typeof C`: its constructor and statics). */
+  classValue: bool = false;
+  /**
+   * A dynamic type: `any`, `unknown`, and also `object` and `Function` (kind `interface`), whose
+   * values say at run time what they hold.
+   */
+  dynamic: bool = false;
+  /**
+   * For a std type, or a type of a package with a native library, whose structure the model
+   * does not show (`opaque`, `set`): the private field that keeps its state (a runtime
+   * handle), else "".
+   */
+  privateField: string = "";
+  /**
+   * A struct's or class's constructor when it is not public (`private`, `protected`), else "":
+   * code that builds a value without running the constructor (`__construct`) bypasses it.
+   */
+  ctorAccess: string = "";
+  /** The public static methods of a class that return one (its factories), sorted. */
+  factories: string[] = [];
+  /** Where it is declared, for `Output.error` (-1: nowhere). */
+  at: i64 = -1;
+}

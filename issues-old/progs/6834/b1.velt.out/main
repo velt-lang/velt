@@ -1,0 +1,5 @@
+b1.velt:7:14: error: field `el` of class `Late` has no default value
+  = note: give it a default (`= value`) or initialize it in a `constructor`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot read properties of null (reading 'x') at b1.velt:2:13
+exit 1

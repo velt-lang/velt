@@ -1,0 +1,15 @@
+b1.velt:12:19: error: cannot spread `(f64) => string | Promise<string>` elements into an array of `(f64) => string | Promise<string>`
+
+b1.velt:13:18: error: mismatched types
+  = note: expected ((f64) => string | Promise<string>)[], found ((f64) => string | Promise<string>)[]
+
+b1.velt:3:80: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64) => Promise<string>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `Error`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+
+b1.velt:4:42: error: this function throws `RangeError`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64) => Promise<string>`
+  = note: the error types of function types written without `throws` are inferred from what is stored into them, which can't include `RangeError`
+  = note: catch the error inside the function, or write the function type with `throws RangeError`
+exit 1

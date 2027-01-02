@@ -1,0 +1,7 @@
+interface N { a?: N; c?: N }
+const n: N = {}; n.a = { c: n };
+try { JSON.stringify(n); } catch (e) { console.log((e as Error).name + ": " + (e as Error).message); }
+class K { self: K | null = null; } const k = new K(); k.self = k;
+try { JSON.stringify(k); } catch (e) { console.log((e as Error).message); }
+const arr: any[] = []; arr.push({ arr });
+try { JSON.stringify(arr); } catch (e) { console.log((e as Error).message); }

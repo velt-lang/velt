@@ -1,0 +1,18 @@
+// velt/net/websocket: WebSocket connections (RFC 6455) written in Velt on velt/net streams:
+// opened as a client (`connectWebSocket("ws://…")`, `wss://` over TLS), or over a connection a
+// server upgraded (`webSocketOver`; packages/http-server's `upgradeWebSocket` makes one).
+// https://veltlang.com/docs/std/net/websocket/.
+//
+// `WebSocket` is a handle like velt/net's `TcpStream` (its copies share one connection, so one
+// task can wait in `receive` while another `send`s), released by `close()`. Messages are pulled with
+// `receive`: null once there are no more, when either side closed the connection or it broke
+// (`closeCode` says why); a `send` then does nothing. None of that throws, as in JavaScript. Pings are
+// answered automatically. `WebSocketKeepAlive` pings quiet connections and
+// closes the ones nothing arrives from any more.
+
+export { connectWebSocket, WsConnectOptions } from "velt/net/websocket/connect";
+export { webSocketAccept } from "velt/net/websocket/handshake";
+export { KeepAliveOptions, WebSocketKeepAlive } from "velt/net/websocket/keep_alive";
+export { WsMessage } from "velt/net/websocket/message";
+export { publish, publishBytes } from "velt/net/websocket/publish";
+export { WebSocket, webSocketOver } from "velt/net/websocket/socket";

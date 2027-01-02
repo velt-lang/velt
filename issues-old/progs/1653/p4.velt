@@ -1,0 +1,1 @@
+const count: any = {}; for (const w of "the constructor of the class".split(" ")) { count[w] = (count[w] || 0) + 1; } console.log(count);

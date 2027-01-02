@@ -1,0 +1,3 @@
+type N = string | (N | number)[];
+const n: N = ["a", 1, ["b", 2]];
+console.log(JSON.stringify(n));

@@ -1,0 +1,2 @@
+const params: Record<string, string | number> = { id: "42" }; const items: { id: string | number; n: string }[] = [{ id: 42, n: "x" }];
+console.log(items.find((i) => i.id == params.id)?.n, items[0].id == params["id"], items[0].id == "42", ("1" as string | number) == 1);

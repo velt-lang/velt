@@ -1,0 +1,7 @@
+class Poller { timer: number | undefined; n = 1; }     // field `timer` of class `Poller` has no default value
+class Box<T> { value: T | undefined; }                  // the same
+type Maybe = string | undefined;
+class Named { name: Maybe; }                            // the same
+class Bag { data: any; more: unknown; constructor() {} } // field `data` is not initialized by the constructor
+class Conf { static current: Conf | undefined; }        // static fields must be initialized
+class Late { el!: number; init(): void { this.el = 1; } } // expected `:` or `(`, found `!`

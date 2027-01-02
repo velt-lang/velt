@@ -1,0 +1,3 @@
+interface I { n: number }
+function f<K extends I | null>(k: K): I | null { return k; }
+console.log(f({ n: 1 }));

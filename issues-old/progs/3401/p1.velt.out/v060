@@ -1,0 +1,5 @@
+Uncaught SyntaxError: Invalid regular expression: /[\q{abc|d}]/v: regex parse error:
+    [\q{abc|d}]
+     ^^
+error: unrecognized escape sequence at p1.velt:1:64
+exit 1

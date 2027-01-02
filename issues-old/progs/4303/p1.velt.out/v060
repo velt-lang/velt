@@ -1,0 +1,5 @@
+p1.velt:2:39: error: function `closure` must return a value of type `f64` on every path
+  = note: expected f64, found void
+
+p1.velt:2:63: error: this function takes 1 argument but 0 arguments were supplied
+exit 1

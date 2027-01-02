@@ -1,0 +1,4 @@
+const o: any = { f: (x: number): number => x + 1 };
+function helper(): number { return o.f(1); }
+function fixed(): number throws RangeError { return helper(); }
+// error: `fixed` throws `TypeError`, which its `throws` clause does not allow

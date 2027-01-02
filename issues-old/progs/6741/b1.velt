@@ -1,0 +1,11 @@
+interface I {
+  f: number;
+  get g(): number;
+  m(): void;
+}
+class K {
+  p: Partial<I> = {};
+}
+const k = new K();
+k.p = { f: 1, g: 2 };
+console.log(k.p.f, k.p.g);

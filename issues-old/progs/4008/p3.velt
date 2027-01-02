@@ -1,0 +1,3 @@
+function pf() { return {}; }
+const p = new Proxy(pf, {});
+console.log(typeof new p());

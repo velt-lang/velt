@@ -1,0 +1,6 @@
+interface Item { v: number; next: Item | null }
+const o: any = { v: 1, e: 0, next: { v: 2, e: 0, next: null } };
+const l = o as Item;
+l.v = 5;
+l.next = null;
+console.log(JSON.stringify(o)); // Node: {"v":5,"e":0,"next":null}, Velt: nothing changed

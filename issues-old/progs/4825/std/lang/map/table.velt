@@ -1,0 +1,405 @@
+// velt/lang/map (internal): the prelude `Map`'s hash table as it changes size (std/prelude/map.velt):
+// removing a slot, resizing, compacting the entries, and forgetting them all.
+
+import {
+  arrayReserve,
+  arraySwap,
+  arrayTruncate,
+  arrayWithCapacity,
+  arrayZeroed,
+  dropMayDispose,
+  hash,
+  holdsNull,
+  ownHashBySecret,
+  keyEq,
+  keyOf,
+  needsDrop,
+  noInline,
+  nullAs,
+  share,
+} from "velt/lang/intrinsics";
+import { bitAt, freeSlot, place, shiftIn } from "velt/lang/map/slots";
+import {
+  countSpread,
+  LOOK_EVERY,
+  mapLook,
+  mapPlaceOf,
+  mapWatch,
+  SPREAD,
+} from "velt/lang/map/spread";
+import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
+import { FIB, INITIAL_SLOTS, MAX_ENTRIES, MAX_SLOTS, POS_MASK } from "velt/lang/map/layout";
+
+/**
+ * Backward-shift deletion: moves the rest of the probe cluster one slot left until an empty
+ * slot or an entry already in its home slot.
+ */
+export function mapRemoveSlot<K, V>(m: Map<K, V>, hole: usize) {
+  const mask = m.slots.length - 1;
+  let next = (hole + 1) & mask;
+  let w = m.slots[next];
+  while (w != 0 && ((next - ((w >> m.shift) as usize)) & mask) != 0) {
+    m.slots[hole] = w;
+    hole = next;
+    next = (next + 1) & mask;
+    w = m.slots[next];
+  }
+  m.slots[hole] = 0;
+}
+
+/**
+ * Rebuilds the index with `capacity` slots (a power of two), compacting tombstones first.
+ * The old slot words are re-placed as they are: their tags hold the homes, so no key is
+ * rehashed.
+ */
+export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
+  if (m.dead > 0) {
+    mapCompact(m);
+    // A `[Symbol.dispose]` of a dead key it dropped may have added entries.
+    while (dropMayDispose(m.entryKeys[0]) && m._size * 4 > capacity * 3) {
+      capacity = capacity * 2;
+    }
+  }
+  if (capacity > MAX_SLOTS) {
+    tooMany();
+  }
+  const slots: u64[] = arrayZeroed(capacity);
+  let bits: u64 = 0;
+  let c = capacity;
+  while (c > 1) {
+    c = c >> 1;
+    bits++;
+  }
+  const shift = (64 - bits) | (m.shift & SPREAD);
+  for (let s: usize = 0; s < m.slots.length; s++) {
+    const w = m.slots[s];
+    if (w != 0) {
+      place(slots, shift, w);
+    }
+  }
+  m.slots = slots;
+  m.shift = shift;
+}
+
+/**
+ * Slides live entries to the front (preserving order) with swaps, truncates the dead tail
+ * (dropping the dead keys), then renumbers the positions in the slot words in place.
+ * The sequence-number breakpoints are rebuilt on the way: one where a run of removed entries
+ * ends (or an old breakpoint starts), so each entry keeps its sequence number.
+ * Where `V` includes null, a null value does not tell a live entry from a deleted one, so
+ * `moved` first marks the positions the slot words point at (1), in one pass, and then is
+ * filled in place instead of pushed.
+ * Out of line: only maps with tombstones compact, and inlined it would make `mapAppend` (which
+ * resizes, and a resize compacts) too large to inline into `set` and `upsert`.
+ */
+@noInline
+export function mapCompact<K, V>(m: Map<K, V>) {
+  const next = mapNextSeq(m);
+  const moved: u64[] = arrayWithCapacity(m.entryKeys.length);
+  if (holdsNull(nullAs<V>())) {
+    mapMarkLive(m, moved);
+  }
+  // The old breakpoints (null: none) are read while the new ones are made, which are stored
+  // only when there are any.
+  const oldPos = m.seqPos;
+  const oldOff = m.seqOff;
+  const oldN = oldPos === null ? 0 : oldPos.length;
+  const seqPos: usize[] = [];
+  const seqOff: usize[] = [];
+  let k: usize = 0;
+  let off: usize = 0;
+  let nextBp = oldN > 0 ? oldPos![0] : MAX_ENTRIES;
+  let shifted = false;
+  let w: usize = 0;
+  for (let r: usize = 0; r < m.entryKeys.length; r++) {
+    if (r == nextBp) {
+      off = oldOff![k];
+      k++;
+      nextBp = k < oldN ? oldPos![k] : MAX_ENTRIES;
+      shifted = true;
+    }
+    if (m.entryValues[r] != null || (holdsNull(nullAs<V>()) && moved[r] != 0)) {
+      if (w != r) {
+        arraySwap(m.entryKeys, w, r);
+        arraySwap(m.entryValues, w, r);
+      }
+      if (shifted) {
+        // The first breakpoint is at position 0: the entries before m one kept their
+        // positions, and with them offset 0.
+        if (w > 0 && seqPos.length == 0) {
+          seqPos.push(0);
+          seqOff.push(0);
+        }
+        seqPos.push(w);
+        seqOff.push(r + off - w);
+        shifted = false;
+      }
+      w++;
+      if (holdsNull(nullAs<V>())) {
+        moved[r] = w as u64;
+      } else {
+        moved.push(w as u64);
+      }
+    } else {
+      if (!holdsNull(nullAs<V>())) {
+        moved.push(0);
+      }
+      shifted = true;
+    }
+  }
+  if (seqPos.length == 0) {
+    m.seqPos = null;
+    m.seqOff = null;
+  } else {
+    m.seqPos = seqPos;
+    m.seqOff = seqOff;
+  }
+  mapSeqTail(m, w, next);
+  m.renumbers++;
+  m.dead = 0;
+  for (let s: usize = 0; s < m.slots.length; s++) {
+    const word = m.slots[s];
+    if (word != 0) {
+      m.slots[s] = (word & ~POS_MASK) | moved[((word & POS_MASK) - 1) as usize];
+    }
+  }
+  // The dead keys go last, when the map is whole again: a `[Symbol.dispose]` their drop runs may
+  // read or change it. The dead values are null.
+  arrayTruncate(m.entryValues, w);
+  arrayTruncate(m.entryKeys, w);
+}
+
+/** Compacts `m`, which has more deleted entries than live ones. */
+export function mapCompactSparse<K, V>(m: Map<K, V>) {
+  // Compacting renumbers every slot, so shrink an index that has become mostly empty first: that
+  // keeps repeated compactions of a draining map proportional to its size.
+  let fit = INITIAL_SLOTS;
+  while (m._size * 8 > fit * 3) {
+    fit = fit * 2;
+  }
+  if (fit < m.slots.length) {
+    mapResize(m, fit);
+  } else {
+    mapCompact(m);
+  }
+}
+
+/**
+ * `compact`'s marks where `V` includes null: one word per entry, 1 where a slot word points at
+ * the entry (it is live), else 0.
+ */
+export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
+  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+    moved.push(0);
+  }
+  for (let s: usize = 0; s < m.slots.length; s++) {
+    const w = m.slots[s];
+    if (w != 0) {
+      moved[((w & POS_MASK) - 1) as usize] = 1;
+    }
+  }
+}
+
+/**
+ * Makes `m` count no entries, as a step of dropping them all. The caller drops their keys and values
+ * last (`arrayClearPair`): a `[Symbol.dispose]` one of them has may read or change the map, and
+ * finds it empty.
+ */
+export function mapForgetEntries<K, V>(m: Map<K, V>) {
+  const next = mapNextSeq(m);
+  m._size = 0;
+  m.dead = 0;
+  mapSeqTail(m, 0, next);
+  m.renumbers++;
+}
+
+/** Out of line: inlined, the message would keep `mapResize` from its place in `set`. */
+@noInline
+function tooMany() {
+  panic("Map: too many entries");
+}
+
+/** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
+export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) {
+  m.edits++;
+  if ((m._size + 1) * 4 > m.slots.length * 3) {
+    mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
+    if (dropMayDispose(key)) {
+      p = hash(key) * (ownHashBySecret(key) ? FIB : m.secret);
+      s = m.lookup(key, p);
+      if (s >= 0) {
+        // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
+        m.entryValues[s as usize] = value;
+        return;
+      }
+    } else if (ownHashBySecret(key) && m.shift >= SPREAD) {
+      // Placed by the map's secret, which `p` isn't made with.
+      s = m.lookup(key, p);
+    } else {
+      // The key is in none of the new slots: only its place is looked for.
+      s = -(freeSlot(m.slots, m.shift, p) as i64) - 1;
+    }
+  }
+  const word = (p & ~POS_MASK) | (m.entryKeys.length as u64 + 1);
+  // JS stores a `-0` key as `0` (`keyEq` finds it either way). Computed first: with a call as
+  // `push`'s argument, `m.entryKeys` would be copied before the call, one more copy of a record's
+  // entries a spread shares.
+  const k = keyOf(key);
+  m.entryKeys.push(k);
+  m.entryValues.push(value);
+  const at = (-s - 1) as usize;
+  shiftIn(m.slots, at, word);
+  m._size++;
+  if (ownHashBySecret(m.entryKeys[0])) {
+    if (m.shift >= SPREAD || (m.entryKeys.length & (LOOK_EVERY - 1)) == 0) {
+      mapWatch(m, at);
+    }
+  } else if (!needsDrop(m.entryKeys[0]) && (m.entryKeys.length & (LOOK_EVERY - 1)) == 0) {
+    const secret = mapLook(m.entryKeys, m.slots, m.shift, m.secret, m.edits);
+    if (secret != 0) {
+      m.secret = secret;
+      m.shift |= SPREAD;
+      m.edits = countSpread(m.edits);
+    }
+  }
+}
+
+/**
+ * Stores `next`, what an `upsert`'s callback gave for `key`, once the callback changed the map
+ * through another reference: the key is looked for again.
+ */
+@noInline
+export function mapStoreAgain<K, V>(m: Map<K, V>, key: K, next: V | null) {
+  const p = hash(key) * (ownHashBySecret(key) ? FIB : m.secret);
+  const e = m.lookup(key, p);
+  if (e >= 0) {
+    m.entryValues[e as usize] = next;
+  } else if (next != null) {
+    mapAppend(m, key, next, p, e);
+  } else if (holdsNull(nullAs<V>())) {
+    mapAppend(m, key, nullAs<V>(), p, e);
+  }
+}
+
+/**
+ * Copies every entry of `src` into `dst`, which has never held an entry (a record spread into a
+ * new object, `{ ...props }`), sharing the keys and values. Without tombstones in `src`, its
+ * entry positions are the copy's, so the slot words are taken as they are: no key is hashed or
+ * probed again. Returns false, doing nothing, when `dst` is not such a map or `src` has
+ * tombstones (the caller then sets the entries one by one).
+ */
+export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
+  if (src.dead != 0 || dst.entryKeys.length != 0 || dst.slots.length != 0 || dst.seqPos !== null) {
+    return false;
+  }
+  const n = src.entryKeys.length;
+  if (n == 0) {
+    return true;
+  }
+  // Room for one more key, as a record spread is often followed by a write.
+  const room = n < 4 ? 4 : n + 1;
+  arrayReserve(dst.entryKeys, room);
+  arrayReserve(dst.entryValues, room);
+  for (let e: usize = 0; e < n; e++) {
+    dst.entryKeys.push(share(src.entryKeys[e]));
+    dst.entryValues.push(share(src.entryValues[e]));
+  }
+  arrayReserve(dst.slots, src.slots.length);
+  for (let s: usize = 0; s < src.slots.length; s++) {
+    dst.slots.push(src.slots[s]);
+  }
+  dst.shift = src.shift;
+  dst.secret = src.secret;
+  dst._size = src._size;
+  dst.edits++;
+  return true;
+}
+
+/** The shift of a slot table of `capacity` (a power of two) slots, as `mapResize` sets it. */
+function shiftFor(capacity: usize): u64 {
+  let bits: u64 = 0;
+  let c = capacity;
+  while (c > 1) {
+    c = c >> 1;
+    bits++;
+  }
+  return 64 - bits;
+}
+
+/**
+ * Room in `dst`, which has never held an entry, for `n` entries and one more, as `mapCopyFrom`
+ * makes it: the entry lists and an empty slot table of the size they need, so that setting them
+ * one by one (a spread from a shaped record, which has no table to copy) neither grows nor
+ * rehashes. Nothing when `dst` has entries or a table.
+ */
+export function mapReserveFresh<K, V>(dst: Map<K, V>, n: usize) {
+  if (dst.entryKeys.length != 0 || dst.slots.length != 0) {
+    return;
+  }
+  const room = n < 4 ? 4 : n + 1;
+  arrayReserve(dst.entryKeys, room);
+  arrayReserve(dst.entryValues, room);
+  let capacity = INITIAL_SLOTS;
+  while (room * 4 > capacity * 3) {
+    capacity = capacity * 2;
+  }
+  arrayReserve(dst.slots, capacity);
+  for (let s: usize = 0; s < capacity; s++) {
+    dst.slots.push(0);
+  }
+  dst.shift = shiftFor(capacity);
+}
+
+/**
+ * Hashes the keys of `m` again, in place of the slot words' hashes: those of the keys it was given,
+ * where `m` is a copy (`clone()`, a copy for another task) whose keys hashed by identity are copies
+ * at other addresses (velt_vir glue/clone.rs `map_copy_rehash`). The entries keep their positions;
+ * each live one is placed again in new, empty slots.
+ */
+export function mapRehash<K, V>(m: Map<K, V>) {
+  const n = m.slots.length;
+  if (n == 0) {
+    return;
+  }
+  // Where a value may be null and some entries are deleted, which are live is read from the slots
+  // (std/lang/map/live.velt `mapLiveBits`).
+  const bits = holdsNull(nullAs<V>()) && m.dead > 0;
+  const live: u64[] = bits ? arrayZeroed((m.entryKeys.length + 63) / 64) : [];
+  if (bits) {
+    for (let s: usize = 0; s < n; s++) {
+      const w = m.slots[s];
+      if (w != 0) {
+        const e = (w & POS_MASK) - 1;
+        live[(e >> 6) as usize] = live[(e >> 6) as usize] | ((1 as u64) << (e & 63));
+      }
+    }
+  }
+  const slots: u64[] = arrayZeroed(n);
+  for (let e: usize = 0; e < m.entryKeys.length; e++) {
+    const isLive = bits ? bitAt(live, e) : holdsNull(nullAs<V>()) || m.entryValues[e] != null;
+    if (isLive) {
+      const p = mapPlaceOf(m, e);
+      place(slots, m.shift, (p & ~POS_MASK) | ((e + 1) as u64));
+    }
+  }
+  m.slots = slots;
+}
+
+/**
+ * `Map.delete` of `key` in a map no live walk has started on and no one else holds: the copy a
+ * rest pattern makes (`const { children, ...rest } = props`, `Record[RECORD_DELETE_FRESH]`). The
+ * newest entry is popped without the sequence breakpoint (`mapSeqTail`) a walk under way would
+ * need, which allocates; another key is deleted as `delete` does.
+ */
+export function mapDeleteFresh<K, V>(m: Map<K, V>, key: K) {
+  const n = m.entryKeys.length;
+  if (n == 0 || m.dead != 0 || !keyEq(m.entryKeys[n - 1], key)) {
+    m.delete(key);
+    return;
+  }
+  m.edits++;
+  mapRemoveSlot(m, m.slotOf(hash(key) * (ownHashBySecret(key) ? FIB : m.secret), n - 1));
+  m._size--;
+  const oldKey = m.entryKeys.pop();
+  const oldValue = m.entryValues.pop();
+}

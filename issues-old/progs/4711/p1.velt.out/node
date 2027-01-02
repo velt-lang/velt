@@ -1,0 +1,6 @@
+{ n: 3, tag: 'x' }
+{ n: 4, tag: 'x', label: 'y' } {"n":3,"tag":"x","label":"y"}
+{ n: 3, label: 'y' } [ 'n', 'label' ]
+n
+label
+exit 0

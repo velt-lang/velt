@@ -1,0 +1,3 @@
+p5.velt:2:50: error: the type `T & { id: f64 }` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of function `id`
+exit 1

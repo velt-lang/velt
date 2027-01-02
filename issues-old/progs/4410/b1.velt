@@ -1,0 +1,19 @@
+class B extends Error {}
+
+function rethrow<T>(x: T): void {
+  throw x;
+}
+
+function run(x: B, f: (x: B, n: number) => void): void {
+  f(x, 1);
+}
+
+function main() {
+  try {
+    run(new B("b"), rethrow);
+  } catch (e) {
+    console.log("caught " + (e instanceof B));
+  }
+}
+
+main();

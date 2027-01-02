@@ -1,0 +1,7 @@
+class B<T> {
+  constructor(public v: T) {}
+  plus(o: B<T>): B<T> { return o; }
+}
+const c = new B<number>(1);
+console.log(c.plus(c).v);
+console.log(c.plus(c).v);

@@ -1,0 +1,3 @@
+function take(s: string, ...ns: number[]) { return s + ns.length; }
+const r: readonly [string, ...number[]] = ["a", 1, 2];
+take(...r);

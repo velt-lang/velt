@@ -1,0 +1,8 @@
+const seen: string[] = [];
+const read = readFile(f).then((_) => { seen.push("read"); });
+await Promise.resolve()
+  .then(() => { seen.push("m1"); })
+  .then(() => { seen.push("m2"); })
+  .then(() => { seen.push("m3"); });
+await read;
+// Node: always m1,m2,m3,read

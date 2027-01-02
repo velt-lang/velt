@@ -1,0 +1,7 @@
+type A = { format: i64 };
+
+function main(): void {
+  const text = `{ "format": 1 }`;
+  const read = <T>(): T => JSON.parse<T>(text);
+  console.log(read<A>().format);
+}

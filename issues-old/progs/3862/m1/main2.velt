@@ -1,0 +1,9 @@
+import { listen } from "velt/net";
+async function main() {
+  try { await listen("127.0.0.1:38917"); console.log("no"); } catch (e) { console.log("held", (e as any).code, String(e)); }
+  const a = await listen("127.0.0.1:0");
+  const port = a.port;
+  a.close();
+  try { const b = await listen("127.0.0.1:" + port); console.log("relisten ok", b.port === port); } catch (e) { console.log("relisten", String(e)); }
+}
+main();

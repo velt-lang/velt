@@ -1,0 +1,2 @@
+function f<T extends number | string>(x: T) { return x.toString() + typeof x; }
+console.log(f(1), f("a"));

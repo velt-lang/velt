@@ -1,0 +1,6 @@
+async function work(): Promise<number> { await sleep(50); return 7; }
+async function w(p: Promise<number>): Promise<number> { return await p; }
+const p = work();
+const r = await Promise.race([w(p), sleep(10).then(() => 0)]);
+console.log(r);
+console.log(await p);

@@ -1,0 +1,6 @@
+const x = { k: 1 };
+const e = new Error("a", { cause: x });
+console.log(e.cause === x, "cause" in new Error("a"), "cause" in e);
+class E2 extends Error { constructor(m: string, o?: ErrorOptions) { super(m, o); this.name = "E2"; } }
+try { try { throw new TypeError("in"); } catch (i) { throw new E2("out", { cause: i }); } } catch (o) { const q = o as Error; console.log(q.name, q.message, (q.cause as Error).name, (q.cause as Error).message); }
+console.log(new RangeError("r", { cause: 5 }).cause);

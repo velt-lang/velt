@@ -1,0 +1,14 @@
+function s(x: any): string { return JSON.stringify(x); }
+const a: any = { b: null };
+const b: any = { a };
+a.b = b;
+try {
+  console.log(JSON.stringify(a));
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+try {
+  console.log(s(a));
+} catch (e) {
+  console.log((e as Error).name);
+}

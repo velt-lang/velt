@@ -1,0 +1,3 @@
+b1.velt:4:15: error: mismatched types
+  = note: expected P, found { t: string; u: { t: string } }
+exit 1

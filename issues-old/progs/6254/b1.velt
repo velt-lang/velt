@@ -1,0 +1,9 @@
+type Fn = (v: number) => number;
+function other(x: f32): string { return String(Math.sqrt(x)); }
+
+function pattern(xs: f32[], ns: number[], { f }: { f: Fn }): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}
+function generic<F extends Fn>(xs: f32[], ns: number[], f: F): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}

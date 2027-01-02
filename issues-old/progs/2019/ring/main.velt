@@ -1,0 +1,2 @@
+import { n0, n39 } from "./f0";
+console.log(n0, n39);

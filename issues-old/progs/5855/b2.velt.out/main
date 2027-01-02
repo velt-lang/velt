@@ -1,0 +1,5 @@
+b2.velt:3:15: error: mismatched types
+  = note: expected A, found C
+  = note: `A` has only fields, so it is a data type, like `type A = { … }`: a class instance is shared by reference and is not one
+  = note: build one from it: `{ n: x.n }`, or give `A` a method to make it an interface classes implement
+exit 1

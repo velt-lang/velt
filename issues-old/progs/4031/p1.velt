@@ -1,0 +1,4 @@
+class Thing { id: number; tag: string = "t"; constructor(id: number) { this.id = id; } }
+type Item = { id: number };
+const o: any = new Thing(1);
+try { const a = o as Item; const b = o as Item; console.log(a.id, a === b, a === (o as Item)); } catch (e) { console.log(String(e)); }

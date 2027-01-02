@@ -1,0 +1,8 @@
+function main() {
+  const seen: string[] = [];
+  const tag = { name: "t" };
+  const f = (...xs: string[]): number => { seen.push(tag.name + xs.length); return xs.length > 0 ? g() : seen.length; };
+  const g = (): number => f();
+  console.log(f("a"), g());
+}
+main();

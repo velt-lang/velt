@@ -1,0 +1,2 @@
+extend number { dbl(): number { return this * 2; } }
+const a: any = 4; try { console.log(a.dbl()); } catch (e) { console.log((e as Error).message); } console.log((4).dbl());

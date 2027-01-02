@@ -1,0 +1,5 @@
+function w(x: [number, number]) { x[1] = 7; }
+const t: [number, number] = [1, 2];
+const g = () => t[0];
+w(t);
+console.log(t); // Node: [ 1, 7 ]   Velt: [ 1, 2 ]

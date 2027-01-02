@@ -1,0 +1,14 @@
+function probe(x: H): void {
+  const l = x.a;
+  console.log(l.length);
+}
+function dyn(x: any): void {}
+class H {
+  a: number[];
+  constructor() {
+    probe(this);
+    this.a = [1];
+  }
+}
+console.log("start");
+dyn(new H());

@@ -1,0 +1,3 @@
+function log(s: string): void {}
+console.log({ k: log("x") }.k);
+console.log(JSON.stringify({ k: log("y") }));

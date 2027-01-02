@@ -1,0 +1,6 @@
+p2.velt:1:11: error: cannot find `BigInt` in this scope
+
+p2.velt:2:11: error: cannot find `BigInt` in this scope
+
+p2.velt:1:1: error: `main` function not found in the root module
+exit 1

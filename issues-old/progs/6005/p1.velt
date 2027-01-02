@@ -1,0 +1,6 @@
+const key = "name";
+const st: any = { name: "a" };
+const t: Record<string, any> = { get [key]() { return st.name; }, set [key](v: any) { st.name = v; } };
+t[key] = "z";
+console.log({ ...t }, Object.keys(t), key in t, JSON.stringify(t));
+for (const k in t) console.log(k);

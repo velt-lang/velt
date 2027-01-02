@@ -1,0 +1,5 @@
+number 0 1 false
+string "" [] false
+boolean false true false
+5 x true
+exit 0

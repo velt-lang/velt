@@ -1,0 +1,3 @@
+p1.velt:3:39: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: they are where an object type or an interface is expected, not a class, a `Record` or a union: annotate the literal with such a type, or declare a class with the accessor
+exit 1

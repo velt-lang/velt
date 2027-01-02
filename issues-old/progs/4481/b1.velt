@@ -1,0 +1,2 @@
+const k = "￿" + "x";
+console.log((null as any)[k]);

@@ -1,0 +1,22 @@
+b1.velt:2:5: error: cannot find `expect` in this scope
+
+b1.velt:2:12: error: cannot find `m` in this scope
+
+b1.velt:2:19: error: cannot find `t` in this scope
+
+b1.velt:2:30: error: cannot find `t` in this scope
+
+b1.velt:3:5: error: cannot find `expect` in this scope
+
+b1.velt:3:18: error: cannot find `granter` in this scope
+
+b1.velt:4:5: error: cannot find `expect` in this scope
+
+b1.velt:4:12: error: cannot find `wakes` in this scope
+
+b1.velt:4:18: error: cannot find `w` in this scope
+
+b1.velt:5:5: error: cannot find `expect` in this scope
+
+b1.velt:5:12: error: cannot find `inFlight` in this scope
+exit 1

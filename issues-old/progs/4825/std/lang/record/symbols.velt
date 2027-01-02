@@ -1,0 +1,439 @@
+// velt/lang/record (internal): the symbol keys and the defined accessors of a `Record`
+// (std/prelude/record.velt, fields 2 and 3), as Node keeps them: symbol keys in a table of their
+// own, accessors that `Object.defineProperty` defines in another. Sema calls these methods for a
+// key that is a symbol or `string | symbol`, and in a program that defines accessors for every
+// key (`Objects::record_accessors`). A program loads this module only when it mentions symbols,
+// property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
+
+import "./any_syms";
+import { accessorUncaught } from "./uncaught";
+import { objectPrototypeKey, recordRefusedSymbol } from "velt/lang/hooks/record";
+import { noInline } from "velt/lang/intrinsics/decorators";
+import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
+import {
+  noteStdUse,
+  recordShapedIs,
+  recordViewDelete,
+  recordViewGet,
+  recordViewHas,
+  recordViewIn,
+  recordViewIs,
+  recordViewProxy,
+  recordViewSet,
+  stdUsed,
+} from "velt/lang/intrinsics";
+import {
+  MAP_IS_MARKED,
+  MAP_MARK,
+  RECORD_ACCESSOR,
+  RECORD_DEFINE_ACCESSOR,
+  RECORD_DEFINE_DATA,
+  RECORD_DEFINE_ENTRY,
+  RECORD_DEFINE_GETTER,
+  RECORD_DEFINE_SETTER,
+  RECORD_DELETE,
+  RECORD_DELETE_KEYED,
+  RECORD_DELETE_SYM,
+  RECORD_GET_KEYED,
+  RECORD_GET_SYM,
+  RECORD_HAS,
+  RECORD_HAS_KEYED,
+  RECORD_HAS_SYM,
+  RECORD_IN_KEYED,
+  RECORD_IS_NULL_PROTO,
+  RECORD_KEY_NAMES,
+  RECORD_MAP,
+  RECORD_OWN_KEYS,
+  RECORD_OWN_SYMBOLS,
+  RECORD_PUT,
+  RECORD_PUT_ACCESSOR,
+  RECORD_SET,
+  RECORD_SET_KEYED,
+  RECORD_SET_SYM,
+  RECORD_SYMBOL_BAG,
+} from "velt/lang/hooks/keys";
+import { DEFINES, FROZEN } from "velt/lang/map/layout";
+
+/**
+ * A property key, as in TypeScript's lib: a string, a number (converted to its string) or a
+ * symbol. `Record<PropertyKey, V>` is a `Record<string, V>`, whose symbol keys are in a table
+ * of their own.
+ */
+export type PropertyKey = string | number | symbol;
+
+extend<K, V> Record<K, V> {
+  /**
+   * The accessor `key` names (getter, setter, configurable, and whether it is a data property
+   * `[RECORD_DEFINE_DATA]` defined), if one was defined.
+   */
+  [RECORD_ACCESSOR](
+    key: K | symbol,
+  ): [(() => V) | null, ((value: V) => void) | null, bool, bool] | undefined {
+    const t = this.accessors;
+    if (t == null) {
+      return undefined;
+    }
+    return t.get(key);
+  }
+
+  /**
+   * `Object.defineProperty(r, key, { get, set, configurable })`: the accessor replaces an entry
+   * with the key. Defining again a property that is not configurable is Node's `TypeError`.
+   * The getter and setter may throw, as in JavaScript: an error they throw leaves at the read or
+   * write that ran them, which no `try` catches yet (#1637), so it ends the process with Node's
+   * `Uncaught` report. `[RECORD_DEFINE_GETTER]` and `[RECORD_DEFINE_SETTER]` define an accessor with only one.
+   */
+  [RECORD_DEFINE_ACCESSOR](
+    key: K | symbol,
+    get: () => V,
+    set: (value: V) => void,
+    configurable: bool,
+  ) {
+    this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), uncaughtSet(set), configurable, false);
+  }
+
+  /** `Object.defineProperty(r, key, { get, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
+  [RECORD_DEFINE_GETTER](key: K | symbol, get: () => V, configurable: bool) {
+    this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), null, configurable, false);
+  }
+
+  /** `Object.defineProperty(r, key, { set, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
+  [RECORD_DEFINE_SETTER](key: K | symbol, set: (value: V) => void, configurable: bool) {
+    this[RECORD_PUT_ACCESSOR](key, null, uncaughtSet(set), configurable, false);
+  }
+
+  /**
+   * `Object.defineProperty(r, key, { value, enumerable: true, writable: true, configurable: true
+   * })`: the entry `key`, whatever the key is: `__proto__` too, which a write doesn't add
+   * (`[RECORD_PUT]`). A property defined before with other attributes (an accessor, a hidden data
+   * property) is replaced, as in Node; one that is not configurable is Node's `TypeError`.
+   */
+  [RECORD_DEFINE_ENTRY](key: K | symbol, value: V) {
+    if (this.accessors != null) {
+      const old = this[RECORD_ACCESSOR](key);
+      if (old != null) {
+        if (!old[2]) {
+          panic(`TypeError: Cannot redefine property: ${keyText(key)}`);
+        }
+        this[RECORD_DELETE_KEYED](key);
+      }
+    }
+    if (typeof key === "symbol") {
+      this[RECORD_SET_SYM](key as symbol, value);
+    } else {
+      this[RECORD_PUT](key as K, value);
+    }
+  }
+
+  /**
+   * `source as Record<symbol, V>` of a dynamic value (sema `symbol_record_cast`): the record,
+   * converted from `source`. It is `source` itself when `source` holds a record of this type;
+   * another object converts to a new record, whose symbol keys that object would never see:
+   * not supported yet. So does a view of another object (`any as Record<string, unknown>`,
+   * velt_vir lower/record_view.rs), which is `===` to it but keeps symbol keys in its own table.
+   */
+  [RECORD_SYMBOL_BAG](source: unknown): Record<K, V> {
+    const self: unknown = this;
+    if (self !== source || recordViewIs(this)) {
+      panic(
+        "TypeError: a `Record<symbol, ...>` cast of a value that is not a record is not supported yet (#923): Velt keeps symbol keys in a record's own table",
+      );
+    }
+    return this;
+  }
+
+  /**
+   * `Object.defineProperty(r, key, { value, enumerable: false, writable, configurable })`: a
+   * data property that is not enumerable, so `Object.keys`, `JSON.stringify`, spreads and
+   * `console.log` skip it, as in Node. It is held as the accessors are, with a getter giving the
+   * value and, if it is writable, a setter replacing it; a write to one that isn't is Node's
+   * `TypeError`.
+   */
+  [RECORD_DEFINE_DATA](key: K | symbol, value: V, writable: bool, configurable: bool) {
+    let held = value;
+    const get = (): V => held;
+    if (writable) {
+      this[RECORD_PUT_ACCESSOR](
+        key,
+        get,
+        (v: V) => {
+          held = v;
+        },
+        configurable,
+        true,
+      );
+    } else {
+      this[RECORD_PUT_ACCESSOR](key, get, null, configurable, true);
+    }
+  }
+
+  /**
+   * The accessor `key` names set to `get` and `set` (`[RECORD_DEFINE_ACCESSOR]`), or the data
+   * property they read and write (`data`, `[RECORD_DEFINE_DATA]`).
+   */
+  [RECORD_PUT_ACCESSOR](
+    key: K | symbol,
+    get: (() => V) | null,
+    set: ((value: V) => void) | null,
+    configurable: bool,
+    data: bool,
+  ) {
+    noteStdUse("recordAccessors");
+    const old = this[RECORD_ACCESSOR](key);
+    if (old != null && !old[2]) {
+      panic(`TypeError: Cannot redefine property: ${keyText(key)}`);
+    }
+    this[RECORD_DELETE_KEYED](key);
+    const t = this.accessors;
+    if (t == null) {
+      const made: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> = new Map();
+      made.set(key, [get, set, configurable, data]);
+      this.accessors = made;
+      this[RECORD_MAP]();
+      if (this.entries != null) {
+        this.entries[MAP_MARK](DEFINES);
+      }
+    } else {
+      t.set(key, [get, set, configurable, data]);
+    }
+  }
+
+  /** `r[s]` with a symbol `s`: its entry in the symbol table. */
+  [RECORD_GET_SYM](key: symbol): V | undefined {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      return recordViewGet(this, key);
+    }
+    const t = this.symbols;
+    if (t == null) {
+      return undefined;
+    }
+    return t.get(key);
+  }
+
+  /** `r[s] = v` with a symbol `s`: the symbol table is made by the first write. */
+  [RECORD_SET_SYM](key: symbol, value: V) {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      recordViewSet(this, key, value);
+      return;
+    }
+    if (stdUsed("recordFrozen") && this.entries != null && this.entries[MAP_IS_MARKED](FROZEN)) {
+      recordRefusedSymbol(key, this.symbols?.has(key), false);
+    }
+    const t = this.symbols;
+    if (t == null) {
+      const made: Map<symbol, V> = new Map();
+      made.set(key, value);
+      this.symbols = made;
+    } else {
+      t.set(key, value);
+    }
+  }
+
+  /** `delete r[s]` with a symbol `s`: `true`, as JavaScript's `delete` is. */
+  [RECORD_DELETE_SYM](key: symbol): bool {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      recordViewDelete(this, key);
+      return true;
+    }
+    if (stdUsed("recordFrozen") && this.entries != null && this.entries[MAP_IS_MARKED](FROZEN)) {
+      recordRefusedSymbol(key, this.symbols?.has(key), true);
+    }
+    const t = this.symbols;
+    if (t != null) {
+      t.delete(key);
+    }
+    return true;
+  }
+
+  /** `s in r` / `Object.hasOwn(r, s)` with a symbol `s`. */
+  [RECORD_HAS_SYM](key: symbol): bool {
+    if (recordViewIs(this) && recordViewProxy(this)) {
+      return recordViewHas(this, key, false);
+    }
+    const t = this.symbols;
+    return t != null && t.has(key);
+  }
+
+  /** `r[k]` with a `string | symbol` key: an accessor's getter, else the entry. */
+  [RECORD_GET_KEYED](key: K | symbol): V | undefined {
+    if (this.accessors != null) {
+      const a = this[RECORD_ACCESSOR](key);
+      if (a != null) {
+        const g = a[0];
+        if (g == null) {
+          return undefined;
+        }
+        return g();
+      }
+    }
+    if (typeof key === "symbol") {
+      return this[RECORD_GET_SYM](key as symbol);
+    }
+    if (recordViewIs(this)) {
+      return recordViewGet(this, key as K);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedGet(this, key as K);
+    }
+    return this.entries != null ? this.entries.get(key as K) : undefined;
+  }
+
+  /** `r[k] = v` with a `string | symbol` key: an accessor's setter, else the entry. */
+  @noInline
+  [RECORD_SET_KEYED](key: K | symbol, value: V) {
+    if (this.accessors != null) {
+      const a = this[RECORD_ACCESSOR](key);
+      if (a != null) {
+        const s = a[1];
+        if (s == null) {
+          if (a[3]) {
+            panic(
+              `TypeError: Cannot assign to read only property '${keyText(key)}' of object '#<Object>'`,
+            );
+          }
+          panic(
+            `TypeError: Cannot set property ${keyText(key)} of #<Object> which has only a getter`,
+          );
+        }
+        s(value);
+        return;
+      }
+    }
+    if (typeof key === "symbol") {
+      this[RECORD_SET_SYM](key as symbol, value);
+    } else {
+      this[RECORD_SET](key as K, value);
+    }
+  }
+
+  /** `delete r[k]` with a `string | symbol` key. */
+  [RECORD_DELETE_KEYED](key: K | symbol): bool {
+    const t = this.accessors;
+    if (t != null) {
+      const a = t.get(key);
+      if (a != null) {
+        // A property that is not configurable stays: `delete` is Node's `TypeError` (strict
+        // code).
+        if (!a[2]) {
+          panic(`TypeError: Cannot delete property '${keyText(key)}' of #<Object>`);
+        }
+        t.delete(key);
+        return true;
+      }
+    }
+    if (typeof key === "symbol") {
+      return this[RECORD_DELETE_SYM](key as symbol);
+    }
+    return this[RECORD_DELETE](key as K);
+  }
+
+  /** `k in r` / `Object.hasOwn(r, k)` with a `string | symbol` key (own properties only). */
+  [RECORD_HAS_KEYED](key: K | symbol): bool {
+    if (this.accessors != null && this[RECORD_ACCESSOR](key) != null) {
+      return true;
+    }
+    if (typeof key === "symbol") {
+      return this[RECORD_HAS_SYM](key as symbol);
+    }
+    if (recordViewIs(this)) {
+      return recordViewHas(this, key as K, false);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedHas(this, key as K);
+    }
+    return this.entries != null && this.entries.has(key as K);
+  }
+
+  /** `Object.getOwnPropertySymbols(r)`: the symbol keys in insertion order, accessors' after. */
+  [RECORD_OWN_SYMBOLS](): symbol[] {
+    const out: symbol[] = [];
+    const t = this.symbols;
+    if (t != null) {
+      for (const s of t.keys()) {
+        out.push(s);
+      }
+    }
+    const a = this.accessors;
+    if (a != null) {
+      for (const k of a.keys()) {
+        if (typeof k === "symbol") {
+          out.push(k as symbol);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * `Reflect.ownKeys(r)`: the string keys in `Object.keys` order (array indices first,
+   * ascending, then insertion order), accessors' after them, then the symbol keys.
+   */
+  [RECORD_OWN_KEYS](): (string | symbol)[] {
+    const out: (string | symbol)[] = [];
+    for (const k of this[RECORD_KEY_NAMES]()) {
+      out.push(k);
+    }
+    const a = this.accessors;
+    if (a != null) {
+      for (const k of a.keys()) {
+        if (typeof k !== "symbol") {
+          out.push(`${k as K}`);
+        }
+      }
+    }
+    for (const s of this[RECORD_OWN_SYMBOLS]()) {
+      out.push(s);
+    }
+    return out;
+  }
+
+  /**
+   * `k in r` with a `string | symbol` key (sema calls this): the record's own property, or for
+   * a string a member every object inherits from `Object.prototype`.
+   */
+  [RECORD_IN_KEYED](key: K | symbol): bool {
+    // A view: `key in` its source, a class's methods too (#3087), and a proxy's `has` trap alone.
+    if (this.accessors != null && this[RECORD_ACCESSOR](key) != null) {
+      return true;
+    }
+    if (typeof key === "symbol") {
+      return this[RECORD_HAS_SYM](key as symbol);
+    }
+    if (recordViewIs(this)) {
+      return recordViewIn(this, key as K);
+    }
+    return this[RECORD_HAS](key as K) ||
+      (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key as string));
+  }
+}
+
+/** A record key as Node's messages show it: a string as it is, a symbol as `Symbol(d)`. */
+function keyText<K>(key: K | symbol): string {
+  if (typeof key === "symbol") {
+    return String(key as symbol);
+  }
+  return String(key as K);
+}
+
+// An accessor `Object.defineProperty` defines, as the record holds it: an error it throws is
+// uncaught (`[RECORD_DEFINE_ACCESSOR]`). An accessor that throws nothing is wrapped too: the record keeps
+// one function type for every accessor.
+function uncaughtGet<V>(get: () => V): () => V {
+  return () => {
+    try {
+      return get();
+    } catch (e) {
+      return accessorUncaught<V>(e);
+    }
+  };
+}
+
+function uncaughtSet<V>(set: (value: V) => void): (value: V) => void {
+  return (value: V) => {
+    try {
+      set(value);
+    } catch (e) {
+      accessorUncaught<void>(e);
+    }
+  };
+}

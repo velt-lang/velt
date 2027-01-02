@@ -1,0 +1,5 @@
+class O { x = 1; _v = 0; set v(x: number) { this._v = x; } get v(): number { return this._v; } }
+interface C { v: number }
+const o = new O();
+const c = o as unknown as C; c.v = 7;
+console.log(c.v, o.v);

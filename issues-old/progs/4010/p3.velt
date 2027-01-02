@@ -1,0 +1,4 @@
+interface W { f(): number }
+class D implements W { n = 5; f() { return 1; } }
+const w: W = new D();
+try { console.log(typeof (w as any).n); const { n = 1 } = w as any; console.log(n); } catch (e) { console.log(String(e)); }

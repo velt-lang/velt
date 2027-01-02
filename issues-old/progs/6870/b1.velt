@@ -1,0 +1,6 @@
+{
+  class F { static readonly up = (s: string): string => s; }
+  console.log(F.up("x"));
+}
+// Node 22: x
+// Velt: Uncaught ReferenceError: Cannot access 'F.up' before initialization

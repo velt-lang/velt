@@ -1,0 +1,8 @@
+b1.velt:2:1: error: cannot find `velt_rt_strbuf_push` in this scope
+
+b1.velt:2:21: error: cannot find `b` in this scope
+
+b1.velt:2:24: error: cannot find `f` in this scope
+
+b1.velt:2:26: error: cannot find `x` in this scope
+exit 1

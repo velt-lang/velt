@@ -1,0 +1,3 @@
+p1.velt:2:18: error: `std/prelude/timers::setTimeout` starts a promise with the locked value, which would run after `with` releases the lock
+  = note: `with` holds the lock only while the function runs, and a promise made there keeps running without it; take what you need out of the value (`const x = m.with((v) => v.x)` gives a copy), await outside `with`, and store the result with another `with`
+exit 1

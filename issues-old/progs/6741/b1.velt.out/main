@@ -1,0 +1,6 @@
+b1.velt:10:15: error: no field `g` on type `{ f?: f64, m?: () => void }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+b1.velt:11:24: error: no field `g` on type `{ f?: f64; m?: () => void }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

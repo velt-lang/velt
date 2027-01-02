@@ -1,0 +1,3 @@
+b2.velt:7:18: error: mismatched types
+  = note: expected TlsListenOptions | undefined, found { cert: string; key: string }
+exit 1

@@ -1,0 +1,129 @@
+// velt/lang/hooks (internal): the root task of `main` on the executor in Velt, begun and ended,
+// and the end of the program once the tasks left are done: the parts the loop that runs them
+// shares, worker 0's (sched_root_loop.velt, for sched.velt `schedBlockOn`, `schedFinish`) and a JS host's turns
+// (sched_host.velt), which run the same steps in calls of the host instead of one loop.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
+import * as end from "./sched_end";
+import * as fg from "./sched_foreign";
+import * as m from "./sched_mem";
+import * as mod from "./sched_module";
+import * as mk from "./sched_make";
+import * as wn from "./sched_node_woken";
+import * as order from "./sched_order";
+import * as pk from "#sched-park";
+import * as mv from "./sched_sleep_move";
+import * as st from "./sched_stats";
+import * as t from "./sched_task";
+import * as tw from "./sched_turn_work";
+import * as wk from "./sched_wake";
+
+/**
+ * Makes `poll` with its state at `state` the root task of `main` on executor `e` and queues
+ * it. The root's task.
+ */
+@inline("always")
+export function rootBegin(e: usize, poll: usize, state: usize): usize {
+  // The modules' initializers ran as the start of the root task's poll if they used the executor
+  // (sched_foreign.velt `initTask`): their microtasks share its queue.
+  let k = fg.mainBegins(e);
+  if (k === 0) {
+    // The executor's reference and this one: the root is read after it is done.
+    k = mk.task(e, poll, 0, 0, 0, 0, 2);
+    m.st(k + t.T_TRANSFER, 0);
+  } else {
+    m.st(k + t.T_POLL, poll);
+    if (stdUsed("nodeTimers")) {
+      // Their poll goes on as the root's first: a timer they set is passed over until its end,
+      // after `main`'s synchronous code and the microtasks (#4624). Before the state's store,
+      // which a look reads first.
+      t.flags(k, t.OPENING, 0);
+    }
+    m.store32(k + t.T_STATE, t.SCHEDULED);
+  }
+  m.st(k + t.T_JOIN_STATE, 0);
+  m.st(k + t.T_ROOT, state);
+  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT | pk.ROOT_FLAGS);
+  // What the synchronous code before printed comes first: another worker may take the root from
+  // this queue and poll it before this thread polls anything.
+  wk.publishPrinted(e);
+  wk.push(e, k);
+  // The synchronous code before is done: tasks may take the module lock.
+  mod.handOver();
+  // A park that finds nothing left to happen while it runs ends the program (sched_end.velt).
+  m.st(e + t.E_ROOT, k);
+  dbg.handlePause(dbg.OPENING_WINDOW);
+  return k;
+}
+
+/**
+ * The first poll of `main`'s root `k` ended (sched_task.velt `OPENING`): a look takes it as not
+ * busy from now on, and with other threads at the executor the order moves on, unless its turn's
+ * end did (`held`). A look may have passed over its timers before the poll began, whose start
+ * cleared the mark `timersAfter` reads.
+ */
+@noInline
+export function opened(e: usize, k: usize, mode: u32, held: bool): void {
+  t.flags(k, 0, t.OPENING);
+  if (mode !== 0 && !held) {
+    order.busyEnded(e, k);
+  }
+}
+
+/** The root `k` of executor `e` left (`t.rootLeft`): its reference goes. */
+@inline("always")
+export function rootEnd(e: usize, k: usize): void {
+  m.st(e + t.E_ROOT, 0);
+  if ((m.load32(k + t.T_FLAGS) & t.COUNTED) === 0) {
+    // Finished (sched_main_end.velt `mainFinish`): a wake that pushed after its take of the woken
+    // stack and read the state before `DONE` left its reference there; this reference keeps `k`.
+    wn.giveBackWoken(k);
+    // A mark a wake left on it during its last run ends: it runs no more, and `mainFinish` can't
+    // end it, as `k` may be gone once it stored `DONE` (a wake after that ends its own).
+    tw.finished(k);
+  }
+  wk.release(k);
+}
+
+/** The end of a `main` that returned an exit code other than 0 or threw: nothing more runs. */
+export function finishFailed(): void {
+  // Nothing more runs: the stall monitor's duties end, as in `finishTail` (#5206), or it took
+  // worker 0 for stalled through the exit and moved the tasks still queued there to run elsewhere.
+  m.st(t.main() + t.E_RESCUE, 0);
+  if (wk.counting()) {
+    mod.dropAtExit();
+  }
+  st.report();
+  dbg.handlePause(dbg.EXITING);
+}
+
+/**
+ * Do tasks of one-thread executor `e` (no lazy worker 0) still count: live ones, ones that
+ * threads that aren't workers spawned (`E_LIVE_F`, sched_foreign.velt), and the blocking pool's
+ * jobs (sched_blocking.velt)?
+ */
+@inline("always")
+export function soloLive(e: usize): bool {
+  return m.ld(e + t.E_LIVE) !== 0 || m.load(e + t.E_LIVE_F) !== 0 || m.load(e + t.E_BLOCKING) !== 0;
+}
+
+/** The program's end once no task is left on executor `e`: what is held goes, the counts. */
+export function finishTail(e: usize): void {
+  // No task is left to rescue: the stall monitor's duties end (sched_monitor.velt), as the end's
+  // work and the process's exit run on worker 0 without a poll, which it took for a stall and
+  // turned worker 0's reactor at every tick until the exit (#5206).
+  m.st(m.ld(e + t.E_MAIN) + t.E_RESCUE, 0);
+  wk.settleWakes();
+  mv.settle(e);
+  // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now, after
+  // the handed-over rejections still listed are decided (sched_end.velt `ended`).
+  end.ended();
+  if (wk.counting()) {
+    // The block counters see what module state holds as freed (the end then drops
+    // the function properties and statics); otherwise it is kept to the end, as in Node.
+    mod.dropAtExit();
+  }
+  st.report();
+  dbg.handlePause(dbg.EXITING);
+}

@@ -1,0 +1,14 @@
+interface Doc { renderChunks(x: any): { chunks: AsyncGenerator<string>; shell: Promise<string> }; }
+function make(): Doc {
+  return {
+    renderChunks(x: any) {
+      async function shellP(): Promise<string> { if (x.bad) throw x; return "shell"; }
+      const shell = shellP();
+      async function* chunks(): AsyncGenerator<string> { yield await shell; x.f(); }
+      return { chunks: chunks(), shell };
+    },
+  };
+}
+const o = make().renderChunks({ bad: false, f: () => {} });
+for await (const s of o.chunks) console.log(s);
+console.log(await o.shell);

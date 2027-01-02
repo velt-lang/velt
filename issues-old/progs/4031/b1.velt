@@ -1,0 +1,54 @@
+// check: no leaks
+type Item = { id: number };
+type Rec = { id: number; tag: string };
+
+class Thing {
+  id: number;
+  tag: string = "t";
+  extra: number = 1;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+async function hammer(k: number, rounds: number): Promise<number> {
+  let ok = 0;
+  const keep: Item[] = [];
+  const objs: any[] = [];
+  for (let i = 0; i < 64; i++) {
+    objs.push(new Thing(k * 1000 + i));
+  }
+  for (let r = 0; r < rounds; r++) {
+    const o = objs[r % 64];
+    const v1 = o as Item;
+    const rec1 = o as Rec;
+    const xs: any = [`${k}`, `${r}`];
+    const a1 = xs as string[];
+    if (v1 === (o as Item) && a1 === (xs as string[]) && rec1 === (o as Rec)) {
+      ok++;
+    }
+    // Keep some views alive across rounds so the maps grow and shrink.
+    if (r % 3 === 0) {
+      keep.push(v1);
+    }
+    if (keep.length > 40) {
+      keep.splice(0, 20);
+    }
+  }
+  return ok;
+}
+
+async function main(): Promise<void> {
+  const p: any = new Proxy({ id: 7 }, {});
+  console.log(`proxy ${(p as Item).id}`);
+  const spawned: Promise<number>[] = [];
+  for (let k = 0; k < 4; k++) {
+    spawned.push(spawn(hammer(k, 100000)));
+  }
+  const sc = await Promise.all(spawned);
+  let t = 0;
+  for (const c of sc) t += c;
+  console.log(`spawned ${t}`);
+}
+
+await main();

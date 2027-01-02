@@ -1,0 +1,3 @@
+const o: { a: { v: number } } = { a: { v: 1 } };
+const r = o as unknown as Record<string, unknown>;
+try { r["a"] = { w: "x" }; console.log(o.a.v); } catch (e) { console.log("caught"); }

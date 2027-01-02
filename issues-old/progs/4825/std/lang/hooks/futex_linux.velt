@@ -1,0 +1,39 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on Linux: a
+// futex, which the reactor (reactor_epoll.velt) and a `Mutex`'s slow path share.
+
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { ARCH } from "#os-arch";
+
+export const FUTEX_WAIT_PRIVATE: i64 = 128;
+const FUTEX_WAKE_PRIVATE: i64 = 129;
+
+// `syscall` is variadic: each call passes the arguments its system call reads, as C's `...`
+// (#3021).
+declare c("c") function syscall(n: i64, ...args: CVarArgs): i64;
+
+/** The futex call's number on this architecture. */
+export function futexNumber(): i64 {
+  return ARCH === "arm64" ? 98 : 202;
+}
+
+/**
+ * Sleeps while the `u32` at `word` is `expected` (a lock's waiters: sched_module.velt,
+ * mutex_slow.velt); it may return early, so the caller looks again.
+ */
+export function wordWait(word: usize, expected: u32): void {
+  const n = futexNumber();
+  // SAFETY: `word` is an aligned word, alive at the call (a wake only names its address); no
+  // timeout.
+  unsafe {
+    syscall(n, word as i64, FUTEX_WAIT_PRIVATE, expected as i64, 0 as i64);
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wordWake(word: usize): void {
+  const n = futexNumber();
+  // SAFETY: as `wordWait`.
+  unsafe {
+    syscall(n, word as i64, FUTEX_WAKE_PRIVATE, 1 as i64);
+  }
+}

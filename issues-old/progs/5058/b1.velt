@@ -1,0 +1,2 @@
+function logAll<T>(xs: T[]) { for (const x of xs) console.log(typeof x); }
+// called with a Ref<never, unknown>[]

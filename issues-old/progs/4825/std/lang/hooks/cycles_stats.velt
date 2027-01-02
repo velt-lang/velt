@@ -1,0 +1,75 @@
+// velt/lang/hooks (internal): what the cycle collector counts, on every thread: its collections,
+// the objects they freed (`VELT_RC_STATS`, tests, `cycles.stats()` of velt/mem), and, once the
+// program asked for the time (`setClock`), how long they took.
+
+import { addressCall, noInline } from "velt/lang/intrinsics";
+
+const COLLECTIONS = new Atomic<u64>(0);
+const FREED = new Atomic<u64>(0);
+/** The nanoseconds collections took, and the longest pause. */
+const SPENT = new Atomic<u64>(0);
+const LONGEST = new Atomic<u64>(0);
+/** The program's clock (0: none, nothing is timed): a function of a word that gives nanoseconds. */
+const CLOCK = new Atomic<u64>(0);
+
+/** Collections run so far. */
+export function cycleCollections(): u64 {
+  return COLLECTIONS.load();
+}
+
+/** Objects collections freed so far. */
+export function cycleFreed(): u64 {
+  return FREED.load();
+}
+
+/** Counts `runs` collections, which freed `freed` objects. */
+export function noteCollection(runs: usize, freed: usize): void {
+  COLLECTIONS.add(runs as u64);
+  FREED.add(freed as u64);
+}
+
+/** Collections are timed from now on, with the clock at `f`. */
+export function setClock(f: usize): void {
+  CLOCK.store(f as u64);
+}
+
+/** Which count: 0 the collections, 1 the objects they freed, 2 their nanoseconds, 3 the longest. */
+export function statOf(which: u32): u64 {
+  if (which === 0) {
+    return COLLECTIONS.load();
+  }
+  if (which === 1) {
+    return FREED.load();
+  }
+  return which === 2 ? SPENT.load() : LONGEST.load();
+}
+
+/** A pause of `ns` nanoseconds. */
+export function addPause(ns: u64): void {
+  SPENT.add(ns);
+  let most = LONGEST.load();
+  while (ns > most) {
+    const was = LONGEST.compareExchange(most, ns, "relaxed", "relaxed");
+    if (was === most) {
+      return;
+    }
+    most = was;
+  }
+}
+
+/** The clock now, or 0 without one: what `pauseEnds` is given after the pause. */
+@noInline
+export function pauseStarts(): usize {
+  const f = CLOCK.load() as usize;
+  // SAFETY: `f` is the program's clock function (`setClock`), which takes a word.
+  return f === 0 ? 0 : unsafe { addressCall(f, 0) };
+}
+
+/** The pause that began at `from` is over. */
+@noInline
+export function pauseEnds(from: usize): void {
+  if (from !== 0) {
+    // A word is 32 bits on wasm32: a difference holds for pauses up to 4 seconds there.
+    addPause((pauseStarts() - from) as u64);
+  }
+}

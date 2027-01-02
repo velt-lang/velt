@@ -1,0 +1,6 @@
+p1.velt:2:101: error: expected identifier, found `this`
+
+p1.velt:2:156: error: expected class name, found `this`
+
+p1.velt:4:131: error: expected identifier, found `(`
+exit 1

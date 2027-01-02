@@ -1,0 +1,2 @@
+%o Error { message: 'boom' }
+exit 0

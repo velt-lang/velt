@@ -1,0 +1,6 @@
+console.assert(1 > 2, "bad %d", 3);
+console.group("g");
+console.log("in");
+console.groupEnd();
+console.groupCollapsed("c"); console.log("in2"); console.groupEnd();
+console.log("out");

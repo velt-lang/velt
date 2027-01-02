@@ -1,0 +1,16 @@
+// velt/ffi (internal): `ReadonlyLease<T>`, a `PinnedBuffer<T>`'s elements as a C function that
+// only reads them takes them (`const T *`; #2187 step 6, docs/internals/design/c-ffi.md
+// "Buffers C keeps").
+
+import { repr } from "velt/lang/intrinsics/decorators";
+import { Ptr } from "./ptr";
+
+/**
+ * A `PinnedBuffer<T>`'s elements, lent to a C function declared to take `ReadonlyLease<T>` (C's
+ * `const T *`): what `buf.lendReadonly()` gives. As `Lease<T>`, except that other read-only
+ * leases of the buffer may live at the same time.
+ */
+@repr("transparent")
+export struct ReadonlyLease<T> {
+  readonly ptr: Ptr<T>;
+}

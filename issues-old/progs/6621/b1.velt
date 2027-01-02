@@ -1,0 +1,7 @@
+class Tag {
+  a = 1;
+  get [Symbol.toStringTag](): string {
+    return "Tg";
+  }
+}
+console.log(new Tag(), [new Tag()]);

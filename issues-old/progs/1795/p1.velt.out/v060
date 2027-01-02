@@ -1,0 +1,26 @@
+p1.velt:1:15: error: unexpected character `é`
+
+p1.velt:1:17: error: expected identifier, found `:`
+
+p1.velt:2:11: error: expected identifier, found `"x-y"`
+
+p1.velt:2:22: error: unexpected character `ü`
+
+p1.velt:2:25: error: expected identifier, found `=`
+
+p1.velt:4:9: error: unexpected character `ö`
+
+p1.velt:4:11: error: unexpected character `ß`
+
+p1.velt:4:13: error: expected `;`, found `e`
+
+p1.velt:5:15: error: unexpected character `é`
+
+p1.velt:5:17: error: expected identifier, found `,`
+
+p1.velt:5:31: error: unexpected character `ö`
+
+p1.velt:5:33: error: unexpected character `ß`
+
+p1.velt:5:50: error: unexpected character `ü`
+exit 1

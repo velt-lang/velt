@@ -1,0 +1,4 @@
+got 0
+caught Error { message: 'Error: aborted' }
+main done
+exit 0

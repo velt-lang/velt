@@ -1,0 +1,8 @@
+b2.velt:2:11: error: cannot find `mk` in this scope
+
+b2.velt:1:22: error: cannot find type `Ctx` in this scope
+
+b2.velt:3:31: error: cannot find `mk` in this scope
+
+b2.velt:1:22: error: cannot find type `Ctx` in this scope
+exit 1

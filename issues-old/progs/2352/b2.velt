@@ -1,0 +1,13 @@
+class Er { list: string[]; constructor(l: string[]) { this.list = l; } }
+function g(v: string[]): void { throw new Er(v); }
+const t: ((v: string[]) => void)[] = [g];
+function main() {
+  const a: string[] = ["a"];
+  try { g(a); } catch (e) { if (e instanceof Er) { e.list.push("direct"); } }
+  console.log(a.join(","));
+  try { t[0](a); } catch (e) { if (e instanceof Er) { e.list.push("table"); } }
+  console.log(a.join(","));
+  try { t.forEach((h: (v: string[]) => void): void => { h(a); }); } catch (e) { if (e instanceof Er) { e.list.push("callback"); } }
+  console.log(a.join(","));
+}
+main();

@@ -1,0 +1,4 @@
+p1.velt:2:13: error: method `toLocaleDateString` takes 0 arguments but 2 arguments were supplied
+
+p1.velt:4:13: error: method `toLocaleString` takes 0 arguments but 2 arguments were supplied
+exit 1

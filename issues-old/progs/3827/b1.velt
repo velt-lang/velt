@@ -1,0 +1,4 @@
+const b = new Error("a");
+b.stack;                 // the first read
+b.message = "b";
+console.log(b.stack);    // Node: "Error: a\n    at …"   Velt: "Error: b"

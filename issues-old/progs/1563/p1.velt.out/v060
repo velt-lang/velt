@@ -1,0 +1,2 @@
+p1.velt:2:43: error: cannot cast `K` as `D`
+exit 1

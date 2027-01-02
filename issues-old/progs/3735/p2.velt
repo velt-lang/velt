@@ -1,0 +1,5 @@
+function e(n: string, v: any): any { console.log("eval " + n); return v; }
+class Ins { [Symbol.for("nodejs.util.inspect.custom")]() { console.log("inspect"); return "I"; } }
+class S { toString() { console.log("toString"); return "S"; } }
+console.log("%o %s", e("g", new Ins()), e("h", new S()));
+console.log("%O|%s", e("i", new Ins()), e("j", new S()), e("k", new Ins()));

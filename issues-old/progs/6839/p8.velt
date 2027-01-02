@@ -1,0 +1,7 @@
+type F = (...a: any[]) => any;
+class Limited<T extends F> {
+  call: T;
+  constructor(f: T) { let n = 0; this.call = ((...a: any[]) => { if (++n > 1) throw new RangeError("limit"); return f(...a); }) as unknown as T; }
+}
+const g = new Limited((k: number) => k * 2);
+try { g.call(1); g.call(2); } catch (e) { console.log("caught", String(e)); }

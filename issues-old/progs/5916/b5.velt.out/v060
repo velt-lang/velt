@@ -1,0 +1,3 @@
+b5.velt:1:76: error: `...rest` of a value of type `T` is not supported yet
+  = note: `...rest` takes the rest of an object type, an interface of fields, a class instance or a `Record<string, V>`
+exit 1

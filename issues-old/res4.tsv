@@ -1,0 +1,45 @@
+3571	LATER	Windows only: Date zone name uses windowsZones territory 001; needs Windows with a changed region	
+3566	MUST	match without g: an unmatched group is "" not undefined (m[1] ?? 'none' prints empty, u[3] ?? '80' prints empty), no index/input/groups; no message	3566/p1.velt 3566/b1.velt 3566/b2.velt
+3563	LATER	nested struct ignores custom inspect (struct is Velt only): { p: P { x: 1 } } for { p: P<custom> }	3563/b1.velt
+3560	LATER	internal: lost follow-on diagnostics on an error path and a twice-run trial; not run	
+3552	LATER	a JsonValue replacer is still refused with a clear message (v0.6.0 too); JSON.parse into any now works as a way round	3552/b1.velt 3552/p1.velt
+3546	DONE	ran all/allSettled/race/any with logging workers, with a main() call and without: output equals Node 22 both ways; the promise_race_running_call program prints won r2, debug and release	3546/p1.velt 3546/p3.velt 3546/p2.velt 3546/p4.velt
+3545	LATER	speed only (await steps kept under a top-level main()); needs benchmarks, not measured	
+3544	LATER	compiler internals and a missing test; not run	
+3528	LATER	wish: a warning when a MappedFile gets pinned	
+3523	LATER	setTimeout callback capturing a WeakMap or weak variable is still refused with a message (v0.6.0 refuses too)	3523/p1.velt 3523/b1.velt
+3510	LATER	a weak T write of a conditional or call result still reads null (prints null null 4 5 5, WeakRef in Node 1 3 4 5 5); Velt-only syntax	3510/b1.velt
+3488	MUST	concurrent https fetches to an HTTP/1.1-only server (Node https): 3 of 10 fulfil, the rest reject 'the server speaks HTTP/1.1' (3 of 200); self-signed ca also still refused; TLS 1.2 P-384 item not run; v0.6.0 rejects too	3488/m1/many10.velt 3488/m1/self.velt
+3475	LATER	returning an any that holds a promise from a typed async function still stops with a clear message naming the issue (v0.6.0 refused to compile)	3475/p1.velt
+3459	OWNER	a local's last use still releases an object only weakly referred to: prints 0, Node 3; match Node or document	3459/b1.velt
+3455	LATER	test coverage of the p256_masks taint test; not run	
+3425	LATER	Promise.resolve(unknown) and then returning unknown promise still stop with a clear message (v0.6.0 refused)	3425/p1.velt
+3423	LATER	Buffer.from / typed-array set, fill given an any with non-numbers still throw TypeError, Node converts	3423/p1.velt 3423/p2.velt
+3412	LATER	thenables are refused with a clear message at run time, Node prints 42	3412/b1.velt
+3401	LATER	v-flag set operations still refused by name	3401/p1.velt
+3390	LATER	settle.velt here==0 branch unchanged by source; needs a C thread harness, not run	
+3368	LATER	security/constant-time of P-256 baseMultiply and x25519 fixed base; needs cachegrind or memcheck, not run	
+3339	NICE	deep nesting and cycles (also inside a called function) are now catchable; left: the cycle message lacks Node's path lines (-->, |, ---)	3339/p1.velt 3339/p2.velt
+3310	DONE	ran rest-parameter and fixed-parameter sibling-const arrows (p1-p6, with captured array and object): both accepted alike, output equals Node; with VELT_RC_STATS all blocks freed (3/3, 5/5, 8/8, 4/4); the reviewer's own probe is not available	3310/p1.velt 3310/p2.velt 3310/p3.velt 3310/p4.velt 3310/p5.velt 3310/p6.velt
+3223	NICE	Promise<any> and spawn-handle cases are caught now; a non-async closure that panics synchronously in catchPanic still exits 101	3223/p3.velt 3223/p1.velt 3223/p2.velt
+3214	NICE	installer trap still only removes staging; a kill between the two renames leaves no toolchain (read from scripts/get-velt.sh, not run)	
+3194	LATER	seen once: signal 11 during a velt dev hot swap; not reproducible here, not run	
+3191	DONE	ran Map, Record, readonly array and Promise holding functions with readonly parameters, throwing and not: accepted, output equals Node (caught boom, 0, caught t2, caught r1, caught a2)	3191/p1.velt 3191/p2.velt 3191/p3.velt 3191/p4.velt
+3189	DONE	ran the issue program (Promise.any present): every panic including the first-poll one is caught, prints caught true for each and exits 0 with no debug-alloc lines (Velt only, v0.6.0 exits 101)	3189/b1.velt
+3138	LATER	editor hover of readonly T[]; no read-only handling seen in velt_sema ide/, not run	
+3105	LATER	packages/sqlite moved to velt-lang/db, but a small package shows it: velt check of the whole package refuses a lib with callback because of a test file's toJSON (src and test alone pass); a debug compiler also stops with an ICE there (units_net.rs:50)	3105/m1/src/lib.velt 3105/m1/tests/a.test.velt
+3102	DONE	emit vir of a program reaching anyText (String and toString.call on an any object) holds no ArrayView or ClassMarker; object_own.rs now excludes them by DefId (NEVER_DYNAMIC); output equals Node	3102/p2.velt
+3075	LATER	Windows only (execSync handle window, cmd /C quoting); needs Windows	
+3062	LATER	generic bound views still throw TypeError on a write where Node prints 2 (literal array, nested array); rare generic shape (v0.6.0 crashes too)	3062/p1.velt 3062/p2.velt
+3052	LATER	still happens with a spawned task: its uncaught error shows before main's earlier lines (100/100 runs), Node order is one, two, then the error	3052/p6.velt
+3051	NICE	two dropped rejected spawn handles report 'second', Node reports the first (plain promises report first); block counts not checked	3051/p1.velt 3051/p2.velt
+3049	NICE	an absent or read-only empty cache now works, but a populated cache mounted read-only still fails a changed generator: cannot write .../generate-host/.../host.o; the comment's index-record item not checked	3049/m1/main.velt 3049/m1/gen.velt
+3047	NICE	EMSGSIZE and EADDRNOTAVAIL still read UNKNOWN; two waiting recvFrom still complete last-in first (prints two one)	3047/p1.velt
+3011	OWNER	reason identity is Node's now (all true, abort_signal_identity matches); left: abort(object) is refused 'expected string' as v0.6.0, part of the reason-type decision of #3005	3011/p1.velt 3011/p2.velt 3011/b1.velt
+3007	LATER	Windows only stale socket completion under load; needs Windows	
+3005	OWNER	abort(Error or object) is refused (v0.6.0 too); abort(string) then throwIfAborted throws an AbortError where Node throws the string; needs the API decision the issue names	3005/p3.velt 3005/p4.velt 3005/p2.velt
+2988	LATER	Windows only intermittent truncated output; needs Windows	
+2952	LATER	run(f()), [f()] and generic static-init holes are refused now (v0.6.0 ran b1/b2 silently printing n 0); forEach-spawn element compiles and stops with a clear panic; sigx resume handlers not checkable (example no longer in repo)	2952/b1.velt 2952/b2.velt 2952/b3.velt 2952/p1.velt
+2923	LATER	velt dev internals: module_state_edits test still ignored for this issue; not run	
+2922	LATER	velt test still never caches a pure test file ('uses the clock, the file system and 1 more')	2922/m1/tests/pure.test.velt
+2917	LATER	passes on Linux debug and release (expected panic); the golden is still listed known failing on macos,windows, which cannot be seen here	2917/p1.velt

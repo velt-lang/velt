@@ -1,0 +1,8 @@
+c1 set
+c2 view
+c3 st
+c4 hs
+c5 dl
+c6 set
+c7 Cannot read properties of undefined (reading 'c')
+exit 0

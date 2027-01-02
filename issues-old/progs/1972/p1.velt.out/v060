@@ -1,0 +1,2 @@
+p1.velt:11:15: error: no method named `area` found for type `{ kind: "square"; side: f64 }`
+exit 1

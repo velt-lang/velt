@@ -1,0 +1,10 @@
+function create() {
+  const seen = new Set<() => void>();
+  let customDispose: ((fn: () => void) => void) | null = null;
+  const ctx = {
+    onDeactivated: (fn: () => void) => { seen.add(fn); },
+    overrideDispose: (fn: (f: () => void) => void) => { customDispose = fn; },
+  };
+  return { ctx, customDispose };
+}
+console.log(create().customDispose === null);

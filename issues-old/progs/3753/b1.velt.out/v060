@@ -1,0 +1,7 @@
+b1.velt:2:10: error: mismatched types
+  = note: expected true | "x" | "y", found boolean | "x"
+  = note: `boolean | "x"` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+b1.velt:2:15: error: mismatched types
+  = note: expected true | "x" | "y", found string
+exit 1

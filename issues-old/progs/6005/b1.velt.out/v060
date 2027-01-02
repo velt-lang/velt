@@ -1,0 +1,6 @@
+b1.velt:3:9: error: expected `}`, found `[`
+
+b1.velt:4:16: error: expected `)`, found `:`
+
+b1.velt:6:1: error: unexpected `}`
+exit 1

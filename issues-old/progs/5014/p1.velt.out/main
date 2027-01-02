@@ -1,0 +1,3 @@
+p1.velt:3:35: error: `Object.defineProperty` of an enumerable property on an `object` or `any` value is not supported yet
+  = note: Velt keeps a property its type doesn't declare apart from the object's fields, where `Object.keys`, printing and `JSON.stringify` don't see it: leave `enumerable` out (it is `false` by default)
+exit 1

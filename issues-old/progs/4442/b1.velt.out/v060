@@ -1,0 +1,5 @@
+b1.velt:5:10: error: function `c` must return a value of type `f64` on every path
+  = note: expected f64, found void
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

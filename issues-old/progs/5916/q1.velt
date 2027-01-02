@@ -1,0 +1,5 @@
+interface HasId { id: string | number }
+function findById<T extends HasId>(items: T[], id: T["id"]): T | undefined { return items.find((x) => x.id === id); }
+type User = { id: string | number; name: string };
+const users: User[] = [{ id: 1, name: "ann" }, { id: "b", name: "bob" }];
+console.log(findById(users, 1)?.name, findById(users, "b")?.name);

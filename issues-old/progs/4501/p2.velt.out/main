@@ -1,0 +1,4 @@
+p2.velt:1:63: error: cannot use `x` (`[T, string]`) as `[T | null, string]`
+  = note: TypeScript allows this, but other code still sees `x` as `[T, string]`: storing another value into it through the `[T | null, string]` would break that
+  = note: convert a copy instead: `[x[0], x[1]]` (a new `[T | null, string]`)
+exit 1

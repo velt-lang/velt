@@ -1,0 +1,15 @@
+p1.velt:2:15: error: cannot find class `TransformStream` in this scope
+
+p1.velt:2:59: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p1.velt:2:62: error: type annotations needed for parameter `c`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p1.velt:4:9: error: no method named `pipeThrough` found for type `ReadableStream<string>`
+
+p1.velt:4:35: error: cannot find class `WritableStream` in this scope
+
+p1.velt:4:66: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

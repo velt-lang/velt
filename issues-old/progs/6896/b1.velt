@@ -1,0 +1,13 @@
+const K = 7;                       // edited to 8
+function version(): number { return 5; }   // edited to 6
+async function report(): Promise<string> {
+  const out: string[] = [];
+  out.push("plain " + [1, 2, 3].map((x) => x * K).join());
+  return out.join();
+}
+let last = -1;
+function tick(): void {
+  const v = version();
+  if (v !== last) { last = v; report().then((r) => { console.log(v, r); }); }
+}
+setInterval(() => { tick(); }, 1);

@@ -1,0 +1,4 @@
+const c = new AbortController();
+c.abort("user-cancel");
+console.log(c.signal.reason === "user-cancel");
+try { c.signal.throwIfAborted(); } catch (e) { console.log(e === "user-cancel", typeof e); }

@@ -1,0 +1,5 @@
+function callOn(o: any, name: string, a: any): any {
+  return o[name](a);
+}
+const p: any = new Proxy([3, 1, 2] as any, {});
+console.log(callOn(p, "pu" + "sh", 4)); // Node: 4

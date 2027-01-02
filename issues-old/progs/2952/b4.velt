@@ -1,0 +1,13 @@
+import { component } from 'sigx';
+import { getQuote } from '../api.server';
+
+export const QuoteDyn = component((ctx) => {
+    const quote = ctx.signal('click for wisdom');
+    const asked = ctx.signal(0);
+    const props: Record<string, any> = {};
+    props['onClick'] = async () => {
+        quote.value = await getQuote(asked.value);
+        asked.value++;
+    };
+    return () => <p>{quote.value}{Object.keys(props).length}</p>;
+});

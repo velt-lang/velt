@@ -1,0 +1,4 @@
+p1.velt:6:30: error: an `Object.freeze` result converted to a dynamic type, in a program that assigns a field through `any`, is not supported yet
+  --> p1.velt:5:13: assigned here
+  = note: Node refuses a write to a frozen object, and Velt can't tell at run time that a value is one: pass it where a `Readonly<T>` is expected
+exit 1

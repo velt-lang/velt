@@ -1,0 +1,2 @@
+function f(v: any) { const a = [{ a: 1 }, v]; console.log(a.length); }
+f(2);

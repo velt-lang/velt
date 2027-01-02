@@ -1,0 +1,2 @@
+p2.velt:1:62: error: `JSON.stringify` of a value that may be `undefined` (Node returns `undefined`, not a string) is not supported yet
+exit 1

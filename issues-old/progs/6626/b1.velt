@@ -1,0 +1,21 @@
+interface Ctx {
+  url: string;
+  status(code: number): void;
+  locals: Record<string, unknown>;
+}
+function merge(enclosing: Partial<Ctx>, incoming: Partial<Ctx>): Partial<Ctx> {
+  const merged: Partial<Ctx> = Object.create(enclosing);
+  for (const key of Object.keys(incoming) as (keyof Ctx)[]) {
+    const value: unknown = incoming[key];
+    if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
+  }
+  merged.locals = incoming.locals ?? enclosing.locals ?? {};
+  return merged;
+}
+let code = 0;
+const outer: Partial<Ctx> = { url: "/a", status(c: number) { code = c; }, locals: { a: 1 } };
+const m = merge(outer, { url: "/b" });
+m.status!(404);
+console.log(m.url, code, Object.keys(m).join(","));
+outer.url = "/c";
+console.log(Object.create(outer).url);

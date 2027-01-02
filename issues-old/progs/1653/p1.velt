@@ -1,0 +1,6 @@
+function ctorOf(value: unknown): unknown { if (!value || typeof value !== "object") return undefined; return value.constructor; }
+const p = new Proxy(new Map<string, number>() as any, {});
+console.log(ctorOf(p) === Map);
+function key(): string { return "constructor"; }
+const r: any = { a: 1 };
+console.log(r[key()] === Object, (new Map<string, number>() as any)[key()] === Map);

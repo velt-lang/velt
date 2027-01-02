@@ -1,0 +1,3 @@
+b4.velt:1:13: error: cannot convert to or from JSON: `{ a: f64; p: Promise<f64> }` contains `Promise<f64>`, which has no JSON form
+  = note: JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, `Map<string, T>`, structs, classes and object literals of those, and `JsonValue`
+exit 1

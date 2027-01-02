@@ -1,0 +1,5 @@
+const t: [number, string] = [1, "a"]; const a: any = t; a[0] = 5; console.log(a[0], t[0]);
+const g: any = { get toString() { return () => "got"; } }; console.log(String(g));
+const h: Function = function (x: number) { return x + 1; }; console.log(h.call(null));
+const xs: any = [1, 2, 3]; console.log(xs.slice(1), xs.map((x: number) => x * 2));
+const p = Promise.resolve(1); console.log(await p.then(async () => 1, async () => "x"));

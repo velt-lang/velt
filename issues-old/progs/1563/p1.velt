@@ -1,0 +1,2 @@
+interface D { d(): string } class C implements D { d() { return "d"; } }
+function f<K extends D>(k: K): D { return k as D; } console.log(f(new C()).d());

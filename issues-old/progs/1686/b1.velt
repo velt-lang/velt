@@ -1,0 +1,13 @@
+async function f(): Promise<string> { return "x"; }
+function track(s: Set<Promise<string, Error>>, p: Promise<string, Error>): boolean {
+  if (s.has(p)) return false;
+  s.add(p);
+  return true;
+}
+async function main() {
+  const s = new Set<Promise<string, Error>>();
+  const p = f();
+  console.log(track(s, p), track(s, p), s.size);
+  console.log(await p);
+}
+main();

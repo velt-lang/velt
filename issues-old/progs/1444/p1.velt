@@ -1,0 +1,5 @@
+class Item { constructor(public n: number) {} }
+class Registry { constructor(private ctor: new (n: number) => Item) {} make(n: number) { return new this.ctor(n); } owns(v: unknown) { return v instanceof this.ctor; } }
+const r = new Registry(Item); const i = r.make(3); console.log(i.n, r.owns(i), r.owns({}));
+const list: (new (n: number) => Item)[] = [Item]; console.log(new list[0](4).n); function pick() { return Item; } console.log(new (pick())(3).n);
+class Ex { static d = "deps"; } console.log(Ex.length, Item.name); const C = Item; console.log(new C(9).n, [Item, C].length); console.log(Item, [Item]);

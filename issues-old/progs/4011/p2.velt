@@ -1,0 +1,5 @@
+async function main() {
+  const r = await Promise.all([Promise.resolve(1), Promise.resolve(undefined) as Promise<void>]);
+  console.log(r);
+}
+main();

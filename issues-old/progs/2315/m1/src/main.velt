@@ -1,0 +1,13 @@
+import { serve } from "velt/net/http/server";
+import { listen } from "velt/net";
+async function hello(req: Request): Promise<Response> { return new Response("hi"); }
+async function main() {
+  let bad = 0;
+  for (let i = 0; i < 3000; i++) {
+    const s = await serve({ port: 0 }, hello);
+    const port = s.port;
+    s.close();
+    try { const l = await listen(`127.0.0.1:${port}`); l.close(); } catch (e) { bad++; }
+  }
+  console.log("failures", bad);
+}

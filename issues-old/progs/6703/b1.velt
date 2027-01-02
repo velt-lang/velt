@@ -1,0 +1,5 @@
+const f = (n: number = 9) => n;
+const mk: any = () => f;
+const less = mk() as () => number;
+const more: (n: number) => number = less;
+console.log(more(5)); // Node: 5. Velt prints 9

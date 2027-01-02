@@ -1,0 +1,6 @@
+p2.velt:1:93: error: mismatched types
+  = note: expected () => Promise<void>, found (void) => void
+
+p2.velt:5:45: error: mismatched types
+  = note: expected () => Promise<void>, found (void) => void
+exit 1

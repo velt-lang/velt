@@ -1,0 +1,4 @@
+function inc(k: number): number { return k + 1; }
+function either(f: (k: number) => number, w: boolean): (k: number) => number { if (w) return (k: number) => f(k); return f; }
+console.log(either(inc, false) === inc);
+const s = new Set<(k: number) => number>(); s.add(inc); s.add(either(inc, false)); console.log(s.size, s.has(inc));

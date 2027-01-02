@@ -1,0 +1,38 @@
+// velt/net/http (internal): `LentValue`, whether an object lent to other functions came back.
+
+import {
+  addressLoad,
+  rawAlloc,
+  rawFree,
+  slotSize,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+
+/**
+ * For a server: how many references its task holds to `value`, an object of a class. More after a
+ * function returned than before it was called: something of the program still has the object. The
+ * maker keeps `value` for as long as it asks; another task's copy is an object of its own.
+ */
+export class LentValue<T> {
+  // The address of the object: its count is the word before it.
+  #object: usize = 0;
+
+  constructor(value: T) {
+    const at = rawAlloc(slotSize<T>());
+    // SAFETY: a fresh block of a `T`'s size, which holds a reference to the object until that is taken
+    // out again; the block is freed empty.
+    unsafe {
+      slotStore<T>(at, value);
+      this.#object = addressLoad<usize>(at);
+      const back = slotTake<T>(at);
+      rawFree(at, slotSize<T>());
+    }
+  }
+
+  /** The object's count of references. */
+  references(): u64 {
+    // SAFETY: the maker holds the object, so its header is there, and only this task changes it.
+    return unsafe { addressLoad<u64>(this.#object - 8) };
+  }
+}

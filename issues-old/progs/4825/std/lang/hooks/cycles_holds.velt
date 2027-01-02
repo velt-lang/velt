@@ -1,0 +1,104 @@
+// velt/lang/hooks (internal): the holds on a tracked set's collections (`cycles.hold` of velt/mem;
+// docs/internals/design/cycles.md "A collection in steps").
+//
+// Each hold is a record of its own in its set's list (`TS_HOLDS`), with the growth it allows. While
+// several are on, a collection is held off as long as one of them wants it, so what one allows never
+// cuts another one short, and nothing of a hold is left when it ends, in whatever order they do.
+//
+// A hold may end on another task or thread than the one it holds, whose set nobody else may
+// touch: its end is a mark in the record, and the owner takes marked records out of its list when
+// it begins another hold or asks (`heldOff`). When the owner's set goes first, the end of the hold
+// frees the record. The end on the owner itself takes the record out at once, so a program with a
+// hold in every frame keeps none, also when no collection is ever due.
+
+import { addressAtomicLoad, addressAtomicRmw } from "velt/lang/intrinsics";
+import { alloc, free, ld, st } from "./weak_mem";
+import { TS_HOLDS } from "./cycles_roots";
+
+// A record: the next one, the joins that make a collection run in spite of the hold, its state, and
+// the set.
+const H_NEXT: usize = 0;
+const H_GROWTH: usize = 8;
+const H_STATE: usize = 16;
+const H_SET: usize = 24;
+const HOLD: usize = 32;
+
+// A record's state is 0 while the hold is on.
+/** The hold ended: the owner of the list frees the record. */
+const ENDED: u64 = 1;
+/** The list is gone: the end of the hold frees the record. */
+const ALONE: u64 = 2;
+
+/** Holds off the collections of `set` until `growth` objects joined it, or `endHold`: the record. */
+export function beginHold(set: usize, growth: usize): usize {
+  // Takes out those that other tasks ended.
+  heldOff(set, 0);
+  const h = alloc(HOLD);
+  st(h + H_NEXT, ld(set + TS_HOLDS));
+  st(h + H_GROWTH, growth);
+  st(h + H_SET, set);
+  st(set + TS_HOLDS, h);
+  return h;
+}
+
+/** The state of record `h`, which is in a list of the running owner's or not freed yet. */
+function stateOf(h: usize): u64 {
+  // SAFETY: a word of the record, which only the list's owner frees while it is in one.
+  return unsafe { addressAtomicLoad<u64>(h + H_STATE, "acquire") };
+}
+
+/** Makes `state` the state of record `h`; the one before. */
+function mark(h: usize, state: u64): u64 {
+  // SAFETY: a word of the record, which is freed by the second of its two marks only.
+  return unsafe { addressAtomicRmw<u64>(h + H_STATE, "exchange", state, "acqrel") };
+}
+
+/** Ends hold `h` (once), on any task; `own`: the running owner's set (0: none). */
+export function endHold(h: usize, own: usize): void {
+  // Not `ALONE`: the record is in the list of `own`, not of a set that was at its address before.
+  if (own !== 0 && ld(h + H_SET) === own && stateOf(h) !== ALONE) {
+    let at = own + TS_HOLDS;
+    while (ld(at) !== h) {
+      at = ld(at) + H_NEXT;
+    }
+    st(at, ld(h + H_NEXT));
+    free(h);
+    return;
+  }
+  if (mark(h, ENDED) === ALONE) {
+    free(h);
+  }
+}
+
+/**
+ * Is a collection of `set` held off, with `joined` objects since the last one? The records of holds
+ * that other tasks ended are freed.
+ */
+export function heldOff(set: usize, joined: usize): bool {
+  let held = false;
+  let at = set + TS_HOLDS;
+  let h = ld(at);
+  while (h !== 0) {
+    if (stateOf(h) === ENDED) {
+      st(at, ld(h + H_NEXT));
+      free(h);
+    } else {
+      held = held || joined < ld(h + H_GROWTH);
+      at = h + H_NEXT;
+    }
+    h = ld(at);
+  }
+  return held;
+}
+
+/** `set` goes: its records are left to the ends of their holds. */
+export function dropHolds(set: usize): void {
+  let h = ld(set + TS_HOLDS);
+  while (h !== 0) {
+    const next = ld(h + H_NEXT);
+    if (mark(h, ALONE) === ENDED) {
+      free(h);
+    }
+    h = next;
+  }
+}

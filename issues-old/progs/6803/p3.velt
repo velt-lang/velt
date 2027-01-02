@@ -1,0 +1,6 @@
+interface Ctx { later(): Promise<number> }
+class Bad implements Ctx { async later(): Promise<number> { throw new Error("no"); } }
+interface P { later?: () => Promise<number> }
+function mk(c: Ctx): P { return { later: c.later }; }
+async function go() { try { await mk(new Bad()).later!(); } catch (e) { console.log(String(e)); } }
+go();

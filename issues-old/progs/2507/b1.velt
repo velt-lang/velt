@@ -1,0 +1,14 @@
+async function task(t: i64): Promise<i64> {
+  for (let i: i64 = 0; i < 20000; i++) {
+    console.error("task", t, "line", i);
+  }
+  return t;
+}
+
+const ps: Promise<i64>[] = [];
+for (let t: i64 = 0; t < 8; t++) {
+  ps.push(spawn(task(t)));
+}
+for (const p of ps) {
+  await p;
+}

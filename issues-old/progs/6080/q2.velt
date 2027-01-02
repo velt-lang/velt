@@ -1,0 +1,2 @@
+function f(n: number, { digits = 2, unit = "" } = {}) { return n.toFixed(digits) + unit; }
+console.log(f(1));

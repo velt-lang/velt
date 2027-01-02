@@ -1,0 +1,209 @@
+// velt/lang/hooks (internal): classes as plain values (velt_sema `body/expr/ctor_objects.rs`,
+// #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
+
+import { anyHasOwn } from "./any_object";
+import { panicKeyText } from "./panic";
+import { anyIsPromise, noteStdUse, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { byteSlice } from "velt/lang/string/byte_slice";
+
+/**
+ * The element type of the rest parameter of a class object's function type (velt_sema
+ * `ctor_objects.rs`), which tells velt_vir how to print it (`format.rs`): `string` for the
+ * objects `classObject` makes, `boolean` for `classObjectStatics`'s, `string[]` for
+ * `classObjectMethods`'s (class_statics.velt), `number` for the `Number` kind's. Never made.
+ */
+export class ClassMarker<T> {
+  private kept: T | undefined = undefined;
+}
+
+/**
+ * A call of a class's object without `new` (`x.constructor`, or a class read as a plain value):
+ * Node's `TypeError`, `msg`.
+ */
+export function classCall(msg: string): never {
+  panic(msg);
+}
+
+/**
+ * A call of a class's object through `any` (`pc(1)`, also of a proxy of one): Node's `TypeError`,
+ * the message `msg` (a string) without its `TypeError: ` (velt_vir `any_not_fn.rs`), thrown
+ * where a `catch` of the caller takes it; so is that of a call that is not supported yet.
+ * Cold: its callers' code around the call stays their hot code's (#4712).
+ */
+@cold
+export function classCallError(msg: any): void {
+  const m = msg as string;
+  const n = strByteLen(m) as u64;
+  // "TypeError: "
+  const named = n > 11 && strByteAt(m, 0) == 84 && strByteAt(m, 4) == 69 && strByteAt(m, 9) == 58;
+  throw new TypeError(named ? byteSlice(m, 11, n, (m.length as u64) - 11) : m);
+}
+
+/**
+ * `throw new TypeError(before + key + after)`, `key` as a message shows it: a write that a proxy's
+ * trap or a frozen object refuses (velt_vir `any_not_fn.rs` `throw_type_error_key`). Cold: a
+ * function with many such writes stays small enough to be inlined. It gives an `any` it never
+ * makes: a hook whose signature has one is checked only in a program that holds an `any`.
+ */
+@cold
+export function keyTypeError(before: string, key: string, after: string): any {
+  throw new TypeError(before + panicKeyText(key) + after);
+}
+
+/** `throw new TypeError(…)` of `key in v` where `v` is no object (velt_vir `any_proto_key.rs`). Cold. */
+@cold
+export function inTypeError(key: string, v: any): any {
+  let shown = v === null ? "null" : v === undefined ? "undefined" : "a symbol";
+  if (typeof v === "string") {
+    shown = v as string;
+  } else if (typeof v === "number") {
+    shown = `${v as number}`;
+  } else if (typeof v === "boolean") {
+    shown = `${v as boolean}`;
+  }
+  // A well-known symbol's key is named as its member is: `[Symbol.iterator]`. (By bytes, as above.)
+  const n = strByteLen(key) as u64;
+  const known =
+    n > 9 && strByteAt(key, 0) == 91 && strByteAt(key, 1) == 83 && strByteAt(key, 7) == 46;
+  const name = known ? `Symbol(${byteSlice(key, 1, n - 1, n - 2)})` : panicKeyText(key);
+  throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${shown}`);
+}
+
+/**
+ * `throw new TypeError(msg)`: what is done with an `any` that Node refuses (velt_vir `any_not_fn.rs`
+ * `throw_type_error`). Its result is never given: a program without an `any` has no code for this,
+ * and makes the error of a check of its own in place. Cold, as `keyTypeError`.
+ */
+@cold
+export function textTypeError(msg: string): any {
+  throw new TypeError(msg);
+}
+
+/**
+ * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
+ * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
+ * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,
+ * `printed` (`format.rs`), `msg` and `name` (`fn_shapes.rs`).
+ */
+export function classObject(
+  printed: string,
+  msg: string,
+  name: string,
+): (...m: ClassMarker<string>[]) => any {
+  return (...m: ClassMarker<string>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+  );
+}
+
+/**
+ * `classObject` for a class with static fields or accessors, which Node prints after its name:
+ * printing it stops with a `TypeError` saying it is not supported yet (`format.rs`). `ask` answers
+ * for the class's static members (class_statics.velt).
+ */
+export function classObjectStatics(
+  printed: string,
+  msg: string,
+  name: string,
+  ask: any,
+): (...m: ClassMarker<boolean>[]) => any {
+  noteStdUse("classStatics");
+  return (...m: ClassMarker<boolean>[]): any => classCall(
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
+  );
+}
+
+/**
+ * `new f(args)` of an `any` `f` (velt_sema `ctor_any.rs`), once `f` and the arguments are
+ * evaluated, when `f` holds none of the program's classes: Node's `TypeError` (`text` is how the
+ * program wrote `f`).
+ */
+export function anyNew(f: any, text: string): any {
+  throw new TypeError(`${text} is not a constructor`);
+}
+
+/**
+ * `new f(args)` of an `any` `f` holding class `name`, which those arguments can't construct.
+ */
+export function anyNewClass(name: string): any {
+  throw new TypeError(
+    `\`new\` of class \`${name}\` held as \`any\` with these arguments is not supported yet (#4041)`,
+  );
+}
+
+/**
+ * `v.constructor` of an `any` (or `object`) `v` that holds no class instance: its kind's object
+ * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function,
+ * `p` a promise).
+ */
+export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any, p: any): any {
+  if (v === undefined || v === null) {
+    panic(
+      `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
+    );
+  }
+  if (Array.isArray(v)) {
+    return a;
+  }
+  const t = typeof v;
+  if (t === "number") {
+    return n;
+  }
+  if (t === "string") {
+    return s;
+  }
+  if (t === "boolean") {
+    return b;
+  }
+  if (t === "function") {
+    return f;
+  }
+  if (anyIsPromise(v)) {
+    return p;
+  }
+  if (t === "object") {
+    // An own `constructor` property comes first, as in JavaScript.
+    return anyHasOwn(v, "constructor") ? v["constructor"] : o;
+  }
+  panic(`TypeError: \`constructor\` of a ${t} through \`any\` is not supported yet (#926)`);
+}
+
+/**
+ * `r.constructor` of an `any` holding a record: its own `constructor` key's value, else `o`
+ * (`Object`'s object), and `undefined` for one `Object.create(null)` made.
+ */
+export function anyRecordCtor(r: any, o: any): any {
+  if (Object.hasOwn(r, "constructor")) {
+    // An own `constructor` key comes first, as in JavaScript.
+    return r["constructor"];
+  }
+  if (anyNullProto(r)) {
+    return undefined;
+  }
+  return o;
+}
+
+/**
+ * `v.constructor` of an `any` `v` without an own `constructor` property: sema writes the
+ * dispatch over the program's classes (velt_sema `ctor_objects.rs`) into this body, once.
+ */
+export function anyConstructor(v: any): any {
+  return v.constructor;
+}
+
+/** Is the record `r` (held by an `any`) one `Object.create(null)` made, with no prototype? */
+export function anyNullProto(r: any): boolean {
+  return !("__proto__" in r);
+}
+
+/** `v.constructor` of an instance of class `name` declared in a function. */
+export function anyCtorLocal(name: string): any {
+  panic(
+    `TypeError: \`constructor\` of an instance of \`${name}\`, a class declared in a function, is not supported yet (#926)`,
+  );
+}
+
+/** `v.constructor` of an instance of standard library class `name`, which JavaScript doesn't name. */
+export function anyCtorUnsupported(name: string): any {
+  panic(`TypeError: \`constructor\` of a ${name} through \`any\` is not supported yet (#926)`);
+}

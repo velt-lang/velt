@@ -1,0 +1,386 @@
+// velt/lang/hooks (internal): the stall monitor of the executor in Velt (sched.velt, #2649 step
+// 3), a thread of its own (an `@export`ed function started like a worker), ported in #2706 from
+// the runtime's executor (its monitor.rs; that executor was deleted in #2649 D1).
+//
+// A worker that makes no progress holds back everything queued on it: a task that runs on without
+// returning from its poll (or waits in it for module state another poll holds), or a worker the OS
+// took off its core. The monitor ticks every `TICK`
+// while some worker is awake (every `LAZY_NAP` ticks while only a lazy worker 0 runs); a worker
+// that started no poll for `STALL_TICKS` ticks while work waits has its inbox and half of its queue
+// moved to another worker, a sleeping one if there is one, which becomes their home; when every
+// other worker is stalled too (or there is no other), a spare worker starts and takes them (up to
+// `SPARES`, which stay workers from then on and are not counted by `workerCount()`). Pinned tasks
+// and tasks anchored to their worker stay.
+// `VELT_RESCUE=0` turns the rescue off (for counting instructions: then nothing depends on how
+// the OS schedules the threads). With one worker (`VELT_THREADS=1`) the rescue is off unless
+// `VELT_RESCUE=1`: then there is no monitor thread at all, and a poll that runs on holds back the
+// rest, as in Node and on `main`'s one-worker executor (sched_workers.velt `rescues`).
+//
+// The monitor also starts spawned tasks that wait behind a sibling that computes: a worker that
+// starts the first poll of a spawned task with fresh tasks behind it says so (`E_WATCH`), and
+// the monitor checks it every `FAST_TICK` while it does; once that one poll has lasted a fast
+// tick, the fresh tasks go to sleeping workers, one each. A watch wakes the monitor from its nap
+// (a hurry) until `HURRY_LIMIT` such wakes in a row moved nothing.
+//
+// A stalled worker's reactor gets a turn first (its sockets' events, `io.turnFor`), as the
+// runtime's monitor does; unlike the runtime's, the monitor does not fire the worker's timers:
+// its timer block is no other thread's, so a task waiting for a stalled worker's sleep waits for
+// the worker (such tasks are anchored to it: sched_task.velt `ANCHORED`). Node's timers are the
+// process's (sched_order.velt): the workers that park move their order on, and a task waiting
+// for its turn is rescued as any other.
+
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import { exportedAddress, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as r from "#reactor";
+import * as th from "#sched-thread";
+import * as dbg from "./sched_debug";
+import * as fl from "./sched_foreign_loop";
+import * as io from "./sched_io";
+import * as lk from "./sched_lock";
+import * as m from "./sched_mem";
+import * as mod from "./sched_module";
+import * as lazy from "./sched_monitor_lazy";
+import * as ms from "./sched_monitor_sleep";
+import * as ld from "./sched_lead";
+import * as rx from "./sched_relax";
+import * as q from "./sched_queue";
+import * as rs from "./sched_monitor_rescue";
+import * as rb from "./sched_rescue_back";
+import * as sp from "./sched_spread";
+import * as st from "./sched_stats";
+import * as tq from "./sched_take";
+import * as t from "./sched_task";
+import * as workers from "./sched_workers";
+import * as ta from "./sched_turn_ack";
+import { nameThread } from "./thread_name";
+
+/** The monitor's tick (nanoseconds). */
+const TICK: usize = 1000000;
+/** How often it checks a watched first poll (nanoseconds). */
+const FAST_TICK: usize = 50000;
+/**
+ * The ticks a nap lasts while only a lazy worker 0 runs, unwatched (`napsLong`): the monitor
+ * compares worker 0's snapshot that often (sched_monitor_lazy.velt `lazyDuties`), and the tick
+ * count (`E_TICKS`) advances by as many, so ticks keep their length in time. A stall is seen
+ * within two such naps, then watched tick by tick until the rescue: about 9 ms at worst from the
+ * poll's start to the rescue (3 with a tick per nap).
+ */
+const LAZY_NAP: usize = 4;
+/** Ticks without a new task poll after which a worker counts as stalled. */
+export const STALL_TICKS: usize = 2;
+/** Hurried wakes in a row that moved nothing, after which watches stop hurrying. */
+const HURRY_LIMIT: usize = 4;
+/** Workers beyond the configured ones, started when every worker is stalled with work waiting. */
+export const SPARES: usize = 4;
+/** `E_WATCH`: the monitor has seen this poll once; the tasks queued before it. */
+const SEEN: usize = 0x80000000;
+const WATCHED: usize = 0x7fffffff;
+
+/** Starts the monitor thread for worker 0's block `g`: whether it started. */
+export function start(g: usize): bool {
+  // SAFETY: `monitorMain` is `@export`ed as `void* f(void*)`, what `pthread_create` calls.
+  const f = unsafe { exportedAddress(monitorMain) };
+  return th.start(f, g);
+}
+
+@cExport("std_sched_monitor")
+function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
+  if (stdUsed("spawns")) {
+    const g = m.addr(arg);
+    nameThread("velt-monitor");
+    // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
+    m.swap(g + t.E_MON_IO, io.openBare());
+    let nextTick = sp.now() + TICK;
+    let lastPass = sp.now();
+    let idleHurries: usize = 0;
+    // The ticks until `nextTick` (`LAZY_NAP` while only a lazy worker 0 runs, unwatched).
+    let step: usize = 1;
+    // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
+    let close = false;
+    while (true) {
+      if (ms.allParked(g) && !ld.unled(g)) {
+        if (m.ld(g + t.E_RESCUE) !== 0 && rx.idleDuties(g)) {
+          // Spares asked to retire: their answers come within a tick.
+          nap(g, TICK);
+          continue;
+        }
+        ms.sleepWhileParked(g);
+        nextTick = sp.now() + TICK;
+        step = 1;
+        continue;
+      }
+      // Slow mode published before the last look at the watches: a watch stored after it sees
+      // `E_MON_FAST` clear and hurries.
+      let fast = watching(g);
+      m.store32(g + t.E_MON_FAST, fast ? 1 : 0);
+      if (!fast && watching(g)) {
+        fast = true;
+        m.store32(g + t.E_MON_FAST, 1);
+      }
+      const n0 = sp.now();
+      const untilTick = nextTick > n0 ? nextTick - n0 : 0;
+      if (nap(g, fast && untilTick > FAST_TICK ? FAST_TICK : untilTick)) {
+        idleHurries++;
+        if (idleHurries >= HURRY_LIMIT) {
+          m.store32(g + t.E_MON_CALM, 1);
+        }
+      }
+      const nw = sp.now();
+      // Passes a fast tick apart at least: a poll seen twice has lasted that long.
+      if (nw - lastPass >= FAST_TICK) {
+        lastPass = nw;
+        if (startFresh(g) > 0) {
+          idleHurries = 0;
+          m.store32(g + t.E_MON_CALM, 0);
+        }
+      }
+      if (nw < nextTick) {
+        continue;
+      }
+      const ticks = m.load(g + t.E_TICKS) + step;
+      m.swap(g + t.E_TICKS, ticks);
+      ld.tick(nw as u64);
+      close = false;
+      if (m.ld(g + t.E_RESCUE) !== 0 && !rx.relaxDuties(g, ticks)) {
+        if (m.load(g + t.E_LAZY) !== 0) {
+          close = lazy.lazyDuties(g, ticks);
+        }
+        stallDuties(g, ticks);
+      }
+      step = !close && napsLong(g) ? LAZY_NAP : 1;
+      nextTick = nw + TICK * step;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Does the monitor nap `LAZY_NAP` ticks: only worker 0 has started, lazy and not yet rescued
+ * (`E_LAZY` `LAZY_WATCH`), so `lazyDuties` is its only duty (no worker to watch, relax or rescue
+ * besides). Worker 0 stores nothing for it: the snapshot `lazyDuties` compares is the one it keeps.
+ */
+function napsLong(g: usize): bool {
+  return m.load(g + t.E_STARTED) === 1 && m.load(g + t.E_LAZY) === t.LAZY_WATCH;
+}
+
+/** Wakes the monitor if it sleeps (a worker woke up: its polls need watching). */
+export function kick(g: usize): void {
+  if (m.load32(g + t.E_MON_ASLEEP) === 1 && m.cas32(g + t.E_MON_ASLEEP, 1, 0) === 1) {
+    r.wordWake(g + t.E_MON_ASLEEP);
+  }
+}
+
+/** Sleeps `ns` nanoseconds or until a worker hurries it: whether one did. */
+function nap(g: usize, ns: usize): bool {
+  if (ns >= 1000 && m.load32(g + t.E_MON_HURRY) === 0) {
+    r.wordWaitFor(g + t.E_MON_HURRY, 0, (ns / 1000) as u32);
+  }
+  return m.and32(g + t.E_MON_HURRY, 0) !== 0;
+}
+
+/** Cuts the monitor's nap short unless it checks watches often already. */
+function hurry(g: usize): void {
+  if (m.load32(g + t.E_MON_FAST) === 0 && m.or32(g + t.E_MON_HURRY, 1) === 0) {
+    r.wordWake(g + t.E_MON_HURRY);
+  }
+}
+
+/**
+ * Worker `e` starts the first poll of a spawned task (its poll number `polls`) with `behind`
+ * tasks in its second queue, some fresh: published for the monitor, which checks it soon,
+ * unless no other worker sleeps (none could start them). Whether it did.
+ */
+@noInline
+export function watch(e: usize, polls: usize, behind: usize): bool {
+  const g = t.main();
+  if (sp.sleepingHelper(e) === 0 && !sp.canStart()) {
+    return false;
+  }
+  const word = ((polls & 0xffffffff) << 32) | (behind > WATCHED ? WATCHED : behind);
+  m.swap(e + t.E_WATCH, word);
+  if (m.load32(g + t.E_MON_CALM) === 0) {
+    hurry(g);
+  }
+  return true;
+}
+
+/** Does a started worker run a watched poll that sleeping ones could help with? */
+function watching(g: usize): bool {
+  const n = m.load(g + t.E_STARTED);
+  let watched = false;
+  // A worker not started yet helps as a sleeping one does (sched_workers.velt `startNext`).
+  let sleeping = sp.canStart();
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    const parked = m.load32(w + t.E_PARK) === 1;
+    if (parked) {
+      sleeping = true;
+    } else if (m.load(w + t.E_WATCH) !== 0) {
+      watched = true;
+    }
+  }
+  return watched && sleeping;
+}
+
+/**
+ * The pass over the watches: marks a watched poll seen, and when it was seen at the last pass
+ * already (the same poll, on for a fast tick), hands the fresh tasks that waited behind it to
+ * sleeping workers, one each. How many it moved.
+ */
+function startFresh(g: usize): usize {
+  const n = m.load(g + t.E_STARTED);
+  let moved: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    const word = m.load(w + t.E_WATCH);
+    if (word === 0 || m.load32(w + t.E_PARK) === 1) {
+      continue;
+    }
+    if ((word & SEEN) === 0) {
+      m.cas(w + t.E_WATCH, word, word | SEEN);
+      continue;
+    }
+    // With the workers not started yet, which start for them (`sp.helperOrNew`).
+    let helpers: usize = m.ld(g + t.E_COUNT) > n ? m.ld(g + t.E_COUNT) - n : 0;
+    for (let j: usize = 0; j < n; j++) {
+      if (j !== i && m.load32(t.worker(j) + t.E_PARK) === 1) {
+        helpers++;
+      }
+    }
+    // Not waiting on the worker: one that holds its queue is between polls.
+    if (helpers === 0 || !q.tryLock(w)) {
+      continue;
+    }
+    // Still the same poll: done with it either way.
+    if (m.cas(w + t.E_WATCH, word, 0) !== word) {
+      m.store32(w + t.E_QLOCK, 0);
+      continue;
+    }
+    const moving = ta.rescueStarts(g);
+    let k = q.reverse(tq.takeFresh(w, word & WATCHED, helpers));
+    m.store32(w + t.E_QLOCK, 0);
+    // Those no sleeping worker takes go back at once, in order (sched_rescue_back.velt).
+    let back: usize = 0;
+    while (k !== 0) {
+      const next = m.ld(k + t.T_NEXT);
+      const h = sp.helperOrNew(w);
+      if (h !== 0) {
+        rb.handOver(h, k, moving);
+      } else {
+        m.st(k + t.T_NEXT, back);
+        back = k;
+      }
+      moved++;
+      k = next;
+    }
+    rb.sendBackAll(w, back, moving);
+    ta.rescueEnds(g, moving);
+  }
+  return moved;
+}
+
+/** The monitor's tick `now`: the rescue of each stalled worker. */
+function stallDuties(g: usize, now: usize): void {
+  let i: usize = 0;
+  // A spare started for one worker serves the next in the same tick (it is not stalled).
+  while (i < m.load(g + t.E_STARTED)) {
+    const w = t.worker(i);
+    // A lazy worker 0 has its own duties (`lazyDuties`); a retired spare runs nothing
+    // (sched_relax.velt).
+    if (
+      stalled(w, now) &&
+      (w !== g || m.load(g + t.E_LAZY) === 0) &&
+      (m.load32(w + t.E_RETIRED) & t.R_AWAY) === 0 &&
+      computing(w)
+    ) {
+      rs.rescueOf(g, w, now);
+    }
+    i++;
+  }
+}
+
+/**
+ * Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`; not worker 0 out in a
+ * foreign loop, which waits there (sched_foreign_loop.velt `away`), read first: worker 0 notes
+ * its progress before it is back.
+ */
+export function stalled(w: usize, now: usize): bool {
+  return !fl.away(w) && m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS;
+}
+
+/**
+ * Stalled worker `w` computes: its thread ran `STALL_CPU` since the monitor first saw it stalled
+ * (a tick before at least), not a worker the OS took off its core, which a spare would only make
+ * wait longer on a loaded machine. The first look takes the reading (false then), unless the
+ * thread has no clock (`#reactor` `threadCpu`): stalled as the ticks say. So is one that waits for
+ * the module lock (`E_LOCK_WAIT`), which uses no CPU time until the poll that holds it ends: the
+ * tasks queued behind it need not wait for that poll (#5785).
+ */
+function computing(w: usize): bool {
+  if (m.load32Relaxed(w + mod.E_LOCK_WAIT) !== 0) {
+    return true;
+  }
+  const c = m.ld(w + t.E_CPU);
+  if (c === 0) {
+    return true;
+  }
+  const cpu = r.threadCpu(c as u64) as usize;
+  const seen = m.ld(w + t.E_PROGRESS) + 1;
+  if (m.ld(w + t.E_STALL_SEEN) !== seen) {
+    m.st(w + t.E_STALL_SEEN, seen);
+    m.st(w + t.E_STALL_CPU, cpu);
+    return false;
+  }
+  return cpu - m.ld(w + t.E_STALL_CPU) >= STALL_CPU;
+}
+
+/**
+ * The CPU time a stalled worker's thread runs between the monitor's first look and a later one
+ * for its poll to count as computing (nanoseconds): three quarters of a tick.
+ */
+export const STALL_CPU: usize = 750000;
+
+/**
+ * The worker that takes the tasks of stalled worker `w` at tick `now`: the sleeping one that did
+ * least, else the awake one not stalled with the shortest queue; 0 when every other is stalled.
+ */
+export function helperFor(g: usize, w: usize, now: usize): usize {
+  const s = sp.helperOrNew(w);
+  if (s !== 0) {
+    return s;
+  }
+  const n = m.load(g + t.E_STARTED);
+  let best: usize = 0;
+  let least: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    const h = t.worker(i);
+    // Nor one whose thread is starting (sched_workers.velt `startOne`) or a spare retiring.
+    if (h === w || stalled(h, now) || (m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
+      continue;
+    }
+    const len = m.load(h + t.E_QUEUED);
+    if (best === 0 || len < least) {
+      best = h;
+      least = len;
+    }
+  }
+  return best;
+}
+
+/** Starts the next spare worker at tick `now`: its block, or 0 once all have started. */
+export function startSpare(g: usize, now: usize): usize {
+  if (m.load(g + t.E_STARTED) >= m.ld(g + t.E_COUNT) + SPARES) {
+    return 0;
+  }
+  // A second thread runs tasks: latches and join slots are locked from now on (sched_lock).
+  lk.locksOn();
+  // A configured worker not started yet comes first (sched_workers.velt `startNext`).
+  const w = workers.startNext(g, m.ld(g + t.E_COUNT) + SPARES, now, true);
+  if (w !== 0 && m.ld(w + t.E_INDEX) >= m.ld(g + t.E_COUNT)) {
+    dbg.SPARES.add(1, "relaxed");
+    st.spareStarted();
+  }
+  return w;
+}

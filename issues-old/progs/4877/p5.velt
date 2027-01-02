@@ -1,0 +1,4 @@
+function held(f: () => string throws Error): string throws RangeError {
+  return f();
+}
+console.log("x");

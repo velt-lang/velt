@@ -1,0 +1,62 @@
+// velt/lang/hooks (internal): the arguments of parameters declared `never`. The types say that no
+// call passes one, so a call has no place for it; a call through `any` (`(assertNever as unknown)
+// as (x: Shape) => string`) passes one all the same, and in JavaScript the function sees it. Such
+// a call keeps the values here (`neverPass`), and the function takes them as it starts, in
+// order (`neverArg`), as `any`: `String(x)` of a value outside its type tells what it was.
+
+import { rawAlloc, rawFree, slotStore, slotTake } from "velt/lang/intrinsics";
+
+/** The bytes a kept value takes: an `any`'s two words (rt_abi.md) and the next block's address. */
+const BLOCK: usize = 24;
+
+/** Where the next block's address is in a block. */
+const NEXT: usize = 16;
+
+/** This thread's kept values, first to last: the address of the first block, or 0. */
+const KEPT = new ThreadLocal<usize>(0);
+
+/** The value kept first, or `undefined`: a parameter the caller passed nothing for. */
+export function neverArg(): any {
+  const p = KEPT.get();
+  if (p == 0) {
+    return undefined;
+  }
+  // SAFETY: `p` is a block `neverPass` made, holding a value and the address of the next; it
+  // leaves the list here, so nothing reads it again.
+  unsafe {
+    KEPT.set(slotTake<usize>(p + NEXT));
+    const v = slotTake<any>(p);
+    rawFree(p, BLOCK);
+    return v;
+  }
+}
+
+/**
+ * Keeps `v`, an argument of the call about to be made, for `neverArg`. `first`: the call's first
+ * such argument, which drops what an earlier call left (its function took none).
+ */
+export function neverPass(v: any, first: bool): void {
+  while (first && KEPT.get() != 0) {
+    neverArg();
+  }
+  const p = rawAlloc(BLOCK);
+  // SAFETY: `p` came from `rawAlloc` with room for both; the last block of the list, found by its
+  // 0, gets its address.
+  unsafe {
+    slotStore<any>(p, v);
+    slotStore<usize>(p + NEXT, 0);
+    let last = KEPT.get();
+    if (last == 0) {
+      KEPT.set(p);
+      return;
+    }
+    while (true) {
+      const next = slotTake<usize>(last + NEXT);
+      slotStore<usize>(last + NEXT, next == 0 ? p : next);
+      if (next == 0) {
+        return;
+      }
+      last = next;
+    }
+  }
+}

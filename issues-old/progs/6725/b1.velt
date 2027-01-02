@@ -1,0 +1,11 @@
+type Item = { id: number; tag?: string };
+const proxy = new Proxy<Item>({ id: 7, tag: "i" }, {
+  deleteProperty(target: Item, key: string | symbol): boolean {
+    delete target.tag;
+    return true;
+  },
+});
+delete proxy.tag;
+console.log("tag" in proxy);
+// Node 22: false
+// Velt: panic: TypeError: deleting a property of this value through `any` is not supported yet (#823)

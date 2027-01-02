@@ -1,0 +1,4 @@
+type User = { name: string };
+const m = new Map<string, User>();
+const u = m.get("x") as User;
+if (!u) console.log("none");

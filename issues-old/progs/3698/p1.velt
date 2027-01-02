@@ -1,0 +1,2 @@
+class MyMap extends Map<string, number> {}
+console.log(new MyMap([["a", 1]]));

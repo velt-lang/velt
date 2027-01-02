@@ -1,0 +1,13 @@
+eval g
+eval h
+inspect
+toString
+I S
+eval i
+eval j
+eval k
+inspect
+toString
+inspect
+I|S I
+exit 0

@@ -1,0 +1,18 @@
+async function add(a: number, b: number = 2): Promise<string> {
+  return `add ${a + b}`;
+}
+function traps(): any {
+  return new Proxy(add as any, {
+    apply(t: any, self: any, args: any[]): any {
+      if (args.length > 9) throw new Error("many");
+      return t(...args);
+    },
+  });
+}
+const rest: any = async (...xs: any[]): Promise<string> => `rest ${xs.length}`;
+const list: any = [add, rest];
+const px: any = traps();
+async function main() {
+  console.log(await list[1](1, 2));
+}
+main();

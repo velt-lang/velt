@@ -1,0 +1,4 @@
+interface P { m(): number; d(): number { return this.m() + 1; } }
+interface C extends P { x: number; }
+const c: C = { x: 1, m() { return this.x; } };
+console.log(c.d());

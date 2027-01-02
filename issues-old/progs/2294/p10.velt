@@ -1,0 +1,4 @@
+async function step(name: string, ms: number): Promise<string> { await sleep(ms as i64); console.log(name); return name; }
+function busy(ms: number): void { const t = Date.now(); while (Date.now() - t < ms) {} }
+async function inP() { const a = step("a", 0); const b = step("b", 10); const c = step("c", 20); console.log(await Promise.race([a, b, c])); console.log("in promise"); await b; await c; }
+const q = inP(); busy(60); await q;

@@ -1,0 +1,2 @@
+const m = new Set([1]);
+const [a, b] = m; console.log(a, b);

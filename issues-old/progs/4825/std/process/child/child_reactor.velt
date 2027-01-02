@@ -1,0 +1,59 @@
+// velt/process/child (internal): the child-process functions on the executor in Velt
+// (#2649 step 4), with the names and signatures of the runtime's
+// (std/process/child/rt.velt), instead of tokio's `process`. The `std-scheduler` variant of
+// `#child-rt` (child_sched.velt) calls them by role (`hookCall`, velt_common `std_hooks.rs`), so
+// a program loads this module, and the executor with it, only when live code starts or uses a
+// child (#2882). Each passes to its OS's (`#child-os`): `posix_spawn` with the exit and the pipes
+// on the reactor on macOS and Linux (std/process/child/child_posix.velt), `CreateProcessW` with
+// the exit wait and the pipes on the blocking pool on Windows (std/process/child/
+// child_win32.velt).
+
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+import { CommandSpec } from "velt/process/child/spec";
+import * as os from "#child-os";
+import { RawOutput } from "./rt";
+
+export function childSpawn(spec: CommandSpec): IoResult<u64> {
+  return os.childSpawn(spec);
+}
+
+export function childPid(c: u64): u32 {
+  return os.childPid(c);
+}
+
+export function childExitCode(c: u64): i64 {
+  return os.childExitCode(c);
+}
+
+export async function childWait(c: u64): Promise<IoResult<i32>> {
+  return await os.childWait(c);
+}
+
+export function childKill(c: u64, signal: i32): IoStatus {
+  return os.childKill(c, signal);
+}
+
+export function childClose(c: u64) {
+  os.childClose(c);
+}
+
+export async function childRead(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
+  return await os.childRead(c, which, max);
+}
+
+export async function childReadString(c: u64, which: u32, max: u64): Promise<IoResult<string>> {
+  return await os.childReadString(c, which, max);
+}
+
+export async function childWrite(c: u64, data: string): Promise<IoStatus> {
+  return await os.childWrite(c, data);
+}
+
+export async function childCloseStdin(c: u64): Promise<IoStatus> {
+  return await os.childCloseStdin(c);
+}
+
+export async function childOutput(spec: CommandSpec, input: string): Promise<IoResult<RawOutput>> {
+  return await os.childOutput(spec, input);
+}

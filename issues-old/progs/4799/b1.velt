@@ -1,0 +1,3 @@
+const t = { then(res: (v: number) => void) { res(42); } };
+const [a] = await Promise.all([t]);
+console.log(a); // Node: 42

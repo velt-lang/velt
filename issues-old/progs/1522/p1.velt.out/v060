@@ -1,0 +1,10 @@
+p1.velt:1:54: error: method `hi` redefines a base class method
+  = note: mark it `override hi(...)`
+
+p1.velt:4:108: error: the type `Br` does not satisfy the constraint `string`
+  = note: required by `T extends string` of function `s`
+
+p1.velt:5:44: error: `an indexed access type` needs an object type; found `(string | f64)[]`
+  --> p1.velt:5:78: `first` is instantiated here
+  = note: in `first` at this instantiation: `T = (string | f64)[]`
+exit 1

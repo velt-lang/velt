@@ -1,0 +1,9 @@
+b3.velt:1:31: error: cannot find type `Holder` in this scope
+
+b3.velt:1:44: error: cannot find type `R` in this scope
+
+b3.velt:2:11: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+b3.velt:1:1: error: `main` function not found in the root module
+exit 1

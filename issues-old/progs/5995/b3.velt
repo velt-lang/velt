@@ -1,0 +1,78 @@
+export type Style = { width: f64; height: f64 };
+export type Handler = () => void;
+export type Vec3 = { x: f64; y: f64; z: f64 };
+
+/** What the attributes of <view> may be: this is all the runtime itself needs. */
+export type Own = string | f64 | bool | Style | Handler | null;
+
+/** But <mesh> takes vectors and functions that give them, so there is only this for all tags. */
+export type AttrValue = any;
+
+export type IntrinsicElements = {
+  view: { style?: Style; label?: string; value?: f64; onPress?: Handler };
+  mesh: { position?: Vec3 | (() => Vec3) };
+};
+
+export class Element {
+  readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+export type Child = Element | string | null;
+
+/** Each value of each <view>, at each render: out of the `any` again, into a second array. */
+function own(v: any): Own {
+  if (v === null || v === undefined) {
+    return null;
+  }
+  if (typeof v === "string") {
+    return v as string;
+  }
+  if (typeof v === "number") {
+    return v as f64;
+  }
+  if (typeof v === "boolean") {
+    return v as bool;
+  }
+  if (typeof v === "function") {
+    return v as Handler;
+  }
+  return v as Style;
+}
+
+function view(names: string[], values: Own[]): Element {
+  return new Element(`<view> with ${names.join()}, ${values.length} typed values`);
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: any[],
+  children: Child[],
+  key: string | null,
+): Element {
+  if (tag === "view") {
+    const typed: Own[] = [];
+    for (const v of values) {
+      typed.push(own(v));
+    }
+    return view(names, typed);
+  }
+  return new Element(`<${tag}> with ${names.join()}, ${values.length} values as any`);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element("");
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  return component(props);
+}

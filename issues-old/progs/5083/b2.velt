@@ -1,0 +1,5 @@
+const e: number[] = [1, 2];
+const x: readonly (number | string)[] = e;
+const t: (readonly (number | string)[])[] = [x];
+const v: readonly (readonly (number | string)[] | number[])[] = t;
+console.log(v[0] === t[0], v.indexOf(t[0]));

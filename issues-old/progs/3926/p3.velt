@@ -1,0 +1,5 @@
+const o: any = { get x(): number { throw new Error("g"); }, set x(v: number) { throw new Error("s"); } };
+try { try { console.log(o.x); } finally { console.log("fin"); } } catch (e) { console.log("caught", (e as Error).message); }
+try { o.x = 1; } catch (e) { console.log("caught", (e as Error).message); }
+try { o["x"] = 1; } catch (e) { console.log("caught", (e as Error).message); }
+try { console.log(o["x"]); } catch (e) { console.log("caught", (e as Error).message); }

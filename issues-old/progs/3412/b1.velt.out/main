@@ -1,0 +1,2 @@
+panic: TypeError: adopting an object with a `then` member is not supported yet (#3412) at b1.velt:8:22
+exit 101

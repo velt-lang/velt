@@ -1,0 +1,7 @@
+struct Tls { cert: string; key: string; }
+
+function show(t: Tls | undefined): void { console.log(t?.cert); }
+
+show({ cert: "C2", key: "K2" });     // compiles
+const tls = { cert: "CERT", key: "KEY" };
+show(tls);                            // error

@@ -1,0 +1,3 @@
+b2.velt:18:34: error: this `instanceof` test is always false: no `TypeError` value is a `Neg`
+  = note: `TypeError` values are instances of `TypeError` or of its subclasses, and `Neg` is neither
+exit 1

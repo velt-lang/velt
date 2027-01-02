@@ -1,0 +1,47 @@
+// velt/lang/hooks (internal): `console.log` of a `Map`, a `Set` or an error that the program added fields to
+// (extra_keys.velt): in no other program.
+
+import { hookCall, inspectNested } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { type ExtraKeys, symbolText } from "velt/lang/hooks/extra_keys";
+import { indexIn } from "velt/lang/hooks/extra_names";
+import { namesSymbol } from "velt/lang/hooks/extra_source";
+
+/**
+ * `console.log` of a `Map`, a `Set` or an error, `x`, which keeps the keys `e` that the program added to it:
+ * its keys but for `own`, which are shown already. What stands before the first: nothing (`before` is 0),
+ * `", "` (1) or `" { "` (2).
+ */
+@cold
+export function extraInspectAdded(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  before: u32,
+  depth: u32,
+): void {
+  let open = before === 2 ? " { " : before === 1 ? ", " : "";
+  for (const k of Object.keys(x)) {
+    if (indexIn(own, k) >= 0) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    hookCall("inspect_key", buf, k);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
+  for (const k of e.names) {
+    if (!namesSymbol(k) || !(k in x)) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    // Made before the call: `buf` is appended to in place.
+    const text = symbolText(k);
+    hookCall("inspect_symbol_key", buf, text);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
+}

@@ -1,0 +1,23 @@
+// velt/lang/hooks (internal): `#uncaught-wait` on Windows: a thread that comes second to report
+// an uncaught error sleeps until the first ends the process (uncaught.velt).
+
+import { noInline } from "velt/lang/intrinsics";
+
+declare c("c") function Sleep$uncaught(ms: u32): void;
+
+/** `INFINITE`: a sleep that never times out. */
+const INFINITE: u32 = 0xffffffff;
+
+/**
+ * Sleeps until the process ends. Not inlined:
+ * the compiler tells what a program reaches outside itself without it (veltc driver/outside.rs).
+ */
+@noInline
+export function waitForever(): void {
+  while (true) {
+    // SAFETY: no precondition.
+    unsafe {
+      Sleep$uncaught(INFINITE);
+    }
+  }
+}

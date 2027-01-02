@@ -1,0 +1,4 @@
+import { responseParts, statusText } from "velt/net/http";
+const res = Response.json({ ok: true }, { status: 201 });
+const parts = responseParts(res);
+console.log(statusText(parts.status));

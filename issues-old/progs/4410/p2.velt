@@ -1,0 +1,4 @@
+class C extends Error {}
+function viaOpt<E>(e: E, tag?: string): void { console.log("via " + (tag === undefined)); }
+const f: (e: C) => void = viaOpt;
+f(new C("c"));

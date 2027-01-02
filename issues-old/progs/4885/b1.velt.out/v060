@@ -1,0 +1,11 @@
+b1.velt:9:73: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+b1.velt:9:10: error: this overload signature is not compatible with its implementation signature
+  = note: mismatched types
+  = note: expected string | () => string | (boolean | string | f64 | null)[] | false | "" | null | undefined | { (): unknown; key: string }, found () => false | "" | [{ (A): R; key: string }, _] | null | undefined
+
+b1.velt:10:10: error: this overload signature is not compatible with its implementation signature
+  = note: mismatched types
+  = note: expected string | () => string | (boolean | string | f64 | null)[] | false | "" | null | undefined | { (): unknown; key: string }, found () => false | "" | K | null | undefined
+exit 1

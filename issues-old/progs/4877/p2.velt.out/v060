@@ -1,0 +1,2 @@
+p2.velt:2:13: error: cannot cast `string | () => string` as `() => string`
+exit 1

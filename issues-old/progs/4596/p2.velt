@@ -1,0 +1,3 @@
+const arr = [1, 2];
+const x = arr.find((v) => v > 5) as number;
+if (!x) { console.log("none"); } else console.log(x);

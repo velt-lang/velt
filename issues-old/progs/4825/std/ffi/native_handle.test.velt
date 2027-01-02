@@ -1,0 +1,91 @@
+// velt/ffi (tests): `NativeHandle` (native_handle.velt, #2187 step 6) without C: its pointer is a
+// number nobody reads, and its release counts its runs in raw memory. A call in flight is what
+// lowering makes of one (`handleEnter`, then `handleLeave`), on a handle's block.
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import { HandleClosed } from "./handle_closed";
+import { handleBlock, handleClose, handleEnter, handleLeave, NativeHandle } from "./native_handle";
+import { Ptr } from "./ptr";
+
+/** A pointer nobody reads. */
+function fake(): Ptr<u8> {
+  // SAFETY: never read through: the releases only count.
+  return unsafe { Ptr.orNull<u8>(0x1000) }!;
+}
+
+/** A release that counts its runs at `count`. */
+function counting(count: usize): (p: Ptr<u8>) => void {
+  return (p) => {
+    m.inc(count);
+  };
+}
+
+/** The handle's pointer, through `use`. */
+function used(h: NativeHandle<u8>): usize throws HandleClosed {
+  let a: usize = 0;
+  // SAFETY: the closure keeps nothing; the pointer is read as a number.
+  unsafe {
+    h.use((p) => {
+      a = Ptr.addressOf(p);
+    });
+  }
+  return a;
+}
+
+describe("NativeHandle", () => {
+  it("releases once, at dispose, and refuses a closed handle", () => {
+    const count = m.zeroed(8);
+    const h = new NativeHandle<u8>(fake(), counting(count));
+    expect(used(h)).toBe(0x1000 as usize);
+    h.dispose();
+    h.dispose();
+    expect(h.closed).toBe(true);
+    expect(m.load(count)).toBe(1 as usize);
+    let threw = false;
+    try {
+      used(h);
+    } catch (e) {
+      threw = e instanceof HandleClosed;
+    }
+    expect(threw).toBe(true);
+    m.release(count, 8);
+  });
+
+  it("releases after the last call in flight, not under it", () => {
+    const count = m.zeroed(8);
+    const b = handleBlock<u8>(fake(), counting(count));
+    expect(handleEnter(b)).toBe(0x1000 as usize);
+    expect(handleEnter(b)).toBe(0x1000 as usize);
+    handleClose(b, false);
+    expect(handleEnter(b)).toBe(0 as usize);
+    handleLeave(b);
+    expect(m.load(count)).toBe(0 as usize);
+    handleLeave(b);
+    expect(m.load(count)).toBe(1 as usize);
+    // Its object goes last: the block is freed then (the leak verdict sees it).
+    handleClose(b, true);
+    expect(m.load(count)).toBe(1 as usize);
+    m.release(count, 8);
+  });
+
+  it("frees its block after the object went, at the last call's end", () => {
+    const count = m.zeroed(8);
+    const b = handleBlock<u8>(fake(), counting(count));
+    handleEnter(b);
+    handleClose(b, true);
+    expect(m.load(count)).toBe(0 as usize);
+    handleLeave(b);
+    expect(m.load(count)).toBe(1 as usize);
+    m.release(count, 8);
+  });
+
+  it("releases when its last reference goes without a dispose", () => {
+    const count = m.zeroed(8);
+    {
+      const h = new NativeHandle<u8>(fake(), counting(count));
+      expect(h.closed).toBe(false);
+    }
+    expect(m.load(count)).toBe(1 as usize);
+    m.release(count, 8);
+  });
+});

@@ -1,0 +1,3 @@
+interface Ctx { update(): void; }
+class C { update = () => { console.log("field"); }; }
+const c: Ctx = new C(); c.update();

@@ -1,0 +1,10 @@
+async function ok(n: number): Promise<number> { for (let i = 0; i < n; i++) await null; return n; }
+let ticks = 0;
+let done = false;
+function count(): void { if (done || ticks > 30) return; ticks++; Promise.resolve(0).then(() => count()); }
+async function go() {
+  count();
+  await Promise.race([Promise.all([ok(4), ok(0)]), ok(9).then(() => [1])]);
+  console.log(ticks); done = true;
+}
+go();

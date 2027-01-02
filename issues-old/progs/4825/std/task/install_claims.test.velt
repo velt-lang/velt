@@ -1,0 +1,40 @@
+// velt/task (tests): who may still use the copies of module state of an install on the workers
+// (install.velt, #5224): a task that starts, or a release under way, claims the snapshot they are
+// made from, which then stays though its installs are released meanwhile; once it was given back,
+// no claim gets it, also when a later install has its record.
+import { describe, expect, it } from "velt/test";
+import { claim, given, taken, takenId } from "velt/lang/hooks/sched_isolate";
+import { type Installed, installOnWorkers } from "velt/task";
+
+describe("a snapshot of module state", () => {
+  it("stays while it is claimed, and is not claimed once it was released", async () => {
+    const first = installOnWorkers((): number => 1);
+    const gen = taken();
+    const id = takenId();
+    expect(claim(gen, id)).toBe(true);
+    await first.release();
+    // Released: no new claim, but the one before the release holds it.
+    expect(claim(gen, id)).toBe(false);
+    const second = installOnWorkers((): number => 2);
+    expect(taken() === gen).toBe(false);
+    given(gen);
+    // Given back: a claim that comes this late changes nothing.
+    expect(claim(gen, id)).toBe(false);
+    const third = installOnWorkers((): number => 3);
+    await third.release();
+    await second.release();
+    // Its record is another snapshot's, which the old number doesn't get.
+    const records: Installs = [];
+    for (let i = 0; i < 4; i++) {
+      records.push(installOnWorkers((): number => i));
+      expect(claim(taken(), id)).toBe(false);
+      expect(claim(taken(), takenId())).toBe(true);
+      given(taken());
+    }
+    for (const inst of records) {
+      await inst.release();
+    }
+  });
+});
+
+type Installs = Installed<() => number>[];

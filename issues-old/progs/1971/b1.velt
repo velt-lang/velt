@@ -1,0 +1,2 @@
+function k(): void { throw null; }
+try { k(); } catch (e) { console.log(e === null); }

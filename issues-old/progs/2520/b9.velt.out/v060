@@ -1,0 +1,5 @@
+b9.velt:1:48: error: a function's rest parameter whose type its type parameters decide (`...args: T extends X ? [] : [Y]`) is not supported yet (#943)
+  = note: a value of a generic function type can have one: `const f: <T>(x: T, ...args: T extends X ? [] : [Y]) => void = (x, ...args) => { … }`
+
+b9.velt:1:1: error: `main` function not found in the root module
+exit 1

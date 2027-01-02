@@ -1,0 +1,19 @@
+type L = (n: number) => string | Promise<string>;
+async function run(name: string, fs: readonly (L | undefined | null)[]) {
+  for (const f of fs) { if (!f) continue; try { console.log(name, await f(1), await f(2)); } catch (e) { console.log(name, String(e)); } }
+}
+async function main() {
+  const a: (n: number) => string | Promise<string> = async (n) => { if (n > 1) throw new Error("a"); return "a"; };
+  const b: L = async (n) => { if (n > 1) throw new RangeError("b"); return "b"; };
+  const l: readonly L[] = [a, b]; await run("l", l);
+  let m: L[] = []; m = [a, b]; await run("m", m);
+  const o: (L | undefined)[] = [a, b]; await run("o", o);
+  const q: (L | null)[] = [a, null, b]; await run("q", q);
+  const c: L[] = [Math.random() < 2 ? a : b, b]; await run("c", c);
+  const t: [L, L] = [a, b]; await run("t", [t[0], t[1]]);
+  const u = [a, b]; await run("u", u);
+  const s: L[] = [...[a], b]; await run("s", s);
+  const r: L[] = [a, b].reverse(); await run("r", r);
+  const p = new Map<string, L>([["a", a], ["b", b]]); await run("p", [...p.values()]);
+}
+main();

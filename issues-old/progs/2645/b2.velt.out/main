@@ -1,0 +1,5 @@
+b2.velt:2:100: error: value of type `string[] | null | undefined` may be null
+  = note: use `?.length` or check `!= null` first
+
+b2.velt:1:1: error: `main` function not found in the root module
+exit 1

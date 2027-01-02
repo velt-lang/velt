@@ -1,0 +1,6 @@
+class A { x = 1; get v() { return this.x; } set v(n: number) { this.x = n; } }
+class B extends A {
+  override get v() { return super.v + 1; }
+  override set v(n: number) { super.v = n * 2; }
+}
+const b = new B(); b.v = 5; console.log(b.v);   // 11

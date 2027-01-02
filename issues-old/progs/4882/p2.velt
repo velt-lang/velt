@@ -1,0 +1,3 @@
+const xs = [new Mutex(0)];
+const ys = xs.slice();
+console.log(xs[0].with((n) => { n += 1; return n; }), ys[0].with((n) => { n += 1; return n; }));

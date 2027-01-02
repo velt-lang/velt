@@ -1,0 +1,9 @@
+// velt/lang/hooks (internal): C's `struct timespec`, one declaration for the POSIX clocks
+// (`#clock`: clock_linux.velt, clock_darwin.velt) and std's writer's clock (`#out-libc`:
+// out_linux.velt, out_darwin.velt). An opaque C type is a class of the module that declares it,
+// numbered by where the program reads that module (velt_vir `class_test.rs`): the writer's
+// modules are read in another place with std read up front than on demand, so a declaration of
+// their own would move the ids of the classes after it. This module is read with the clock's.
+
+/** C's `struct timespec` (two 64-bit words), which `clock_gettime` fills. */
+export declare c type timespec;

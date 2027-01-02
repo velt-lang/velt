@@ -1,0 +1,4 @@
+class Bag<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
+async function bags<A>(bs: Bag<Promise<A>>[]) { for (const b of bs) for (const p of b.items) { try { console.log(await p); } catch (e) { console.log("rej"); } } }
+async function main() { await bags([new Bag([Promise.resolve(1)]), new Bag([Promise.reject(new Error("b1"))])]); }
+main();

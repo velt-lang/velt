@@ -1,0 +1,7 @@
+import { catchPanic } from "velt/task";
+async function work(): Promise<number> { await sleep(20); const a: number[] = []; return a[5]; }
+async function w(p: Promise<number>, n: number) { const r = await p; console.log("got", n, r); }
+const p = work();
+try { await catchPanic(() => w(p, 1)); } catch (e) { console.log("caught 1"); }
+try { await catchPanic(() => w(p, 2)); } catch (e) { console.log("caught 2"); }
+console.log("end");

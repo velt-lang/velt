@@ -1,0 +1,535 @@
+// Prelude: the JS `Date` object. An instant as milliseconds since 1970-01-01T00:00:00Z, held as a
+// number (NaN for an invalid date), with JS's conventions: months are 0-11, the plain getters and
+// setters are local time (the OS time zone, DST-aware) and the `UTC` ones are UTC, and strings
+// parse like `Date.parse` (a date alone is UTC, a date-time without an offset is local time).
+// The calendar arithmetic is velt/time/datetime's; prefer its `DateTime` (UTC-first, months 1-12) in
+// new code.
+//
+// `toString()` and `toTimeString()` end with the zone's long name as Node prints it, `(Central
+// European Standard Time)` (std/time/zone_name.velt). Differences from JS: the `toLocale…`
+// methods always use the `en-US` format.
+
+// Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
+
+import { DateParts, partsOf, monthShort, weekdayShort } from "velt/time/civil";
+import { pad, offsetString, isoString, httpString } from "velt/time/format";
+import { parseDateText } from "velt/time/date_text";
+import { INSPECT } from "velt/lang/hooks/keys";
+import { dateNow } from "velt/lang/hooks/clock";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
+import { localOffset, localToUtc } from "velt/time/local";
+import { fromFields, fullYear, timeClip } from "velt/time/date_value";
+
+// The local fields of `t` at offset `offset` (seconds): with the whole offset, seconds included
+// (a local mean time has them), and the zone's minutes as `offsetMinutes` (`toTimeString()`'s
+// `GMT+0521`), as V8.
+function localParts(t: i64, offset: i64): DateParts {
+  const minutes = offset / 60;
+  return partsOf(t + (offset - minutes * 60) * 1000, minutes);
+}
+
+/**
+ * Enables basic storage and retrieval of dates and times: an instant in milliseconds since
+ * 1970-01-01T00:00:00Z, NaN for an invalid date, with JS's conventions (months 0-11, local-time
+ * and UTC getters and setters). Prefer `velt/time/datetime`'s `DateTime` in new code.
+ */
+export class Date implements Comparable<Date> {
+  #t: f64;
+
+  /**
+   * `new Date()` is now; `new Date(ms)` an epoch time; `new Date("2024-01-15")` a parsed string
+   * (see `Date.parse`); `new Date(d)` a copy; `new Date(year, month, day?, hours?, minutes?,
+   * seconds?, ms?)` local time, with month 0-11 and fields rolling over like JS; a year of 0-99
+   * means 1900-1999.
+   */
+  constructor(
+    value: number | string | Date | null = null,
+    month: number | null = null,
+    day: number = 1,
+    hours: number = 0,
+    minutes: number = 0,
+    seconds: number = 0,
+    ms: number = 0,
+  ) {
+    // A program that makes no `Date` can hold none in an `any`: `anyPrimitive` tests for one only
+    // where this is compiled (`stdUsed("Date")`), so the zone names stay out of other programs.
+    noteStdUse("Date");
+    if (month != null) {
+      const y = typeof value === "number" ? value : NaN;
+      this.#t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);
+    } else if (value == null) {
+      this.#t = dateNow() as f64;
+    } else if (typeof value === "number") {
+      this.#t = timeClip(value);
+    } else if (typeof value === "string") {
+      this.#t = Date.parse(value);
+    } else {
+      this.#t = value.getTime();
+    }
+  }
+
+  /** Milliseconds since the epoch, now. */
+  static now(): i64 {
+    return dateNow();
+  }
+
+  /**
+   * The epoch time of a date string, or NaN: the standard's format (`2024-01-15`,
+   * `2024-01-15T10:30:00Z`, `2024-01-15T10:30:00.000+01:00`; without an offset a date alone is UTC
+   * and a date-time is local time) and the other texts Node takes (`Mon, 15 Jan 2024 10:30:00 GMT`,
+   * `2024/01/15 10:30`, `Jan 15, 2024 3:04 PM`), which are local time without a zone.
+   */
+  static parse(s: string): number {
+    return parseDateText(s);
+  }
+
+  /**
+   * The epoch time of UTC fields (month 0-11), rolling over like JS; a year of 0-99 means
+   * 1900-1999.
+   */
+  static UTC(
+    year: number,
+    month: number = 0,
+    day: number = 1,
+    hours: number = 0,
+    minutes: number = 0,
+    seconds: number = 0,
+    ms: number = 0,
+  ): number {
+    return fromFields(true, [fullYear(year), month, day, hours, minutes, seconds, ms]);
+  }
+
+  /**
+   * Returns the stored time value in milliseconds since midnight, January 1, 1970 UTC, or NaN
+   * for an invalid date.
+   */
+  getTime(): number {
+    return this.#t;
+  }
+
+  /**
+   * Returns the stored time value in milliseconds since midnight, January 1, 1970 UTC, or NaN
+   * for an invalid date.
+   */
+  valueOf(): number {
+    return this.#t;
+  }
+
+  /**
+   * Orders two dates by their time value (`Comparable`): negative when this one is earlier,
+   * positive when later, 0 when equal or either is invalid.
+   */
+  compareTo(other: Date): i64 {
+    return this.#t < other.#t ? -1 : this.#t > other.#t ? 1 : 0;
+  }
+
+  /** Gets the year, using local time. */
+  getFullYear(): number {
+    return this.#field(false, 0);
+  }
+
+  /** Gets the month (0 for January to 11 for December), using local time. */
+  getMonth(): number {
+    return this.#field(false, 1);
+  }
+
+  /** Gets the day-of-the-month, using local time. */
+  getDate(): number {
+    return this.#field(false, 2);
+  }
+
+  /** Gets the hours in a date, using local time. */
+  getHours(): number {
+    return this.#field(false, 3);
+  }
+
+  /** Gets the minutes of a Date object, using local time. */
+  getMinutes(): number {
+    return this.#field(false, 4);
+  }
+
+  /** Gets the seconds of a Date object, using local time. */
+  getSeconds(): number {
+    return this.#field(false, 5);
+  }
+
+  /** Gets the milliseconds of a Date, using local time. */
+  getMilliseconds(): number {
+    return this.#field(false, 6);
+  }
+
+  /** 0 = Sunday … 6 = Saturday. */
+  getDay(): number {
+    return this.#field(false, 7);
+  }
+
+  /** Gets the year using Universal Coordinated Time (UTC). */
+  getUTCFullYear(): number {
+    return this.#field(true, 0);
+  }
+
+  /** Gets the month (0-11) of a Date object using Universal Coordinated Time (UTC). */
+  getUTCMonth(): number {
+    return this.#field(true, 1);
+  }
+
+  /** Gets the day-of-the-month, using Universal Coordinated Time (UTC). */
+  getUTCDate(): number {
+    return this.#field(true, 2);
+  }
+
+  /** Gets the hours value in a Date object using Universal Coordinated Time (UTC). */
+  getUTCHours(): number {
+    return this.#field(true, 3);
+  }
+
+  /** Gets the minutes of a Date object using Universal Coordinated Time (UTC). */
+  getUTCMinutes(): number {
+    return this.#field(true, 4);
+  }
+
+  /** Gets the seconds of a Date object using Universal Coordinated Time (UTC). */
+  getUTCSeconds(): number {
+    return this.#field(true, 5);
+  }
+
+  /** Gets the milliseconds of a Date object using Universal Coordinated Time (UTC). */
+  getUTCMilliseconds(): number {
+    return this.#field(true, 6);
+  }
+
+  /** Gets the day of the week (0 = Sunday) using Universal Coordinated Time (UTC). */
+  getUTCDay(): number {
+    return this.#field(true, 7);
+  }
+
+  /** Minutes from local time to UTC (JS's sign: -60 for UTC+01:00). */
+  getTimezoneOffset(): number {
+    if (this.#t != this.#t) {
+      return this.#t;
+    }
+    // Whole minutes truncated toward zero, as V8 (a local mean time's -321.17 is -321), negated
+    // as an integer: UTC is 0, not -0 (Node's `getTimezoneOffset()`).
+    return (-(localOffset(this.#t as i64) / 60)) as f64;
+  }
+
+  /**
+   * Sets the date and time value in the Date object.
+   * @param t - A numeric value representing the number of elapsed milliseconds since midnight,
+   * January 1, 1970 GMT.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setTime(t: number): number {
+    this.#t = timeClip(t);
+    return this.#t;
+  }
+
+  /**
+   * Sets the year of the Date object using local time.
+   * The year is taken as given: `setFullYear(50)` is the year 50.
+   * @param year - A numeric value for the year.
+   * @param month - A zero-based numeric value for the month (0 for January, 11 for December).
+   * @param day - A numeric value equal to the day of the month.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setFullYear(year: number, month: number | null = null, day: number | null = null): number {
+    return this.#set(false, [year, month, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the month value in the Date object using local time.
+   * @param month - A numeric value equal to the month. The value for January is 0, and other month
+   * values follow consecutively.
+   * @param day - A numeric value representing the day of the month. If this value is not supplied,
+   * the value from a call to the getDate method is used.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setMonth(month: number, day: number | null = null): number {
+    return this.#set(false, [null, month, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the numeric day-of-the-month value of the Date object using local time.
+   * @param day - A numeric value equal to the day of the month.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setDate(day: number): number {
+    return this.#set(false, [null, null, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the hour value in the Date object using local time.
+   * @param hours - A numeric value equal to the hours value.
+   * @param minutes - A numeric value equal to the minutes value.
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setHours(
+    hours: number,
+    minutes: number | null = null,
+    seconds: number | null = null,
+    ms: number | null = null,
+  ): number {
+    return this.#set(false, [null, null, null, hours, minutes, seconds, ms]);
+  }
+
+  /**
+   * Sets the minutes value in the Date object using local time.
+   * @param minutes - A numeric value equal to the minutes value.
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setMinutes(minutes: number, seconds: number | null = null, ms: number | null = null): number {
+    return this.#set(false, [null, null, null, null, minutes, seconds, ms]);
+  }
+
+  /**
+   * Sets the seconds value in the Date object using local time.
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setSeconds(seconds: number, ms: number | null = null): number {
+    return this.#set(false, [null, null, null, null, null, seconds, ms]);
+  }
+
+  /**
+   * Sets the milliseconds value in the Date object using local time.
+   * @param ms - A numeric value equal to the millisecond value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setMilliseconds(ms: number): number {
+    return this.#set(false, [null, null, null, null, null, null, ms]);
+  }
+
+  /**
+   * Sets the year value in the Date object using Universal Coordinated Time (UTC).
+   * The year is taken as given: `setUTCFullYear(50)` is the year 50.
+   * @param year - A numeric value equal to the year.
+   * @param month - A numeric value equal to the month. The value for January is 0, and other month
+   * values follow consecutively.
+   * @param day - A numeric value equal to the day of the month.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCFullYear(year: number, month: number | null = null, day: number | null = null): number {
+    return this.#set(true, [year, month, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the month value in the Date object using Universal Coordinated Time (UTC).
+   * @param month - A numeric value equal to the month. The value for January is 0, and other month
+   * values follow consecutively.
+   * @param day - A numeric value representing the day of the month. If it is not supplied, the
+   * value from a call to the getUTCDate method is used.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCMonth(month: number, day: number | null = null): number {
+    return this.#set(true, [null, month, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the numeric day of the month in the Date object using Universal Coordinated Time (UTC).
+   * @param day - A numeric value equal to the day of the month.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCDate(day: number): number {
+    return this.#set(true, [null, null, day, null, null, null, null]);
+  }
+
+  /**
+   * Sets the hours value in the Date object using Universal Coordinated Time (UTC).
+   * @param hours - A numeric value equal to the hours value.
+   * @param minutes - A numeric value equal to the minutes value.
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCHours(
+    hours: number,
+    minutes: number | null = null,
+    seconds: number | null = null,
+    ms: number | null = null,
+  ): number {
+    return this.#set(true, [null, null, null, hours, minutes, seconds, ms]);
+  }
+
+  /**
+   * Sets the minutes value in the Date object using Universal Coordinated Time (UTC).
+   * @param minutes - A numeric value equal to the minutes value.
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCMinutes(minutes: number, seconds: number | null = null, ms: number | null = null): number {
+    return this.#set(true, [null, null, null, null, minutes, seconds, ms]);
+  }
+
+  /**
+   * Sets the seconds value in the Date object using Universal Coordinated Time (UTC).
+   * @param seconds - A numeric value equal to the seconds value.
+   * @param ms - A numeric value equal to the milliseconds value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCSeconds(seconds: number, ms: number | null = null): number {
+    return this.#set(true, [null, null, null, null, null, seconds, ms]);
+  }
+
+  /**
+   * Sets the milliseconds value in the Date object using Universal Coordinated Time (UTC).
+   * @param ms - A numeric value equal to the millisecond value.
+   * @returns the new time value, NaN for an invalid date.
+   */
+  setUTCMilliseconds(ms: number): number {
+    return this.#set(true, [null, null, null, null, null, null, ms]);
+  }
+
+  /** `2024-01-15T09:30:00.000Z`. An invalid date panics (JS throws a RangeError). */
+  toISOString(): string {
+    if (this.#t != this.#t) {
+      panic("RangeError: Invalid time value");
+    }
+    return isoString(this.#t as i64, 0, true);
+  }
+
+  /**
+   * The ISO string, or null when the date's `valueOf()` isn't finite: what JS's
+   * `JSON.stringify` writes for a date. `JSON.stringify` writes a date (and a subclass of
+   * `Date`) as this, as JS does.
+   */
+  toJSON(): string | null {
+    // As JS's `toJSON`: the time through `valueOf()` (ToPrimitive), then `toISOString()`, both of
+    // which a subclass may override. A finite `valueOf()` of an invalid date reaches the base
+    // `toISOString()`, which stops the program with JS's `RangeError: Invalid time value` (JS
+    // throws it; here `toISOString()` has no error in its type).
+    const tv = this.valueOf();
+    return tv - tv == 0 ? this.toISOString() : null;
+  }
+
+  /** `Mon, 15 Jan 2024 09:30:00 GMT`. */
+  toUTCString(): string {
+    return this.#t != this.#t ? "Invalid Date" : httpString(this.#t as i64);
+  }
+
+  /** `Mon Jan 15 2024 10:30:00 GMT+0100 (Central European Standard Time)` (local time). */
+  toString(): string {
+    if (this.#t != this.#t) {
+      return "Invalid Date";
+    }
+    // The date's own text, not a subclass's `toDateString()` or `toTimeString()`, as JS; the
+    // offset looked up once for both.
+    const offset = localOffset(this.#t as i64);
+    const p = localParts(this.#t as i64, offset);
+    return `${dateText(p)} ${timeText(this.#t, offset, p)}`;
+  }
+
+  /** `Mon Jan 15 2024` (local time). */
+  toDateString(): string {
+    return this.#t != this.#t ? "Invalid Date" : dateText(this.#parts(false));
+  }
+
+  /** `10:30:00 GMT+0100 (Central European Standard Time)` (local time). */
+  toTimeString(): string {
+    if (this.#t != this.#t) {
+      return "Invalid Date";
+    }
+    const offset = localOffset(this.#t as i64);
+    return timeText(this.#t, offset, localParts(this.#t as i64, offset));
+  }
+
+  /** `1/15/2024` (local time, en-US). */
+  toLocaleDateString(): string {
+    return this.#t != this.#t ? "Invalid Date" : localeDateText(this.#parts(false));
+  }
+
+  /** `10:30:00 AM` (local time, en-US). */
+  toLocaleTimeString(): string {
+    return this.#t != this.#t ? "Invalid Date" : localeTimeText(this.#parts(false));
+  }
+
+  /** `1/15/2024, 10:30:00 AM` (local time, en-US). */
+  toLocaleString(): string {
+    if (this.#t != this.#t) {
+      return "Invalid Date";
+    }
+    // The date's own text, not a subclass's `toLocaleDateString()` or `toLocaleTimeString()`.
+    const p = this.#parts(false);
+    return `${localeDateText(p)}, ${localeTimeText(p)}`;
+  }
+
+  /** How `console.log` shows a date, like Node: its ISO string, or `Invalid Date`. */
+  [INSPECT](): string {
+    return this.#t != this.#t ? "Invalid Date" : isoString(this.#t as i64, 0, true);
+  }
+
+  // Calendar fields, local or UTC.
+  #parts(utc: bool): DateParts {
+    const t = this.#t as i64;
+    if (utc) {
+      return partsOf(t, 0);
+    }
+    return localParts(t, localOffset(t));
+  }
+
+  // Field `k` of `[year, month 0-11, day, hours, minutes, seconds, ms, weekday]`, or NaN.
+  #field(utc: bool, k: i64): number {
+    if (this.#t != this.#t) {
+      return this.#t;
+    }
+    const p = this.#parts(utc);
+    const fields = [
+      p.year,
+      p.month - 1,
+      p.day,
+      p.hour,
+      p.minute,
+      p.second,
+      p.millisecond,
+      p.dayOfWeek,
+    ];
+    return fields[k] as f64;
+  }
+
+  // The setters: `changes` replaces the fields that are not null (`[year, month 0-11, day,
+  // hours, minutes, seconds, ms]`); the others keep their current values.
+  #set(utc: bool, changes: (number | null)[]): number {
+    if (this.#t != this.#t && changes[0] == null) {
+      return this.#t;
+    }
+    // An invalid date gets a year from `setFullYear`, counted from 1970-01-01 (as in JS).
+    const p = this.#t != this.#t ? partsOf(0, 0) : this.#parts(utc);
+    const now = [p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond];
+    const fields: number[] = [];
+    for (const [k, c] of changes.entries()) {
+      fields.push(c ?? now[k] as f64);
+    }
+    this.#t = fromFields(utc, fields);
+    return this.#t;
+  }
+}
+
+// The texts of `toDateString()`, `toTimeString()`, `toLocaleDateString()` and
+// `toLocaleTimeString()`, which `toString()` and `toLocaleString()` call directly: a subclass's
+// overrides of those methods don't change them (JS's `ToDateString` is not a method call).
+function dateText(p: DateParts): string {
+  return `${weekdayShort(p.dayOfWeek)} ${monthShort(p.month)} ${pad(p.day, 2)} ${pad(p.year, 4)}`;
+}
+
+// `p` is instant `t`'s local fields at `offset` (seconds), which also picks the zone's name.
+function timeText(t: f64, offset: i64, p: DateParts): string {
+  const zone = offsetString(p.offsetMinutes, false);
+  // By role: the table of names (velt/time/zone_name) loads only where live code calls this.
+  const name: string = hookCall("date_zone_name", t, offset);
+  return `${pad(p.hour, 2)}:${pad(p.minute, 2)}:${pad(p.second, 2)} GMT${zone} (${name})`;
+}
+
+function localeDateText(p: DateParts): string {
+  return `${p.month}/${p.day}/${p.year}`;
+}
+
+function localeTimeText(p: DateParts): string {
+  const h = p.hour % 12 == 0 ? 12 : p.hour % 12;
+  const half = p.hour < 12 ? "AM" : "PM";
+  return `${h}:${pad(p.minute, 2)}:${pad(p.second, 2)} ${half}`;
+}

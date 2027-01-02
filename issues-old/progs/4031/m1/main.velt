@@ -1,0 +1,8 @@
+import { conv } from "./lib";
+class Thing { id: number = 1; tag: string = "t"; }
+const o: any = new Thing();
+const a = conv(o);
+const b = conv(o);
+console.log(a.id, a === b);
+const p: any = { id: 2 };
+console.log(conv(p) === conv(p));

@@ -1,0 +1,10 @@
+function get(): readonly u8[] {
+  return [1, 2];
+}
+
+function main() {
+  const q = get();
+  q.push(3);   // accepted
+  q[0] = 9;    // accepted
+  console.log(q.join(",")); // prints 9,2,3
+}

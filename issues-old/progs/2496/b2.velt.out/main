@@ -1,0 +1,2 @@
+Uncaught TypeError: calling 'apply' through `any` is not supported for this value yet (#924) at b2.velt:3:13
+exit 1

@@ -1,0 +1,1 @@
+const m = new Map<string, number>(); try { const n = m.get("x")!; console.log(n); } catch (e) { console.log("caught"); }

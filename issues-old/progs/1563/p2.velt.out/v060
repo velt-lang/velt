@@ -1,0 +1,49 @@
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string_iterator.velt:18:22: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string.velt:94:17: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string.velt:99:15: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/lang/hooks/error.velt:28:27: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string.velt:84:17: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string.velt:86:39: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/lang/hooks/any_methods.velt:163:22: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/string.velt:219:15: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/lang/hooks/class_object.velt:30:75: error: mismatched types
+  = note: expected () => i64, found f64
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:9:16: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:123:21: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:147:17: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/date.velt:552:22: error: mismatched types
+  = note: expected () => i64, found f64
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:163:31: error: mismatched types
+  = note: expected () => i64, found f64
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:184:13: error: method value `year.length` compared by identity: each read of a method is a new function
+  = note: store it in a `const` first and compare that: `const f = year.length;`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/civil.velt:130:7: error: method value `name.length` compared by identity: each read of a method is a new function
+  = note: store it in a `const` first and compare that: `const f = name.length;`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:186:27: error: mismatched types
+  = note: expected () => i64, found f64
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:186:46: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/time/parse.velt:187:7: error: method value `time.length` compared by identity: each read of a method is a new function
+  = note: store it in a `const` first and compare that: `const f = time.length;`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/lang/hooks/record.velt:74:13: error: cannot cast `() => i64` as `i64`
+
+/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/lang/bytes/text.velt:132:11: error: cannot cast `() => i64` as `i64`
+exit 1

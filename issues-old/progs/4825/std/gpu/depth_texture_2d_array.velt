@@ -1,0 +1,51 @@
+// velt/gpu (internal): images of depths of one size, as for the shadows of several lights.
+
+import type { CompareSampler } from "velt/gpu/compare_sampler";
+import { DepthTexture2D } from "velt/gpu/depth_texture_2d";
+import type { Vec2f } from "velt/gpu/vec2f";
+import type { Vec2i } from "velt/gpu/vec2i";
+
+/**
+ * Images of depths of one size, its layers, which a `@gpu` function takes as a parameter and only
+ * reads: a shadow map for each light, or for each distance. On the graphics card it is a texture of
+ * the library's; this value is what the same function reads on the processor.
+ */
+export class DepthTexture2DArray {
+  private constructor(private readonly images: readonly DepthTexture2D[]) {}
+
+  /**
+   * The images of `depths`, each row by row from the top. Throws a `RangeError` where there is none,
+   * or where the number of pixels is another.
+   */
+  static of(width: i32, height: i32, depths: readonly (readonly f32[])[]): DepthTexture2DArray {
+    if (depths.length == 0) {
+      throw new RangeError("an array of textures has at least one");
+    }
+    return new DepthTexture2DArray(depths.map((d) => DepthTexture2D.of(width, height, d)));
+  }
+
+  /** The width and height in pixels of each layer. */
+  size(): Vec2i {
+    return this.images[0].size();
+  }
+
+  /** The number of layers. */
+  layers(): i32 {
+    return this.images.length as i32;
+  }
+
+  /** `DepthTexture2D.load` of `layer`, where one outside is as a pixel outside is. */
+  load(at: Vec2i, layer: i32): f32 {
+    if (layer < 0 || layer >= this.layers()) {
+      panic(`RangeError: the texture has no layer ${layer}`);
+    }
+    return this.images[layer as usize].load(at);
+  }
+
+  /** `DepthTexture2D.compare` with `layer`; one outside is the first or the last. */
+  compare(sampler: CompareSampler, at: Vec2f, layer: i32, depth: f32): f32 {
+    const last = this.layers() - 1;
+    const nearest = layer < 0 ? 0 : layer > last ? last : layer;
+    return this.images[nearest as usize].compare(sampler, at, depth);
+  }
+}

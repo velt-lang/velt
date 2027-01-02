@@ -1,0 +1,2 @@
+const f = function (this: any) { return this.x; };
+try { f(); } catch (e) { console.log("caught", e instanceof TypeError); }

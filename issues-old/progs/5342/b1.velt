@@ -1,0 +1,17 @@
+import { installOnWorkers } from "velt/task";
+
+class Item {
+  count: number = 0;
+}
+
+const items: Item[] = [new Item()];
+
+const inst = installOnWorkers((k: string): number => {
+  const c = items.map((i: Item) => {
+    const n = new Item();
+    n.count = i.count;
+    return n;
+  });
+  c[0].count++; // E1 on `items`, though `c` holds only new `Item`s
+  return 0;
+});

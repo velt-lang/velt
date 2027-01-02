@@ -1,0 +1,7 @@
+class Point {
+  x = 1;
+  y = 2;
+}
+type K = keyof Point;
+const k: K = "x";
+console.log(k);

@@ -1,0 +1,2 @@
+console.log(JSON.parse('{"a":1,/*x*/"b":[1,2,],}', { comments: "skip", trailingCommas: true }));
+console.log(JSON.parse('{"a":1}', (k, v) => k === "a" ? undefined : v));

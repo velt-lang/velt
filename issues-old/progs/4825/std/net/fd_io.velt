@@ -1,0 +1,420 @@
+// velt/net (internal): reading and writing a socket on the reactor of the executor in Velt
+// (#2649 step 2, std/net/tcp_sched.velt), with the runtime functions' results: `tryRead` and
+// `tryWrite` straight between the caller's bytes and the socket; `readable` as a wait on the
+// reactor (std/lang/hooks/sched_io_wait.velt; a `write` and `drained`: fd_write.velt); `writeLater`'s bytes
+// in the stream's buffer, sent when the poll ends (std/lang/hooks/sched_io_write.velt). Each
+// operation holds the source's lock (`tb.enter`, `tb.leave`) while it touches it, never across
+// an `await`: a task on another worker, or the reactor delivering the socket's events, may use
+// it in between.
+
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+import { arrayTruncate, promiseAt, strByteLen } from "velt/lang/intrinsics";
+import { Ptr } from "velt/ffi/ptr";
+import { utf8DecodeLossy } from "velt/encoding/utf8";
+import { bcopy$text, read$net, recv$net, shutdown$net } from "#net-calls";
+import * as r from "#reactor";
+import * as bd from "velt/lang/hooks/sched_budget";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import * as t from "velt/lang/hooks/sched_task";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as wa from "velt/lang/hooks/sched_io_waiter";
+import * as wr from "velt/lang/hooks/sched_io_write";
+import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
+import { readReady, readyNow } from "velt/net/fd_ready";
+import { pairPeer, peerGone, relink } from "velt/net/fd_pair";
+import { incompleteTail } from "velt/net/fd_utf8";
+import * as wk from "velt/lang/hooks/sched_wake";
+
+// Pointers are `Ptr`s, as in a program's own declarations of these symbols: one C symbol has one
+// signature in a program.
+/**
+ * The address of `data`'s first byte (`memset` of nothing returns its destination): a stand-in
+ * until `declare c` can take a pointer into an array (#2187).
+ */
+declare c("c") function memset$bytes(dst: u8[], c: i32, n: usize): Ptr<u8>;
+
+/** The address of byte `at` of `data` (which has it). */
+export function addressOf(data: u8[], at: u64): usize {
+  // SAFETY: a copy of nothing; `data` is borrowed for the call.
+  return Ptr.addressOf(unsafe { memset$bytes(data, 0, 0) }) + (at as usize);
+}
+
+/** The state of stream `s` (locked, or 0) before an operation: closed, aborted, failed, or fine. */
+export function check(s: usize): IoStatus {
+  if (s === 0) {
+    return closed();
+  }
+  if ((m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
+    return aborted();
+  }
+  const e = m.ld32(s + io.S_ERR) as i32;
+  return e !== 0 ? osError(e) : ok();
+}
+
+/**
+ * Before a send hands work to the peer (a task of this program may run it on another worker at
+ * once): what this thread printed comes first (`wk.publish`, as the runtime did at its
+ * socket writes). Nothing to do with one worker and no monitor; a lazy worker 0 (`E_LAZY`) does
+ * it too, as the monitor may move the peer to a spare while this poll runs on.
+ */
+export function handOff(): void {
+  const w = t.here();
+  if (w !== 0 && (m.ld32(w + t.E_MODE) !== 0 || m.ld(w + t.E_LAZY) !== 0)) {
+    wk.publish(w);
+  }
+}
+
+/** Waits on the source of `h` for `kind` with `arg`, until `deadline` (0: none). */
+async function waitOn(h: u64, kind: u32, arg: u64, deadline: u64): Promise<void> {
+  // SAFETY: `waitFor` makes a heap future, given up to the promise.
+  await unsafe { promiseAt<void>(wt.waitFor(h, kind, arg, deadline)) };
+}
+
+/** Reads into `data[start..end]` now: the count, 0 at the end, -1 when nothing has arrived. */
+export function tryReadInto(h: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+  return start < end
+    ? tryReadAt(h, addressOf(data, start), (end - start) as usize)
+    : tryReadAt(h, 0, 0);
+}
+
+/** `tryReadInto` of the `len` bytes at the address `p`, which are the caller's to write. */
+export function tryReadAt(h: u64, p: usize, len: usize): IoResult<i64> {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return failed(closed(), 0);
+  }
+  if ((m.ld32(s + io.S_FLAGS) & io.F_ABORTED) !== 0) {
+    tb.leave(s);
+    return failed(aborted(), 0);
+  }
+  if (len === 0) {
+    tb.leave(s);
+    return value(0);
+  }
+  if (!bd.spend()) {
+    // The poll's budget is spent (sched_budget.velt): nothing yet, readiness kept for its next.
+    tb.leave(s);
+    return value(-1);
+  }
+  // A child process's pipe (std/process/child/child_sched.velt) is no socket: `read`.
+  const pipe = (m.ld32(s + io.S_FLAGS) & io.F_PIPE) !== 0;
+  while (true) {
+    const fd = m.ld(s + io.S_FD) as i32;
+    let n: isize = 0;
+    // SAFETY: the caller has `len` bytes at `p`; the descriptor is open.
+    unsafe {
+      n = pipe ? read$net(fd, m.ptr(p), len) : recv$net(fd, m.ptr(p), len, 0);
+    }
+    if (n > 0 && (n as usize) < len && !r.REARMS) {
+      // Fewer bytes than asked: the socket is drained, so the next read waits for the next edge
+      // instead of finding out with a read that fails (EAGAIN). Under the source's lock, so an
+      // edge after this read still sets the bit.
+      io.notReady(s, io.READ);
+    }
+    if (n >= 0) {
+      tb.leave(s);
+      return value(n as i64);
+    }
+    const e = r.errno();
+    if (e === r.EAGAIN) {
+      // Nothing yet: whatever an event said (a hang-up of the other direction included).
+      io.notReady(s, io.READ | io.HUP | io.ERR);
+      tb.leave(s);
+      return value(-1);
+    }
+    if (e !== r.EINTR) {
+      tb.leave(s);
+      return failed(osError(e), 0);
+    }
+  }
+}
+
+/** Resolves once a read may find something (data, the end, an error). */
+export async function readable(h: u64): Promise<IoStatus> {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return closed();
+  }
+  // A spent budget waits too: the wait yields (sched_budget.velt). Else a peek decides whether
+  // the readiness is stale (fd_ready.velt).
+  const ready = !bd.spent() && readReady(s);
+  tb.leave(s);
+  if (!ready) {
+    await waitOn(h, io.K_READ, 0, 0);
+  }
+  return tb.lookup(h) === 0 ? closed() : ok();
+}
+
+/**
+ * `readable` for at most `ms` milliseconds: 1 readable, 0 the time ran out. A negative `ms` is
+ * no limit, as the runtime's (a caller racing a signal, http-server's idle wait); 0 only looks.
+ */
+export async function readableWithin(h: u64, ms: i64): Promise<IoResult<u8>> {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return failed(closed(), 0);
+  }
+  const has = readReady(s);
+  tb.leave(s);
+  // A spent budget waits too, unless the call only looks: the wait yields (sched_budget.velt).
+  if (!has || (ms !== 0 && bd.spent())) {
+    if (ms === 0) {
+      return value(0);
+    }
+    await waitOn(h, io.K_READ, 0, ms < 0 ? 0 : wt.now() + (ms as u64) * 1000000);
+  }
+  const again = tb.enter(h);
+  if (again === 0) {
+    return failed(closed(), 0);
+  }
+  const now = wt.satisfied(again, io.K_READ, 0);
+  tb.leave(again);
+  return value(now ? 1 : 0);
+}
+
+/** The next 1..max bytes (`max` 0: up to 64 KiB); empty at the end of the stream. */
+export async function read(h: u64, max: u64): Promise<IoResult<u8[]>> {
+  const n = max === 0 ? 65536 : max;
+  while (true) {
+    // The buffer only once the socket may have bytes: a connection waiting in a read holds none
+    // (16 KiB each made idle WebSocket connections cost 19 KB, #4561). Not zero-filled: the bytes
+    // past the count are cut off.
+    if (readyNow(h, n)) {
+      const out: u8[] = Buffer.allocUnsafe(n as usize);
+      const got = tryReadInto(h, out, 0, n);
+      if (got.code !== 0) {
+        return failed({ code: got.code, message: got.message }, []);
+      }
+      if (got.value >= 0) {
+        arrayTruncate(out, got.value as usize);
+        return value(out);
+      }
+    }
+    const st = await readable(h);
+    if (st.code !== 0) {
+      return failed(st, []);
+    }
+  }
+}
+
+/**
+ * The next chunk as UTF-8; a character split across reads waits in the source for the rest, and
+ * one cut off by the end of the stream becomes U+FFFD. "" at the end.
+ */
+export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
+  while (true) {
+    const got = await read(h, max);
+    if (got.code !== 0) {
+      return failed({ code: got.code, message: got.message }, "");
+    }
+    let bytes = got.value;
+    let carried: u32 = 0;
+    let word: u32 = 0;
+    const s = tb.enter(h);
+    // Another worker may have closed it since the read: what was read is the caller's all the same,
+    // as `read`'s. The bytes kept from the read before went with the stream.
+    if (s !== 0) {
+      carried = m.ld32(s + io.S_CARRY_LEN);
+      word = m.ld32(s + io.S_CARRY);
+      m.st32(s + io.S_CARRY_LEN, 0);
+      tb.leave(s);
+    }
+    if (carried !== 0) {
+      const all: u8[] = [];
+      for (let i: u32 = 0; i < carried; i++) {
+        all.push(((word >> (8 * i)) & 0xff) as u8);
+      }
+      for (const b of bytes) {
+        all.push(b);
+      }
+      if (got.value.length === 0) {
+        return value(utf8DecodeLossy(all));
+      }
+      bytes = all;
+    }
+    if (bytes.length === 0) {
+      return value("");
+    }
+    const keep = incompleteTail(bytes);
+    if (keep !== 0) {
+      let word: u32 = 0;
+      const from = bytes.length - keep;
+      for (let i: usize = 0; i < keep; i++) {
+        word = word | ((bytes[from + i] as u32) << (8 * (i as u32)));
+      }
+      const c = tb.enter(h);
+      if (c !== 0) {
+        m.st32(c + io.S_CARRY, word);
+        m.st32(c + io.S_CARRY_LEN, keep as u32);
+        tb.leave(c);
+        arrayTruncate(bytes, from);
+        if (bytes.length === 0) {
+          continue;
+        }
+      }
+      // Closed: there is no next read to keep it for, and it shows as U+FFFD, as at the end.
+    }
+    return value(utf8DecodeLossy(bytes));
+  }
+}
+
+/** Writes what the socket takes of `data[start..end]` now: the count (0 behind buffered bytes). */
+export function tryWriteRange(h: u64, data: u8[], start: u64, end: u64): u64 {
+  return start < end
+    ? tryWriteAt(h, addressOf(data, start), (end - start) as usize)
+    : tryWriteAt(h, 0, 0);
+}
+
+/** `tryWriteRange` of the `len` bytes at the address `p`. */
+export function tryWriteAt(h: u64, p: usize, len: usize): u64 {
+  handOff();
+  const s = tb.enter(h);
+  if (s === 0) {
+    return 0;
+  }
+  let n: u64 = 0;
+  if (
+    len > 0 &&
+    m.ld(s + io.S_LEN) === 0 &&
+    check(s).code === 0 &&
+    (m.ld32(s + io.S_READY) & io.WRITE) !== 0
+  ) {
+    n = wr.sendNow(s, p, len) as u64;
+  }
+  tb.leave(s);
+  return n;
+}
+
+/** Queues `data[start..end]` to be sent when the poll ends: the bytes still to send. */
+export function writeLaterRange(h: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
+  return start < end
+    ? writeLaterAt(h, addressOf(data, start), (end - start) as usize)
+    : writeLaterAt(h, 0, 0);
+}
+
+/** `writeLaterRange` of the `len` bytes at the address `p`, copied at the call. */
+export function writeLaterAt(h: u64, p: usize, len: usize): IoResult<u64> {
+  const s = tb.enter(h);
+  const st = check(s);
+  if (st.code !== 0) {
+    if (s !== 0) {
+      tb.leave(s);
+    }
+    return failed(st, 0);
+  }
+  if (len > 0) {
+    wr.append(s, p, len);
+    io.due(s);
+  }
+  const left = (m.ld(s + io.S_QUEUED) - m.ld(s + io.S_WRITTEN)) as u64;
+  tb.leave(s);
+  return value(left);
+}
+
+/** `writeLaterRange` of a string's UTF-8, copied straight into the buffer. */
+export function writeLaterText(h: u64, data: string): IoResult<u64> {
+  const s = tb.enter(h);
+  const st = check(s);
+  if (st.code !== 0) {
+    if (s !== 0) {
+      tb.leave(s);
+    }
+    return failed(st, 0);
+  }
+  const n = strByteLen(data);
+  if (n !== 0) {
+    const at = wr.room(s, n);
+    // SAFETY: the buffer has `n` bytes of room at `at`; the string's bytes are borrowed.
+    unsafe {
+      bcopy$text(data, m.ptr(at), n);
+    }
+    wr.commit(s, n);
+    io.due(s);
+  }
+  const left = (m.ld(s + io.S_QUEUED) - m.ld(s + io.S_WRITTEN)) as u64;
+  tb.leave(s);
+  return value(left);
+}
+
+/** Half-close once the buffered bytes are sent. */
+export function shutdown(h: u64): IoStatus {
+  handOff();
+  const s = tb.enter(h);
+  const st = check(s);
+  if (st.code === 0) {
+    wr.endSource(s, false);
+  }
+  if (s !== 0) {
+    tb.leave(s);
+  }
+  return st;
+}
+
+/**
+ * Stream `h` under a new handle: `h` is closed, as by `close` (what waits on it ends), and the
+ * socket stays open. 0 for one that is closed already, and for an end of a `streamPair`, whose
+ * `close` reads away what is unread itself (std/lang/hooks/sched_io_write.velt `drainInput`).
+ */
+export function renew(h: u64): u64 {
+  handOff();
+  const s = tb.enter(h);
+  if (s === 0) {
+    return 0;
+  }
+  if ((m.ld32(s + io.S_FLAGS) & io.F_PAIR) !== 0) {
+    tb.leave(s);
+    return 0;
+  }
+  tb.forget(h);
+  wa.wakeReady(s);
+  const own = tb.handleOf(s);
+  tb.leave(s);
+  return own;
+}
+
+/**
+ * Fails what is in flight and everything after; the handle stays open until `close`. A
+ * `streamPair` end's other end can't send to it from now on, as after a `close`.
+ */
+export function abort(h: u64): void {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return;
+  }
+  const peer = pairPeer(s);
+  m.st32(s + io.S_FLAGS, m.ld32(s + io.S_FLAGS) | io.F_ABORTED);
+  m.st(s + io.S_OFF, 0);
+  m.st(s + io.S_LEN, 0);
+  // SAFETY: the source's descriptor, open: both directions end.
+  unsafe {
+    shutdown$net(m.ld(s + io.S_FD) as i32, 2);
+  }
+  wa.wakeAll(s);
+  tb.leave(s);
+  peerGone(peer);
+}
+
+/**
+ * Releases the handle; the socket closes once its buffered bytes are sent, as Node's `end()`: a
+ * `write` or `drained` waiting for them goes on waiting and succeeds once they are out
+ * (sched_io_waiter.velt `wakeReady`). A `streamPair` end's other end can't send to it from now on
+ * (`peerGone`).
+ */
+export function close(h: u64): void {
+  handOff();
+  const s = tb.enter(h);
+  if (s === 0) {
+    return;
+  }
+  const peer = pairPeer(s);
+  tb.forget(h);
+  const left = peer !== 0 && m.ld(s + io.S_LEN) !== 0 ? tb.handleOf(s) : 0;
+  wa.wakeReady(s);
+  wr.endSource(s, true);
+  tb.leave(s);
+  peerGone(peer);
+  relink(peer, h, left);
+}

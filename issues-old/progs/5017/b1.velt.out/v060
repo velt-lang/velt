@@ -1,0 +1,5 @@
+b1.velt:2:10: error: this overload signature is not compatible with its implementation signature
+  = note: the type `void` does not implement `Named`
+  = note: required by `T extends Named` of function `k`
+  = note: `Named` has only fields: a type satisfies it by having them (name: string)
+exit 1

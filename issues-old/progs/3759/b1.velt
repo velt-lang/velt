@@ -1,0 +1,6 @@
+function main() {
+  const s = new Set<number>();
+  const loose: any = s;
+  const k = ["add"][0];
+  console.log(loose[k](1) === s);
+}

@@ -1,0 +1,3 @@
+b1.velt:2:15: error: value of type `string | undefined` may be undefined
+  = note: use `?.length` or check `!= null` first
+exit 1

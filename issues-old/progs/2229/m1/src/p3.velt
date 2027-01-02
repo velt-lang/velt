@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+class App { plugins: string[] = ["a"]; }
+class Ctx { out: string[] = []; }
+async function main() {
+  const app = new App();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+const c = new Ctx(); Object.assign(c, { out: app.plugins }); c.out.push("s");
+    return new Response("4");
+  });
+  await s.shutdown();
+}

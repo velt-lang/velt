@@ -1,0 +1,9 @@
+p2.velt:2:14: error: cannot apply binary operator `|` to type `F`
+
+p2.velt:3:16: error: cannot apply binary operator `|` to type `F`
+
+p2.velt:3:27: error: cannot apply binary operator `&` to type `F`
+
+p2.velt:8:47: error: mismatched types
+  = note: expected f64[], found En[]
+exit 1

@@ -1,0 +1,11 @@
+const log: string[] = [];
+const f = (s: string) => log.push(s);
+console.log(f("a") + 1); // error: mismatched types, expected void (Node: 2)
+
+function add(xs: number[], x: number) {
+  return xs.push(x);
+}
+console.log(add([1], 2) > 1); // error: mismatched types, expected void (Node: true)
+
+const lens = [1, 2].map((x) => log.push(String(x)));
+console.log(lens); // error: cannot print a value of type `void[]` (Node: [ 2, 3 ])

@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a Box<number> (it is an object)
+exit 101

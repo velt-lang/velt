@@ -1,0 +1,10 @@
+const p: any = new Proxy([1, 2, 3], {
+  set(t, k, v, r) {
+    return false;
+  },
+});
+try {
+  p.push(4);
+} catch (e) {
+  console.log("caught", `${e}`);
+}

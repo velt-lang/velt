@@ -1,0 +1,2 @@
+// Global (loaded when a module names it): Node's namespace of types `NodeJS` (velt/lang/lib_types).
+export { NodeJS } from "velt/lang/lib_types/node_js";

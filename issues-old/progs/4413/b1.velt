@@ -1,0 +1,19 @@
+interface IW {
+  f(x: string): number;
+}
+interface IN {
+  f(x: "a"): number;
+}
+interface IO {
+  f(): number;
+}
+interface IP {
+  f(x: string): number;
+}
+
+const w: IW = { f: (x: string) => x.length };
+const n: IN = w;        // wider parameter
+console.log(n.f("a"));
+const o: IO = { f: () => 2 };
+const p: IP = o;        // fewer parameters
+console.log(p.f("x"));

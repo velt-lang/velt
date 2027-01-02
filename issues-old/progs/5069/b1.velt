@@ -1,0 +1,6 @@
+function tag(x: any): void { Object.defineProperty(x, "t", { value: 1 }); console.log("tagged", x.t); }
+const xs: any = [1, 2];
+tag(xs);
+const o: any = { a: { b: 2 } };
+tag(o.a);
+console.log(xs.length, o.a.b, xs.t);

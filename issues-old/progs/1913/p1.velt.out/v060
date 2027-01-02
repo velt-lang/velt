@@ -1,0 +1,8 @@
+p1.velt:6:7: error: cannot cast `W` as `V`
+
+p1.velt:7:15: error: cannot cast `W` as `V`
+
+p1.velt:8:14: error: cannot cast `W` as `V`
+
+p1.velt:11:10: error: cannot cast `W` as `V`
+exit 1

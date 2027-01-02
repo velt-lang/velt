@@ -1,0 +1,11 @@
+const thenable = {
+  then(resolve: (v: number) => void): void {
+    resolve(42);
+  },
+};
+
+async function main(): Promise<void> {
+  const v: unknown = await (thenable as unknown);
+  console.log(v);
+}
+main();

@@ -1,0 +1,136 @@
+// velt/ffi (tests): the callback ring's own white-box tests, run by `velt test std/`.
+//
+// The ring a `NativeCallback`'s calls from C's threads are queued in (callback_ring.velt): its
+// entries and the bytes their `CStr` copies take, reserved in one step by many threads and given
+// back by the drain in calls' order.
+import { addressAtomicLoad, addressAtomicRmw, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { ld } from "velt/lang/hooks/mem_raw";
+import { currentWorker, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import * as ring from "./callback_ring";
+
+/** Takes the next call, if there is one: true when it took one. */
+function takeOne(r: usize): bool {
+  const e = ring.next(r);
+  if (e === 0) {
+    return false;
+  }
+  ring.done(r, e);
+  return true;
+}
+
+/** One call of `n` bytes, published and taken: true when it was not dropped. */
+function roundTrip(r: usize, n: usize): bool {
+  const e = ring.reserve(r, n);
+  if (e === 0) {
+    return false;
+  }
+  ring.publish(e);
+  return takeOne(r);
+}
+
+/**
+ * `n` calls of 8 bytes, each waiting until the drain took it before the next: the ring never
+ * holds more than one call of each producer. The calls dropped; `finished` counts the producers
+ * done.
+ */
+async function produce(r: usize, n: i32, finished: usize): Promise<i32> {
+  let dropped: i32 = 0;
+  for (let i: i32 = 0; i < n; i++) {
+    const e = ring.reserve(r, 8);
+    if (e === 0) {
+      dropped++;
+      continue;
+    }
+    const pos = ld(e + 8);
+    ring.publish(e);
+    // SAFETY: the ring's next position to take, alive until the test frees it.
+    while (unsafe { addressAtomicLoad<usize>(r + 24, "acquire") } <= pos) {}
+  }
+  // SAFETY: a word the test allocated, freed after every producer ended.
+  unsafe {
+    addressAtomicRmw<usize>(finished, "add", 1, "acqrel");
+  }
+  return dropped;
+}
+
+describe("callback ring", () => {
+  it("an empty ring takes a call that wraps around its bytes", () => {
+    const r = ring.make(8, 1, 64);
+    expect(roundTrip(r, 40)).toBe(true);
+    // 40 bytes in, 50 don't fit before the end: they start the area again, with nothing in it.
+    for (let i = 0; i < 10; i++) {
+      expect(roundTrip(r, 50)).toBe(true);
+    }
+    expect(ring.dropped(r)).toBe(0u64);
+    ring.free(r);
+  });
+
+  it("a call that wraps while one is queued counts only that one's bytes", () => {
+    const r = ring.make(8, 1, 64);
+    expect(roundTrip(r, 40)).toBe(true);
+    // Wraps into the empty area: 30 bytes at its start; 20 more fit after them.
+    const a = ring.reserve(r, 30);
+    expect(a === 0).toBe(false);
+    ring.publish(a);
+    const b = ring.reserve(r, 20);
+    expect(b === 0).toBe(false);
+    ring.publish(b);
+    // 64 - 50 = 14 bytes free: 20 more don't fit, and that drop is counted.
+    expect(ring.reserve(r, 20)).toBe(0);
+    expect(ring.dropped(r)).toBe(1u64);
+    expect(takeOne(r)).toBe(true);
+    expect(takeOne(r)).toBe(true);
+    ring.free(r);
+  });
+
+  it("bytes are rounded up to a power of two, at most 8 MiB", () => {
+    const asked: usize[] = [1, 100, 65536, 8388608, 20000000];
+    const kept: usize[] = [1, 128, 65536, 8388608, 8388608];
+    for (let i = 0; i < asked.length; i++) {
+      const r = ring.make(2, 1, asked[i]);
+      expect(ld(r + 40)).toBe(kept[i]);
+      ring.free(r);
+    }
+  });
+
+  it("drops no call while there is room, with producers on several threads", async () => {
+    if (workerCount() < 2) {
+      // One worker runs one task at a time: nothing here would run at once.
+      return;
+    }
+    const r = ring.make(64, 1, 1024);
+    const finished = rawAlloc(8);
+    // SAFETY: the word just allocated.
+    unsafe {
+      addressAtomicRmw<usize>(finished, "exchange", 0, "release");
+    }
+    const n: i32 = 200000;
+    // Each producer on a worker of its own where there are enough, never on this test's: they and
+    // this loop wait without yielding.
+    const me = currentWorker();
+    const producers: Promise<i32>[] = [];
+    for (let k: i64 = 1; k <= 3; k++) {
+      const worker = (me + 1 + ((k - 1) % (workerCount() - 1))) % workerCount();
+      producers.push(spawn(produce(r, n, finished), { worker }));
+    }
+    let taken: i32 = 0;
+    // SAFETY: as above.
+    while (unsafe { addressAtomicLoad<usize>(finished, "acquire") } < 3 || ring.ready(r)) {
+      if (takeOne(r)) {
+        taken++;
+      }
+    }
+    let dropped: i32 = 0;
+    for (const p of producers) {
+      dropped += await p;
+    }
+    expect(dropped).toBe(0);
+    expect(taken).toBe(3 * n);
+    // SAFETY: allocated above; every producer has ended.
+    unsafe {
+      rawFree(finished, 8);
+    }
+    ring.free(r);
+  });
+});

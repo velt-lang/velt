@@ -1,0 +1,12 @@
+b1.velt:1:29: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+b1.velt:1:61: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+b1.velt:2:39: error: no field `length` on type `Cmd`
+  = note: `Cmd` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+b1.velt:3:15: error: mismatched types
+  = note: expected Cmd, found string[]
+exit 1

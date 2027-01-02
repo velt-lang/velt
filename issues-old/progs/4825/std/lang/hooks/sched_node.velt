@@ -1,0 +1,472 @@
+// velt/lang/hooks (internal): boxed and started promises in the executor in Velt (sched.velt,
+// #2649; rt_abi_async.md §1.1): `schedBox`'s and `schedStart`'s jobs.
+//
+// A node is `[head (128)][VeltFut header (16)][state]`; the promise is the header's address, so
+// the state's result (its offset 0) is the result slot at +16. The head: the node's waker table
+// (a node is its own waker), its reference count (the owner's handle, the task driving it, a
+// place among its task's woken nodes, each waker clone), its flags, its size in bytes (to free it
+// with), the state's poll (once it finished: where it threw, sched_node_loc.velt, or a panicked
+// node's exception, sched_node_catch.velt), the waker of whoever awaits it, the result's drop
+// glue, the task driving it (a started node holds a reference to it, so a wake from another
+// thread never touches a freed task), its link in that task's woken stack (other threads push on
+// it), the `cx` its polls get (its task's await word, itself), its link in the list of woken
+// nodes the task took to run (its own, so a node woken again while it waits there is pushed
+// without breaking that list), the state's drop (a lazy node's; then a word sched_node_catch.velt
+// uses), its link in the task's list of rejections nobody handled (its own too: a node woken
+// while it ran from a microtask is still on the woken stack when it finishes there, and that
+// stack must stay whole), its side block (+112, sched_node_ext.velt) and the hub of a
+// shared node (+120, sched_share.velt).
+//
+// The flags change only through atomic or/and: a wake on another thread sets QUEUED while the
+// worker sets and clears the others.
+//
+// A promise handed to another task is awaited or dropped by its owner on one worker while its
+// task finishes it on another: sched_node_await.velt.
+//
+// A lazy node (boxed, not started) is polled by whoever awaits it with their `cx`. Started (from
+// a poll of a task: outside one it stays lazy), it runs at once until it suspends, with the
+// task's await word raised so its `await`s take their microtask step, and from then on its task
+// drives it: a wake puts it among the task's woken nodes, which the task runs before its root
+// (sched.velt `run`). Its owner only sees it finish. A task that starts nothing pays nothing.
+//
+// A started node its owner dropped runs on. One that nothing can wake any more (no leaf holds its
+// waker) never would: it is given up, its state dropped, as JavaScript collects a promise nobody
+// can settle together with the functions waiting for it (sched_node_lost.velt).
+
+import { inline, stateDrop, statePoll } from "velt/lang/intrinsics";
+import * as bd from "./sched_budget";
+import * as dn from "./sched_node_done";
+import * as fin from "./sched_node_finish";
+import * as dr from "./sched_node_drop";
+import * as hr from "./sched_node_handed";
+import * as m from "./sched_mem";
+import * as loc from "./sched_node_loc";
+import * as lost from "./sched_node_lost";
+import * as lk from "./sched_lock";
+import * as aw from "./sched_node_await";
+import * as al from "./sched_share_alias";
+import * as nc from "./sched_node_catch";
+import * as rp from "./sched_node_report";
+import * as sd from "./sched_share_sweep";
+import * as st from "./sched_node_start";
+import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
+import * as wk from "./sched_wake";
+import * as x from "./sched_node_ext";
+import * as workers from "./sched_workers";
+
+export const N_HEAD: usize = 128;
+export const N_REFS: usize = 8;
+export const N_FLAGS: usize = 16;
+export const N_BYTES: usize = 20;
+export const N_POLL: usize = 24;
+export const N_RESULT_DROP: usize = 40;
+export const N_TASK: usize = 48;
+export const N_NEXT: usize = 56;
+export const N_CX: usize = 64;
+/**
+ * In a lazy node's `N_CX`, which it needs from its start on: the task that made it runs it
+ * (sched_node_transfer.velt `schedPromiseStays`).
+ */
+export const STAYS: usize = 1;
+/** There too: it holds nothing of that task, so another may run it (`schedCallFree`). */
+export const FREE: usize = 2;
+export const N_TAKEN_NEXT: usize = 80;
+/**
+ * The state's drop glue: read before the start, and when a started node is given up (sched_node_lost.velt).
+ * A started node that catches lends it and the word after it to sched_node_catch.velt
+ * (`N_SETTLE`).
+ */
+export const N_DROP: usize = 88;
+export const N_UNHANDLED_NEXT: usize = 104;
+
+/**
+ * A node's flags: started; its state finished; its owner dropped the handle (the task drops the
+ * result); among its task's woken nodes; it can reject; its owner took the result.
+ */
+export const STARTED: u32 = 1;
+export const FINISHED: u32 = 2;
+export const DETACHED: u32 = 4;
+export const QUEUED: u32 = 8;
+export const REJECTING: u32 = 16;
+export const DELIVERED: u32 = 32;
+/** Its state is being polled (by its task, or by an owner that adopted it). */
+export const RUNNING: u32 = 64;
+/**
+ * Its polls catch a Velt panic (std/task/catch_sched.velt): `catchPanic`'s promise, and every
+ * promise started while a catching poll runs. A panic makes it PANICKED: finished, its result
+ * never written, read or dropped, its state never polled or dropped again (the cleanup pads of
+ * its poll dropped what it held); the exception, which holds the message, in place of its poll,
+ * freed with the node; an owner awaiting it gets the panic raised again (`again`).
+ */
+export const CATCHES: u32 = 128;
+export const PANICKED: u32 = 256;
+/**
+ * Its last poll was an owner's adoption under a catch (sched_node_catch.velt `adoptCaught`), not
+ * its own run: its leaves hold the owner's waker. Read only for a catching node, whose run
+ * (`runCaught`) clears it.
+ */
+export const ADOPTED: u32 = 512;
+/**
+ * It yielded, and its wake waits for its turn on its task's yield list (sched_yield.velt): until
+ * then its owner does not adopt it, and its yield does not go on. (The bits 1024 to 65536 are
+ * other modules': sched_node_loc, _transfer, _ext, _catch, _report, sched_share_alias,
+ * sched_share; 131072 and 262144 are sched_task_lost's; the last, 2147483648, is
+ * sched_share_alias's `WRAPS`.)
+ */
+export const YIELDING: u32 = 524288;
+
+/**
+ * `schedBox`: a lazy node of the `size`-byte initial state at `state`. In its caller, which knows the
+ * sizes: a program with a few more callers paid 60 instructions more for each promise. `stays` is
+ * `STAYS` or 0.
+ */
+@inline("always")
+export function boxed(
+  poll: usize,
+  drop: usize,
+  state: usize,
+  size: u64,
+  stays: usize,
+  hdrPoll: usize,
+  hdrDrop: usize,
+): usize {
+  const bytes = N_HEAD + 16 + (size as usize);
+  const n = m.alloc(bytes);
+  // Worker 0's waker table (before the start, on a C library's thread: the pending block's).
+  let g = t.main();
+  if (g === 0) {
+    g = workers.zeroBlock();
+  }
+  m.st(n, g + t.E_NODE_VT);
+  m.st(n + N_REFS, 1);
+  m.st32(n + N_FLAGS, 0);
+  m.st32(n + N_BYTES, bytes as u32);
+  m.st(n + N_POLL, poll);
+  m.st(n + N_DROP, drop);
+  m.st(n + N_RESULT_DROP, 0);
+  m.st(n + N_TASK, 0);
+  m.st(n + N_NEXT, 0);
+  m.st(n + aw.N_AWAITER, 0);
+  m.st(n + N_CX, stays);
+  m.st(n + N_CX + 8, n);
+  m.st(n + N_TAKEN_NEXT, 0);
+  m.st(n + N_UNHANDLED_NEXT, 0);
+  const f = n + N_HEAD;
+  m.st(f, hdrPoll);
+  m.st(f + 8, hdrDrop);
+  m.copy(f + 16, state, size as usize);
+  return f;
+}
+
+/** The node of promise `f`. */
+export function nodeOf(f: usize): usize {
+  return f - N_HEAD;
+}
+
+/** A node's poll (C calls it through the promise's header). */
+export function nodePoll(f: usize, cx: usize): u32 {
+  return pollNode(f, cx, true);
+}
+
+/**
+ * Polls promise `f` for an owner that waits for it to finish without claiming its result
+ * (`catchPanic`, std/task/catch_sched.velt): 1 once it finished, panicked or not; a later
+ * `nodePoll` delivers the result.
+ */
+export function nodeSettled(f: usize, cx: usize): u32 {
+  return pollNode(f, cx, false);
+}
+
+/** `nodePoll` (`claim`: the owner takes the result, or the panic raised again) or `nodeSettled`. */
+@inline("always")
+function pollNode(f: usize, cx: usize, claim: bool): u32 {
+  const n = nodeOf(f);
+  const fl = m.load32(n + N_FLAGS);
+  if ((fl & STARTED) === 0) {
+    if ((fl & FINISHED) !== 0) {
+      return 1;
+    }
+    // SAFETY: a lazy node's state, polled by its owner with its own cx.
+    const r = unsafe { statePoll(m.ld(n + N_POLL), f + 16, cx) };
+    if (r === 1) {
+      al.lazyDone(n, claim);
+    }
+    return r;
+  }
+  if ((fl & FINISHED) !== 0) {
+    if (!claim) {
+      return 1;
+    }
+    // (With the await word 0 nothing is queued, so it ran.)
+    if (m.ld(n + N_CX) >= aw.REACTS && m.ld32(m.ld(cx)) !== 0 && !aw.reactionRan(n, cx)) {
+      return 0;
+    }
+    if ((fl & PANICKED) !== 0) {
+      nc.again(m.ld(n + N_POLL));
+    }
+    if (st.alone(n, fl)) {
+      // Its owner's alone: nothing else touches its flags.
+      m.st32(n + N_FLAGS, fl | DELIVERED);
+    } else if (!hr.deliver(n, fl)) {
+      return 0;
+    }
+    loc.claim(fl, n + N_POLL);
+    return 1;
+  }
+  const task = m.ld(n + N_TASK);
+  const e = t.exec();
+  if (
+    (fl & (RUNNING | QUEUED | YIELDING)) === 0 &&
+    m.ld(e + t.E_ADOPTING) === 0 &&
+    task !== 0 &&
+    wk.taskOf(m.ld(cx + 8)) === task
+  ) {
+    if ((fl & CATCHES) !== 0 || m.ld(e + nc.E_CATCHING) >= 2) {
+      // Adopted under a catch: its own poll catches, so a panic never unwinds through the
+      // adoption's bookkeeping, and the node it abandons counts as finished.
+      return nc.adoptCaught(e, task, n, cx, claim);
+    }
+    // Its owner is the task driving it (its root, or another promise of it): the owner polls
+    // the state with its own cx ("adopts" it), so its leaves wake the owner directly and a
+    // `resolve` queues the owner's step at once, as in Node. One level only: a chain of
+    // promises each awaiting the one before it is not polled in one deep call.
+    m.or32(n + N_FLAGS, RUNNING);
+    m.st(e + t.E_ADOPTING, 1);
+    // SAFETY: a started node's state, not being polled, polled now by its task's code.
+    const r = unsafe { statePoll(m.ld(n + N_POLL), f + 16, cx) };
+    m.st(e + t.E_ADOPTING, 0);
+    const owned = r !== 1 && m.load(n + N_REFS) === 2;
+    const listing = owned && (fl & lost.LISTED) === 0 && !t.has(task, t.ROOT) ? lost.LISTED : 0;
+    const was = m.xor32(n + N_FLAGS, RUNNING | listing);
+    if (r === 1) {
+      adoptedDone(task, n, claim ? FINISHED | DELIVERED : FINISHED);
+      return 1;
+    }
+    if (owned) {
+      return lost.ownerOnly(task, n, was);
+    }
+  } else if (lost.nested(e, task, n, cx, fl)) {
+    return 0;
+  }
+  return aw.awaitNode(n, cx);
+}
+
+/**
+ * Adopted node `n` of task `task` finished (flags `fl`): the task no longer drives it. Its owner,
+ * which adopted it, runs on the task (`pollNode`), so nothing else touches its awaiter word.
+ */
+@inline("always")
+export function adoptedDone(task: usize, n: usize, fl: u32): void {
+  tr.finish(n, task, fl);
+  m.st(task + t.T_LOCALS, m.ld(task + t.T_LOCALS) - 1);
+  const w = aw.takePlain(n);
+  if (w !== 0) {
+    m.wakerDrop(w);
+  }
+  dn.letGo(task, n, 2);
+  // The task's reference.
+  release(n);
+}
+
+/** A node's drop: a lazy one is cancelled; a started one keeps running, its result dropped. */
+export function nodeDrop(f: usize): void {
+  const n = nodeOf(f);
+  if (st.claimedAlone(n)) {
+    // Settled, claimed, and its owner's alone (sched_node_start.velt): only the memory goes.
+    m.release(n, m.ld32(n + N_BYTES) as usize);
+    return;
+  }
+  // A converted promise gives up the holder it kept (sched_share_alias.velt).
+  al.forget(n);
+  const fl = m.load32(n + N_FLAGS);
+  if ((fl & STARTED) === 0) {
+    if ((fl & FINISHED) === 0) {
+      // SAFETY: the lazy state's drop glue on its state, which has not finished.
+      unsafe {
+        stateDrop(m.ld(n + N_DROP), f + 16);
+      }
+    }
+    dr.dropDone(n);
+  } else {
+    let own = false;
+    if (lk.mode() === lk.LK_NONE) {
+      // One worker, but the owner may be a thread that isn't one (sched_foreign.velt `start`).
+      own = t.here() !== 0;
+    } else if (wk.counting()) {
+      // Out of line, so the pause costs the common path no saved registers.
+      return dr.dropPaused(n, fl);
+    } else {
+      own = aw.ownSide(n, fl);
+    }
+    dr.dropStarted(n, fl, own);
+  }
+}
+
+export function setFlags(n: usize, f: u32): void {
+  m.or32(n + N_FLAGS, f);
+}
+
+/**
+ * `schedStart`: promise `f` (a lazy node; anything else stays as it is) starts now on
+ * task `task` (0 outside a task: it stays lazy), its result dropped with `rdrop` if nobody
+ * claims it. Its first run is synchronous: the task's await word is raised meanwhile.
+ */
+export function start(
+  task: usize,
+  f: usize,
+  rdrop: usize,
+  rejecting: bool,
+  hdrPoll: usize,
+  catching: usize,
+): void {
+  if (task === 0 || m.ld(f) !== hdrPoll) {
+    return;
+  }
+  const n = nodeOf(f);
+  const fl = m.load32(n + N_FLAGS);
+  if ((fl & (STARTED | FINISHED)) !== 0) {
+    return;
+  }
+  if (fl === 0 && m.ld(n + N_REFS) === 1) {
+    // Fresh: one that settles in its first run never binds (sched_node_start.velt).
+    if (catching === 0) {
+      return st.fresh(task, n, rdrop, rejecting);
+    }
+    nc.catchesFrom(n, catching);
+    return st.freshCaught(task, n, rdrop, rejecting);
+  }
+  if (catching !== 0) {
+    nc.catchesFrom(n, catching);
+  }
+  bind(task, n, rdrop, rejecting);
+  // `firstRun`, written out, with `run` in line (`runIn`): one per started promise.
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  runIn(task, n, false, 0);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
+}
+
+/**
+ * Lazy node `n` becomes a started promise of task `task`, which the caller owns or polls (or has
+ * just made, sched_foreign.velt `start`): its result dropped with `rdrop` if nobody claims it.
+ */
+@inline("always")
+export function bind(task: usize, n: usize, rdrop: usize, rejecting: bool): void {
+  m.or32(n + N_FLAGS, STARTED | (rejecting ? REJECTING : 0));
+  m.st(n + N_RESULT_DROP, rdrop);
+  // The node's reference to its task, given back when the node is freed.
+  m.inc(task + t.T_REFS);
+  m.st(n + N_TASK, task);
+  m.st(n + N_CX, task + t.T_WORD);
+  // The task's reference.
+  m.inc(n + N_REFS);
+  t.bump(task + t.T_LOCALS, 1);
+  t.flags(task, t.LOCALS, 0);
+}
+
+/** Bound node `n`'s first run, in a poll of its task `task`, the task's await word raised. */
+@inline("always")
+export function firstRun(task: usize, n: usize): void {
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  run(task, n, false, 0);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  lost.started(task, n);
+}
+
+/**
+ * Has node promise `f` settled with its result still in its slot (`schedPeek`)? A panicked node
+ * is finished with nothing in its slot (sched_node_catch.velt `panicked`): not settled.
+ */
+export function peek(f: usize): bool {
+  return (m.load32(nodeOf(f) + N_FLAGS) & (FINISHED | DELIVERED | PANICKED)) === FINISHED;
+}
+
+/** Promise `f`, if it is a node, drops a result nobody claims with `qdrop` (a combinator's). */
+export function handled(f: usize, qdrop: usize, hdrPoll: usize): void {
+  if (f !== 0 && m.ld(f) === hdrPoll && (m.load32(nodeOf(f) + N_FLAGS) & PANICKED) === 0) {
+    m.st(nodeOf(f) + N_RESULT_DROP, qdrop);
+    setFlags(nodeOf(f), rp.HANDLED);
+    al.claimed(nodeOf(f));
+  }
+}
+
+/**
+ * Polls started node `n` of task `task` once (it is not running). Only a node `taken` off the
+ * task's woken stack (sched_node_woken.velt `takeWoken`) leaves QUEUED: one run from elsewhere
+ * (a microtask, its start) may still be on the stack, and a wake must not push it there twice.
+ * A poll that leaves it suspended with its owner gone looks whether anything can still wake it
+ * (`parked`). `lent`: the references its caller holds for the run (the woken stack's, a microtask
+ * entry's; 0 at its start).
+ */
+export function run(task: usize, n: usize, taken: bool, lent: usize): void {
+  runIn(task, n, taken, lent);
+}
+
+/** `run`, in line where it is called. */
+@inline("always")
+function runIn(task: usize, n: usize, taken: bool, lent: usize): void {
+  if (taken) {
+    m.and32(n + N_FLAGS, ~QUEUED);
+  }
+  const fl = m.load32(n + N_FLAGS);
+  if ((fl & (FINISHED | RUNNING)) !== 0) {
+    return;
+  }
+  // A woken node's turn is its own: its socket operations spend a budget of its own
+  // (sched_budget.velt). A started promise's first run (`start`) spends its starter's, as the
+  // runtime's coop has it, or an accept loop starting one per connection would never yield.
+  if (taken) {
+    bd.refill();
+  }
+  if ((fl & CATCHES) !== 0) {
+    if (!nc.runCaught(n)) {
+      // As below: its owner may have dropped it (a function a handler left waiting for a signal).
+      const now = m.load32(n + N_FLAGS);
+      if ((now & (DETACHED | sd.SWEEP)) !== 0) {
+        sd.ended(task, n, now);
+      }
+      return;
+    }
+  } else {
+    setFlags(n, RUNNING);
+    // SAFETY: a started node's state, polled only by its task, with its own cx.
+    const r = unsafe { statePoll(m.ld(n + N_POLL), n + N_HEAD + 16, n + N_CX) };
+    m.and32(n + N_FLAGS, ~RUNNING);
+    if (r !== 1) {
+      const now = m.load32(n + N_FLAGS);
+      if ((now & (DETACHED | sd.SWEEP)) !== 0) {
+        sd.ended(task, n, now);
+      }
+      return;
+    }
+  }
+  fin.finishRun(task, n, lent);
+}
+
+/** Is started node `w` (a waker header) among its task's woken nodes? */
+export function queued(w: usize): bool {
+  return (m.load32(w + N_FLAGS) & QUEUED) !== 0;
+}
+
+/** Is `w` a waker header of a started node of task `task`? */
+export function ownNode(task: usize, w: usize): bool {
+  return m.ld(w) === t.main() + t.E_NODE_VT && m.ld(w + N_TASK) === task;
+}
+
+/**
+ * Gives back one reference to node `n`: the last frees it, and gives back its reference to its
+ * task (sched_node_lost.velt `taskRef`: with a wake when that is not on the task's thread).
+ * A count of 1 is the caller's own reference: no other thread has one to copy or to give back, so
+ * it needs no atomic decrement (each promise awaited where it is made ends here).
+ */
+export function release(n: usize): void {
+  if (m.load(n + N_REFS) === 1 || m.dec(n + N_REFS) === 1) {
+    const task = m.ld(n + N_TASK);
+    x.free(n);
+    m.release(n, m.ld32(n + N_BYTES) as usize);
+    if (task !== 0) {
+      lost.taskRef(task);
+    }
+  }
+}

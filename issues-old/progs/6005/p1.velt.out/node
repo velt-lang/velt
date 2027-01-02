@@ -1,0 +1,3 @@
+{ name: 'z' } [ 'name' ] true {"name":"z"}
+name
+exit 0

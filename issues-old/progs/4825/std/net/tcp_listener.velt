@@ -1,0 +1,41 @@
+// velt/net (internal): `TcpListener`, a bound listening socket (`listen`, `listenTls`).
+
+import { unwrapIo } from "velt/native/result";
+import { listenerWorkers, tcpAccept, tcpListenerClose } from "#net-tcp";
+import { TcpStream } from "velt/net/tcp_stream";
+
+/** A bound listening socket. */
+export struct TcpListener {
+  /** The real bound port (useful after listening on port 0). */
+  port: number;
+  private handle: u64;
+
+  /**
+   * Waits for the next connection (TCP_NODELAY is on). On a `listenTls` listener the TLS
+   * handshake runs with the stream's first read or write, which throws if it fails (10 s limit).
+   */
+  async accept(): Promise<TcpStream> {
+    return { handle: unwrapIo(await tcpAccept(this.handle)) };
+  }
+
+  /**
+   * How many workers a server can spread the connections it accepts over, each on a task pinned
+   * to one of them (`spawn(p, { worker })`): `workerCount()`, in a program with module state too
+   * (whose handlers that touch it take the module lock for each poll, unless they run on a
+   * worker's copy of it: velt/task `installOnWorkers`); 1 on WebAssembly
+   * (`spreadsConnections()`). http-server's `serve` installs its handler and gives the
+   * connections the workers in turn.
+   */
+  workers(): number {
+    return listenerWorkers(this.handle) as number;
+  }
+
+  /**
+   * Stops listening: the port is free when it returns. An `accept` through any copy, one already
+   * waiting too, throws `IoError` `EBADF`. Closing again does nothing: of two closes at once on two
+   * threads, the second may return while the first still frees the port.
+   */
+  close() {
+    tcpListenerClose(this.handle);
+  }
+}

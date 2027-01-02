@@ -1,0 +1,6 @@
+p1.velt:3:28: error: cannot tell whether a `Error` has "cause"
+  = note: `in` with a string key is supported on object types, classes, interfaces and `Record`s; built-in and standard library values are not supported yet
+
+p1.velt:3:55: error: cannot tell whether a `Error` has "cause"
+  = note: `in` with a string key is supported on object types, classes, interfaces and `Record`s; built-in and standard library values are not supported yet
+exit 1

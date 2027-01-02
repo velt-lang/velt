@@ -1,0 +1,13 @@
+gen 1
+t0
+t1
+gen 2
+next0 1
+t2
+next1 2
+t3
+t4
+t5
+t6
+t7
+exit 0

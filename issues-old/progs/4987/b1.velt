@@ -1,0 +1,25 @@
+interface Ctx {
+  onDeactivated(fn: () => void): void;
+  overrideDispose(onDispose: (fn: () => void) => void): void;
+}
+type CreatedInstance<T> = {
+  instance: T & { dispose: () => void };
+  dispose: () => void;
+  customDispose: ((fn: () => void) => void) | null;
+};
+function make<R>(setup: (ctx: Ctx) => R) {
+  const create = (): CreatedInstance<R> => {
+    const deactivations = new Set<() => void>();
+    let customDispose: ((fn: () => void) => void) | null = null;
+    const ctx: Ctx = {
+      onDeactivated: (fn) => deactivations.add(fn),
+      overrideDispose: (fn) => customDispose = fn,
+    };
+    const result = setup(ctx);
+    const dispose = () => { deactivations.forEach((d) => d()); };
+    return { instance: result as R & { dispose: () => void }, dispose, customDispose };
+  };
+  return create;
+}
+const c = make((ctx) => ({ y: 2 }))();
+console.log(c.instance.y, c.customDispose === null);

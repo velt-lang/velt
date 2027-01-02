@@ -1,0 +1,4 @@
+type T = { items: T[]; n: number };
+const t: T = { items: [], n: 1 };
+t.items.push(t);
+console.log(t);

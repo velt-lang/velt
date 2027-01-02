@@ -1,0 +1,528 @@
+interface Q260 { cb: (x?: number) => number }
+interface Q259 { n: Q260 }
+interface Q258 { n: Q259 }
+interface Q257 { n: Q258 }
+interface Q256 { n: Q257 }
+interface Q255 { n: Q256 }
+interface Q254 { n: Q255 }
+interface Q253 { n: Q254 }
+interface Q252 { n: Q253 }
+interface Q251 { n: Q252 }
+interface Q250 { n: Q251 }
+interface Q249 { n: Q250 }
+interface Q248 { n: Q249 }
+interface Q247 { n: Q248 }
+interface Q246 { n: Q247 }
+interface Q245 { n: Q246 }
+interface Q244 { n: Q245 }
+interface Q243 { n: Q244 }
+interface Q242 { n: Q243 }
+interface Q241 { n: Q242 }
+interface Q240 { n: Q241 }
+interface Q239 { n: Q240 }
+interface Q238 { n: Q239 }
+interface Q237 { n: Q238 }
+interface Q236 { n: Q237 }
+interface Q235 { n: Q236 }
+interface Q234 { n: Q235 }
+interface Q233 { n: Q234 }
+interface Q232 { n: Q233 }
+interface Q231 { n: Q232 }
+interface Q230 { n: Q231 }
+interface Q229 { n: Q230 }
+interface Q228 { n: Q229 }
+interface Q227 { n: Q228 }
+interface Q226 { n: Q227 }
+interface Q225 { n: Q226 }
+interface Q224 { n: Q225 }
+interface Q223 { n: Q224 }
+interface Q222 { n: Q223 }
+interface Q221 { n: Q222 }
+interface Q220 { n: Q221 }
+interface Q219 { n: Q220 }
+interface Q218 { n: Q219 }
+interface Q217 { n: Q218 }
+interface Q216 { n: Q217 }
+interface Q215 { n: Q216 }
+interface Q214 { n: Q215 }
+interface Q213 { n: Q214 }
+interface Q212 { n: Q213 }
+interface Q211 { n: Q212 }
+interface Q210 { n: Q211 }
+interface Q209 { n: Q210 }
+interface Q208 { n: Q209 }
+interface Q207 { n: Q208 }
+interface Q206 { n: Q207 }
+interface Q205 { n: Q206 }
+interface Q204 { n: Q205 }
+interface Q203 { n: Q204 }
+interface Q202 { n: Q203 }
+interface Q201 { n: Q202 }
+interface Q200 { n: Q201 }
+interface Q199 { n: Q200 }
+interface Q198 { n: Q199 }
+interface Q197 { n: Q198 }
+interface Q196 { n: Q197 }
+interface Q195 { n: Q196 }
+interface Q194 { n: Q195 }
+interface Q193 { n: Q194 }
+interface Q192 { n: Q193 }
+interface Q191 { n: Q192 }
+interface Q190 { n: Q191 }
+interface Q189 { n: Q190 }
+interface Q188 { n: Q189 }
+interface Q187 { n: Q188 }
+interface Q186 { n: Q187 }
+interface Q185 { n: Q186 }
+interface Q184 { n: Q185 }
+interface Q183 { n: Q184 }
+interface Q182 { n: Q183 }
+interface Q181 { n: Q182 }
+interface Q180 { n: Q181 }
+interface Q179 { n: Q180 }
+interface Q178 { n: Q179 }
+interface Q177 { n: Q178 }
+interface Q176 { n: Q177 }
+interface Q175 { n: Q176 }
+interface Q174 { n: Q175 }
+interface Q173 { n: Q174 }
+interface Q172 { n: Q173 }
+interface Q171 { n: Q172 }
+interface Q170 { n: Q171 }
+interface Q169 { n: Q170 }
+interface Q168 { n: Q169 }
+interface Q167 { n: Q168 }
+interface Q166 { n: Q167 }
+interface Q165 { n: Q166 }
+interface Q164 { n: Q165 }
+interface Q163 { n: Q164 }
+interface Q162 { n: Q163 }
+interface Q161 { n: Q162 }
+interface Q160 { n: Q161 }
+interface Q159 { n: Q160 }
+interface Q158 { n: Q159 }
+interface Q157 { n: Q158 }
+interface Q156 { n: Q157 }
+interface Q155 { n: Q156 }
+interface Q154 { n: Q155 }
+interface Q153 { n: Q154 }
+interface Q152 { n: Q153 }
+interface Q151 { n: Q152 }
+interface Q150 { n: Q151 }
+interface Q149 { n: Q150 }
+interface Q148 { n: Q149 }
+interface Q147 { n: Q148 }
+interface Q146 { n: Q147 }
+interface Q145 { n: Q146 }
+interface Q144 { n: Q145 }
+interface Q143 { n: Q144 }
+interface Q142 { n: Q143 }
+interface Q141 { n: Q142 }
+interface Q140 { n: Q141 }
+interface Q139 { n: Q140 }
+interface Q138 { n: Q139 }
+interface Q137 { n: Q138 }
+interface Q136 { n: Q137 }
+interface Q135 { n: Q136 }
+interface Q134 { n: Q135 }
+interface Q133 { n: Q134 }
+interface Q132 { n: Q133 }
+interface Q131 { n: Q132 }
+interface Q130 { n: Q131 }
+interface Q129 { n: Q130 }
+interface Q128 { n: Q129 }
+interface Q127 { n: Q128 }
+interface Q126 { n: Q127 }
+interface Q125 { n: Q126 }
+interface Q124 { n: Q125 }
+interface Q123 { n: Q124 }
+interface Q122 { n: Q123 }
+interface Q121 { n: Q122 }
+interface Q120 { n: Q121 }
+interface Q119 { n: Q120 }
+interface Q118 { n: Q119 }
+interface Q117 { n: Q118 }
+interface Q116 { n: Q117 }
+interface Q115 { n: Q116 }
+interface Q114 { n: Q115 }
+interface Q113 { n: Q114 }
+interface Q112 { n: Q113 }
+interface Q111 { n: Q112 }
+interface Q110 { n: Q111 }
+interface Q109 { n: Q110 }
+interface Q108 { n: Q109 }
+interface Q107 { n: Q108 }
+interface Q106 { n: Q107 }
+interface Q105 { n: Q106 }
+interface Q104 { n: Q105 }
+interface Q103 { n: Q104 }
+interface Q102 { n: Q103 }
+interface Q101 { n: Q102 }
+interface Q100 { n: Q101 }
+interface Q99 { n: Q100 }
+interface Q98 { n: Q99 }
+interface Q97 { n: Q98 }
+interface Q96 { n: Q97 }
+interface Q95 { n: Q96 }
+interface Q94 { n: Q95 }
+interface Q93 { n: Q94 }
+interface Q92 { n: Q93 }
+interface Q91 { n: Q92 }
+interface Q90 { n: Q91 }
+interface Q89 { n: Q90 }
+interface Q88 { n: Q89 }
+interface Q87 { n: Q88 }
+interface Q86 { n: Q87 }
+interface Q85 { n: Q86 }
+interface Q84 { n: Q85 }
+interface Q83 { n: Q84 }
+interface Q82 { n: Q83 }
+interface Q81 { n: Q82 }
+interface Q80 { n: Q81 }
+interface Q79 { n: Q80 }
+interface Q78 { n: Q79 }
+interface Q77 { n: Q78 }
+interface Q76 { n: Q77 }
+interface Q75 { n: Q76 }
+interface Q74 { n: Q75 }
+interface Q73 { n: Q74 }
+interface Q72 { n: Q73 }
+interface Q71 { n: Q72 }
+interface Q70 { n: Q71 }
+interface Q69 { n: Q70 }
+interface Q68 { n: Q69 }
+interface Q67 { n: Q68 }
+interface Q66 { n: Q67 }
+interface Q65 { n: Q66 }
+interface Q64 { n: Q65 }
+interface Q63 { n: Q64 }
+interface Q62 { n: Q63 }
+interface Q61 { n: Q62 }
+interface Q60 { n: Q61 }
+interface Q59 { n: Q60 }
+interface Q58 { n: Q59 }
+interface Q57 { n: Q58 }
+interface Q56 { n: Q57 }
+interface Q55 { n: Q56 }
+interface Q54 { n: Q55 }
+interface Q53 { n: Q54 }
+interface Q52 { n: Q53 }
+interface Q51 { n: Q52 }
+interface Q50 { n: Q51 }
+interface Q49 { n: Q50 }
+interface Q48 { n: Q49 }
+interface Q47 { n: Q48 }
+interface Q46 { n: Q47 }
+interface Q45 { n: Q46 }
+interface Q44 { n: Q45 }
+interface Q43 { n: Q44 }
+interface Q42 { n: Q43 }
+interface Q41 { n: Q42 }
+interface Q40 { n: Q41 }
+interface Q39 { n: Q40 }
+interface Q38 { n: Q39 }
+interface Q37 { n: Q38 }
+interface Q36 { n: Q37 }
+interface Q35 { n: Q36 }
+interface Q34 { n: Q35 }
+interface Q33 { n: Q34 }
+interface Q32 { n: Q33 }
+interface Q31 { n: Q32 }
+interface Q30 { n: Q31 }
+interface Q29 { n: Q30 }
+interface Q28 { n: Q29 }
+interface Q27 { n: Q28 }
+interface Q26 { n: Q27 }
+interface Q25 { n: Q26 }
+interface Q24 { n: Q25 }
+interface Q23 { n: Q24 }
+interface Q22 { n: Q23 }
+interface Q21 { n: Q22 }
+interface Q20 { n: Q21 }
+interface Q19 { n: Q20 }
+interface Q18 { n: Q19 }
+interface Q17 { n: Q18 }
+interface Q16 { n: Q17 }
+interface Q15 { n: Q16 }
+interface Q14 { n: Q15 }
+interface Q13 { n: Q14 }
+interface Q12 { n: Q13 }
+interface Q11 { n: Q12 }
+interface Q10 { n: Q11 }
+interface Q9 { n: Q10 }
+interface Q8 { n: Q9 }
+interface Q7 { n: Q8 }
+interface Q6 { n: Q7 }
+interface Q5 { n: Q6 }
+interface Q4 { n: Q5 }
+interface Q3 { n: Q4 }
+interface Q2 { n: Q3 }
+interface Q1 { n: Q2 }
+interface Q0 { n: Q1 }
+const leaf: Q260 = { cb: (x?: number) => x ?? 1 };
+const v259: Q259 = { n: leaf };
+const v258: Q258 = { n: v259 };
+const v257: Q257 = { n: v258 };
+const v256: Q256 = { n: v257 };
+const v255: Q255 = { n: v256 };
+const v254: Q254 = { n: v255 };
+const v253: Q253 = { n: v254 };
+const v252: Q252 = { n: v253 };
+const v251: Q251 = { n: v252 };
+const v250: Q250 = { n: v251 };
+const v249: Q249 = { n: v250 };
+const v248: Q248 = { n: v249 };
+const v247: Q247 = { n: v248 };
+const v246: Q246 = { n: v247 };
+const v245: Q245 = { n: v246 };
+const v244: Q244 = { n: v245 };
+const v243: Q243 = { n: v244 };
+const v242: Q242 = { n: v243 };
+const v241: Q241 = { n: v242 };
+const v240: Q240 = { n: v241 };
+const v239: Q239 = { n: v240 };
+const v238: Q238 = { n: v239 };
+const v237: Q237 = { n: v238 };
+const v236: Q236 = { n: v237 };
+const v235: Q235 = { n: v236 };
+const v234: Q234 = { n: v235 };
+const v233: Q233 = { n: v234 };
+const v232: Q232 = { n: v233 };
+const v231: Q231 = { n: v232 };
+const v230: Q230 = { n: v231 };
+const v229: Q229 = { n: v230 };
+const v228: Q228 = { n: v229 };
+const v227: Q227 = { n: v228 };
+const v226: Q226 = { n: v227 };
+const v225: Q225 = { n: v226 };
+const v224: Q224 = { n: v225 };
+const v223: Q223 = { n: v224 };
+const v222: Q222 = { n: v223 };
+const v221: Q221 = { n: v222 };
+const v220: Q220 = { n: v221 };
+const v219: Q219 = { n: v220 };
+const v218: Q218 = { n: v219 };
+const v217: Q217 = { n: v218 };
+const v216: Q216 = { n: v217 };
+const v215: Q215 = { n: v216 };
+const v214: Q214 = { n: v215 };
+const v213: Q213 = { n: v214 };
+const v212: Q212 = { n: v213 };
+const v211: Q211 = { n: v212 };
+const v210: Q210 = { n: v211 };
+const v209: Q209 = { n: v210 };
+const v208: Q208 = { n: v209 };
+const v207: Q207 = { n: v208 };
+const v206: Q206 = { n: v207 };
+const v205: Q205 = { n: v206 };
+const v204: Q204 = { n: v205 };
+const v203: Q203 = { n: v204 };
+const v202: Q202 = { n: v203 };
+const v201: Q201 = { n: v202 };
+const v200: Q200 = { n: v201 };
+const v199: Q199 = { n: v200 };
+const v198: Q198 = { n: v199 };
+const v197: Q197 = { n: v198 };
+const v196: Q196 = { n: v197 };
+const v195: Q195 = { n: v196 };
+const v194: Q194 = { n: v195 };
+const v193: Q193 = { n: v194 };
+const v192: Q192 = { n: v193 };
+const v191: Q191 = { n: v192 };
+const v190: Q190 = { n: v191 };
+const v189: Q189 = { n: v190 };
+const v188: Q188 = { n: v189 };
+const v187: Q187 = { n: v188 };
+const v186: Q186 = { n: v187 };
+const v185: Q185 = { n: v186 };
+const v184: Q184 = { n: v185 };
+const v183: Q183 = { n: v184 };
+const v182: Q182 = { n: v183 };
+const v181: Q181 = { n: v182 };
+const v180: Q180 = { n: v181 };
+const v179: Q179 = { n: v180 };
+const v178: Q178 = { n: v179 };
+const v177: Q177 = { n: v178 };
+const v176: Q176 = { n: v177 };
+const v175: Q175 = { n: v176 };
+const v174: Q174 = { n: v175 };
+const v173: Q173 = { n: v174 };
+const v172: Q172 = { n: v173 };
+const v171: Q171 = { n: v172 };
+const v170: Q170 = { n: v171 };
+const v169: Q169 = { n: v170 };
+const v168: Q168 = { n: v169 };
+const v167: Q167 = { n: v168 };
+const v166: Q166 = { n: v167 };
+const v165: Q165 = { n: v166 };
+const v164: Q164 = { n: v165 };
+const v163: Q163 = { n: v164 };
+const v162: Q162 = { n: v163 };
+const v161: Q161 = { n: v162 };
+const v160: Q160 = { n: v161 };
+const v159: Q159 = { n: v160 };
+const v158: Q158 = { n: v159 };
+const v157: Q157 = { n: v158 };
+const v156: Q156 = { n: v157 };
+const v155: Q155 = { n: v156 };
+const v154: Q154 = { n: v155 };
+const v153: Q153 = { n: v154 };
+const v152: Q152 = { n: v153 };
+const v151: Q151 = { n: v152 };
+const v150: Q150 = { n: v151 };
+const v149: Q149 = { n: v150 };
+const v148: Q148 = { n: v149 };
+const v147: Q147 = { n: v148 };
+const v146: Q146 = { n: v147 };
+const v145: Q145 = { n: v146 };
+const v144: Q144 = { n: v145 };
+const v143: Q143 = { n: v144 };
+const v142: Q142 = { n: v143 };
+const v141: Q141 = { n: v142 };
+const v140: Q140 = { n: v141 };
+const v139: Q139 = { n: v140 };
+const v138: Q138 = { n: v139 };
+const v137: Q137 = { n: v138 };
+const v136: Q136 = { n: v137 };
+const v135: Q135 = { n: v136 };
+const v134: Q134 = { n: v135 };
+const v133: Q133 = { n: v134 };
+const v132: Q132 = { n: v133 };
+const v131: Q131 = { n: v132 };
+const v130: Q130 = { n: v131 };
+const v129: Q129 = { n: v130 };
+const v128: Q128 = { n: v129 };
+const v127: Q127 = { n: v128 };
+const v126: Q126 = { n: v127 };
+const v125: Q125 = { n: v126 };
+const v124: Q124 = { n: v125 };
+const v123: Q123 = { n: v124 };
+const v122: Q122 = { n: v123 };
+const v121: Q121 = { n: v122 };
+const v120: Q120 = { n: v121 };
+const v119: Q119 = { n: v120 };
+const v118: Q118 = { n: v119 };
+const v117: Q117 = { n: v118 };
+const v116: Q116 = { n: v117 };
+const v115: Q115 = { n: v116 };
+const v114: Q114 = { n: v115 };
+const v113: Q113 = { n: v114 };
+const v112: Q112 = { n: v113 };
+const v111: Q111 = { n: v112 };
+const v110: Q110 = { n: v111 };
+const v109: Q109 = { n: v110 };
+const v108: Q108 = { n: v109 };
+const v107: Q107 = { n: v108 };
+const v106: Q106 = { n: v107 };
+const v105: Q105 = { n: v106 };
+const v104: Q104 = { n: v105 };
+const v103: Q103 = { n: v104 };
+const v102: Q102 = { n: v103 };
+const v101: Q101 = { n: v102 };
+const v100: Q100 = { n: v101 };
+const v99: Q99 = { n: v100 };
+const v98: Q98 = { n: v99 };
+const v97: Q97 = { n: v98 };
+const v96: Q96 = { n: v97 };
+const v95: Q95 = { n: v96 };
+const v94: Q94 = { n: v95 };
+const v93: Q93 = { n: v94 };
+const v92: Q92 = { n: v93 };
+const v91: Q91 = { n: v92 };
+const v90: Q90 = { n: v91 };
+const v89: Q89 = { n: v90 };
+const v88: Q88 = { n: v89 };
+const v87: Q87 = { n: v88 };
+const v86: Q86 = { n: v87 };
+const v85: Q85 = { n: v86 };
+const v84: Q84 = { n: v85 };
+const v83: Q83 = { n: v84 };
+const v82: Q82 = { n: v83 };
+const v81: Q81 = { n: v82 };
+const v80: Q80 = { n: v81 };
+const v79: Q79 = { n: v80 };
+const v78: Q78 = { n: v79 };
+const v77: Q77 = { n: v78 };
+const v76: Q76 = { n: v77 };
+const v75: Q75 = { n: v76 };
+const v74: Q74 = { n: v75 };
+const v73: Q73 = { n: v74 };
+const v72: Q72 = { n: v73 };
+const v71: Q71 = { n: v72 };
+const v70: Q70 = { n: v71 };
+const v69: Q69 = { n: v70 };
+const v68: Q68 = { n: v69 };
+const v67: Q67 = { n: v68 };
+const v66: Q66 = { n: v67 };
+const v65: Q65 = { n: v66 };
+const v64: Q64 = { n: v65 };
+const v63: Q63 = { n: v64 };
+const v62: Q62 = { n: v63 };
+const v61: Q61 = { n: v62 };
+const v60: Q60 = { n: v61 };
+const v59: Q59 = { n: v60 };
+const v58: Q58 = { n: v59 };
+const v57: Q57 = { n: v58 };
+const v56: Q56 = { n: v57 };
+const v55: Q55 = { n: v56 };
+const v54: Q54 = { n: v55 };
+const v53: Q53 = { n: v54 };
+const v52: Q52 = { n: v53 };
+const v51: Q51 = { n: v52 };
+const v50: Q50 = { n: v51 };
+const v49: Q49 = { n: v50 };
+const v48: Q48 = { n: v49 };
+const v47: Q47 = { n: v48 };
+const v46: Q46 = { n: v47 };
+const v45: Q45 = { n: v46 };
+const v44: Q44 = { n: v45 };
+const v43: Q43 = { n: v44 };
+const v42: Q42 = { n: v43 };
+const v41: Q41 = { n: v42 };
+const v40: Q40 = { n: v41 };
+const v39: Q39 = { n: v40 };
+const v38: Q38 = { n: v39 };
+const v37: Q37 = { n: v38 };
+const v36: Q36 = { n: v37 };
+const v35: Q35 = { n: v36 };
+const v34: Q34 = { n: v35 };
+const v33: Q33 = { n: v34 };
+const v32: Q32 = { n: v33 };
+const v31: Q31 = { n: v32 };
+const v30: Q30 = { n: v31 };
+const v29: Q29 = { n: v30 };
+const v28: Q28 = { n: v29 };
+const v27: Q27 = { n: v28 };
+const v26: Q26 = { n: v27 };
+const v25: Q25 = { n: v26 };
+const v24: Q24 = { n: v25 };
+const v23: Q23 = { n: v24 };
+const v22: Q22 = { n: v23 };
+const v21: Q21 = { n: v22 };
+const v20: Q20 = { n: v21 };
+const v19: Q19 = { n: v20 };
+const v18: Q18 = { n: v19 };
+const v17: Q17 = { n: v18 };
+const v16: Q16 = { n: v17 };
+const v15: Q15 = { n: v16 };
+const v14: Q14 = { n: v15 };
+const v13: Q13 = { n: v14 };
+const v12: Q12 = { n: v13 };
+const v11: Q11 = { n: v12 };
+const v10: Q10 = { n: v11 };
+const v9: Q9 = { n: v10 };
+const v8: Q8 = { n: v9 };
+const v7: Q7 = { n: v8 };
+const v6: Q6 = { n: v7 };
+const v5: Q5 = { n: v6 };
+const v4: Q4 = { n: v5 };
+const v3: Q3 = { n: v4 };
+const v2: Q2 = { n: v3 };
+const v1: Q1 = { n: v2 };
+const v0: Q0 = { n: v1 };
+const held: any = v0;
+let cur: any = held;
+for (let i = 0; i < 260; i++) cur = cur.n;
+const f = cur.cb as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));

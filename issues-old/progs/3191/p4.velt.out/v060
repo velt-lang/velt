@@ -1,0 +1,2 @@
+p4.velt:3:7: error: this expression is not callable (it has type `((f64[]) => f64) | undefined`)
+exit 1

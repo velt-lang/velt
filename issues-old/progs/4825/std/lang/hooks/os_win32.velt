@@ -1,0 +1,68 @@
+// velt/lang/hooks (internal): the OS calls the executor in Velt's core makes whatever its reactor
+// (`#sched-os`, sched_mem.velt, sched_io_wait.velt and sched_debug.velt) on Windows:
+// `SwitchToThread` and the performance counter (kernel32; the UCRT has neither `sched_yield` nor
+// `clock_gettime`), and the UCRT's `_write` for stderr. Its memory helpers are mem_raw.velt's,
+// which keep no state (os_posix.velt).
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+declare c("c") function SwitchToThread(): i32;
+/** The C library's `abort`. */
+declare c("c") function abort(): void;
+/** Win32's `LARGE_INTEGER` (8 bytes), which the performance counter writes. */
+declare c type LARGE_INTEGER;
+declare c("c") function QueryPerformanceCounter(count: Ptr<LARGE_INTEGER> | null): i32;
+declare c("c") function QueryPerformanceFrequency(freq: Ptr<LARGE_INTEGER> | null): i32;
+declare c("c") function _write(fd: i32, buf: Ptr<u8> | null, n: u32): i32;
+
+/** Gives the core to another thread that is ready to run, if any. */
+export function yieldCore(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    SwitchToThread();
+  }
+}
+
+/** The performance counter's frequency (fixed at boot), once read; 0 until then. */
+const FREQUENCY = new Atomic<u64>(0);
+
+/** The performance counter in nanoseconds (`clock`, the reactor's `MONOTONIC`, is unused here). */
+export function monotonicNs(clock: i32): u64 {
+  // The thread's scratch buffer, outside the block counts (os_posix.velt `monotonicNs`, #3268).
+  const w = m.scratch();
+  let f = FREQUENCY.load("relaxed");
+  // SAFETY: two 64-bit words at `w`; both calls succeed on every Windows since XP.
+  unsafe {
+    QueryPerformanceCounter(m.ptrTo<LARGE_INTEGER>(w));
+    if (f === 0) {
+      QueryPerformanceFrequency(m.ptrTo<LARGE_INTEGER>(w + 8));
+    }
+  }
+  const c = m.ld(w) as u64;
+  if (f === 0) {
+    f = m.ld(w + 8) as u64;
+    FREQUENCY.store(f, "relaxed");
+  }
+  if (f === 0) {
+    return 0;
+  }
+  // Whole seconds and the rest apart: `c * 10^9` overflows after half an hour at 10 MHz.
+  return (c / f) * 1000000000 + ((c % f) * 1000000000) / f;
+}
+
+/** Writes the `n` bytes at `buf` to stderr, unbuffered (a debug view's line). */
+export function writeStderr(buf: usize, n: usize): void {
+  // SAFETY: `n` bytes at `buf`; a debug line is far below 4 GiB.
+  unsafe {
+    _write(2, m.ptr(buf), n as u32);
+  }
+}
+
+/** Ends the process at once with the C library's `abort` (a debug check's report came first). */
+export function abortProcess(): void {
+  // SAFETY: no precondition; the program ends here.
+  unsafe {
+    abort();
+  }
+}

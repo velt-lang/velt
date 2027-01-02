@@ -1,0 +1,8 @@
+const s = "ab";
+const f = () => 9, t = s.slice(2);
+let c = "";
+switch (s.slice(0, 1)) { case "a": c = s[9]; case "b": console.log(c === undefined); }
+console.log(encodeURIComponent(s[9]));
+console.log(JSON.stringify(s[f()]));
+const w = f() > 1 ? s[9] : t; console.log(w ?? "x");
+let u = s[9]; u += s[9]; console.log(u);

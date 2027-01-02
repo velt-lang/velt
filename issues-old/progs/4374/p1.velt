@@ -1,0 +1,5 @@
+async function main() {
+  const r = await Promise.allSettled([Promise.resolve(1), Promise.resolve("s")]);
+  console.log(r.length);
+}
+main();

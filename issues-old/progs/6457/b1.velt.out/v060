@@ -1,0 +1,2 @@
+b1.velt:13:9: error: cannot find `x` in this scope
+exit 1

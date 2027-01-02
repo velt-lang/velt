@@ -1,0 +1,113 @@
+5405	LATER	spread of an array-rest tuple into a rest parameter still refused (follow-up list of refusals and messages; v0.6.0 refused too)	5405/b1.velt
+5400	LATER	wasm32-wasip1 deadlock check ran 300 s once in the Windows nightly; needs Windows nightly to see	-
+5397	LATER	speed: heap box per (x as any).then read; output already right	5397/b1.velt
+5383	LATER	top-level symbol constant as key of an any still a compile error with clear message (v0.6.0 same)	5383/b1.velt
+5374	DONE	ran the issue's void arrow cast to a callable returning void | Promise<void>: main prints pair, as Node	5374/b1.velt
+5372	LATER	test flake: self_update.test.velt still hashes the rebuilt fake velt after the update; test-only, timing dependent	-
+5342	LATER	E1 still refuses a map() copy returning new class instances (clear message; new Velt-only API)	5342/b1.velt
+5341	DONE	ran all 7 table programs d3,d4b,d5b,d6,d7,d8,d10 (b1-b7): true/lengths as Node: 4, 2, a true 0, [1,2], 2, 1, 2	5341/b1.velt,5341/b2.velt,5341/b3.velt,5341/b4.velt,5341/b5.velt,5341/b6.velt,5341/b7.velt
+5257	OWNER	charCodeAt out of range prints -1 where Node gives NaN; documented deliberate choice, issue asks for a decision	5257/p1.velt
+5219	NICE	typeof in a ternary does not narrow the other branch's ?? operand: compile error on a valid program (v0.6.0 same)	5219/b1.velt
+5178	LATER	globalThis write program still reports only one of two instantiation errors	5178/b1.velt
+5175	DONE	ran the try/finally-in-try program: main prints finally, caught true, the expected output	5175/b1.velt
+5174	DONE	ran the union-cast program: main prints caught true twice, the behaviour the issue asks for (Node erases casts)	5174/b1.velt
+5169	NICE	JSON.parse<T> of a type with over 15 fields stringifies keys in declaration order, Node keeps the text order	5169/b1.velt
+5165	DONE	ran keyof class (prints x; x norm norm) and keyof number[], now refused with a message naming #5165, which the issue allows	5165/b1.velt,5165/p2.velt,5165/p1.velt
+5164	LATER	Windows debug cleanup pads test and design follow-ups; needs Windows	-
+5162	LATER	plain sub-interface casts work; the generic definition with a symbol marker is still 'cannot cast' (v0.6.0 same)	5162/b1.velt,5162/p1.velt,5162/p2.velt
+5160	LATER	views still depend on Proxy being loaded: refused getter cast is a TypeError, with an unrelated Proxy it prints true (double casts only)	5160/getter.velt,5160/getter_proxy.velt
+5148	DONE	ran the refused-delete-through-proxy program: main prints true and Node's message, exit 0	5148/b1.velt
+5147	LATER	internal ICE under VELT_SHAPES=all needs a patched test helper with a generic call; not tried, no user program given	-
+5144	LATER	string|number[] .length works; element write into a union of arrays still refused; out-of-bounds message through the view still says len 0	5144/p1.velt,5144/p2.velt,5144/p3.velt
+5143	LATER	one-off std test failure on the Windows runner; needs Windows	-
+5141	OWNER	lock that never leaves its thread: storing then using the value is still refused on purpose (#2613), v0.6.0 ran it and printed end	5141/b1.velt
+5140	NICE	shared rejection is reported before an earlier plain one: main says Uncaught second, Node and v0.6.0 say first	5140/b1.velt
+5139	LATER	velt check exits 0 with no errors on a program velt build refuses (generic cast lacking a member)	5139/b1.velt
+5135	NICE	{ ...x, n } with x: X extends T is still refused as not a T (v0.6.0 same)	5135/b1.velt
+5134	DONE	ran spread literal in a closure and in map: main prints tag,n twice, as Node	5134/b1.velt
+5129	LATER	debug block counters: uncaught exit with a pending timer still prints counts without the no-verdict note (internal)	5129/p1.velt
+5128	LATER	internal VELT_UNITS=1 check still refuses the golden (ICE: by-unit and whole checks differ); VELT_UNITS=2 prints 4 true	5128/p1.velt
+5127	DONE	ran the any-holding-Mid<number> cast to Box<number>: main prints 4, as Node	5127/b1.velt
+5117	OWNER	element taken out of a loop over a shared value is still a copy (=== false); keep and document, or change the frozen design (v0.6.0 same)	5117/p1.velt
+5116	LATER	build speed of JSON.parse<T> key-order code; needs benchmarks	-
+5105	LATER	speed: identity hash for copied Set/Map; needs benchmarks and an object-layout change	-
+5098	LATER	JSON 'expected one of' lists the first alias's order, v0.6.0 listed the named one; message text only, rare	5098/p1.velt
+5097	LATER	ForeignLoop.fd() now stays i32 with or without AbortController; BigInt toI64/compareTo still depend on naming the global, on purpose per js_api.rs comment (that part read, not run)	5097/p1.velt,5097/p6.velt,5097/p5.velt
+5090	LATER	clone(): object with a closure back to itself now works (prints 1); sharing in acyclic types still lost (false false), clone's closures still count apart (Velt-only clone)	5090/p1.velt,5090/p2.velt,5090/p3.velt
+5083	LATER	value held through a wider type still compares false / indexOf -1 in a readonly union array view (Node true 0); v0.6.0 refused it; rare shape	5083/b1.velt,5083/b2.velt
+5075	LATER	proxied object literal with methods used as an interface still stops with the 'not yet' TypeError (v0.6.0 stopped too)	5075/b1.velt
+5071	LATER	tracking issue for memory safety before 0.7.0; its own list still has open entries (#2422, #3119), close by the owner	-
+5069	LATER	defineProperty on an array held as any still reads back undefined (v0.6.0 refused it); rare	5069/b1.velt
+5068	LATER	spread of a value narrowed to never in a never instance still refused (v0.6.0 same)	5068/b1.velt
+5058	LATER	generic only reading typeof of a never-param callable view still refused (v0.6.0 refused too)	5058/p1.velt
+5055	LATER	read-only tuple views with elements fitting two union members still refused with copy advice; cast form has no advice	5055/p1.velt,5055/p2.velt,5055/p3.velt
+5051	DONE	ran overload sets compared through unknown (true x3) and JSON.stringify/typeof through any ({} function function), all as Node	5051/b1.velt,5051/p1.velt
+5050	LATER	object and class delete messages and hasOwn on a function now match Node; function delete/write messages still say 'of function' without the source	5050/p1.velt,5050/p2.velt,5050/p3.velt
+5034	LATER	tuple of type parameters as readonly T[] in generic code still refused ('copy it')	5034/b1.velt
+5017	NICE	overload with an open bounded type parameter still refused (void does not implement Named); Node prints hi	5017/b1.velt
+5014	LATER	generic cast to a member added by defineProperty, without member slots, still refused with the same note	5014/p2.velt
+5009	NICE	aliased or renamed Lease parameter of declare c async still refused with 'holds a lease' and no hint (message only)	5009/b1.velt
+5008	LATER	thrown-error facts of generic function-type aliases (internal/editor facts); not tried	-
+5004	NICE	readonly tuples still not write-protected: writes and mutable conversion compile (prints z, w); tsc refuses both	5004/b1.velt
+4998	LATER	a task that prints then computes holds the line until it ends: to a pipe 'start' arrives after 3 s	4998/p1.velt
+4995	LATER	Windows kill() of an exiting child; needs Windows	-
+4991	LATER	callable object with properties is still === false against its function through any (Node true); Object.assign form is refused with a message	4991/b1.velt,4991/p1.velt
+4987	LATER	the wrong 'method add' error is gone (p1 prints true); the issue's repro is now refused for its result-as-R&{dispose} cast (copy cast), Node prints 2 true	4987/b1.velt,4987/p1.velt
+4976	LATER	array literal of functions with different result types still refused (v0.6.0 same)	4976/b1.velt
+4962	LATER	enhancement checklist (hidden mark, enumerable added properties); enumerable: true is still refused	5014/p1.velt
+4952	OWNER	owner's call whether to warn about old VELT_RT_* names; main says nothing with VELT_RT_DEBUG_ALLOC set	4952/p1.velt
+4943	LATER	Windows CreateProcessW blocks the caller; needs Windows	-
+4936	LATER	internal: throws hints keyed by DefId; not observable from a program	-
+4898	DONE	ran the issue program: compiles (no refusal in std), prints true then the fetch's connection refused rejection, as the program asks	4898/b1.velt
+4896	LATER	internal: SourceFile::src is still a public field (read in velt_common/src/lib.rs)	-
+4892	OWNER	method read as a value is still bound (prints who:A twice; Node throws): decide to refuse or document	4892/b1.velt
+4885	LATER	sigx useData: variadic tuple now parses, the overload is still refused as incompatible with its implementation (tsc accepts)	4885/b1.velt
+4882	LATER	the issue's closure case now builds and runs (1, 2); xs.slice() of a lock array is still accepted by velt check and refused by build	4882/b1.velt,4882/p2.velt
+4881	LATER	getter on an any converted to a literal-told union still runs more often (reads 3 at print, Node 1)	4881/b1.velt
+4880	LATER	function used as a value still refused calling a method on one parameter with another (v0.6.0 same)	4880/b1.velt
+4877	OWNER	premise changed: the cast is now accepted and a throws RangeError function lets a callee's Error through unreported (v0.6.0 refused); decide whether to close	4877/b1.velt,4877/p4.velt,4877/p5.velt
+4876	LATER	subclass method implementing an optional method still refused: both a field and a method	4876/b1.velt
+4857	LATER	velt dev cold start and hook library link; needs Windows and benchmarks	-
+4850	LATER	wide value cast to a union of interfaces still refused; any holding a class without implements still TypeError as the interface (Node runs it; nominal implements rule, v0.6.0 same)	4850/b1.velt,4850/b2.velt,4850/p3.velt
+4838	NICE	[t].join of a Symbol.toStringTag class still writes [object Object]; the interface toString item now matches Node	4838/b1.velt,4838/b2.velt
+4836	LATER	internal: an extra check round for generic function-type promises; build speed only, not tried	-
+4832	DONE	ran the any-holding-wider-object to fields-only interface program: main prints b, as Node	4832/b1.velt
+4825	DONE	ran the std/net test in a copy of main's std (catch tests instanceof IoError, as the new error rules need): velt test prints ok promise all > mixes, 1 passed	4825/std/net/pa_err3.test.velt
+4820	DONE	ran the null! to function type program: main prints caught, the catchable TypeError the issue asks for (Node erases and prints object)	4820/b1.velt
+4799	LATER	await and Promise combinators still do not adopt thenables; refused (print of the thenable), v0.6.0 refused too	4799/b1.velt
+4770	LATER	toJSON writing a field beside a passed part still refused 'may modify' (v0.6.0 same)	4770/b1.velt
+4768	LATER	literal with a this-method for a bounded type parameter still refused (v0.6.0 same)	4768/b1.velt
+4758	DONE	ran the generic trap program: main prints h:80, caught true, inner caught h	4758/b1.velt
+4754	OWNER	number/string/boolean field read before its initializer still reads zero, not undefined (documented choice)	4754/b1.velt
+4752	DONE	ran the rest-parameter record via interface with Proxy: main prints 1+2, 1+2, 1	4752/b1.velt
+4746	LATER	Windows link.exe names the wrong function; needs Windows	-
+4730	DONE	ran setter, freeze of a view (also declared interface), delete trap in try, throwing trap in JSON.stringify, Record proxy spread and extra-key spread: all print Node's lines	4730/p1.velt,4730/p2.velt,4730/p3.velt,4730/p5.velt,4730/p6.velt,4730/p7.velt
+4718	LATER	?. on an unset array field read in a constructor still stops with TypeError (Node prints undefined)	4718/b1.velt
+4713	LATER	a container of unknown sent directly is still taken to carry every closure (refused, v0.6.0 printed ok 1); a Message field case now compiles; tracking checklist open	4713/p1.velt,4713/b1.velt
+4711	DONE	ran JSON.stringify with per-object key order, spread and delete on a typed proxy: all print Node's lines	4711/b1.velt,4711/p1.velt
+4707	LATER	function type with optional parameters into one with fewer still refused as mismatched types	4707/b1.velt
+4704	NICE	call through any of an async arrow typed with fewer parameters drops the argument (prints async undefined, Node async 3), no message	4704/b1.velt,4704/p1.velt
+4691	LATER	build speed of ThisFn through any; needs benchmarks	-
+4685	DONE	ran o.m(args) on a proxy through any: main prints get push, arg 4, get length, get nope, caught, as Node	4685/b1.velt
+4680	DONE	ran p.pop() with a falsish deleteProperty trap: main reports Uncaught TypeError and exits 1 (was panic 101), as Node	4680/b1.velt
+4667	LATER	?: on an unset object field with a function-defining default still stops (Node prints 2)	4667/b1.velt
+4662	LATER	flaky golden on descriptor reuse (Node reuses numbers too); the golden is unchanged; test only	-
+4661	LATER	check time of failing programs with proxy traps; needs benchmarks	-
+4649	DONE	ran the handler-held-in-any get trap: main prints caught true, as Node	4649/b1.velt
+4631	LATER	C struct export padding comparison (arm64) and Cranelift error text; internal, needs other targets	-
+4623	LATER	wasm32 tests for C function pointers, blocked until packages can call C there	-
+4598	LATER	errors now print Error: boom; function values (and objects holding one) in console.log still a compile error	4598/p1.velt,4598/p2.velt
+4596	LATER	as T before ?? or ! now matches Node; generic arrow with a defaulted index as a map callback still refused (v0.6.0 same)	4596/p1.velt,4596/p2.velt,4596/p3.velt
+4590	LATER	build instructions of JS host conversions; needs benchmarks	-
+4585	LATER	f() ?? d with void T, [f, n] patterns and too many names now work; push ?? d in an inferred result and mutually calling let closures still refused	4585/p1.velt,4585/p2.velt,4585/p3.velt,4585/p4.velt,4585/p5.velt
+4584	LATER	%o now matches Node for arrays, nested objects, typed arrays, RegExp; functions still a compile error to print	4584/p1.velt,4584/p2.velt,4584/p3.velt,4584/p4.velt
+4575	LATER	Windows read without the readiness peek; speed, needs Windows	-
+4541	LATER	headEnd still resumes at end - 3; keepalive.py bodyless handling not seen; small internals	-
+4539	LATER	timer waiter wake and benchmark output follow-ups; needs benchmarks	-
+4535	LATER	multi-worker server req/s and CPU versus axum; needs benchmarks	-
+4529	DONE	ran valueOf in string +: generic T, null return, function field, default parameter and throwing: prints 4 null 6 3, caught no, 11, as Node	4529/p1.velt,4529/p2.velt
+4527	LATER	any generators: for...of still stops with #924 TypeError and a const pattern default reading a later binding is refused; f(...h) now works	4527/p1.velt,4527/p2.velt,4527/p3.velt
+4520	LATER	flaky golden ordering on loaded macOS; needs macOS	-
+4511	MUST	Node goes on (class instances are extensible; the issue's premise is wrong), main now ends with Uncaught TypeError on a new key through a Record view or Object.assign onto a class instance; v0.6.0 ran on	4511/p1.velt,4511/p3.velt,4511/p4.velt,4511/p2.velt,4511/b1.velt
+4503	LATER	speed of JSON.stringify for reordered keys; needs benchmarks	-
+4501	LATER	.length of a tuple view after push still 2 (Node 3); generic tuple widening to nullable element refused	4501/p1.velt,4501/p2.velt

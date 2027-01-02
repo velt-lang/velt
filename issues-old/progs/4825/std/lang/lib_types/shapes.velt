@@ -1,0 +1,14 @@
+// velt/lang/lib_types (internal): TypeScript's library names for types Velt has under another
+// name, for annotations (std/prelude/global/lib_types.velt).
+
+/**
+ * What has a `length` and is read by index, as in TypeScript's lib. In Velt it is a read-only
+ * array: a `T[]` or a `readonly T[]`; convert anything else (`Array.from(bytes)`).
+ */
+export type ArrayLike<T> = readonly T[];
+
+/** `T`, as in TypeScript's lib (where it also keeps `T` from being inferred from this place). */
+export type NoInfer<T> = T;
+
+/** What a `WeakMap` or a `WeakSet` may hold as a key, as in TypeScript's lib. */
+export type WeakKey = object;

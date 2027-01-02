@@ -1,0 +1,6 @@
+// d6
+interface Loud { cry(): string }
+interface Pt { n: number }
+class Both implements Loud { n = 4; cry(): string { return "b"; } }
+const v: readonly (Loud | Pt)[] = [new Both()];
+console.log((v[0] as Pt).n);

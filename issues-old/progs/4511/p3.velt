@@ -1,0 +1,4 @@
+class Ctx { id = 1; }
+const c = new Ctx();
+Object.assign(c as any as Record<string, any>, { user: "bob" });
+console.log("after", c.id);

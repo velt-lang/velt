@@ -1,0 +1,4 @@
+p4.velt:3:16: error: mismatched types
+  = note: expected Ctx, found C
+  = note: `C` does not declare `implements Ctx`
+exit 1

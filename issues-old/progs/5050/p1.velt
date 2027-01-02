@@ -1,0 +1,4 @@
+class P { x = 1 }
+const o: any = new P();
+Object.defineProperty(o, "k", { value: 1 });
+try { delete o.k; } catch (e) { console.log((e as Error).message); }

@@ -1,0 +1,11 @@
+class Box { v: number; constructor(v: number) { this.v = v } }
+class A {
+  box: Box;
+  constructor(c: boolean) {
+    if (c) this.box = new Box(5);
+    const r = (this.box &&= new Box(2));
+    console.log(r ? r.v : -1);   // Node: -1 (c = false)
+    this.box = new Box(1);
+  }
+}
+new A(false);

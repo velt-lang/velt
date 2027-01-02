@@ -1,0 +1,6 @@
+type F = (...a: any[]) => any;
+function make<T extends F>(f: T): any { let n = 0; return ((...a: any[]) => { if (++n > 1) throw new RangeError("limit"); return f(...a); }) as any; }
+const cache = new Map<string, any>();
+function limited<T extends F>(f: T): T { cache.set("x", make(f)); return cache.get("x"); }
+const g = limited((k: number) => k * 2);
+try { g(1); g(2); } catch (e) { console.log("caught", String(e)); }

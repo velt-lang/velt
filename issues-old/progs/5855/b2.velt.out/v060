@@ -1,0 +1,810 @@
+error: internal compiler error: VIR verification failed:
+  fn#3 _Gmodule_init_0_2 bb1: type mismatch: assignment of Ptr to place of type Agg(AggId(1))
+--- VIR ---
+agg#0 string size=24 align=8 { u64@0, u64@8, u64@16 }
+agg#1  f64 } size=8 align=8 { f64@0 }
+agg#2  A } size=16 align=8 { agg#1@0, agg#1@8 }
+agg#3 T[] size=24 align=8 { ptr@0, u64@8, u64@16 }
+agg#4 tuple size=32 align=8 { agg#1@0, agg#3@8 }
+agg#5 H object size=16 align=8 { agg#1@0, agg#1@8 }
+agg#6 C object size=8 align=8 { f64@0 }
+agg#7 Words size=32 align=8 { u64@0, u64@8, u64@16, u64@24 }
+static#0 align=1 "ok\0xs\0"
+static#1 align=8 " \0\0\0\0\0\0\0\u{8}\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+static#2 align=1 " at b2.velt:5:18"
+static#3 align=8 "\0\0\0\0\0\0\0\0&\0\0\0&\0\0\0\0\0\0\0\0\0\0\0"
+static#4 align=1 "index out of bounds: the len is "
+static#5 align=1 " but the index is "
+static#6 align=8 "00\0\0\0\0\0\001\0\0\0\0\0\002\0\0\0\0\0\003\0\0\0\0\0\004\0\0\0\0\0\005\0\0\0\0\0\006\0\0\0\0\0\007\0\0\0\0\0\008\0\0\0\0\0\009\0\0\0\0\0\010\0\0\0\0\0\011\0\0\0\0\0\012\0\0\0\0\0\013\0\0\0\0\0\014\0\0\0\0\0\015\0\0\0\0\0\016\0\0\0\0\0\017\0\0\0\0\0\018\0\0\0\0\0\019\0\0\0\0\0\020\0\0\0\0\0\021\0\0\0\0\0\022\0\0\0\0\0\023\0\0\0\0\0\024\0\0\0\0\0\025\0\0\0\0\0\026\0\0\0\0\0\027\0\0\0\0\0\028\0\0\0\0\0\029\0\0\0\0\0\030\0\0\0\0\0\031\0\0\0\0\0\032\0\0\0\0\0\033\0\0\0\0\0\034\0\0\0\0\0\035\0\0\0\0\0\036\0\0\0\0\0\037\0\0\0\0\0\038\0\0\0\0\0\039\0\0\0\0\0\040\0\0\0\0\0\041\0\0\0\0\0\042\0\0\0\0\0\043\0\0\0\0\0\044\0\0\0\0\0\045\0\0\0\0\0\046\0\0\0\0\0\047\0\0\0\0\0\048\0\0\0\0\0\049\0\0\0\0\0\050\0\0\0\0\0\051\0\0\0\0\0\052\0\0\0\0\0\053\0\0\0\0\0\054\0\0\0\0\0\055\0\0\0\0\0\056\0\0\0\0\0\057\0\0\0\0\0\058\0\0\0\0\0\059\0\0\0\0\0\060\0\0\0\0\0\061\0\0\0\0\0\062\0\0\0\0\0\063\0\0\0\0\0\064\0\0\0\0\0\065\0\0\0\0\0\066\0\0\0\0\0\067\0\0\0\0\0\068\0\0\0\0\0\069\0\0\0\0\0\070\0\0\0\0\0\071\0\0\0\0\0\072\0\0\0\0\0\073\0\0\0\0\0\074\0\0\0\0\0\075\0\0\0\0\0\076\0\0\0\0\0\077\0\0\0\0\0\078\0\0\0\0\0\079\0\0\0\0\0\080\0\0\0\0\0\081\0\0\0\0\0\082\0\0\0\0\0\083\0\0\0\0\0\084\0\0\0\0\0\085\0\0\0\0\0\086\0\0\0\0\0\087\0\0\0\0\0\088\0\0\0\0\0\089\0\0\0\0\0\090\0\0\0\0\0\091\0\0\0\0\0\092\0\0\0\0\0\093\0\0\0\0\0\094\0\0\0\0\0\095\0\0\0\0\0\096\0\0\0\0\0\097\0\0\0\0\0\098\0\0\0\0\0\099\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+static#7 align=1 " at std/lang/number/integer.velt:228:15"
+static#8 align=8 "\0\0\0\0\0\0\0\0'\0\0\0'\0\0\0\0\0\0\0\0\0\0\0"
+static#9 align=1 " at std/lang/number/integer.velt:228:45"
+static#10 align=8 "\0\0\0\0\0\0\0\0'\0\0\0'\0\0\0\0\0\0\0\0\0\0\0"
+static#11 align=8 "\0\0\0\0\0\0\0\0\n\0\0\0\0\0\0\0d\0\0\0\0\0\0\0�\u{3}\0\0\0\0\0\0\u{10}'\0\0\0\0\0\0��\u{1}\0\0\0\0\0@B\u{f}\0\0\0\0\0���\0\0\0\0\0\0��\u{5}\0\0\0\0\0ʚ;\0\0\0\0\0�\u{b}T\u{2}\0\0\0\0�vH\u{17}\0\0\0\0\u{10}���\0\0\0\0�rN\u{18}\t\0\0\0@z\u{10}�Z\0\0\0�Ƥ~�\u{3}\0\0\0�o�#\0\0\0�]xEc\u{1}\0\0d����\r\0\0�\u{4}#Ǌ"
+static#12 align=1 " at std/lang/number/integer.velt:195:15"
+static#13 align=8 "\0\0\0\0\0\0\0\0'\0\0\0'\0\0\0\0\0\0\0\0\0\0\0"
+extern#0 velt_rt_module_block(ptr) -> ptr
+extern#1 velt_rt_alloc(u64, u64) -> ptr
+extern#2 velt_rt_module_state(ptr, u64) -> ptr
+extern#3 velt_rt_write_f64(u32, f64) -> unit
+extern#4 velt_rt_write_byte(u32, u8) -> unit
+extern#5 velt_rt_module_ready(ptr, u64) -> unit
+extern#6 velt_rt_str_concat(ptr, ptr, ptr) -> unit
+extern#7 velt_rt_panic(ptr) -> unit noreturn
+extern#8 velt_rt_free(ptr, u64, u64) -> unit
+extern#9 velt_rt_math_clz64(u64) -> u64
+extern#10 velt_rt_statics_drop(ptr) -> unit
+
+fn#0 internal _V4main() -> unit {
+  let _0: ptr // h
+  let _1: agg#2 // o
+  let _2: ptr
+  let _3: ptr
+  let _4: ptr
+  let _5: ptr
+  let _6: u64
+  let _7: u64
+  let _8: bool
+  let _9: u64
+  let _10: ptr
+  let _11: ptr
+  let _12: agg#1
+  let _13: agg#1
+  let _14: agg#1
+  let _15: agg#2
+  let _16: ptr
+  bb0:
+    _2 = call extern#0 velt_rt_module_block(static#1) -> bb1
+  bb1:
+    call fn#3 _Gmodule_init_0_2(_2) -> bb2
+  bb2:
+    _3 = call extern#1 velt_rt_alloc(16_u64, 8_u64) -> bb3
+  bb3:
+    memset _3, 0_u8, 16_u64
+    _4 = _3
+    _5 = call extern#2 velt_rt_module_state(static#1, 1_u64) -> bb4
+  bb4:
+    _6 = 0_u64
+    _7 = (*_5 as agg#4).1.1
+    _8 = lt _6, _7
+    branch _8, bb5, bb6
+  bb5:
+    _9 = mul _6, 8_u64
+    _10 = ptradd (*_5 as agg#4).1.0, _9
+    (*_4 as agg#5).0 = (*_10 as agg#1)
+    _11 = call extern#2 velt_rt_module_state(static#1, 0_u64) -> bb8
+  bb6:
+    call fn#4 _Goob_u64(_7, _6, static#3) -> bb7
+  bb7:
+    unreachable
+  bb8:
+    _12 = (*_11 as agg#4).0
+    (*_4 as agg#5).1 = _12
+    _0 = _4
+    _13 = (*_0 as agg#5).0
+    _14 = (*_0 as agg#5).1
+    _15 = agg#2 { _13, _14 }
+    _1 = _15
+    call extern#3 velt_rt_write_f64(1_u32, _1.1.0) -> bb9
+  bb9:
+    call extern#4 velt_rt_write_byte(1_u32, 10_u8) -> bb10
+  bb10:
+    _16 = &_0
+    call fn#5 _Gdrop_1H(_16) -> bb11
+  bb11:
+    return ()
+}
+
+fn#1 internal _Gmodule_init(ptr) -> unit {
+  param _0: ptr // state
+  bb0:
+    return ()
+}
+
+fn#2 internal _Gdrop_62_5b_7b_20n_3a_20f64_20_7d_2c_20_7b_20n_3a_20f64_20_7d_5b_5d_5d(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  bb0:
+    _1 = &(*_0 as agg#4).1
+    call fn#6 _Gdrop_28_7b_20n_3a_20f64_20_7d_5b_5d(_1) -> bb1
+  bb1:
+    return ()
+}
+
+fn#3 internal _Gmodule_init_0_2(ptr) -> unit {
+  param _0: ptr // state
+  let _1: ptr
+  let _2: ptr
+  let _3: ptr
+  let _4: agg#1
+  let _5: u64
+  let _6: ptr
+  let _7: agg#3
+  let _8: ptr
+  bb0:
+    _1 = call extern#1 velt_rt_alloc(8_u64, 8_u64) -> bb1
+  bb1:
+    memset _1, 0_u8, 8_u64
+    _2 = _1
+    (*_2 as agg#6).0 = 2.0_f64
+    (*_0 as agg#4).0 = _2
+    call extern#5 velt_rt_module_ready(_0, 1_u64) -> bb2
+  bb2:
+    _3 = call extern#2 velt_rt_module_state(static#1, 0_u64) -> bb3
+  bb3:
+    _4 = (*_3 as agg#4).0
+    _5 = mul 1_u64, 8_u64
+    _6 = call extern#1 velt_rt_alloc(_5, 8_u64) -> bb4
+  bb4:
+    _7 = agg#3 { _6, 1_u64, 1_u64 }
+    _8 = ptradd _7.0, 0_u64
+    (*_8 as agg#1) = _4
+    (*_0 as agg#4).1 = _7
+    call extern#5 velt_rt_module_ready(_0, 18446744073709551615_u64) -> bb5
+  bb5:
+    return ()
+}
+
+fn#4 internal _Goob_u64(u64, u64, ptr) -> unit {
+  param _0: u64 // len
+  param _1: u64 // index
+  param _2: ptr // at
+  let _3: u64
+  let _4: agg#0
+  let _5: agg#0
+  let _6: ptr
+  let _7: u64
+  let _8: agg#0
+  let _9: agg#0
+  let _10: ptr
+  let _11: ptr
+  let _12: ptr
+  let _13: agg#0
+  let _14: ptr
+  let _15: ptr
+  let _16: ptr
+  let _17: agg#0
+  let _18: ptr
+  let _19: ptr
+  let _20: ptr
+  let _21: agg#0
+  let _22: ptr
+  let _23: ptr
+  let _24: agg#0
+  let _25: ptr
+  let _26: ptr
+  bb0:
+    _3 = cast static#4 as u64
+    _4 = agg#0 { _3, 137438953504_u64, 0_u64 }
+    _6 = &_5
+    call fn#7 _V3stdP4langP5hooksP12number__textN8uintText(_0, _6) -> bb1
+  bb1:
+    _7 = cast static#5 as u64
+    _8 = agg#0 { _7, 77309411346_u64, 0_u64 }
+    _10 = &_9
+    call fn#7 _V3stdP4langP5hooksP12number__textN8uintText(_1, _10) -> bb2
+  bb2:
+    _11 = &_4
+    _12 = &_5
+    _14 = &_13
+    call extern#6 velt_rt_str_concat(_11, _12, _14) -> bb3
+  bb3:
+    _15 = &_13
+    _16 = &_8
+    _18 = &_17
+    call extern#6 velt_rt_str_concat(_15, _16, _18) -> bb4
+  bb4:
+    _19 = &_17
+    _20 = &_9
+    _22 = &_21
+    call extern#6 velt_rt_str_concat(_19, _20, _22) -> bb5
+  bb5:
+    _23 = &_21
+    _25 = &_24
+    call extern#6 velt_rt_str_concat(_23, _2, _25) -> bb6
+  bb6:
+    _26 = &_24
+    call extern#7 velt_rt_panic(_26) -> bb7
+  bb7:
+    unreachable
+}
+
+fn#5 internal _Gdrop_1H(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  bb0:
+    _1 = (*_0 as ptr)
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    call fn#8 _Gobjdrop_1H(_1) -> bb3
+  bb3:
+    goto bb1
+}
+
+fn#6 internal _Gdrop_28_7b_20n_3a_20f64_20_7d_5b_5d(ptr) -> unit {
+  param _0: ptr
+  let _1: bool
+  let _2: u64
+  bb0:
+    _1 = ne (*_0 as agg#3).2, 0_u64
+    branch _1, bb1, bb2
+  bb1:
+    _2 = mul (*_0 as agg#3).2, 8_u64
+    call extern#8 velt_rt_free((*_0 as agg#3).0, _2, 8_u64) -> bb3
+  bb2:
+    return ()
+  bb3:
+    goto bb2
+}
+
+fn#7 internal _V3stdP4langP5hooksP12number__textN8uintText(u64, ptr) -> unit {
+  param _0: u64 // v
+  param _1: ptr [noalias nonnull dereferenceable(24)] // ret.out
+  let _2: agg#0
+  let _3: ptr
+  bb0:
+    _3 = &_2
+    call fn#9 _V3stdP4langP6numberP7integerN7u64Text(_0, _3) -> bb1
+  bb1:
+    (*_1 as agg#0) = _2
+    return ()
+}
+
+fn#8 internal _Gobjdrop_1H(ptr) -> unit {
+  param _0: ptr
+  bb0:
+    call extern#8 velt_rt_free(_0, 16_u64, 8_u64) -> bb1
+  bb1:
+    return ()
+}
+
+fn#9 internal _V3stdP4langP6numberP7integerN7u64Text(u64, ptr) -> unit noinline {
+  param _0: u64 // v
+  param _1: ptr [noalias nonnull dereferenceable(24)] // ret.out
+  let _2: agg#0
+  let _3: ptr
+  bb0:
+    _3 = &_2
+    call fn#10 _V3stdP4langP6numberP7integerN4text(_0, false, _3) -> bb1
+  bb1:
+    (*_1 as agg#0) = _2
+    return ()
+}
+
+fn#10 internal _V3stdP4langP6numberP7integerN4text(u64, bool, ptr) -> unit alwaysinline {
+  param _0: u64 // a
+  param _1: bool // neg
+  param _2: ptr [noalias nonnull dereferenceable(24)] // ret.out
+  let _3: agg#7 // w
+  let _4: bool
+  let _5: agg#7
+  let _6: ptr
+  let _7: agg#0
+  let _8: u64
+  let _9: u64
+  let _10: u64
+  let _11: u64
+  let _12: agg#0
+  let _13: ptr
+  bb0:
+    _4 = call fn#11 _V3stdP4langP6numberP7integerN7oneWord(_0, _1) -> bb1
+  bb1:
+    branch _4, bb2, bb3
+  bb2:
+    _6 = &_5
+    call fn#12 _V3stdP4langP6numberP7integerN10shortWords(_0, _1, _6) -> bb4
+  bb3:
+    _13 = &_12
+    call fn#13 _V3stdP4langP6numberP7integerN8longText(_0, _1, _13) -> bb5
+  bb4:
+    _3 = _5
+    _8 = bitand 0_u64, 72057594037927935_u64
+    _9 = bitor _3.3, 128_u64
+    _10 = shl _9, 56_u64
+    _11 = bitor _8, _10
+    _7.0 = _3.0
+    _7.1 = 0_u64
+    _7.2 = _11
+    (*_2 as agg#0) = _7
+    return ()
+  bb5:
+    (*_2 as agg#0) = _12
+    return ()
+}
+
+fn#11 internal _V3stdP4langP6numberP7integerN7oneWord(u64, bool) -> bool {
+  param _0: u64 // a
+  param _1: bool // neg
+  let _2: bool
+  let _3: bool
+  let _4: bool
+  let _5: bool
+  let _6: bool
+  bb0:
+    _2 = lt _0, 10000000_u64
+    _3 = _2
+    branch _2, bb2, bb1
+  bb1:
+    _4 = lt _0, 100000000_u64
+    _5 = _4
+    branch _4, bb3, bb4
+  bb2:
+    return _3
+  bb3:
+    _6 = not _1
+    _5 = _6
+    goto bb4
+  bb4:
+    _3 = _5
+    goto bb2
+}
+
+fn#12 internal _V3stdP4langP6numberP7integerN10shortWords(u64, bool, ptr) -> unit alwaysinline {
+  param _0: u64 // v
+  param _1: bool // neg
+  param _2: ptr [noalias nonnull dereferenceable(32)] // ret.out
+  let _3: u64 // n
+  let _4: u64 // d
+  let _5: u64 // n
+  let _6: u64 // d
+  let _7: bool
+  let _8: u64
+  let _9: u64
+  let _10: bool
+  let _11: agg#7
+  let _12: u64
+  let _13: u64
+  let _14: u64
+  let _15: agg#7
+  let _16: u64
+  let _17: u64
+  let _18: u64
+  let _19: u64
+  let _20: u64
+  let _21: bool
+  let _22: agg#7
+  let _23: u64
+  let _24: u64
+  let _25: u64
+  let _26: u64
+  let _27: agg#7
+  bb0:
+    _7 = lt _0, 10000_u64
+    branch _7, bb1, bb2
+  bb1:
+    _8 = call fn#14 _V3stdP4langP6numberP7integerN10smallCount(_0) -> bb3
+  bb2:
+    _16 = call fn#16 _V3stdP4langP6numberP7integerN10digitCount(_0) -> bb7
+  bb3:
+    _3 = _8
+    _9 = call fn#15 _V3stdP4langP6numberP7integerN11smallDigits(_0, _3) -> bb4
+  bb4:
+    _4 = _9
+    _10 = not _1
+    branch _10, bb5, bb6
+  bb5:
+    _11 = agg#7 { _4, 0_u64, 0_u64, _3 }
+    (*_2 as agg#7) = _11
+    return ()
+  bb6:
+    _12 = shl _4, 8_u64
+    _13 = bitor _12, 45_u64
+    _14 = add _3, 1_u64
+    _15 = agg#7 { _13, 0_u64, 0_u64, _14 }
+    (*_2 as agg#7) = _15
+    return ()
+  bb7:
+    _5 = _16
+    _17 = call fn#17 _V3stdP4langP6numberP7integerN7digits8(_0) -> bb8
+  bb8:
+    _18 = sub 8_u64, _5
+    _19 = mul 8_u64, _18
+    _20 = shr _17, _19
+    _6 = _20
+    _21 = not _1
+    branch _21, bb9, bb10
+  bb9:
+    _22 = agg#7 { _6, 0_u64, 0_u64, _5 }
+    (*_2 as agg#7) = _22
+    return ()
+  bb10:
+    _23 = shl _6, 8_u64
+    _24 = bitor _23, 45_u64
+    _25 = shr _6, 56_u64
+    _26 = add _5, 1_u64
+    _27 = agg#7 { _24, _25, 0_u64, _26 }
+    (*_2 as agg#7) = _27
+    return ()
+}
+
+fn#13 internal _V3stdP4langP6numberP7integerN8longText(u64, bool, ptr) -> unit noinline {
+  param _0: u64 // a
+  param _1: bool // neg
+  param _2: ptr [noalias nonnull dereferenceable(24)] // ret.out
+  let _3: agg#7 // w
+  let _4: bool
+  let _5: agg#7
+  let _6: agg#7
+  let _7: ptr
+  let _8: agg#7
+  let _9: ptr
+  let _10: agg#0
+  let _11: u64
+  let _12: u64
+  let _13: u64
+  let _14: u64
+  bb0:
+    _4 = lt _0, 100000000_u64
+    branch _4, bb1, bb2
+  bb1:
+    _7 = &_6
+    call fn#12 _V3stdP4langP6numberP7integerN10shortWords(_0, _1, _7) -> bb4
+  bb2:
+    _9 = &_8
+    call fn#18 _V3stdP4langP6numberP7integerN9longWords(_0, _1, _9) -> bb5
+  bb3:
+    _3 = _5
+    _11 = bitand _3.2, 72057594037927935_u64
+    _12 = bitor _3.3, 128_u64
+    _13 = shl _12, 56_u64
+    _14 = bitor _11, _13
+    _10.0 = _3.0
+    _10.1 = _3.1
+    _10.2 = _14
+    (*_2 as agg#0) = _10
+    return ()
+  bb4:
+    _5 = _6
+    goto bb3
+  bb5:
+    _5 = _8
+    goto bb3
+}
+
+fn#14 internal _V3stdP4langP6numberP7integerN10smallCount(u64) -> u64 {
+  param _0: u64 // v
+  let _1: bool
+  let _2: u64
+  let _3: bool
+  let _4: u64
+  let _5: bool
+  let _6: u64
+  bb0:
+    _1 = lt _0, 10_u64
+    branch _1, bb1, bb2
+  bb1:
+    _2 = 1_u64
+    goto bb3
+  bb2:
+    _3 = lt _0, 100_u64
+    branch _3, bb4, bb5
+  bb3:
+    return _2
+  bb4:
+    _4 = 2_u64
+    goto bb6
+  bb5:
+    _5 = lt _0, 1000_u64
+    branch _5, bb7, bb8
+  bb6:
+    _2 = _4
+    goto bb3
+  bb7:
+    _6 = 3_u64
+    goto bb9
+  bb8:
+    _6 = 4_u64
+    goto bb9
+  bb9:
+    _4 = _6
+    goto bb6
+}
+
+fn#15 internal _V3stdP4langP6numberP7integerN11smallDigits(u64, u64) -> u64 {
+  param _0: u64 // v
+  param _1: u64 // n
+  let _2: u64 // hi
+  let _3: u64 // all
+  let _4: u64
+  let _5: u64
+  let _6: agg#3
+  let _7: u64
+  let _8: u64
+  let _9: u64
+  let _10: bool
+  let _11: u64
+  let _12: ptr
+  let _13: agg#3
+  let _14: u64
+  let _15: u64
+  let _16: u64
+  let _17: u64
+  let _18: u64
+  let _19: bool
+  let _20: u64
+  let _21: ptr
+  let _22: u64
+  let _23: u64
+  let _24: u64
+  let _25: u64
+  let _26: u64
+  bb0:
+    _4 = mul _0, 5243_u64
+    _5 = shr _4, 19_u64
+    _2 = _5
+    _6 = agg#3 { static#6, 128_u64, 0_u64 }
+    _7 = bitand _2, 127_u64
+    _8 = _7
+    _9 = _6.1
+    _10 = lt _8, _9
+    branch _10, bb1, bb2
+  bb1:
+    _11 = mul _8, 8_u64
+    _12 = ptradd _6.0, _11
+    _13 = agg#3 { static#6, 128_u64, 0_u64 }
+    _14 = mul _2, 100_u64
+    _15 = sub _0, _14
+    _16 = bitand _15, 127_u64
+    _17 = _16
+    _18 = _13.1
+    _19 = lt _17, _18
+    branch _19, bb4, bb5
+  bb2:
+    call fn#4 _Goob_u64(_9, _8, static#8) -> bb3
+  bb3:
+    unreachable
+  bb4:
+    _20 = mul _17, 8_u64
+    _21 = ptradd _13.0, _20
+    _22 = shl (*_21 as u64), 16_u64
+    _23 = bitor (*_12 as u64), _22
+    _3 = _23
+    _24 = sub 4_u64, _1
+    _25 = mul 8_u64, _24
+    _26 = shr _3, _25
+    return _26
+  bb5:
+    call fn#4 _Goob_u64(_18, _17, static#10) -> bb6
+  bb6:
+    unreachable
+}
+
+fn#16 internal _V3stdP4langP6numberP7integerN10digitCount(u64) -> u64 {
+  param _0: u64 // v
+  let _1: u64 // t
+  let _2: u64
+  let _3: u64
+  let _4: u64
+  let _5: u64
+  let _6: u64
+  let _7: agg#3
+  let _8: u64
+  let _9: u64
+  let _10: bool
+  let _11: u64
+  let _12: ptr
+  let _13: bool
+  let _14: u64
+  let _15: u64
+  bb0:
+    _2 = bitor _0, 1_u64
+    _3 = math.clz64(_2)
+    _4 = sub 64_u64, _3
+    _5 = mul _4, 1233_u64
+    _6 = shr _5, 12_u64
+    _1 = _6
+    _7 = agg#3 { static#11, 20_u64, 0_u64 }
+    _8 = _1
+    _9 = _7.1
+    _10 = lt _8, _9
+    branch _10, bb1, bb2
+  bb1:
+    _11 = mul _8, 8_u64
+    _12 = ptradd _7.0, _11
+    _13 = ge _0, (*_12 as u64)
+    branch _13, bb4, bb5
+  bb2:
+    call fn#4 _Goob_u64(_9, _8, static#13) -> bb3
+  bb3:
+    unreachable
+  bb4:
+    _15 = add _1, 1_u64
+    _14 = _15
+    goto bb6
+  bb5:
+    _14 = _1
+    goto bb6
+  bb6:
+    return _14
+}
+
+fn#17 internal _V3stdP4langP6numberP7integerN7digits8(u64) -> u64 {
+  param _0: u64 // x
+  let _1: u64 // hundreds
+  let _2: u64 // high
+  let _3: u64 // tens
+  let _4: u64 // tenHigh
+  let _5: u64 // digits
+  let _6: u64
+  let _7: u64
+  let _8: u64
+  let _9: u64
+  let _10: u64
+  let _11: u64
+  let _12: u64
+  let _13: u64
+  let _14: u64
+  let _15: u64
+  let _16: u64
+  let _17: u64
+  let _18: u64
+  let _19: u64
+  let _20: u64
+  let _21: u64
+  let _22: u64
+  let _23: u64
+  let _24: u64
+  bb0:
+    _6 = rem _0, 10000_u64
+    _7 = shl _6, 32_u64
+    _8 = div _0, 10000_u64
+    _9 = bitor _7, _8
+    _1 = _9
+    _10 = mul _1, 10486_u64
+    _11 = shr _10, 20_u64
+    _12 = bitand _11, 545460846719_u64
+    _2 = _12
+    _13 = mul _2, 100_u64
+    _14 = sub _1, _13
+    _15 = shl _14, 16_u64
+    _16 = bitor _15, _2
+    _3 = _16
+    _17 = mul _3, 103_u64
+    _18 = shr _17, 10_u64
+    _19 = bitand _18, 4222189076152335_u64
+    _4 = _19
+    _20 = mul _4, 10_u64
+    _21 = sub _3, _20
+    _22 = shl _21, 8_u64
+    _23 = bitor _22, _4
+    _5 = _23
+    _24 = bitor _5, 3472328296227680304_u64
+    return _24
+}
+
+fn#18 internal _V3stdP4langP6numberP7integerN9longWords(u64, bool, ptr) -> unit noinline {
+  param _0: u64 // v
+  param _1: bool // neg
+  param _2: ptr [noalias nonnull dereferenceable(32)] // ret.out
+  let _3: u64 // n
+  let _4: u64 // len
+  let _5: u64 // lo
+  let _6: u64 // rest
+  let _7: u64 // a0
+  let _8: u64 // a1
+  let _9: u64 // a2
+  let _10: u64 // k
+  let _11: u64 // r
+  let _12: u64 // w0
+  let _13: u64 // w1
+  let _14: u64 // w2
+  let _15: u64
+  let _16: u64
+  let _17: u64
+  let _18: u64
+  let _19: u64
+  let _20: u64
+  let _21: u64
+  let _22: u64
+  let _23: u64
+  let _24: u64
+  let _25: u64
+  let _26: bool
+  let _27: u64
+  let _28: u64
+  let _29: u64
+  let _30: u64
+  let _31: u64
+  let _32: u64
+  let _33: u64
+  let _34: u64
+  let _35: u64
+  let _36: u64
+  let _37: u64
+  let _38: u64
+  let _39: u64
+  let _40: u64
+  let _41: u64
+  let _42: u64
+  let _43: agg#7
+  bb0:
+    _15 = call fn#16 _V3stdP4langP6numberP7integerN10digitCount(_0) -> bb1
+  bb1:
+    _3 = _15
+    branch _1, bb2, bb3
+  bb2:
+    _17 = add _3, 1_u64
+    _16 = _17
+    goto bb4
+  bb3:
+    _16 = _3
+    goto bb4
+  bb4:
+    _4 = _16
+    _18 = rem _0, 100000000_u64
+    _5 = _18
+    _19 = div _0, 100000000_u64
+    _6 = _19
+    _20 = div _6, 100000000_u64
+    _21 = call fn#17 _V3stdP4langP6numberP7integerN7digits8(_20) -> bb5
+  bb5:
+    _7 = _21
+    _22 = rem _6, 100000000_u64
+    _23 = call fn#17 _V3stdP4langP6numberP7integerN7digits8(_22) -> bb6
+  bb6:
+    _8 = _23
+    _24 = call fn#17 _V3stdP4langP6numberP7integerN7digits8(_5) -> bb7
+  bb7:
+    _9 = _24
+    _25 = sub 24_u64, _4
+    _10 = _25
+    _26 = ge _10, 8_u64
+    branch _26, bb8, bb9
+  bb8:
+    _7 = _8
+    _8 = _9
+    _9 = 0_u64
+    goto bb9
+  bb9:
+    _27 = bitand _10, 7_u64
+    _28 = mul _27, 8_u64
+    _11 = _28
+    _29 = shr _7, _11
+    _30 = shl _8, 1_u64
+    _31 = sub 63_u64, _11
+    _32 = shl _30, _31
+    _33 = bitor _29, _32
+    _12 = _33
+    _34 = shr _8, _11
+    _35 = shl _9, 1_u64
+    _36 = sub 63_u64, _11
+    _37 = shl _35, _36
+    _38 = bitor _34, _37
+    _13 = _38
+    _39 = shr _9, _11
+    _14 = _39
+    branch _1, bb10, bb11
+  bb10:
+    _40 = bitnot 255_u64
+    _41 = bitand _12, _40
+    _42 = bitor _41, 45_u64
+    _12 = _42
+    goto bb11
+  bb11:
+    _43 = agg#7 { _12, _13, _14, _4 }
+    (*_2 as agg#7) = _43
+    return ()
+}
+
+fn#19 export velt_main() -> i32 {
+  let _0: ptr
+  bb0:
+    _0 = call extern#0 velt_rt_module_block(static#1) -> bb1
+  bb1:
+    call fn#0 _V4main() -> bb2
+  bb2:
+    call extern#10 velt_rt_statics_drop(fn#20) -> bb3
+  bb3:
+    return 0_i32
+}
+
+fn#20 internal _Gstatics_drop() -> unit {
+  bb0:
+    return ()
+}
+
+exit 101

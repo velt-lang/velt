@@ -1,0 +1,26 @@
+// velt/lang/hooks (tests): where the last error was thrown on a thread (uncaught.velt): each thread
+// has its own location, and a test case starts with none.
+import { describe, expect, it } from "velt/test";
+import { hookCall } from "velt/lang/intrinsics";
+import { clearThrownAt, setThrowAddress, throwAddress } from "./uncaught";
+
+describe("where the last error was thrown", () => {
+  it("is this thread's own", async () => {
+    setThrowAddress(4096);
+    const elsewhere = await hookCall<usize>("sched_blocking_run", (): usize => {
+      const before = throwAddress();
+      setThrowAddress(8192);
+      const after = throwAddress();
+      setThrowAddress(0);
+      return before + after;
+    });
+    expect(elsewhere).toBe(8192);
+  });
+
+  it("is kept until it is cleared", () => {
+    setThrowAddress(4096);
+    expect(throwAddress()).toBe(4096);
+    clearThrownAt();
+    expect(throwAddress()).toBe(0);
+  });
+});

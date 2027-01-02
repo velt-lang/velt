@@ -1,0 +1,9 @@
+// velt/lang/bytes (internal): `ViewRange`, what a buffer view views, in place
+// (velt/lang/bytes/view_bytes).
+
+/** The bytes `start..end` of `bytes`, which is a view's memory itself (no copy). */
+export struct ViewRange {
+  bytes: u8[];
+  start: usize;
+  end: usize;
+}

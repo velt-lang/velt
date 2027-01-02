@@ -1,0 +1,4 @@
+class Greeter { name = "g"; greet(): string { return this.name; } }
+function pick(g: Greeter): () => string { return g.greet; }
+const o = { name: "o", run: pick(new Greeter()) };
+console.log(o.run());

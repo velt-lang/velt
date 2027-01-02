@@ -1,0 +1,12 @@
+async function fail(): Promise<void> { await new Promise<void>((r) => setTimeout(r, 1)); throw new Error("boom"); }
+async function main() {
+  const p = fail();
+  console.log("one");
+  await new Promise<void>((r) => setTimeout(r, 0));
+  console.log("two");
+  const end = Date.now() + 20;
+  while (Date.now() < end) {}
+  console.log("three");
+  await p;
+}
+main();

@@ -1,0 +1,166 @@
+// velt/lang/hooks (internal): the lock of standard output's shared buffer
+// (std/lang/hooks/stdout_buffer.velt), and an exit's bounded wait for it.
+
+import { pauseMs, wordWait, wordWake, yieldThread } from "#stdout-os";
+import {
+  addressAtomicCas,
+  addressAtomicStore,
+  atomicAddress,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+
+/**
+ * The shared buffer's lock: free, held, or held while threads may be asleep on the word. A word
+ * of its own rather than a `Mutex`'s (velt/lang/hooks/mutex): those park in one table, which the
+ * writer's prebuilt object would hold a copy of. It is not fair: a thread that comes along may
+ * take it before one an unlock woke, which a writer that holds it for one buffer's write allows.
+ */
+const LOCK = new Atomic<u32>(0);
+const HELD: u32 = 1;
+const WAITED: u32 = 2;
+
+/** Rounds of spinning before a thread sleeps. */
+const SPINS: u32 = 100;
+
+/** The lock word's address, for the tests (stdout_buffer.test.velt). */
+export function lockWordForTests(): usize {
+  return atomicAddress(LOCK);
+}
+
+/** Whether this thread holds the shared buffer's lock: an exit under it must not wait for it. */
+const HOLDS_SHARED = new ThreadLocal<bool>(false);
+
+/**
+ * Set by the exit's flush once it wrote what stdout held (`closeForExit`): from then on only the
+ * exiting thread writes stdout. Another thread's write could still be under way when the process
+ * ends, and the end cuts it at a page (a torn last line); its output after the exit is dropped
+ * instead, as nothing prints after `process.exit` in Node. Changed under the lock when the flush
+ * took it, so a thread that takes the lock after the flush sees it.
+ */
+const CLOSED = new Atomic<bool>(false);
+
+/** Whether this thread closed stdout to the others: the exiting one, which goes on writing. */
+const CLOSER = new ThreadLocal<bool>(false);
+
+/** The exit's flush wrote everything: only this thread writes stdout from now on. */
+export function closeForExit(): void {
+  CLOSER.set(true);
+  CLOSED.store(true, "relaxed");
+}
+
+/** Whether the exit's flush closed stdout to this thread: what it writes is dropped. */
+@inline("always")
+export function closedHere(): bool {
+  return CLOSED.load("relaxed") && !CLOSER.get();
+}
+
+/**
+ * Whether another thread holds the shared buffer's lock: at the process's end on Windows that
+ * thread is gone and never lets it go (stdout_buffer.velt `writeAtProcessEnd`).
+ */
+export function heldElsewhere(): bool {
+  return LOCK.load("acquire") !== 0 && !HOLDS_SHARED.get();
+}
+
+/** Makes the lock word `to` if it is `from`; what it was. */
+function cas(from: u32, to: u32): u32 {
+  // SAFETY: the lock's word, changed only atomically.
+  return unsafe { addressAtomicCas<u32>(atomicAddress(LOCK), from, to, "acqrel", "relaxed") };
+}
+
+/** Takes the shared buffer's lock (exported for the tests, stdout_buffer.test.velt). */
+export function lockShared(): void {
+  if (cas(0, HELD) !== 0) {
+    lockSlow();
+  }
+  HOLDS_SHARED.set(true);
+}
+
+/**
+ * Takes the lock `lockShared` found held: spins a little, then sleeps until an unlock. Taken after
+ * the spin as waited for, as others may sleep still: the unlock wakes one.
+ */
+@noInline
+function lockSlow(): void {
+  for (let i: u32 = 0; i < SPINS; i++) {
+    if (LOCK.load("relaxed") === 0 && cas(0, HELD) === 0) {
+      return;
+    }
+    atomicSpinHint();
+  }
+  while (LOCK.exchange(WAITED, "acquire") !== 0) {
+    wordWait(atomicAddress(LOCK), WAITED);
+  }
+}
+
+export function unlockShared(): void {
+  HOLDS_SHARED.set(false);
+  if (cas(HELD, 0) !== HELD) {
+    unlockSlow();
+  }
+}
+
+/** Gives the lock back and wakes a thread asleep at it. */
+@noInline
+function unlockSlow(): void {
+  const a = atomicAddress(LOCK);
+  // SAFETY: the lock's word, held by this thread.
+  unsafe {
+    addressAtomicStore<u32>(a, 0, "release");
+  }
+  wordWake(a);
+}
+
+/**
+ * Set when a flush on the way out gave up waiting for the shared lock: the holder is stuck (a
+ * blocked pipe), and the exit's later flushes (the C library's `exit` running the registered one,
+ * a thread ending meanwhile) try only briefly instead of waiting as long again.
+ */
+const GAVE_UP = new Atomic<bool>(false);
+
+/** How long a flush on the way out that would wait `ms` waits: not at all after one gave up. */
+@inline("always")
+export function exitWait(ms: u32): u32 {
+  return GAVE_UP.load("relaxed") ? 0 : ms;
+}
+
+/**
+ * Whether the flush on the way out takes the shared lock: not when this thread holds it already,
+ * else if it comes free within about `ms` milliseconds (at once after a flush that gave up).
+ */
+export function lockForExit(ms: u32): bool {
+  if (HOLDS_SHARED.get()) {
+    return false;
+  }
+  const took = tryLockFor(exitWait(ms));
+  if (!took) {
+    GAVE_UP.store(true, "relaxed");
+  }
+  return took;
+}
+
+/**
+ * Takes the shared lock if it comes free within about `ms` milliseconds: a hundred tries that give
+ * the core away between them, then one after each pause (`#stdout-os`' `pauseMs`, which says how
+ * long it waited). Not by std's clock: its per-thread buffer would be state the writer's prebuilt
+ * object shares with the program. Taken as not waited for, also while threads sleep: the unlock
+ * before it woke one of them, which marks the word waited for again.
+ */
+export function tryLockFor(ms: u32): bool {
+  let tries: u32 = 0;
+  let waited: u32 = 0;
+  while (cas(0, HELD) !== 0) {
+    if (tries < 100) {
+      yieldThread();
+      tries += 1;
+    } else if (waited < ms) {
+      waited += pauseMs();
+    } else {
+      return false;
+    }
+  }
+  HOLDS_SHARED.set(true);
+  return true;
+}

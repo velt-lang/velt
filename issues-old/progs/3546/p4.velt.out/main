@@ -1,0 +1,3 @@
+warning: this `velt` is a debug build, so a `--release` program keeps std's allocation checks, which make it much slower; use a release `velt` (`cargo build --release -p veltc`)
+won r2
+exit 0

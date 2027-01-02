@@ -1,0 +1,2 @@
+const e = new Error("boom");
+console.log("%o", e);

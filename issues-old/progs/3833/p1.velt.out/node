@@ -1,0 +1,7 @@
+{ a: { b: { x: Headers { a: '1' } } } }
+{ a: { b: { x: FormData { a: '1' } } } }
+{ a: { b: { x: [Blob] } } }
+{ a: { b: { x: AbortController {} } } }
+{ a: { b: { x: Event } } }
+{ a: { b: { x: EventTarget } } }
+exit 0

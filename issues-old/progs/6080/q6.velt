@@ -1,0 +1,5 @@
+type EventMap = Record<string, unknown[]>;
+interface Events extends EventMap { a: [number] }
+class Em<E extends EventMap> { m: { [K in keyof E]?: ((...args: E[K]) => void)[] } = {}; emit<K extends keyof E>(k: K, ...args: E[K]) { for (const f of this.m[k] ?? []) f(...args); } }
+new Em<Events>().emit("a", 1);
+console.log("ok");

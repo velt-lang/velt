@@ -1,0 +1,6 @@
+class A { n = 1; m() { return this.n; } }
+class H {
+  h: () => number;
+  constructor(a: A) { this.h = a.m; }
+  run(b: A) { const h = this.h; return h.call(b); } // refused: `call` with this `this` is not supported yet
+}

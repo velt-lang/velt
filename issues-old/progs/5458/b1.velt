@@ -1,0 +1,6 @@
+const s: string = "";
+const t: any = { x: 1 };
+const n = s || t.y;
+console.log(n === undefined); // Node: true
+const m = s || t.x;
+console.log(m);               // Node: 1

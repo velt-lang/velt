@@ -1,0 +1,4 @@
+let n2: <N extends number>(n: N, e: N extends 1 ? 1 : 2) => number = (n, e) => {
+  console.log(n, e); // cannot print a value of type `N extends … ? … : …`
+  return 3;
+};

@@ -1,0 +1,5 @@
+// velt/sync (internal): `#thread-yield`, letting another thread run, for `Backoff.snooze`.
+// WebAssembly runs one thread: there is none to yield to.
+
+/** Nothing: no other thread. */
+export function yieldThread(): void {}

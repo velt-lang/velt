@@ -1,0 +1,294 @@
+// velt/lang/hooks (internal): for tests only, hand-built objects of two tracked cycle-capable
+// types, and counted blocks of no class (cycles_blocks.velt), for the cycle collector's tests
+// (cycles*.test.velt). An object is a count word (with its slot's number, cycles_slots.velt), a
+// kind word (1: its type has a dispose; 2: a block) and three strong reference fields (0: none);
+// `release` is the release lowering emits for a tracked class (velt_vir rc_tracked.rs
+// `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj` and `dropFields` the
+// glue its descriptor holds. Glue written in Velt takes 64-bit
+// words where the compiler's takes pointers, which is the same call on a 64-bit target only:
+// these tests run natively.
+
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
+import { COUNT, numberOf, slotOfObject } from "./cycles_slots";
+import { BLOCK } from "./cycles_table";
+import { heapAlloc, heapFree } from "./heap";
+import { alloc, free, ld, ld64, st, st64 } from "./weak_mem";
+
+const SIZE: u64 = 56;
+const HEADER: u64 = 8;
+/** In a listed object (`listNew`), the next one of the list, and the one before it; 0: none. */
+const NEXT: usize = 32;
+const PREV: usize = 40;
+/** The kind word a freed object is left with. */
+const FREED_KIND: usize = 0xdead;
+
+/** Test objects made and not yet freed, and disposes run, on every thread. */
+const LIVE = new Atomic<i64>(0);
+const DISPOSED = new Atomic<u64>(0);
+/** The head of the list new objects join, which is no object, or 0. */
+const LIST = new Atomic<u64>(0);
+
+/** The descriptors of the two types. */
+const DESC = new Atomic<u64>(0);
+const DESC_DISPOSING = new Atomic<u64>(0);
+
+/** An object every dispose stores its object into (to resurrect a member), or 0. */
+const KEEPER = new Atomic<u64>(0);
+/** Whether every dispose clears its object's field 0 (a cleanup like `this.parent = null`). */
+const CLEARS = new Atomic<u64>(0);
+
+export function live(): i64 {
+  return LIVE.load();
+}
+
+export function disposed(): u64 {
+  return DISPOSED.load();
+}
+
+/** Sets up the descriptors and the program's table (once: the table is the process's). */
+export function setUp(): void {
+  if (DESC.load() !== 0) {
+    return;
+  }
+  const d = descriptor(fnAddress(traceObj), 0);
+  const dd = descriptor(fnAddress(traceDisposing), fnAddress(disposeObj));
+  const table = alloc(48);
+  st(table, fnAddress(traceObj));
+  st(table + 8, d);
+  st(table + 16, fnAddress(traceDisposing));
+  st(table + 24, dd);
+  st(table + 32, fnAddress(traceBlock));
+  st(table + 40, BLOCK);
+  cycleTableSet(table, 3, 0);
+  DESC.store(d as u64);
+  DESC_DISPOSING.store(dd as u64);
+}
+
+function descriptor(trace: usize, dispose: usize): usize {
+  const d = alloc(40);
+  st(d, trace);
+  st(d + 8, dispose);
+  st(d + 16, fnAddress(dropFields));
+  st64(d + 24, (HEADER << 32) | SIZE);
+  st(d + 32, 0);
+  return d;
+}
+
+/** A new object (count 1, in no set) holding `a`, `b` and `c` (references it takes; 0: none). */
+export function newObj(a: usize, b: usize, c: usize): usize {
+  return make(0, a, b, c);
+}
+
+/** A new object of the type with a dispose (it counts its runs, and may resurrect). */
+export function disposing(a: usize, b: usize, c: usize): usize {
+  return make(1, a, b, c);
+}
+
+/** A new block of no class (count 1), which no release makes join a set. */
+export function newBlock(a: usize, b: usize, c: usize): usize {
+  return make(2, a, b, c);
+}
+
+function make(kind: usize, a: usize, b: usize, c: usize): usize {
+  const block = heapAlloc(SIZE, HEADER) as usize;
+  st64(block, 1);
+  st(block + 8, kind);
+  st(block + 16, a);
+  st(block + 24, b);
+  st(block + 32, c);
+  st(block + 8 + NEXT, 0);
+  st(block + 8 + PREV, 0);
+  const head = LIST.load() as usize;
+  if (head !== 0) {
+    link(head, block + 8);
+  }
+  LIVE.add(1);
+  return block + 8;
+}
+
+/** Puts `o` first in the list of `head`. */
+function link(head: usize, o: usize): void {
+  const next = ld(head + NEXT);
+  st(o + NEXT, next);
+  st(o + PREV, head);
+  st(head + NEXT, o);
+  if (next !== 0) {
+    st(next + PREV, o);
+  }
+}
+
+/** Takes `o` out of the list it is in, if any. */
+function unlink(o: usize): void {
+  const prev = ld(o + PREV);
+  if (prev === 0) {
+    return;
+  }
+  const next = ld(o + NEXT);
+  st(prev + NEXT, next);
+  if (next !== 0) {
+    st(next + PREV, prev);
+  }
+}
+
+/** From now on objects are listed, for `freeListed`: for a test on one thread. */
+export function listNew(): void {
+  LIST.store(alloc(PREV + 8) as u64);
+}
+
+/**
+ * Frees the listed objects that are left, which nothing may use any more, and ends the list. What
+ * they refer to is not released: a cycle of blocks alone, which no collection frees, may refer to
+ * objects that one freed.
+ */
+export function freeListed(): void {
+  const head = LIST.load() as usize;
+  LIST.store(0);
+  while (ld(head + NEXT) !== 0) {
+    const o = ld(head + NEXT);
+    gone(o);
+    freeObj(o as u64);
+  }
+  free(head);
+}
+
+/** Whether `o` was freed, as far as its memory still says so. */
+export function isFreed(o: usize): bool {
+  return ld(o) === FREED_KIND;
+}
+
+function isDisposing(o: usize): bool {
+  return ld(o) === 1;
+}
+
+function descOf(o: usize): usize {
+  return (isDisposing(o) ? DESC_DISPOSING.load() : DESC.load()) as usize;
+}
+
+function traceOf(o: usize): usize {
+  if (ld(o) === 2) {
+    return fnAddress(traceBlock);
+  }
+  return isDisposing(o) ? fnAddress(traceDisposing) : fnAddress(traceObj);
+}
+
+export function field(o: usize, i: usize): usize {
+  return ld(o + 8 + i * 8);
+}
+
+/** Stores `v` (a reference given up; 0: none) in field `i` of `o`, releasing the old one. */
+export function setField(o: usize, i: usize, v: usize): void {
+  const old = field(o, i);
+  st(o + 8 + i * 8, v);
+  if (old !== 0) {
+    release(old);
+  }
+}
+
+/** `count += 1`; `o`. */
+export function retain(o: usize): usize {
+  st64(o - 8, ld64(o - 8) + 1);
+  return o;
+}
+
+/** The count proper. */
+export function count(o: usize): u64 {
+  return ld64(o - 8) & COUNT;
+}
+
+/** Whether `o` is in a tracked set. */
+export function isTracked(o: usize): bool {
+  return numberOf(o) !== 0;
+}
+
+/** `o`'s slot in its set. */
+export function trackedAt(o: usize): usize {
+  return slotOfObject(o);
+}
+
+/** The release of a tracked class: the last reference drops and frees, any other one adopts. */
+export function release(o: usize): void {
+  const c = ld64(o - 8);
+  if ((c & COUNT) === 1) {
+    if (isDisposing(o)) {
+      disposeObj(o as u64);
+    }
+    dropFields(o as u64);
+    freeObj(o as u64);
+    return;
+  }
+  st64(o - 8, c - 1);
+  if (ld(o) !== 2 && numberOf(o) === 0) {
+    cycleAdopt(o, descOf(o));
+  }
+}
+
+/** The plain type's trace glue. */
+export function traceObj(obj: usize, visit: usize, ctx: usize): void {
+  for (let i: usize = 0; i < 3; i++) {
+    const f = field(obj, i);
+    if (f !== 0) {
+      // SAFETY: `visit` is the collector's callback, taking its context, a child and its glue.
+      unsafe {
+        addressCall3(visit, ctx, f, traceOf(f));
+      }
+    }
+  }
+}
+
+/** The disposing type's trace glue (another address, so another descriptor). */
+export function traceDisposing(obj: usize, visit: usize, ctx: usize): void {
+  traceObj(obj, visit, ctx);
+}
+
+/** A block's. */
+export function traceBlock(obj: usize, visit: usize, ctx: usize): void {
+  traceObj(obj, visit, ctx);
+}
+
+/** The dispose glue: counts, and stores the object in `KEEPER`'s field 0 when one is set. */
+export function disposeObj(o: u64): void {
+  DISPOSED.add(1);
+  if (CLEARS.load() !== 0) {
+    setField(o as usize, 0, 0);
+  }
+  const k = KEEPER.load() as usize;
+  if (k !== 0) {
+    setField(k, 0, retain(o as usize));
+  }
+}
+
+/** The field drop glue, the last that runs of an object: it counts it as freed. */
+export function dropFields(o: u64): void {
+  for (let i: usize = 0; i < 3; i++) {
+    const f = field(o as usize, i);
+    if (f !== 0) {
+      st(o as usize + 8 + i * 8, 0);
+      release(f);
+    }
+  }
+  gone(o as usize);
+}
+
+/** `o` is about to be freed: out of the list, and counted. */
+function gone(o: usize): void {
+  unlink(o);
+  st(o, FREED_KIND);
+  LIVE.sub(1);
+}
+
+/** Out of its set (as lowering's object free), and the block given back. */
+function freeObj(o: u64): void {
+  cycleUntrack(o as usize);
+  heapFree(o - HEADER, SIZE, HEADER);
+}
+
+/** Makes `k` the object every dispose stores its object into (0: none). */
+export function keepIn(k: usize): void {
+  KEEPER.store(k as u64);
+}
+
+/** Makes every dispose clear its object's field 0 (`on`), or not. */
+export function clearsInDispose(on: bool): void {
+  CLEARS.store(on ? 1 : 0);
+}

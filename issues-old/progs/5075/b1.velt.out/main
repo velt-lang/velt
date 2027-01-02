@@ -1,0 +1,2 @@
+panic: TypeError: a proxy of an object whose methods are function values can't be used as a Loud yet (#5075)
+exit 101

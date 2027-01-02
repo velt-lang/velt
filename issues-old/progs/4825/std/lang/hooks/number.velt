@@ -1,0 +1,166 @@
+// velt/lang/hooks (internal): the compiler's hooks for numbers (std-layout.md §10b): a number's
+// `toString(radix)` and the conversions a float index or an int32 product compiles to. Nothing
+// imports these; the compiler calls them (velt_common `std_hooks.rs`).
+
+import { inline, strAsciiWords, trunc } from "velt/lang/intrinsics";
+import { f64Radix, intRadix } from "velt/lang/number/radix";
+
+// JS's ToInt32 (`x | 0`), as the prelude's `Math` has it.
+declare function velt_math_to_int32(x: f64): i32;
+// JS's `(a * b) | 0` for int32 numbers `a`, `b` (backends emit it inline).
+declare function velt_math_mul_int32(a: i32, b: i32): i32;
+
+// The radix of `x.toString(radix)`: truncated as in JS (2.7 is 2, NaN is 0), 2 to 36.
+function toStringRadix(radix: f64): i64 {
+  const r = radix as i64;
+  if (r < 2 || r > 36) {
+    panic("RangeError: toString() radix argument must be between 2 and 36");
+  }
+  return r;
+}
+
+/**
+ * `x.toString(radix)` on a float: the compiler compiles a `toString` call with an argument to
+ * it. Digits as in JS (V8): `(255).toString(16)` is "ff", `(0.5).toString(2)` is "0.1",
+ * fractions are written until they tell `x` apart from its neighbours. `NaN` and ±Infinity are
+ * `String(x)`; a radix outside 2 to 36 is a RangeError.
+ */
+export function f64ToString(x: f64, radix: f64): string {
+  const r = toStringRadix(radix);
+  if (r == 10 || !isFinite(x)) {
+    return `${x}`;
+  }
+  return f64Radix(x, r);
+}
+
+/** `x.toString(radix)` on a signed integer, exact over the whole `i64` range. */
+export function i64ToString(x: i64, radix: f64): string {
+  const r = toStringRadix(radix);
+  if (r == 10) {
+    return `${x}`;
+  }
+  // The magnitude as unsigned: `~x + 1` of a negative `x` is exact, `i64`'s least too.
+  return x < 0 ? intRadix(true, ~(x as u64) + 1, r) : intRadix(false, x as u64, r);
+}
+
+/** `x.toString(radix)` on an unsigned integer. */
+export function u64ToString(x: u64, radix: f64): string {
+  const r = toStringRadix(radix);
+  if (r == 10) {
+    return `${x}`;
+  }
+  return intRadix(false, x, r);
+}
+
+/**
+ * ToInt32 of the product `a * b` of two JS numbers (`(y * k) | 0`; sema `int32.rs` inserts the
+ * call). JS multiplies doubles, so a product past 2^53 is rounded before its low 32 bits are
+ * taken. For int32 operands that is `velt_math_mul_int32` (one multiply when `numrep` proves
+ * the product within 2^53); other values multiply as doubles.
+ */
+export function mulToInt32(a: f64, b: f64): i32 {
+  const x = a as i32;
+  const y = b as i32;
+  if (x as f64 == a && y as f64 == b) {
+    return velt_math_mul_int32(x, y);
+  }
+  return velt_math_to_int32(a * b);
+}
+
+/**
+ * `xs[i]` with a float `i` (a JS number; the compiler inserts the call, `sema` `numbers.rs`): a
+ * whole number indexes as usual. Anything else would read `undefined` in JS; here it panics like
+ * an index out of bounds. Below 2^63 the index converts as a signed number, one instruction; the
+ * unsigned conversion of a `usize` saturates in about ten, inlined at every such index.
+ */
+export function floatIndex(x: f64): usize {
+  if (x >= 0.0 && trunc(x) == x) {
+    if (x < 9223372036854775808.0) {
+      return (x as i64) as usize;
+    }
+    if (x < 18446744073709551616.0) {
+      return x as usize;
+    }
+  }
+  refuseIndex(x);
+}
+
+// What `floatIndex` says of an index it refuses, out of line: every index is inlined, and a helper
+// that reads a few elements stays small enough to be inlined too.
+function refuseIndex(x: f64): never {
+  panic(`index out of bounds: the index is ${badIndex(x)}`);
+}
+
+/**
+ * The text of an index `floatIndex` refuses, without std's float printing (`floatIndex` is in every
+ * program): a whole number in its digits, NaN and the infinities by name, anything else said in
+ * words.
+ */
+function badIndex(x: f64): string {
+  if (x != x) {
+    return "NaN";
+  }
+  if (x == Infinity || x == -Infinity) {
+    return x > 0 ? "Infinity" : "-Infinity";
+  }
+  if (trunc(x) != x) {
+    return "not a whole number";
+  }
+  if (x < -9223372036854775808.0 || x >= 18446744073709551616.0) {
+    return "out of the 64-bit range";
+  }
+  // The digits from the last, each byte placed in the three words of an inline string (at most
+  // 20 digits and a minus).
+  const neg = x < 0;
+  let a: u64 = neg ? (-x) as u64 : x as u64;
+  let len: u64 = neg ? 2 : 1;
+  for (let rest = a; rest >= 10; rest = rest / 10) {
+    len++;
+  }
+  let w0: u64 = neg ? 0x2d : 0;
+  let w1: u64 = 0;
+  let w2: u64 = 0;
+  let at = len;
+  while (at > (neg ? 1 : 0)) {
+    at--;
+    const d = 48 + a % 10;
+    a = a / 10;
+    if (at < 8) {
+      w0 = w0 | (d << (at * 8));
+    } else if (at < 16) {
+      w1 = w1 | (d << ((at - 8) * 8));
+    } else {
+      w2 = w2 | (d << ((at - 16) * 8));
+    }
+  }
+  return strAsciiWords(w0, w1, w2, len as usize);
+}
+
+/**
+ * A `number` given as a position or lane index of a SIMD method (the compiler inserts the call,
+ * `sema` `numbers.rs`): a whole number from 0 up as itself. Anything else is the largest `usize`,
+ * which is out of range everywhere, so `fits` gives `false` and the others a `RangeError`.
+ * Converted as `floatIndex` does.
+ */
+export function floatPosition(x: f64): usize {
+  if (x >= 0.0 && trunc(x) == x) {
+    if (x < 9223372036854775808.0) {
+      return (x as i64) as usize;
+    }
+    if (x < 18446744073709551616.0) {
+      return x as usize;
+    }
+  }
+  return ~(0 as usize);
+}
+
+/**
+ * `s[i]` of a string with `i` a `number` (an `i64` calls `charAt` itself): the character at a whole
+ * number, "" for any other, which stands for `undefined` as past the end (velt_sema
+ * `str_index.rs`), where `charAt` rounds.
+ */
+@inline("always")
+export function stringIndex(s: string, i: f64): string {
+  const k = i as i64;
+  return (k as f64) == i ? s.charAt(k) : "";
+}

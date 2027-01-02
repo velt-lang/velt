@@ -1,0 +1,5 @@
+const e: Record<string, number> = { a: 1 };
+const x: Record<string, unknown> = e;
+const t: Record<string, unknown>[] = [x];
+const v: readonly (Record<string, unknown> | Record<string, number>)[] = t;
+console.log(v[0] === t[0], v.indexOf(t[0]));

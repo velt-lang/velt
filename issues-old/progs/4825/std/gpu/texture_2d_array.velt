@@ -1,0 +1,73 @@
+// velt/gpu (internal): images of one size a `@gpu` function reads.
+
+import type { Sampler } from "velt/gpu/sampler";
+import { Texture2D } from "velt/gpu/texture_2d";
+import type { Vec2f } from "velt/gpu/vec2f";
+import type { Vec2i } from "velt/gpu/vec2i";
+import type { Vec4f } from "velt/gpu/vec4f";
+
+/**
+ * Images of colours of one size, its layers, each with its smaller copies: the grounds of a landscape,
+ * or the pictures of a film. A `@gpu` function takes it as a parameter and only reads it. On the
+ * graphics card it is a texture of the library's; this value is what the same function reads on the
+ * processor.
+ */
+export class Texture2DArray {
+  private constructor(private readonly images: readonly Texture2D[]) {}
+
+  /**
+   * The images of `layers`, each row by row from the top, and the layers of each of the `smaller`
+   * copies, as `Texture2D.of` has them. Throws a `RangeError` where there is no layer, where a copy has
+   * another number of them, or where the number of pixels is another.
+   */
+  static of(
+    width: i32,
+    height: i32,
+    layers: readonly (readonly Vec4f[])[],
+    smaller: readonly (readonly (readonly Vec4f[])[])[] = [],
+  ): Texture2DArray {
+    if (layers.length == 0 || smaller.some((copy) => copy.length != layers.length)) {
+      throw new RangeError(
+        "an array of textures has at least one, and as many of each smaller copy",
+      );
+    }
+    return new Texture2DArray(
+      layers.map(
+        (pixels, k) => Texture2D.of(width, height, pixels, smaller.map((copy) => copy[k])),
+      ),
+    );
+  }
+
+  /** The width and height in pixels of each layer at `level`, 0 being the whole images. */
+  size(level: i32): Vec2i {
+    return this.images[0].size(level);
+  }
+
+  /** The number of layers. */
+  layers(): i32 {
+    return this.images.length as i32;
+  }
+
+  /** `Texture2D.load` of `layer`, where one outside is as a pixel outside is. */
+  load(at: Vec2i, layer: i32, level: i32): Vec4f {
+    if (layer < 0 || layer >= this.layers()) {
+      panic(`RangeError: the texture has no layer ${layer}`);
+    }
+    return this.images[layer as usize].load(at, level);
+  }
+
+  /** `Texture2D.sample` of `layer`; one outside is the first or the last. */
+  sample(sampler: Sampler, at: Vec2f, layer: i32): Vec4f {
+    return this.nearest(layer).sample(sampler, at);
+  }
+
+  /** `Texture2D.sampleLevel` of `layer`; one outside is the first or the last. */
+  sampleLevel(sampler: Sampler, at: Vec2f, layer: i32, level: f32): Vec4f {
+    return this.nearest(layer).sampleLevel(sampler, at, level);
+  }
+
+  private nearest(layer: i32): Texture2D {
+    const last = this.layers() - 1;
+    return this.images[(layer < 0 ? 0 : layer > last ? last : layer) as usize];
+  }
+}

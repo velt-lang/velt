@@ -1,0 +1,6 @@
+async function later(n: number): Promise<number> { return n * 2; }
+async function typed(): Promise<number> {
+  const a: any = later(3);
+  return a;
+}
+typed().then((n) => console.log(n));

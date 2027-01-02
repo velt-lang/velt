@@ -1,0 +1,2 @@
+{ inner: { deep: 'x' } }
+exit 0

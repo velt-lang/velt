@@ -1,0 +1,235 @@
+// velt/crypto (internal): `AesGcm`, AES in Galois/Counter Mode (NIST SP 800-38D) with 96-bit
+// nonces and 128-bit tags: TLS 1.3's mandatory TLS_AES_128_GCM_SHA256 suite (and the AES-256
+// one). Counter mode on the bitsliced AES, GHASH over the additional data and the ciphertext;
+// the scratch is kept, so sealing and opening in place allocate nothing. Where the CPU has AES and
+// carry-less multiply instructions (`u8x16.hasAes()`, #2401), functions gated on them instead
+// (std/crypto/aes_gcm_arm.velt, aes_gcm_x86.velt).
+
+import { u8x16, u64x2 } from "velt/simd";
+import { Aead } from "velt/crypto/aead";
+import { checkOpenRange, checkSealRange, tagMatches, withRoom } from "velt/crypto/aead_tag";
+import { aesCtrInPlace, aesExpandKey } from "velt/crypto/aes_ctr";
+import { gcmHashKeyArm, gcmOpenArm, gcmSealArm } from "velt/crypto/aes_gcm_arm";
+import { aesRoundKeys, hashPowers } from "velt/crypto/aes_gcm_hw";
+import { gcmHashKeyX86, gcmOpenX86, gcmSealX86 } from "velt/crypto/aes_gcm_x86";
+import { CryptoError } from "velt/crypto/errors";
+import { Ghash } from "velt/crypto/ghash";
+import { arrayTruncate } from "velt/lang/intrinsics";
+import { Aes as AesArm } from "velt/arch/arm/aes";
+import { Aes as AesX86 } from "velt/arch/x86/aes";
+
+/**
+ * AES-GCM (NIST SP 800-38D) under a 16-byte (AES-128) or 32-byte (AES-256) key, with 12-byte
+ * nonces and 16-byte tags: `seal` encrypts and appends the tag, `open` checks it (in constant
+ * time) and decrypts; `sealInPlace` and `openInPlace` do the same in the caller's buffer. A
+ * nonce must never be used twice with one key. A message is at most 68,719,476,704 bytes
+ * (2^32 - 2 blocks, SP 800-38D §5.2.1.1); a longer one throws `CryptoError`. The AES rounds are
+ * the CPU's instructions where it has them and bitsliced otherwise, with no table lookups either
+ * way, so the time does not depend on the key or the data.
+ * An object keeps its scratch between calls, so it must not be used by two threads at once
+ * (tasks on one thread may share it: no call awaits).
+ */
+export class AesGcm implements Aead {
+  // The bitsliced path's key, GHASH and scratch: empty (and null) on the instruction path, which
+  // does not use them, so the object holds and moves (to another thread, with its connection) less.
+  private skey: u64[];
+  private ghash: Ghash | null;
+  private q: u64[];
+  private ks: u8[];
+  private block: u8[];
+  // The round keys and hash powers of the instruction path; empty without the instructions.
+  private keys: u8x16[];
+  private hp: u64x2[];
+
+  /** An AEAD under `key`; throws `CryptoError` unless it is 16 or 32 bytes. */
+  constructor(key: u8[]) {
+    if (key.length != 16 && key.length != 32) {
+      throw new CryptoError(`AES-GCM key must be 16 or 32 bytes, got ${key.length}`);
+    }
+    this.block = Buffer.alloc(16);
+    if (u8x16.hasAes()) {
+      // H = E(K, 0^128) on the instructions: the bitsliced key schedule is never made.
+      this.keys = aesRoundKeys(key);
+      let h: u8[] = [];
+      if (AesArm.isSupported()) {
+        h = gcmHashKeyArm(this.keys);
+      } else if (AesX86.isSupported()) {
+        h = gcmHashKeyX86(this.keys);
+      }
+      this.hp = hashPowers(h);
+      this.skey = [];
+      this.q = [];
+      this.ks = [];
+      this.ghash = null;
+      return;
+    }
+    this.keys = [];
+    this.hp = [];
+    this.skey = aesExpandKey(key);
+    this.q = [0, 0, 0, 0, 0, 0, 0, 0];
+    this.ks = Buffer.alloc(64);
+    // H = E(K, 0^128): the zero block under counter 0 of the zero nonce.
+    const h = Buffer.alloc(16);
+    aesCtrInPlace(this.skey, this.q, this.ks, Buffer.alloc(12), 0, h, 0, 16);
+    this.ghash = new Ghash(h);
+  }
+
+  /** `plaintext` encrypted under `nonce` (12 bytes), followed by the 16-byte tag over `aad` and it. */
+  seal(nonce: u8[], plaintext: u8[], aad: u8[] | undefined = []): u8[] {
+    const out = withRoom(plaintext, 16);
+    this.sealInPlace(nonce, aad, out, 0, plaintext.length);
+    return out;
+  }
+
+  /**
+   * The plaintext of `sealed` (ciphertext and tag, as `seal` returns them) under `nonce` and
+   * `aad`, or null when the tag does not match (nothing is decrypted then).
+   */
+  open(nonce: u8[], sealed: u8[], aad: u8[] | undefined = []): u8[] | null {
+    const out = sealed.slice();
+    if (!this.openInPlace(nonce, aad, out, 0, out.length)) {
+      return null;
+    }
+    arrayTruncate(out, sealed.length - 16);
+    return out;
+  }
+
+  /**
+   * Encrypts `buf[start..end]` in place under `nonce` and writes the tag to `buf[end..end + 16]`;
+   * throws `CryptoError`, before writing anything, unless `start <= end` and the tag fits in `buf`.
+   */
+  sealInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize) {
+    gcmSealRange(this, nonce, aad, buf, start, end);
+  }
+
+  /**
+   * Checks the tag `buf[end - 16..end]` and decrypts `buf[start..end - 16]` in place when it
+   * matches (true); false and `buf` unchanged otherwise. Throws `CryptoError` unless
+   * `start <= end <= buf.length`.
+   */
+  openInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
+    return gcmOpenRange(this, nonce, aad, buf, start, end);
+  }
+
+  // `sealInPlace` on the instructions (only with `keys`, which the constructor makes where the CPU
+  // has them).
+  private sealOnInstructions(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize) {
+    if (AesArm.isSupported()) {
+      const tag = gcmSealArm(this.keys, this.hp, nonce, aad, buf, start, end);
+      tag.store(buf, end);
+    } else if (AesX86.isSupported()) {
+      const tag = gcmSealX86(this.keys, this.hp, nonce, aad, buf, start, end);
+      tag.store(buf, end);
+    } else {
+      panic("ICE: AesGcm has round keys without the AES instructions");
+    }
+  }
+
+  // `openInPlace` on the instructions, the ciphertext `buf[start..end]` with its tag after it.
+  private openOnInstructions(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
+    if (AesArm.isSupported()) {
+      return gcmOpenArm(this.keys, this.hp, nonce, aad, buf, start, end, this.block);
+    }
+    if (AesX86.isSupported()) {
+      return gcmOpenX86(this.keys, this.hp, nonce, aad, buf, start, end, this.block);
+    }
+    panic("ICE: AesGcm has round keys without the AES instructions");
+  }
+
+  // GHASH(aad, ct, lengths) XORed with E(K, nonce || 1), into `this.block`.
+  private tag(nonce: u8[], aad: u8[], ct: u8[], start: usize, end: usize) {
+    const g = this.ghash;
+    if (g == null) {
+      panic("ICE: AesGcm on the bitsliced path without its GHASH");
+    }
+    g.reset();
+    g.update(aad, 0, aad.length);
+    g.update(ct, start, end);
+    const lens = this.block;
+    const abits = (aad.length as u64) * 8;
+    const cbits = ((end - start) as u64) * 8;
+    for (let i: usize = 0; i < 8; i++) {
+      const sh = 56 - 8 * (i as u64);
+      lens[i] = ((abits >> sh) & 0xff) as u8;
+      lens[8 + i] = ((cbits >> sh) & 0xff) as u8;
+    }
+    g.update(lens, 0, 16);
+    g.digestInto(lens, 0);
+    aesCtrInPlace(this.skey, this.q, this.ks, nonce, 1, lens, 0, 16);
+  }
+}
+
+/**
+ * `AesGcm.sealInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function gcmSealRange(
+  aead: AesGcm,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): void throws CryptoError {
+  checkNonce(nonce);
+  checkSealRange("AES-GCM", buf, start, end);
+  gcmCheckLength((end - start) as u64);
+  if (aead.keys.length > 0) {
+    aead.sealOnInstructions(nonce, aad, buf, start, end);
+    return;
+  }
+  aesCtrInPlace(aead.skey, aead.q, aead.ks, nonce, 2, buf, start, end);
+  aead.tag(nonce, aad, buf, start, end);
+  for (let i: usize = 0; i < 16; i++) {
+    buf[end + i] = aead.block[i];
+  }
+}
+
+/**
+ * `AesGcm.openInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function gcmOpenRange(
+  aead: AesGcm,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): bool throws CryptoError {
+  checkNonce(nonce);
+  checkOpenRange("AES-GCM", buf, start, end);
+  if (end < start + 16) {
+    return false;
+  }
+  const n = end - 16;
+  gcmCheckLength((n - start) as u64);
+  if (aead.keys.length > 0) {
+    return aead.openOnInstructions(nonce, aad, buf, start, n);
+  }
+  aead.tag(nonce, aad, buf, start, n);
+  if (!tagMatches(aead.block, buf, n)) {
+    return false;
+  }
+  aesCtrInPlace(aead.skey, aead.q, aead.ks, nonce, 2, buf, start, n);
+  return true;
+}
+
+function checkNonce(nonce: u8[]) {
+  if (nonce.length != 12) {
+    throw new CryptoError(`AES-GCM nonce must be 12 bytes, got ${nonce.length}`);
+  }
+}
+
+// SP 800-38D's limit, 2^32 - 2 blocks of 16 bytes: past it the 32-bit counter, which starts at 2,
+// would wrap to 1, whose block masks the tag, and reuse keystream.
+const GCM_MAX_BYTES: u64 = 68719476704;
+
+/** Throws `CryptoError` when a message of `n` bytes is longer than AES-GCM allows. */
+export function gcmCheckLength(n: u64) {
+  if (n > GCM_MAX_BYTES) {
+    throw new CryptoError(`AES-GCM message must be at most ${GCM_MAX_BYTES} bytes, got ${n}`);
+  }
+}

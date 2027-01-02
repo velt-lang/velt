@@ -1,0 +1,4 @@
+async function fail(): Promise<void> { await sleep(1); throw new Error("boom"); }
+console.log("one");
+console.log("two");
+fail();

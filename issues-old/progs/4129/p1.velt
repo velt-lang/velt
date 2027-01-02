@@ -1,0 +1,3 @@
+class A {} class B {}
+const v: A | B = process.argv.length > 99 ? new A() : new B();
+console.log(v.constructor.name);

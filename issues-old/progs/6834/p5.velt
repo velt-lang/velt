@@ -1,0 +1,2 @@
+class Conf { static current: Conf | undefined; }
+console.log(Conf.current);

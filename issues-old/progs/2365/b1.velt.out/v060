@@ -1,0 +1,4 @@
+b1.velt:4:3: error: no method named `f` found for type `H`
+
+b1.velt:5:4: error: no method named `f` found for type `H`
+exit 1

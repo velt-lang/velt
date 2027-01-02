@@ -1,0 +1,4 @@
+type T = { n: number; tag?: string };
+function f<X extends T>(x: X): T {
+  return { ...x, n: 1 };
+}

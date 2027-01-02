@@ -1,0 +1,15 @@
+// `Object.assign` from a value of the view's type, whose object has a field the type lacks: it
+// would copy the type's fields only, where Node copies the object's own keys, so no view (#4709).
+type Src = { f: number; g: number; z: string };
+type V = { f: number; g: number };
+
+function main() {
+  const o: Src = { f: 1, g: 1, z: "z" };
+  console.log(Object.keys(o).join());
+  const v = o as unknown as V;
+  const t: V = { f: 0, g: 0 };
+  Object.assign(t, v);
+  console.log(Object.keys(t).join());
+}
+
+main();

@@ -1,0 +1,2 @@
+p1.velt:1:61: error: cannot cast `{ a: f64 }` as `T`
+exit 1

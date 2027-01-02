@@ -1,0 +1,2 @@
+class Reg extends Map<string, number> { total(): number { let t = 0; for (const v of this.values()) t += v; return t; } }
+const r = new Reg(); r.set("a", 2); r.set("b", 3); console.log(r.total(), r.size);

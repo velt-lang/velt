@@ -1,0 +1,4 @@
+const h: any[] = [];
+const f: any = (x: number) => x;
+h.push(["a", f]);
+console.log(h.length, typeof h[0][1]); // Node: 1 function

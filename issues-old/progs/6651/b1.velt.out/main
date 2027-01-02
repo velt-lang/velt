@@ -1,0 +1,6 @@
+b1.velt:18:64: error: mismatched types
+  = note: expected f64, found f64 | undefined
+
+b1.velt:11:12: error: mismatched types
+  = note: expected f64, found f64 | undefined
+exit 1

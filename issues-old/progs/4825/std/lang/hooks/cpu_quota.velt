@@ -1,0 +1,152 @@
+// velt/lang/hooks (internal): the parsing behind the cores a process may use (#4562), with no
+// system call, so its test runs on every OS: Linux's `/proc/self/cgroup` and cgroup CPU quotas
+// (cpu_limit_linux.velt), Windows' job CPU rate cap (thread_win32.velt). Texts are raw bytes
+// ended by a NUL or their length (no arrays: every program with several workers reads them).
+
+import { addressLoad } from "velt/lang/intrinsics";
+
+/** The flags of a job's CPU rate control: on, by weight, a hard cap, min and max. */
+const CPU_RATE_ENABLE: u32 = 0x1;
+const CPU_RATE_WEIGHT_BASED: u32 = 0x2;
+const CPU_RATE_HARD_CAP: u32 = 0x4;
+const CPU_RATE_MIN_MAX: u32 = 0x10;
+/** A job's CPU rate of every processor, in hundredths of a percent. */
+const CPU_RATE_ALL: usize = 10000;
+
+/** `hierarchy`'s answers: no CPU controller found, v1's `cpu` controller, cgroup v2. */
+export const NO_CPU: u32 = 0;
+export const V1_CPU: u32 = 1;
+export const V2_CPU: u32 = 2;
+
+/**
+ * Which hierarchy holds the CPU controller, by the `/proc/self/cgroup` text of `len` bytes at
+ * `at`: v1's when a v1 line names `cpu`, else v2's when its line (`0::`) is there. A hybrid host
+ * (systemd's default on many distributions) has both lines with `cpu` bound to v1 and no v2
+ * `cpu.max`: v1 wins there, as Go's runtime and Rust's `available_parallelism` decide.
+ */
+export function hierarchy(at: usize, len: usize): u32 {
+  if (groupPath(at, len, false) >= 0) {
+    return V1_CPU;
+  }
+  return groupPath(at, len, true) >= 0 ? V2_CPU : NO_CPU;
+}
+
+/**
+ * Where the cgroup path starts in the `/proc/self/cgroup` text of `len` bytes at `at`: v2's line
+ * (`0::/path`) or the line of v1's `cpu` controller (`4:cpu,cpuacct:/path`). Its offset (the
+ * path runs to the line's end), or -1 without that line.
+ */
+export function groupPath(at: usize, len: usize, v2: bool): isize {
+  let line: usize = 0;
+  while (line < len) {
+    let end = line;
+    while (end < len && byte(at, end) !== 10) {
+      end++;
+    }
+    // hierarchy:controllers:path
+    let c1 = line;
+    while (c1 < end && byte(at, c1) !== 58) {
+      c1++;
+    }
+    let c2 = c1 + 1;
+    while (c2 < end && byte(at, c2) !== 58) {
+      c2++;
+    }
+    if (c2 < end) {
+      if (v2) {
+        if (c1 === line + 1 && byte(at, line) === 48 && c2 === c1 + 1) {
+          return (c2 + 1) as isize;
+        }
+      } else if (hasCpu(at, c1 + 1, c2)) {
+        return (c2 + 1) as isize;
+      }
+    }
+    line = end + 1;
+  }
+  return -1;
+}
+
+/** Is `cpu` one of the comma-separated controllers in `[from, to)` of the text at `at`? */
+function hasCpu(at: usize, from: usize, to: usize): bool {
+  let i = from;
+  while (i < to) {
+    let j = i;
+    while (j < to && byte(at, j) !== 44) {
+      j++;
+    }
+    if (j === i + 3 && byte(at, i) === 99 && byte(at, i + 1) === 112 && byte(at, i + 2) === 117) {
+      return true;
+    }
+    i = j + 1;
+  }
+  return false;
+}
+
+/**
+ * The cores of cgroup v2's `cpu.max` text of `len` bytes at `at` (`<quota> <period>`, or `max
+ * <period>`: no limit), rounded up; 0 without a limit or when it doesn't parse.
+ */
+export function maxQuota(at: usize, len: usize): usize {
+  let i: usize = 0;
+  const quota = number(at, len, i);
+  if (quota < 0) {
+    return 0;
+  }
+  while (i < len && byte(at, i) !== 32) {
+    i++;
+  }
+  const period = number(at, len, i + 1);
+  return cores(quota, period);
+}
+
+/** `quota / period` cores, rounded up; 0 when either isn't a positive number (`-1`: no quota). */
+export function cores(quota: i64, period: i64): usize {
+  if (quota <= 0 || period <= 0) {
+    return 0;
+  }
+  return ((quota + period - 1) / period) as usize;
+}
+
+/** The decimal number at offset `from` of the `len` bytes at `at`; -1 without a digit there. */
+export function number(at: usize, len: usize, from: usize): i64 {
+  let v: i64 = 0;
+  let i = from;
+  while (i < len) {
+    const c = byte(at, i);
+    if (c < 48 || c > 57) {
+      break;
+    }
+    v = v * 10 + ((c - 48) as i64);
+    i++;
+  }
+  return i === from ? -1 : v;
+}
+
+/** The byte at offset `i` of the text at `at`. */
+export function byte(at: usize, i: usize): u8 {
+  // SAFETY: callers read inside the text (a NUL ends what `read` wrote).
+  return unsafe { addressLoad<u8>(at + i) };
+}
+
+/**
+ * The cores a job's CPU rate control (`flags` and the union after it: the rate, or the minimum and
+ * maximum rates in its low and high halves) leaves of `all` processors, rounded up; 0 without a
+ * cap. A cap is a hard cap's rate, or a minimum and maximum's maximum (once a job reaches it in
+ * an interval, none of its threads runs until the next: Windows takes either flag, never both);
+ * a rate by weight caps nothing.
+ */
+export function rateCores(flags: u32, rate: u32, all: usize): usize {
+  if ((flags & CPU_RATE_ENABLE) === 0 || (flags & CPU_RATE_WEIGHT_BASED) !== 0) {
+    return 0;
+  }
+  let r: usize = 0;
+  if ((flags & CPU_RATE_MIN_MAX) !== 0) {
+    r = (rate >> 16) as usize;
+  } else if ((flags & CPU_RATE_HARD_CAP) !== 0) {
+    r = rate as usize;
+  }
+  if (r === 0 || r >= CPU_RATE_ALL) {
+    return 0;
+  }
+  return (r * all + CPU_RATE_ALL - 1) / CPU_RATE_ALL;
+}

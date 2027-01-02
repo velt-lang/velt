@@ -1,0 +1,14 @@
+// velt/gpu (internal): how a texture is read between its pixels.
+
+/**
+ * How `sampleLevel` reads a texture. For a `@gpu` function on the graphics card a library makes the
+ * card's own sampler, from this value or from its own.
+ */
+export struct Sampler {
+  /** Between pixels: `"linear"` mixes the four around the place, `"nearest"` takes the closest. */
+  filter: "linear" | "nearest" = "linear";
+  /** Between two levels: `"linear"` mixes both, `"nearest"` takes the closer one. */
+  between: "linear" | "nearest" = "nearest";
+  /** Outside the texture: its edge, the texture again, or the texture mirrored. */
+  wrap: "repeat" | "clamp" | "mirror" = "clamp";
+}

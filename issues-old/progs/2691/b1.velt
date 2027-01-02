@@ -1,0 +1,8 @@
+const rec: Record<string, { value: number }> = {};
+try {
+  console.log(rec["z"].value);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+// Node: caught Cannot read properties of undefined (reading 'value')
+// Velt: panic: TypeError: Cannot read properties of undefined (reading 'value'), exit 101

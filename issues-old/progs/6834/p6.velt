@@ -1,0 +1,2 @@
+class Late { el!: number; init(): void { this.el = 1; } }
+const l = new Late(); l.init(); console.log(l.el);

@@ -1,0 +1,4 @@
+0 g
+reading 'zap' through `any` is not supported for this value yet (#924)
+g.zap is not a function
+exit 0

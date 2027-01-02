@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a Helper (it is an object) at getter.velt:17:13
+exit 1

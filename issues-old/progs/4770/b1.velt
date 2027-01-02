@@ -1,0 +1,8 @@
+function heap(a: string): string { return a + "-".repeat(40); }
+class I2 { s: string = heap("a"); }
+class C2 { c: I2 = new I2(); }
+class E { d: C2 = new C2(); toJSON(): string { this.d.c = new I2(); return "e"; } }
+function J<T>(q: T): number { return JSON.stringify(q).length; }
+function g(w: C2, q: E): number { const x = w.c; J(q); return x.s.length; }
+function t(): void { const e = new E(); console.log(g(e.d, e)); }
+t();

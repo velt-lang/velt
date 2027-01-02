@@ -1,0 +1,2 @@
+b1.velt:15:4: error: cannot cast `Def<T, El>` as `MarkedDef<T, El>`
+exit 1

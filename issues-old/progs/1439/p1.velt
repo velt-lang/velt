@@ -1,0 +1,1 @@
+function eq(a: number | string, b: number | string): boolean { return a == b; } console.log(eq(1, "1"), eq("a", 1));

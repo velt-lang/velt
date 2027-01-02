@@ -1,0 +1,3 @@
+p1.velt:5:36: error: this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock
+  = note: a function kept in a `Mutex`'s value that captured objects and makes a promise must be an async closure (each call gets its own copy of what it captured), or take what it needs as arguments; or take what you need out of the value and start the work after `with`
+exit 1

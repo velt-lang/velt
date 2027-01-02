@@ -1,0 +1,5 @@
+async function o(): Promise<void> { await yieldNow(); console.log("o 1"); }
+const p = o();
+await Promise.race([yieldNow(), sleep(100)]);
+console.log("race yield");
+await p;

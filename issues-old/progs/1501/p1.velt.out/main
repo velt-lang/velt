@@ -1,0 +1,2 @@
+p1.velt:2:38: error: cannot infer the type of parameter `c` from its default; write `c: T = ...`
+exit 1

@@ -1,0 +1,4 @@
+type E = { e?: any };
+const t: any = [{ e: "tup" }, 3];
+const tu = t as [E, number];
+console.log(tu[0].e, tu[1]); // Node: tup 3

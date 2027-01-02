@@ -1,0 +1,2 @@
+Uncaught AssertionError: expected A { box: undefined } to deeply equal A { box: Box { v: 1 } } at b1.velt:8:7
+exit 1

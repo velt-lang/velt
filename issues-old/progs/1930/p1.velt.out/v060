@@ -1,0 +1,6 @@
+p1.velt:1:51: error: value of type `string | undefined` may be undefined
+  = note: use `?.length` or check `!= null` first
+
+p1.velt:2:37: error: value of type `string | undefined` may be undefined
+  = note: use `?.length` or check `!= null` first
+exit 1

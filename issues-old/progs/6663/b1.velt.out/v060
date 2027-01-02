@@ -1,0 +1,3 @@
+b1.velt:4:21: error: type `undefined` is not assignable to type `AskedList<T>` (TypeScript's TS2322)
+  = note: make the type allow it: `AskedList<T> | undefined`
+exit 1

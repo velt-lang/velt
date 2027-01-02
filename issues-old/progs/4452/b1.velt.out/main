@@ -1,0 +1,4 @@
+b1.velt:2:1: error: cannot find `twice` in this scope
+
+b1.velt:4:38: error: cannot find `s` in this scope
+exit 1

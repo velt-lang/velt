@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a Point (it is undefined)
+exit 101

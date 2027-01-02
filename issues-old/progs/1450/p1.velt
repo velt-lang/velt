@@ -1,0 +1,3 @@
+try { console.log(f()); } catch (e) { console.log(e instanceof ReferenceError, (e as Error).message); }
+let K = [1]; function f() { return K.length; } console.log(f());
+const x = await Promise.resolve(5); function g() { return x; } console.log(g());

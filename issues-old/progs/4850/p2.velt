@@ -1,0 +1,6 @@
+interface Greeter { hello(name: string): string }
+const a: any = { hello(name: string): string { return "hi " + name; } };
+console.log((a as Greeter).hello("lit"));
+class English { hello(name: string): string { return "hi " + name; } }
+const d: Greeter = new English();
+console.log(d.hello("direct"));

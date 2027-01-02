@@ -1,0 +1,2 @@
+const o: any = { a: 1 };
+try { o.b.c(); } catch (e) { console.log("caught", (e as Error).message); }

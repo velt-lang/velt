@@ -1,0 +1,10 @@
+function g<T>(): T { return null!; }
+function main(): void {
+  try {
+    const f = g<() => number>();
+    console.log(typeof f);
+  } catch (e) {
+    console.log("caught");
+  }
+}
+main();

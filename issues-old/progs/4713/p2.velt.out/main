@@ -1,0 +1,8 @@
+p2.velt:7:47: error: floating promise: this promise is neither awaited nor spawned
+  = note: its result, and any error it throws, would be lost
+  = note: to run it in the background: `spawn(ch.send(...))`
+
+p2.velt:3:41: error: floating promise: this promise is neither awaited nor spawned
+  = note: its result, and any error it throws, would be lost
+  = note: to run it in the background: `spawn(ch.send(...))`
+exit 1

@@ -1,0 +1,6 @@
+b1.velt:21:27: error: `Object.create` with a prototype other than `null` is not supported yet
+  = note: Velt objects get their prototype from their type: a class instance from its class, any other object from `Object.prototype`
+
+b1.velt:7:46: error: `Object.create` with a prototype other than `null` is not supported yet
+  = note: Velt objects get their prototype from their type: a class instance from its class, any other object from `Object.prototype`
+exit 1

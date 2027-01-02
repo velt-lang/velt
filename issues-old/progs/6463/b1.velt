@@ -1,0 +1,10 @@
+async function ok(n: number): Promise<number> { for (let i = 0; i < n; i++) await null; return n; }
+async function bad(n: number, m: string): Promise<number> { for (let i = 0; i < n; i++) await null; throw new Error(m); }
+function later(n: number, m: string): Promise<number> {
+  return new Promise((_, no) => { ok(n).then(() => no(new Error(m))); });
+}
+try {
+  await Promise.all([later(4, "first"), bad(5, "second")]);
+} catch (e) {
+  console.log((e as Error).message); // Node 22: first   Velt: second
+}

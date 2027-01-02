@@ -1,0 +1,9 @@
+// velt/async_context: values that follow the async calls of a piece of work, Node's
+// `AsyncLocalStorage` (https://veltlang.com/docs/std/async_context/).
+//
+// `storage.run(store, fn)` makes `store` the value of `storage` for everything `fn` does: the code
+// it runs synchronously, and every promise made inside it, at each of its resumptions after an
+// `await`, however those promises interleave with others on the same task. `getStore()` reads it
+// (`null` outside any `run`). A spawned task starts from the empty context.
+
+export { AsyncLocalStorage } from "velt/async_context/storage";

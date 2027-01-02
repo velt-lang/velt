@@ -1,0 +1,6 @@
+const log: string[] = [];
+function growS(s: string) { return s + "?"; }
+function noteS(s: string) { log.push("n" + s); }
+const f = log.length < 99 ? noteS : growS;
+f("b");
+console.log(log.join(","));

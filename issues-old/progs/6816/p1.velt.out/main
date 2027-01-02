@@ -1,0 +1,8 @@
+p1.velt:3:35: error: cannot index a value of type `F`
+
+p1.velt:5:19: error: cannot index a value of type `F`
+
+p1.velt:6:1: error: cannot index a value of type `F`
+
+p1.velt:6:37: error: cannot index a value of type `F`
+exit 1

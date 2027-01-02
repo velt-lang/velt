@@ -1,0 +1,2 @@
+Uncaught TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a string (it is a number) at b1.velt:2:19
+exit 1

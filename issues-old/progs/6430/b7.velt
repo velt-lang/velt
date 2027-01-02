@@ -1,0 +1,6 @@
+type A = { a: number };
+type Extra = { tag?: string };
+const o: A = { a: 1 };
+(o as unknown as Extra).tag = "t";
+const { a, ...rest } = o;
+console.log(JSON.stringify(rest)); // Node: {"tag":"t"}, Velt: {}

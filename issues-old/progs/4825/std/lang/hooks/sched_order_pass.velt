@@ -1,0 +1,403 @@
+// velt/lang/hooks (internal): which timer comes next in Node's event loop, under the executor in
+// Velt (sched_order.velt, #2649), as the runtime's Rust order it replaced: a timers pass
+// reads the clock once and runs, list by list, every timer due by then; once none is left, the
+// immediates created so far run (the check phase), and the next pass reads the clock again.
+//
+// `look` only looks (a timer whose time has not come yet starts no pass or check phase); `commit`
+// moves the loop on, when a timer's turn comes. A pass meets lists due by its `now` whose next
+// timer is not due: they get new places (`max(start + ms, now + 1)`, a new id), as Node's
+// `listOnTimeout` gives them. What a look found is kept in the block (`P_*`), read by the caller.
+//
+// A timer whose task is in a poll on another worker (`busy`: running code that does not pause,
+// or another of its callbacks) cannot run now and holds back no other timer: the look passes it
+// over, as the runtime's skipped a busy task's lists, so a spawned
+// task that spins does not stop every timer of the process; it runs once that poll has ended.
+// The lists here are one per delay for the process, as Node's, where the runtime's are one per
+// task and delay: the look passes over the busy task's timers in a list and may take a later one
+// of another task from it, which the runtime's order would have run in its own list's turn.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as l from "./sched_order_list";
+import * as m from "./sched_mem";
+import * as sl from "./sched_sleep";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+/**
+ * What the last look found: the timer that comes next (0: none), its phase (a pass with `now`
+ * `P_VAL`, or the check phase running the immediates numbered up to `P_VAL`), the `now` it was
+ * chosen in (and whether there is one), the list of the timer chosen, whether lists due by `now`
+ * whose next timer is not were passed over, whether the clock was read for it, whether such lists
+ * were passed over in the pass under way; the task of the step that looks (its timers are not
+ * busy: `busy`).
+ */
+export const P_NEXT: usize = l.O_LOOK;
+export const P_PHASE: usize = l.O_LOOK + 8;
+export const P_VAL: usize = l.O_LOOK + 16;
+export const P_NOW: usize = l.O_LOOK + 24;
+export const P_NOW_SET: usize = l.O_LOOK + 32;
+export const P_LIST: usize = l.O_LOOK + 40;
+export const P_PARTLY: usize = l.O_LOOK + 48;
+export const P_FRESH: usize = l.O_LOOK + 56;
+export const P_IN_PASS: usize = l.O_LOOK + 64;
+export const P_CUR: usize = l.O_LOOK + 72;
+
+/** The phases. */
+export const PASS: usize = 1;
+export const CHECK: usize = 2;
+
+/** How many busy timers still to come `wakeAt` passes over in a list, and how many are many. */
+const PASSED_MAX: usize = 64;
+/** When it looks again with many busy ones, and no other (milliseconds). */
+const SELDOM: usize = 1000;
+
+/** The clock in whole milliseconds since the process started. */
+function clockMs(): usize {
+  return (sl.clock() / 1000000) as usize;
+}
+
+/**
+ * The tasks a look found busy (`P_BUSY_N` of them, at most `l.BUSY_MAX`), after the block's
+ * layout (sched_order_list.velt `makeOrder` allocates the room).
+ */
+export const P_BUSY_N: usize = sl.TM_SIZE;
+const P_BUSY: usize = sl.TM_SIZE + 8;
+/**
+ * The look met a busy task more than it remembers: it chose nothing (sched_order.velt `choose`
+ * looks again soon), as a task it took for not busy could have had its later timer pass an
+ * earlier one.
+ */
+export const P_FULL: usize = l.O_WAITER + 8;
+
+/**
+ * Is the task of timer `h` of block `b` in a poll on another worker than the one that looks (the
+ * poll of `P_CUR`)? Its state is the task's word (sched_task.velt), read without its lock: a poll
+ * that just began may be seen either way, as by the runtime's. A task found busy stays busy for
+ * the rest of the look, so a poll ending meanwhile never lets its later timer pass its earlier
+ * one; and it is marked (`T_SKIPPED`), so that the end of that poll moves the order on
+ * (sched_run.velt `timersAfter`): its timer may come next then, and no worker may look before.
+ * A poll whose end has begun (`SK_ENDING`, the same word, so the mark and the end are ordered) is
+ * not busy. `H_TASK` of a queued timer is a live task under the lock: a timer that leaves the
+ * lists names no task (sched_order_list.velt `take`), and a task that ends while queued timers
+ * still name it unnames them (`forget`, #3822); 0 is no task.
+ */
+@inline("always")
+export function busy(b: usize, h: usize): bool {
+  // A timer that names no task (every timer with one worker: sched_order.velt `inserted`) costs
+  // the look one load; one of the task whose step looks (the common case: a task's own timer at
+  // its poll's end), two.
+  const k = m.ld(h + l.H_TASK);
+  return k !== 0 && k !== m.ld(b + P_CUR) && busyTask(b, k);
+}
+
+/**
+ * Marks task `k`'s poll as one a look passed over (`SK_SKIPPED`), unless its end has begun
+ * (`SK_ENDING`): whether it did, or found it marked already. The word's other bits (a turn's mark,
+ * sched_turn_work.velt) stay as they are.
+ */
+function skip(k: usize): bool {
+  let v = m.load32(k + t.T_SKIPPED);
+  while ((v & (t.SK_SKIPPED | t.SK_ENDING)) === 0) {
+    const was = m.cas32(k + t.T_SKIPPED, v, v | t.SK_SKIPPED);
+    if (was === v) {
+      return true;
+    }
+    v = was;
+  }
+  return (v & t.SK_ENDING) === 0;
+}
+
+/** `busy` for a timer of task `k`, not the one whose step looks. */
+@noInline
+function busyTask(b: usize, k: usize): bool {
+  const n = m.ld(b + P_BUSY_N);
+  for (let i: usize = 0; i < n; i++) {
+    if (m.ld(b + P_BUSY + 8 * i) === k) {
+      return true;
+    }
+  }
+  if (wk.counting() && m.ld(k) !== t.main() + t.E_VT) {
+    // With the block counters on: a freed block's first word is the allocator's (#3822).
+    panic("ICE: a queued timer names a freed task");
+  }
+  const s = m.load32(k + t.T_STATE);
+  if (s !== t.RUNNING && !t.notified(s) && s !== t.YIELDED && !opening(k)) {
+    return false;
+  }
+  if (!skip(k)) {
+    return false;
+  }
+  if (n < l.BUSY_MAX) {
+    m.st(b + P_BUSY + 8 * n, k);
+    m.st(b + P_BUSY_N, n + 1);
+  } else {
+    // Not remembered, it could be taken for not busy later in this look: nothing is chosen.
+    m.st(b + P_FULL, 1);
+  }
+  return true;
+}
+
+/**
+ * Is task `k` `main`'s root before the end of its first poll, which began with the modules'
+ * initializers (sched_task.velt `OPENING`)? Queued meanwhile, it is busy all the same: that poll
+ * is under way. A mark of `skip` made before the poll starts is cleared by its start
+ * (sched_run.velt `run`), so the end of that poll moves the order on by the flag (`runEnd`).
+ */
+function opening(k: usize): bool {
+  return (m.load32(k + t.T_FLAGS) & t.OPENING) !== 0;
+}
+
+/** The first immediate of block `b` numbered up to `limit` whose task is not busy, or 0. */
+function immediateUpto(b: usize, limit: usize): usize {
+  let h = m.ld(b + l.O_IMM + l.L_FIRST);
+  while (h !== 0 && m.ld(h + l.H_SEQ) <= limit) {
+    if (!busy(b, h)) {
+      return h;
+    }
+    h = m.ld(h + l.H_NEXT);
+  }
+  return 0;
+}
+
+/**
+ * The first timer due by `now` in the order of the lists, busy ones passed over (a list due by
+ * then whose first timer is not is passed over: `P_PARTLY`), its list in `P_LIST`; 0 when none
+ * is.
+ */
+function firstDue(b: usize, now: usize): usize {
+  let x = m.ld(b + l.O_FIRST);
+  while (x !== 0 && m.ld(x + l.L_EXPIRY) <= now) {
+    const ms = m.ld(x + l.L_MS);
+    let h = m.ld(x + l.L_FIRST);
+    while (h !== 0) {
+      if (busy(b, h)) {
+        h = m.ld(h + l.H_NEXT);
+        continue;
+      }
+      if (m.ld(h + l.H_START) + ms <= now) {
+        m.st(b + P_LIST, x);
+        return h;
+      }
+      if (h === m.ld(x + l.L_FIRST)) {
+        m.st(b + P_PARTLY, 1);
+      }
+      break;
+    }
+    x = m.ld(x + l.L_NEXT);
+  }
+  return 0;
+}
+
+/**
+ * When the loop must look again (whole milliseconds; 0: no timer waits): the earliest list's
+ * expiry, or, for a list whose first timers are busy, its first other timer's due time, so that
+ * a task that runs on without a pause keeps no worker looking.
+ *
+ * A look holds the lock, which a task that makes a hundred thousand timers without a pause needs for
+ * each. So it passes over few of them, or comes seldom:
+ * - Of a list that has more than `PASSED_MAX` busy ones to come, the time of the next: no later timer
+ *   of the list is due before it.
+ * - When all timers are busy ones, and so many of them due, a time `SELDOM` from now, not 0: the next
+ *   looks pass over none until then (sched_order.velt `quiet`). None is needed: the end of each of
+ *   these tasks' polls looks (`busy`), and a timer inserted sets its own time.
+ */
+export function wakeAt(b: usize): usize {
+  const now = clockMs();
+  let best: usize = 0;
+  let most: usize = 0;
+  let x = m.ld(b + l.O_FIRST);
+  while (x !== 0) {
+    const expiry = m.ld(x + l.L_EXPIRY);
+    if (best !== 0 && expiry >= best) {
+      break;
+    }
+    let h = m.ld(x + l.L_FIRST);
+    let passed: usize = 0;
+    while (h !== 0 && busy(b, h)) {
+      if (passed >= PASSED_MAX && m.ld(h + l.H_START) + m.ld(x + l.L_MS) > now) {
+        break;
+      }
+      passed++;
+      h = m.ld(h + l.H_NEXT);
+    }
+    most = passed > most ? passed : most;
+    if (h !== 0) {
+      const due = m.ld(h + l.H_START) + m.ld(x + l.L_MS);
+      const at = due > expiry ? due : expiry;
+      if (best === 0 || at < best) {
+        best = at;
+      }
+    }
+    x = m.ld(x + l.L_NEXT);
+  }
+  return best === 0 && most > PASSED_MAX ? now + SELDOM : best;
+}
+
+/**
+ * When the loop must look again with no task busy (one worker for good: sched_order.velt
+ * `stepAlone`): the first list's expiry, as Node's loop wakes (no later than `wakeAt`; a list
+ * whose first timer is due later is passed over then and gets its new place); 0: no list.
+ */
+@inline("always")
+export function firstExpiry(b: usize): usize {
+  const first = m.ld(b + l.O_FIRST);
+  return first !== 0 ? m.ld(first + l.L_EXPIRY) : 0;
+}
+
+/** What comes next, without changing anything (into `P_*`). */
+function peek(b: usize): void {
+  m.st(b + P_NEXT, 0);
+  m.st(b + P_PHASE, 0);
+  m.st(b + P_NOW_SET, 0);
+  m.st(b + P_LIST, 0);
+  m.st(b + P_PARTLY, 0);
+  m.st(b + P_IN_PASS, 0);
+  let check = m.ld(b + l.O_CHECK_SET) !== 0;
+  if (check) {
+    const limit = m.ld(b + l.O_CHECK);
+    const h = immediateUpto(b, limit);
+    if (h !== 0) {
+      m.st(b + P_NEXT, h);
+      m.st(b + P_PHASE, CHECK);
+      m.st(b + P_VAL, limit);
+      m.st(b + P_FRESH, 0);
+      return;
+    }
+    // The check phase is over once no immediate up to its limit is left (a busy task's keep it).
+    const first = m.ld(b + l.O_IMM + l.L_FIRST);
+    check = first !== 0 && m.ld(first + l.H_SEQ) <= limit;
+  }
+  let fresh = m.ld(b + l.O_PASS_SET) === 0;
+  let now = fresh ? clockMs() : m.ld(b + l.O_PASS);
+  m.st(b + P_FRESH, fresh ? 1 : 0);
+  while (true) {
+    const h = firstDue(b, now);
+    const passed = !fresh && m.ld(b + P_PARTLY) !== 0;
+    if (passed) {
+      m.st(b + P_IN_PASS, 1);
+    }
+    if (h !== 0) {
+      m.st(b + P_NEXT, h);
+      m.st(b + P_PHASE, PASS);
+      m.st(b + P_VAL, now);
+      m.st(b + P_NOW, now);
+      m.st(b + P_NOW_SET, 1);
+      return;
+    }
+    // The pass is over: the immediates created so far run next.
+    if (!check) {
+      const i = immediateUpto(b, m.ld(b + l.O_SEQ));
+      if (i !== 0) {
+        m.st(b + P_NEXT, i);
+        m.st(b + P_PHASE, CHECK);
+        m.st(b + P_VAL, m.ld(b + l.O_SEQ));
+        m.st(b + P_NOW, now);
+        m.st(b + P_NOW_SET, 1);
+        return;
+      }
+    }
+    if (fresh) {
+      m.st(b + P_NOW, now);
+      m.st(b + P_NOW_SET, 1);
+      return;
+    }
+    m.st(b + P_IN_PASS, m.ld(b + P_PARTLY));
+    now = clockMs();
+    fresh = true;
+    m.st(b + P_FRESH, 1);
+    m.st(b + P_PARTLY, 0);
+  }
+}
+
+/**
+ * What comes next (into `P_*`). When the pass under way met lists due by its `now` whose next
+ * timer is not, they get their new places first (with the pass's own clock), and it looks again.
+ */
+export function look(b: usize): void {
+  m.st(b + P_BUSY_N, 0);
+  m.st(b + P_FULL, 0);
+  lookAlone(b);
+}
+
+/**
+ * `look` when no task can be busy (one worker for good: no timer names a task), so that no busy
+ * task is remembered and the look never runs out of room for them.
+ */
+export function lookAlone(b: usize): void {
+  peek(b);
+  if (m.ld(b + P_IN_PASS) !== 0 && m.ld(b + l.O_PASS_SET) !== 0) {
+    const now = m.ld(b + l.O_PASS);
+    const sameNow = m.ld(b + P_NOW_SET) !== 0 && m.ld(b + P_NOW) === now;
+    rekeyPassed(b, now, sameNow ? m.ld(b + P_LIST) : 0);
+    peek(b);
+  }
+}
+
+/**
+ * The lists due by `now` (and before list `before`, 0: all) whose next timer is not get their
+ * new places, in the order the pass meets them: `max(start + ms, now + 1)`, a new id; not a list
+ * whose first timer is busy. Each moves past every list due by `now`, so the walk never meets it
+ * again.
+ */
+function rekeyPassed(b: usize, now: usize, before: usize): void {
+  let x = m.ld(b + l.O_FIRST);
+  while (x !== 0 && m.ld(x + l.L_EXPIRY) <= now && (before === 0 || l.keyLess(x, before))) {
+    const next = m.ld(x + l.L_NEXT);
+    const h = m.ld(x + l.L_FIRST);
+    const due = m.ld(h + l.H_START) + m.ld(x + l.L_MS);
+    if (due > now && !busy(b, h)) {
+      l.rekey(b, x, due > now + 1 ? due : now + 1);
+    }
+    x = next;
+  }
+}
+
+/**
+ * The loop woke and the last look chose nothing to run now: the lists it passed over get their
+ * new places, as Node's pass gives them before it runs anything.
+ */
+export function loopWoke(b: usize): void {
+  if (m.ld(b + P_FRESH) !== 0 && m.ld(b + P_PARTLY) !== 0 && m.ld(b + P_NOW_SET) !== 0) {
+    rekeyPassed(b, m.ld(b + P_NOW), m.ld(b + P_LIST));
+  }
+}
+
+/**
+ * The timer the last look chose takes its turn: the loop moves on to its phase. The lists the
+ * look passed over get their new places first. An iteration of Node's loop that begins notes
+ * whether a keep-alive reference is held (`O_ALIVE`): Node decides whether the process stays
+ * alive only after each timers pass, so an iteration that began alive runs every immediate of its
+ * check phase and every timer due by its pass's `now`, `unref()`'d ones too, after the last ref'd
+ * one ran (sched_order_alive.velt). An iteration begins with a check phase, or with a pass that
+ * no check phase came before (a pass right after one is in the check phase's iteration: libuv runs
+ * the check phase, then the timers, then decides).
+ */
+export function commit(b: usize): void {
+  if (m.ld(b + P_NEXT) === 0) {
+    return;
+  }
+  if (m.ld(b + P_PARTLY) !== 0 && m.ld(b + P_NOW_SET) !== 0) {
+    rekeyPassed(b, m.ld(b + P_NOW), m.ld(b + P_LIST));
+  }
+  if (m.ld(b + P_PHASE) === PASS) {
+    if (m.ld(b + P_FRESH) !== 0 && m.ld(b + l.O_CHECK_SET) === 0) {
+      began(b);
+    }
+    m.st(b + l.O_PASS, m.ld(b + P_VAL));
+    m.st(b + l.O_PASS_SET, 1);
+    m.st(b + l.O_CHECK_SET, 0);
+  } else {
+    if (m.ld(b + l.O_CHECK_SET) === 0 || m.ld(b + l.O_CHECK) !== m.ld(b + P_VAL)) {
+      began(b);
+    }
+    m.st(b + l.O_PASS_SET, 0);
+    m.st(b + l.O_CHECK, m.ld(b + P_VAL));
+    m.st(b + l.O_CHECK_SET, 1);
+  }
+}
+
+/** An iteration of order `b` begins: whether a keep-alive reference is held now (`O_ALIVE`). */
+@noInline
+function began(b: usize): void {
+  m.st(b + l.O_ALIVE, m.load(t.main() + t.E_KEEP) !== 0 ? 1 : 0);
+}

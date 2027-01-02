@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+class App { plugins: string[] = ["a"]; }
+class H { list: string[] = []; constructor(a: App) { this.list = a.plugins; } }
+async function main() {
+  const app = new App();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+const h = new H(app); h.list.push("s");
+    return new Response("4");
+  });
+  await s.shutdown();
+}

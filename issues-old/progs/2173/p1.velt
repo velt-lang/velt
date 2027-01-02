@@ -1,0 +1,6 @@
+interface I { gen(): Generator<string>; }
+class C implements I {
+  *gen(): Generator<string> { throw new Error("x"); }
+}
+const c: I = new C();
+try { c.gen().next(); } catch (e) { console.log("caught", (e as Error).message); }

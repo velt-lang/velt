@@ -1,0 +1,2 @@
+q5.velt:1:68: error: expected identifier, found `.`
+exit 1

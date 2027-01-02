@@ -1,0 +1,21 @@
+import { serve } from "velt/net/http/server";
+
+class Item { n: number = 0; }
+class Hall { keep: Item | null = null; }
+
+async function main() {
+  const cap = new Item();
+  const hall = shared(new Mutex<Hall>(new Hall()));
+  const inside = hall.clone();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const c = inside.with((h) => {
+      h.keep = cap;
+      if (h.keep != null) h.keep.n++;
+      return cap.n;
+    });
+    return new Response(`${c}`);
+  });
+  const r = await fetch(`http://127.0.0.1:${server.port}/`);
+  console.log(await r.text());
+  await server.shutdown();
+}

@@ -1,0 +1,6 @@
+const TYPED = "__typed";
+type Typed = EventTarget & { [TYPED]?: boolean };
+const t = new EventTarget();
+console.log((t as Typed)[TYPED] === undefined);
+(t as Typed)[TYPED] = true;
+console.log((t as Typed)[TYPED]);

@@ -1,0 +1,3 @@
+function pass<T>(x: T): T { return x; }
+function get<T>(r: Record<string, T>, key: string): T { return pass(r[key]); }
+console.log(get({ a: 1 }, "a"));

@@ -1,0 +1,4 @@
+p1.velt:1:15: error: cannot find class `SuppressedError` in this scope
+
+p1.velt:2:26: error: cannot find type `SuppressedError` in this scope
+exit 1

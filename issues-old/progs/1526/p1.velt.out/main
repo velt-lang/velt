@@ -1,0 +1,4 @@
+p1.velt:2:44: error: no method named `next` found for type `[usize, string][]`
+
+p1.velt:2:55: error: no method named `next` found for type `[usize, string][]`
+exit 1

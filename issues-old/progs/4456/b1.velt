@@ -1,0 +1,20 @@
+class Item { n: i64 = 0; }
+async function bump(o: Item): Promise<i64> { await yieldNow(); o.n += 1; return o.n; }
+function asyncCaller(o: Item) { const p = bump(o); }
+
+class Direct { o: Item; own: Item = new Item();
+  constructor(o: Item) { this.o = o; const p = bump(this.own); } }
+class ViaMethod { o: Item; own: Item = new Item();
+  constructor(o: Item) { this.o = o; this.go(); } go() { asyncCaller(this.own); } }
+class Beside { o: Item; f: Item;
+  constructor(o: Item, f: Item) { this.o = o; this.f = f; asyncCaller(this.f); } }   // new Beside(v, new Item())
+class G<T> { t: T; own: Item = new Item();
+  constructor(t: T) { this.t = t; const p = bump(this.own); } }
+class Base { o: Item; constructor(o: Item) { this.o = o; } }
+class Sub extends Base { own: Item = new Item();
+  constructor(o: Item) { super(o); const p = bump(this.own); } }
+// The method twin, refused on main too:
+class Twin { o: Item = new Item(); own: Item = new Item();
+  init(o: Item) { this.o = o; const p = bump(this.own); } }   // s.init(v)
+
+m.with((v) => { const s = new Direct(v); });   // and the others alike

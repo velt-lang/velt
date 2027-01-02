@@ -1,0 +1,4 @@
+b2.velt:6:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  --> b2.velt:10:3: but it is stored in a `() => Promise<void>`, which reaches `spawn` here
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+exit 1

@@ -1,0 +1,15 @@
+type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };
+
+extend Shape {
+  area(): number {
+    switch (this.kind) {
+      case "circle":
+        return Math.PI * this.r * this.r;
+      case "square":
+        return this.side * this.side;
+    }
+  }
+}
+
+const s: Shape = { kind: "square", side: 2.0 };
+console.log(s.area());

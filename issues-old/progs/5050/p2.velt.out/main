@@ -1,0 +1,3 @@
+Cannot delete property 'k' of function
+Cannot assign to read only property 'k' of function
+exit 0

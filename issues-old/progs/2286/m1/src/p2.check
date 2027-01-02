@@ -1,0 +1,3 @@
+2286/m1/src/p2.velt:3:41: error: field `this.a` is read before it is initialized
+  --> 2286/m1/src/p2.velt:3:11: declared here
+  = note: only the constructor assigns it, after the initializers ran

@@ -1,0 +1,30 @@
+// velt/fs (internal): the `#fs-tree` variant of JS hosts (wasm32-unknown-unknown;
+// std/imports.velt), which have no file system: listing, making and removing each fail with
+// `ENOTSUP`, as the runtime's directory functions did there (removing names `lstat`, its first
+// call).
+
+import { Dirent } from "velt/fs/dirent";
+import { Done } from "velt/fs/whole/done";
+import { IoError } from "velt/io/error";
+
+/** A failed `syscall` on `path`, as std/fs/paths/js.velt reports one. */
+function unsupported<T>(syscall: string, path: string): Done<T> {
+  const message = `ENOTSUP: operation not supported on this platform, ${syscall} '${path}'`;
+  return { value: null, error: new IoError("ENOTSUP", message) };
+}
+
+export function list(c: readonly u8[], path: string): Done<string[]> {
+  return unsupported("scandir", path);
+}
+
+export function listTyped(c: readonly u8[], path: string): Done<Dirent[]> {
+  return unsupported("scandir", path);
+}
+
+export function make(c: readonly u8[], path: string, recursive: bool): Done<bool> {
+  return unsupported("mkdir", path);
+}
+
+export function removeAt(c: readonly u8[], path: string, recursive: bool): Done<bool> {
+  return unsupported("lstat", path);
+}

@@ -1,0 +1,5 @@
+// The losers of a race. Node: b, b (the winner), c, a. Velt: b, b, a, c.
+const a = step("a", 30); const b = step("b", 0); const c = step("c", 10);
+busy(60);
+console.log(await Promise.race([a, b, c]));
+await sleep(10);

@@ -1,0 +1,2 @@
+const p: any = new Proxy({ a: 1, b: 2 }, { get(t: any, k: any): any { throw new Error("trap threw"); } });
+try { console.log(deepEqual(p, { a: 1, b: 2 })); } catch (e) { console.log("caught", (e as Error).message); }

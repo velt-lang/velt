@@ -1,0 +1,4 @@
+interface C { props: any }
+const c: C = { props: { a: 1 } };
+c.props.a = 2;
+console.log(c.props.a);

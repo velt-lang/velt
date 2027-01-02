@@ -1,0 +1,6 @@
+const p: any = new Proxy([1, 2, 3], {
+  deleteProperty(t, k) {
+    return false;
+  },
+});
+p.pop();

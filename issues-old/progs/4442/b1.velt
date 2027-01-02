@@ -1,0 +1,5 @@
+function fail(): never { throw new Error("f"); }
+const failC = (): never => { throw new Error("c"); };
+function a(): number { failC(); }        // tsc: TS2355; Velt: ok
+function b(): number { (fail()); }       // tsc: TS2355; Velt: ok
+function c(k: number): number { do { fail(); } while (k > 0); }  // tsc: ok; Velt: error

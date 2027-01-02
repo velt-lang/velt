@@ -1,0 +1,2 @@
+const rec: Record<string, { a: number }> = { x: { a: 1 } };
+console.log(JSON.stringify(rec["x"]), JSON.stringify(rec["y"])); // Node: {"a":1} undefined

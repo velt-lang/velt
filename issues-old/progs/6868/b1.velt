@@ -1,0 +1,10 @@
+class Box { v: number; constructor(v: number) { this.v = v; } }
+class R {
+  b: Box;
+  constructor() {
+    try { this.look(); } catch (e) { console.log("caught", (e as Error).message); }
+    this.b = new Box(1);
+  }
+  look(): void { console.log(this.b.v); }
+}
+new R();

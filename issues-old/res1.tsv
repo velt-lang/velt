@@ -1,0 +1,91 @@
+6999	LATER	speed only: cheaper reserved-name test for computed keys on any; not measured	
+6995	NICE	Object.hasOwn of any still false for a symbol key and a non-enumerable property (prints false true, Node true true); record loop speed item not measured	6995/b1.velt 6995/p1.velt
+6987	LATER	Map subclass, valueOf operators and element instanceof now right; extends Array, class expression mixin, bind on element still refused; isNaN(obj) and short iterable destructuring still stop	6987/p1.velt 6987/p3.velt 6987/p4.velt 6987/p5.velt 6987/p7.velt
+6985	NICE	velt dev hot-swaps 1 function after the constant edit but the program keeps printing gap 5f1 (run by hand with velt dev)	6985/m1/app.velt
+6952	LATER	stream decode refused; utf-16le/be and latin1 throw not supported (same as v0.6.0, clear message); the two error classes are right	6952/p1.velt 6952/p2.velt 6952/p3.velt
+6936	NICE	base-typed read and this.x still run the base accessor: 5 1 2, Node 5 5 10, no message (tsc refuses the program)	6936/b1.velt
+6910	LATER	more fields, array, class, interfaces and function bounds now work; T & {id} and passing T to a {id} parameter still refused with a message	6910/p5.velt 6910/p6.velt
+6899	DONE	ran === on a declared function through two throwing types (prints true) and either(inc,false)===inc with Set size/has (true, 1 true), as Node	6899/b1.velt 6899/p1.velt
+6898	LATER	for-of over a Map proxy as any: plain proxy now TypeError, proxy with get trap still panics past catch	6898/b1.velt
+6896	LATER	race between reload and calls in velt dev; needs loaded-machine stress runs, not reproduced here	6896/b1.velt
+6874	LATER	check time only; not measured	
+6871	LATER	speed and size only; needs cachegrind benchmarks, not measured	
+6870	NICE	static readonly arrow of a class in a bare block still throws ReferenceError (inside a function it works); v0.6.0 refused it	6870/b1.velt 6870/p1.velt
+6868	LATER	TypeError from an unset field read in the constructor is still a panic that try does not catch	6868/b1.velt
+6856	DONE	all items ticked; comment confirms the slow Windows file was mended and skip removed (Windows, cannot be run here)	
+6839	DONE	ran (r), r!, ternary, Map get, make(f), array, Map and class type parameter wrappers: each prints caught RangeError: limit as Node	6839/b1.velt 6839/p1.velt 6839/p2.velt 6839/p3.velt 6839/p4.velt 6839/p5.velt 6839/p6.velt 6839/p7.velt 6839/p8.velt 6839/p9.velt
+6834	NICE	undefined-able, any/unknown and static fields now work; el!: number is still refused (has no default value), Node prints 1	6834/p6.velt
+6816	NICE	module constant written as const still cannot index an object with fields (refused; Node 1 1)	6816/b1.velt 6816/p1.velt
+6804	MUST	import type of a module that imports from one with a spread constant: still internal compiler error (v0.6.0 too)	6804/m1/e.velt
+6803	DONE	ran method as value (6, and Error: no when rejecting) and arrow for Partial (6, Error: no), as Node	6803/p1.velt 6803/p2.velt 6803/p3.velt
+6774	NICE	message still names only the value: the value is not a string (it is undefined)	6774/b1.velt 6774/p1.velt
+6766	NICE	const arrow with default now keeps it; const g = add of a local function declaration still refused (takes 2 arguments)	6766/p1.velt
+6764	NICE	method with non-literal default read as value: map(i.r) prints 5:5,6:6, Node 5:0,6:1, no message	6764/p1.velt 6764/b1.velt
+6746	DONE	ran both casts: delete removes the key (false; false 1), as Node	6746/b1.velt 6746/b2.velt
+6741	NICE	Partial<I> as a class field type still lacks the getters of I (no field g, refused)	6741/b1.velt
+6739	LATER	debug build time of programs with views; needs timing on a quiet machine	6739/b1.velt
+6726	LATER	library reproducibility; remaining items are tests on every OS, Windows build and Rust crates; cannot be seen here	
+6725	DONE	ran delete in a deleteProperty trap on a literal target: prints false, as Node	6725/b1.velt
+6722	NICE	{ a: 1 } as T still refused (cannot cast), with and without a bound	6722/b1.velt 6722/p1.velt
+6714	NICE	items 1 and 3 right now; narrowing through ! (x.next!.next ??= ...) still refused: may be null	6714/p2.velt
+6705	MUST	closure reading a later const in a cast in an untaken arm throws ReferenceError; v0.6.0 and Node print a	6705/b1.velt
+6703	LATER	function given by a call of an any, then widened, prints 9, Node 5, no message; rare shape	6703/b1.velt
+6702	NICE	captured object used after with stored it in the same closure prints 0 (JS would give 1), no message	6702/m1/app.velt
+6696	DONE	ran the any object given to a typed parameter (2) and the spread of (v as T) ({ k: 1, a: 2, b: 3, z: 1 }), as Node	6696/b1.velt 6696/p1.velt
+6683	LATER	destructuring assignment still reads the iterator whole first: [ 2, 1 ], Node [ 1, 1 ]; issue says it can wait	6683/p1.velt
+6666	LATER	wish: GpuCode<F> constant still not accepted as GpuCode<any> (clear message)	6666/b1.velt 6666/b2.velt
+6663	LATER	program still refused, now with a cast message at a named line (Node runs it); rare generic shape	6663/b1.velt
+6662	NICE	Readonly<A | B> still refused (needs an object type); Node { a: 1 }	6662/b1.velt
+6651	LATER	inferred as const tags: class field and filtered result still not narrowed (refused with a message)	6651/b1.velt
+6639	MUST	generic arrow calling JSON.parse<T> still stops with an ICE (v0.6.0 too)	6639/b1.velt
+6632	DONE	ran items 1-7 (written links, record field, array fields, union rows, spread): each prints as Node; goldens with Node twin lang/any_given_view_writes in the tree	6632/b1.velt 6632/b2.velt 6632/p3.velt 6632/p4.velt 6632/p5.velt 6632/p6.velt 6632/p7.velt
+6630	NICE	closure changing an interface value reached by a field, element, narrowed or type parameter still refused (cannot move ... already borrowed); v0.6.0 too	6630/p1.velt
+6626	OWNER	Object.create with an object prototype still refused; issue says it needs a design decision	6626/b1.velt
+6621	LATER	all four console.log items still print unlike Node (toStringTag, self array, cyclic tuple, literal into any field)	6621/b1.velt 6621/b2.velt 6621/b3.velt 6621/b4.velt
+6619	DONE	ran the race with a microtask counter: prints 8, as Node 22 (issue had 7)	6619/p1.velt
+6593	NICE	iterator helpers on a generator held as any still throw: toArray is not a function	6593/p1.velt
+6579	DONE	ran adding a property to and deleting from an any literal: { a: 1 } and {}, as Node	6579/b1.velt 6579/p1.velt
+6545	LATER	ticked items work; super in a parameter default or static block, super.x++ as value and super.x ??= still refused with messages	6545/p1.velt 6545/p2.velt 6545/p3.velt 6545/p4.velt
+6500	DONE	ran the three waiters program: a,b,c and closed, as Node	6500/b1.velt
+6482	LATER	wish: a mark that forbids a spawned function to reach module state	
+6474	DONE	ran the class field of generic function type with a plain function: prints 2, as Node (v0.6.0 ICE)	6474/b1.velt
+6463	LATER	Promise.all still rejects with second, Node first; rare microtask ordering	6463/p1.velt
+6457	LATER	unticked s[i] past the end cases still give an empty string where Node has undefined, no message	6457/p1.velt 6457/p2.velt
+6456	LATER	JSX tag of a component with union props still refused with a message	6456/b1.velt
+6455	LATER	JSX tag of an overloaded component still checked against the implementation (refused)	6455/b1.velt
+6454	DONE	velt check with a Proxy and a chain of 21, 30 and 60 calls takes about 0.4 s each; the 30 chain prints 1, 30 as Node	6454/p30.velt
+6445	DONE	golden type_large_named with an added never-called proxy maker builds and runs in about 1 s, printing the golden output	6445/p1.velt
+6435	DONE	ran spread in a program with a typed Proxy: keeps x, prints as Node (v0.6.0 lost it)	6435/b1.velt
+6430	LATER	cast-added field still lost in a generic cast, on a class instance and by Object.assign (no message); other items right	6430/b4.velt 6430/p3.velt 6430/b6.velt
+6367	LATER	memory layout and speed plan; not measured	
+6342	OWNER	interface extending a class still refused with a message; issue asks for a language decision	6342/b1.velt
+6301	NICE	typed array read past its end still panics where undefined is expected (u[9] ?? 2 too; Node 1 2)	6301/b1.velt 6301/p1.velt
+6297	LATER	new member on a class instance through a cast still refused; issue says not needed for 0.7.0	6297/b1.velt
+6288	MUST	Promise<Promise<T>> still ICE for returned promise/call/variable; generic timed<T>(fn: () => T): Promise<T> with an async fn prints Promise { 3 }, Node 3, no message (v0.6.0 same)	6288/b1.velt 6288/p5.velt
+6276	DONE	ran read-only array, assignment, undefined/null elements, ?:, tuple, untyped literal, spread, reverse and Map entries: same rejections as Node	6276/p1.velt 6276/b1.velt
+6266	LATER	release tracker; unticked item needs the public registry and network, not checked	
+6254	LATER	f32 Math is still widened by a function from a destructured parameter: other(2) gives 1.4142135623730951 instead of the f32 digits	6254/p1.velt
+6250	LATER	speed only; not measured	
+6248	LATER	tracking issue with no open sub-issues left; nothing to run	
+6246	LATER	release tracking issue; not a program	
+6245	LATER	release checklist (nightly, platforms, docs); not checkable here	
+6244	LATER	tracking issue; one sub-issue (#5909) still open	
+6211	DONE	ran for-of over a tuple, Promise.allSettled and Promise.all results and rows of pairs: prints as Node	6211/p1.velt 6211/p2.velt 6211/b1.velt
+6188	DONE	ran refused frozen writes via proxy and any with catch in caller and on the promise: f, g, h messages as Node	6188/b1.velt 6188/p1.velt
+6101	DONE	ran forEach, map, some, slice, reverse through a view and a misfit write through a Record: each is a caught TypeError, as the issue expects	6101/p1.velt 6101/p2.velt
+6084	DONE	ran literal with calls in a recursive alias and two aliases of one shape: print as Node	6084/b1.velt 6084/b2.velt 6084/p1.velt 6084/p2.velt
+6080	LATER	many items work now, but several still refused: K in E listener map with rest (#943), string enum for T extends string, Array(3) alone, +E.A, pick via Object.fromEntries cast	6080/q6.velt 6080/q7.velt 6080/q9.velt 6080/r1.velt
+6068	LATER	build tooling: VELT_JOBS covers only part of the compiler; not measured	
+6009	LATER	race between testing a port and binding it; needs network timing, not reproduced	
+5995	LATER	wish: a second JSX runtime function for other packages' tags	
+5964	LATER	CI test job (site vars) for internals; not run	
+6022	LATER	most enum-as-number forms work now; e++ on an enum, flags F.R | F.W stored in F, and En[] as number[] still refused with messages	6022/p1.velt 6022/p2.velt
+6007	DONE	ran the object constant whose method and a function call each other: 3 (and 3 4), as Node	6007/b1.velt 6007/p1.velt
+6005	LATER	computed-key accessors work in returned literals; in a literal annotated Record they and toStringTag getters are still refused with messages	6005/p1.velt 6005/p2.velt
+5965	DONE	ran readonly Promise<number>[] and a readonly field with rejecting promises, caught around Promise.all: x, 2, x, as Node	5965/b1.velt 5965/p1.velt
+5963	LATER	speed only; not measured	
+5956	NICE	(x as Pt).n === 4 still stops with type assertion failed where reads work; Node true	5956/p1.velt
+5937	DONE	ran throwing function, rejecting promise (Record and union) and throwing generator held as any: x, y, y, z caught as Node	5937/p1.velt 5937/p2.velt 5937/p3.velt
+5916	MUST	generic findById(items, id: T["id"]) over id: string | number stops with TypeError (value is not a string), Node ann bob (v0.6.0 too); other items still refused	5916/q1.velt 5916/p3.velt 5916/p1.velt
+5885	LATER	simple override/generator cases work; e.g. abstract Promise<{a}> implemented with a narrower object is still refused	5885/p3.velt
+5882	LATER	imported generic function works; enum, literal union, nullable interface bounds and readonly view still refused	5882/p2.velt 5882/p3.velt 5882/p4.velt 5882/p5.velt

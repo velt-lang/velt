@@ -1,0 +1,6 @@
+async function g(): Promise<string> { throw new Error("y"); }
+const m: any = { a: g() };
+const r = m as Record<string, Promise<string>>;
+try { console.log(await r["a"]); } catch (e) { console.log((e as Error).message); }
+const u = m.a as Promise<string> | string;
+try { console.log(await u); } catch (e) { console.log((e as Error).message); }

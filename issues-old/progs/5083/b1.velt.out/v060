@@ -1,0 +1,7 @@
+b1.velt:2:36: error: mismatched types
+  = note: expected Record<string, unknown>, found Record<string, f64>
+
+b1.velt:4:74: error: cannot use `t` (`Record<string, unknown>[]`) as `(Record<string, f64> | Record<string, unknown>)[]`
+  = note: TypeScript allows this, but other code still sees `t` as `Record<string, unknown>[]`: storing a `Record<string, f64> | Record<string, unknown>` that is not a `Record<string, unknown>` into it through the `(Record<string, f64> | Record<string, unknown>)[]` would break that
+  = note: convert a copy instead: `[...t]` or `t.map((x): Record<string, f64> | Record<string, unknown> => x)` (a new `(Record<string, f64> | Record<string, unknown>)[]`)
+exit 1

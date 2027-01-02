@@ -1,0 +1,4 @@
+const o: any = { ob: 5 };
+function f(): void { o.ob(); }
+try { f(); } catch (e) { console.log("caught", (e as Error).message); }
+// Node: caught o.ob is not a function. Velt: panic, exit 101.

@@ -1,0 +1,385 @@
+// velt/lang/hooks (internal): the lists of Node's timer order under the executor in Velt
+// (sched_order.velt, #2649), in the order's block, as the runtime's Rust
+// order it replaced and Node's (lib/internal/timers.js): one list of timers per delay in whole
+// milliseconds, in the order they were inserted, each with an expiry (its first timer's start
+// plus the delay) and an id (the next number when it was made or moved); the lists in
+// (expiry, id) order in one chain. The immediates (`setImmediate`, delay 0) have a list of their
+// own, inside the block and never in the chain. A list that runs empty is freed.
+//
+// The block is one for the process (`order`), made with the first Node timer, of the layout of
+// a worker's timer block (sched_sleep.velt; only the order's fields are used). Every worker
+// changes it, under its lock word (`lock`, sched_lock.velt's protocol: no lock with one worker).
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as lk from "./sched_lock";
+import * as m from "./sched_mem";
+import * as sl from "./sched_sleep";
+import * as t from "./sched_task";
+
+/**
+ * The block's fields for the order: the chain (first, last list), the immediates' list, the last
+ * timer number, the last list id, the `now` of the timers pass under way (and whether one is),
+ * the limit of the check phase under way (and whether one is), the timer whose turn has come and
+ * is not taken yet, the task that took the last turn (until its poll ends), when the worker must
+ * look again (nanoseconds; 0: no timer waits for a time), the timers queued; then what the last
+ * look found (sched_order_pass.velt); the lock word.
+ */
+export const O_FIRST: usize = sl.TM_ORDER;
+export const O_LAST: usize = sl.TM_ORDER + 8;
+export const O_IMM: usize = sl.TM_ORDER + 16;
+export const O_SEQ: usize = sl.TM_ORDER + 80;
+export const O_IDS: usize = sl.TM_ORDER + 88;
+export const O_PASS: usize = sl.TM_ORDER + 96;
+export const O_PASS_SET: usize = sl.TM_ORDER + 104;
+export const O_CHECK: usize = sl.TM_ORDER + 112;
+export const O_CHECK_SET: usize = sl.TM_ORDER + 120;
+export const O_GRANTED: usize = sl.TM_ORDER + 128;
+export const O_HOLDER: usize = sl.TM_ORDER + 136;
+export const O_WAKE_AT: usize = sl.TM_ORDER + 144;
+export const O_QUEUED: usize = sl.TM_ORDER + 152;
+export const O_LOOK: usize = sl.TM_ORDER + 160;
+export const O_LOCK: usize = sl.TM_ORDER + 248;
+
+/** A list's fields: its delay, expiry, id, first and last timer, links in the chain, timers. */
+export const L_MS: usize = 0;
+export const L_EXPIRY: usize = 8;
+export const L_ID: usize = 16;
+export const L_FIRST: usize = 24;
+export const L_LAST: usize = 32;
+export const L_PREV: usize = 40;
+export const L_NEXT: usize = 48;
+export const L_LIVE: usize = 56;
+export const L_SIZE: usize = 64;
+
+/**
+ * A timer's fields (its handle is its address): its delay, start (whole milliseconds), number,
+ * list (0: not queued), links in it, state, the waker of its turn, when its turn may come at the
+ * earliest (nanoseconds: the whole delay after it was inserted), when its last turn was taken
+ * (nanoseconds, and whether it was), the task that runs its callback (0: none; its lists are
+ * passed over while it is in a poll on another worker: sched_order_pass.velt `busy`) and its
+ * links among that task's named timers (`name`).
+ */
+export const H_MS: usize = 0;
+export const H_START: usize = 8;
+export const H_SEQ: usize = 16;
+export const H_LIST: usize = 24;
+export const H_PREV: usize = 32;
+export const H_NEXT: usize = 40;
+export const H_STATE: usize = 48;
+export const H_WAKER: usize = 56;
+export const H_AT: usize = 64;
+export const H_RAN: usize = 72;
+export const H_RAN_SET: usize = 80;
+export const H_TASK: usize = 88;
+export const H_TASK_NEXT: usize = 96;
+export const H_TASK_PREV: usize = 104;
+export const H_SIZE: usize = 112;
+
+/** A timer's states: not queued (new, cleared, or its turn taken); queued; its turn has come. */
+export const IDLE: usize = 0;
+export const QUEUED: usize = 1;
+export const GRANTED: usize = 2;
+
+/** How many busy tasks a look remembers (sched_order_pass.velt `busy`). */
+export const BUSY_MAX: usize = 32;
+
+/**
+ * After the room of a look's busy tasks: the worker that waits for `O_WAKE_AT` in its park (0:
+ * none; sched_order_wait.velt), then whether the last look met more busy tasks than it
+ * remembers (sched_order_pass.velt `P_FULL`), then whether the phase under way (a timers pass or
+ * a check phase) began while a keep-alive reference was held (sched_order_pass.velt `commit`),
+ * then the time of the timer whose turn holds the loop (granted, or its callback's poll under
+ * way), and the workers that hold a due sleep back until that hold ends (a bit per worker index
+ * modulo 64: sched_order_move.velt `holdBack`), the waker of a turn granted but not yet woken
+ * (0: none), the grants whose wake is under way, and whether a step that may grant holds the lock
+ * (1; not an insert or a leave: sched_order_deliver.velt).
+ */
+export const O_WAITER: usize = sl.TM_SIZE + 8 + 8 * BUSY_MAX;
+export const O_ALIVE: usize = O_WAITER + 16;
+export const O_HELD_AT: usize = O_WAITER + 24;
+export const O_BACK: usize = O_WAITER + 32;
+export const O_DELIVER: usize = O_WAITER + 40;
+export const O_FLIGHT: usize = O_WAITER + 48;
+export const O_STEP: usize = O_WAITER + 56;
+const O_END: usize = O_WAITER + 64;
+
+/** The order's block (0 until the first Node timer). */
+const ORDER = new Atomic<u64>(0);
+
+/** The order's block, 0 before the first Node timer. */
+@inline("always")
+export function order(): usize {
+  return ORDER.load("acquire") as usize;
+}
+
+/** The order's block, made on first use. */
+export function orderOpen(): usize {
+  const b = order();
+  if (b !== 0) {
+    return b;
+  }
+  return makeOrder();
+}
+
+@noInline
+function makeOrder(): usize {
+  // The layout of a timer block, the room of a look's busy tasks (sched_order_pass.velt), the
+  // waiter.
+  const b = m.lastingZeroed(O_END);
+  const was = ORDER.compareExchange(0, b as u64, "acqrel");
+  if (was !== 0) {
+    m.lastingRelease(b);
+    return was as usize;
+  }
+  t.timersMade(t.here());
+  return b;
+}
+
+/** `tryLock` found the lock taken. */
+export const NO_LOCK: u32 = 4;
+
+/** Takes block `b`'s lock (none with one worker): the kind to pass to `unlock`. */
+@inline("always")
+export function lock(b: usize): u32 {
+  const k = lk.kind();
+  if ((k & lk.LK_ON) !== 0) {
+    lk.take(b + O_LOCK);
+  }
+  return k;
+}
+
+/** Takes block `b`'s lock if it is free: as `lock`, or `NO_LOCK` (nothing to give back). */
+@inline("always")
+export function tryLock(b: usize): u32 {
+  const k = lk.kind();
+  if ((k & lk.LK_ON) !== 0 && m.cas32(b + O_LOCK, 0, 1) !== 0) {
+    return NO_LOCK;
+  }
+  return k;
+}
+
+/** Gives block `b`'s lock back (`k`: `lock`'s result). */
+@inline("always")
+export function unlock(b: usize, k: u32): void {
+  if ((k & lk.LK_ON) !== 0) {
+    m.store32(b + O_LOCK, 0);
+  } else {
+    lk.done(k);
+  }
+}
+
+/** Does list `a` come before list `b` ((expiry, id) order)? */
+export function keyLess(a: usize, b: usize): bool {
+  const ea = m.ld(a + L_EXPIRY);
+  const eb = m.ld(b + L_EXPIRY);
+  return ea < eb || (ea === eb && m.ld(a + L_ID) < m.ld(b + L_ID));
+}
+
+/** The list of delay `ms` (not 0) in block `b`'s chain, or 0. */
+function find(b: usize, ms: usize): usize {
+  let l = m.ld(b + O_FIRST);
+  while (l !== 0 && m.ld(l + L_MS) !== ms) {
+    l = m.ld(l + L_NEXT);
+  }
+  return l;
+}
+
+/** Puts list `l` in block `b`'s chain at its place (found from the end: most lists go last). */
+function chainInsert(b: usize, l: usize): void {
+  let at = m.ld(b + O_LAST);
+  while (at !== 0 && keyLess(l, at)) {
+    at = m.ld(at + L_PREV);
+  }
+  const next = at === 0 ? m.ld(b + O_FIRST) : m.ld(at + L_NEXT);
+  m.st(l + L_PREV, at);
+  m.st(l + L_NEXT, next);
+  if (at === 0) {
+    m.st(b + O_FIRST, l);
+  } else {
+    m.st(at + L_NEXT, l);
+  }
+  if (next === 0) {
+    m.st(b + O_LAST, l);
+  } else {
+    m.st(next + L_PREV, l);
+  }
+}
+
+function chainRemove(b: usize, l: usize): void {
+  const prev = m.ld(l + L_PREV);
+  const next = m.ld(l + L_NEXT);
+  if (prev === 0) {
+    m.st(b + O_FIRST, next);
+  } else {
+    m.st(prev + L_NEXT, next);
+  }
+  if (next === 0) {
+    m.st(b + O_LAST, prev);
+  } else {
+    m.st(next + L_PREV, prev);
+  }
+}
+
+/** List `l` of block `b` waits until `expiry`, with a new id (it moves in the chain). */
+export function rekey(b: usize, l: usize, expiry: usize): void {
+  chainRemove(b, l);
+  const id = m.ld(b + O_IDS) + 1;
+  m.st(b + O_IDS, id);
+  m.st(l + L_EXPIRY, expiry);
+  m.st(l + L_ID, id);
+  chainInsert(b, l);
+}
+
+/**
+ * Inserts timer `h` with delay `ms` (0: an immediate), started at `start` (whole milliseconds),
+ * at the end of its list; a new list's expiry is `start + ms`, its id the next.
+ */
+export function insertAt(b: usize, h: usize, ms: usize, start: usize): void {
+  let l = ms === 0 ? b + O_IMM : find(b, ms);
+  if (l === 0) {
+    l = m.zeroed(L_SIZE);
+    m.st(l + L_MS, ms);
+    const id = m.ld(b + O_IDS) + 1;
+    m.st(b + O_IDS, id);
+    m.st(l + L_EXPIRY, start + ms);
+    m.st(l + L_ID, id);
+    chainInsert(b, l);
+  }
+  const seq = m.ld(b + O_SEQ) + 1;
+  m.st(b + O_SEQ, seq);
+  m.st(h + H_MS, ms);
+  m.st(h + H_START, start);
+  m.st(h + H_SEQ, seq);
+  const last = m.ld(l + L_LAST);
+  m.st(h + H_PREV, last);
+  m.st(h + H_NEXT, 0);
+  if (last === 0) {
+    m.st(l + L_FIRST, h);
+  } else {
+    m.st(last + H_NEXT, h);
+  }
+  m.st(l + L_LAST, h);
+  m.st(l + L_LIVE, m.ld(l + L_LIVE) + 1);
+  m.st(h + H_LIST, l);
+  m.st(h + H_STATE, QUEUED);
+  m.st(b + O_QUEUED, m.ld(b + O_QUEUED) + 1);
+}
+
+/**
+ * Takes timer `h` out of its list (a list left empty is freed); false if it was not queued. Its
+ * state is the caller's to store (`IDLE`, or `GRANTED` for a turn handed out: never `IDLE` on
+ * the way, as sched_order.velt `leave` reads it without the lock).
+ */
+export function take(b: usize, h: usize): bool {
+  const l = m.ld(h + H_LIST);
+  if (l === 0) {
+    return false;
+  }
+  const prev = m.ld(h + H_PREV);
+  const next = m.ld(h + H_NEXT);
+  if (prev === 0) {
+    m.st(l + L_FIRST, next);
+  } else {
+    m.st(prev + H_NEXT, next);
+  }
+  if (next === 0) {
+    m.st(l + L_LAST, prev);
+  } else {
+    m.st(next + H_PREV, prev);
+  }
+  m.st(h + H_LIST, 0);
+  unname(h);
+  m.st(b + O_QUEUED, m.ld(b + O_QUEUED) - 1);
+  const live = m.ld(l + L_LIVE) - 1;
+  m.st(l + L_LIVE, live);
+  if (live === 0 && l !== b + O_IMM) {
+    chainRemove(b, l);
+    m.release(l, L_SIZE);
+  }
+  return true;
+}
+
+/**
+ * Queued timer `h` names task `k` (the lock held): its callback runs on `k`, and a look passes it
+ * over while `k` is in a poll on another worker (sched_order_pass.velt `busy`). Linked among
+ * `k`'s named timers until it leaves the lists (`take`) or `k` ends (`forget`): a look reads
+ * the task of a queued timer, which must not be freed meanwhile (#3822: a task that made an
+ * `AbortSignal.timeout` and ended left it queued, naming a freed task).
+ */
+export function name(h: usize, k: usize): void {
+  unname(h);
+  const first = m.ld(k + t.T_NAMED);
+  m.st(h + H_TASK_PREV, 0);
+  m.st(h + H_TASK_NEXT, first);
+  if (first !== 0) {
+    m.st(first + H_TASK_PREV, h);
+  }
+  m.st(k + t.T_NAMED, h);
+  m.st(h + H_TASK, k);
+}
+
+/** Timer `h` names no task any more (the lock held): out of its task's named timers. */
+@inline("always")
+export function unname(h: usize): void {
+  const k = m.ld(h + H_TASK);
+  if (k !== 0) {
+    unlinkNamed(h, k);
+  }
+}
+
+/** `unname` of timer `h`, which names task `k`. */
+@noInline
+function unlinkNamed(h: usize, k: usize): void {
+  const prev = m.ld(h + H_TASK_PREV);
+  const next = m.ld(h + H_TASK_NEXT);
+  if (prev === 0) {
+    m.st(k + t.T_NAMED, next);
+  } else {
+    m.st(prev + H_TASK_NEXT, next);
+  }
+  if (next !== 0) {
+    m.st(next + H_TASK_PREV, prev);
+  }
+  m.st(h + H_TASK, 0);
+  m.st(h + H_TASK_PREV, 0);
+  m.st(h + H_TASK_NEXT, 0);
+}
+
+/**
+ * Task `k` ends (sched_run.velt `finish`, before anything there can free it): the queued Node
+ * timers that name it name no task from now on (`forget`). A task that made an
+ * `AbortSignal.timeout` and ended leaves its timer queued, as the timer's turn is another task's,
+ * and a look reads the task of a queued timer (sched_order_pass.velt `busy`, #3822). Only a poll
+ * of `k` names a timer, so none is named after this; `finish` holds no order's lock.
+ */
+@inline("always")
+export function ended(k: usize): void {
+  if (stdUsed("nodeTimers") && m.load(k + t.T_NAMED) !== 0) {
+    forget(k);
+  }
+}
+
+/**
+ * Task `k`, which has ended (`ended`), is named by queued timers (its `T_NAMED`
+ * read nonzero): under the order's lock they name no task from now on. Each stays queued and
+ * fires as before: a look takes it for not busy, which it is, the task having no poll left. No
+ * timer can name `k` again, as only a poll of `k` names it.
+ */
+@noInline
+export function forget(k: usize): void {
+  const b = order();
+  if (b === 0) {
+    return;
+  }
+  const lk = lock(b);
+  let h = m.ld(k + t.T_NAMED);
+  while (h !== 0) {
+    const next = m.ld(h + H_TASK_NEXT);
+    m.st(h + H_TASK, 0);
+    m.st(h + H_TASK_PREV, 0);
+    m.st(h + H_TASK_NEXT, 0);
+    h = next;
+  }
+  m.st(k + t.T_NAMED, 0);
+  unlock(b, lk);
+}

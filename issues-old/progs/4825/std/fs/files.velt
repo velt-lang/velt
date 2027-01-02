@@ -1,0 +1,56 @@
+// velt/fs (internal): reading and writing whole files (`readFile`, `writeFile`, `appendFile` and
+// their `*Sync` twins).
+
+import { readBytes, readBytesSync, readText, readTextSync, write, writeSync } from "#fs-rt";
+import { ViewBytes } from "velt/lang/bytes/view_bytes";
+
+/** Reads a UTF-8 text file (an invalid sequence becomes U+FFFD, as Node decodes it). */
+export async function readFile(path: string): Promise<string> {
+  return await readText(path);
+}
+
+/** Reads a file's bytes. */
+export async function readFileBytes(path: string): Promise<u8[]> {
+  return await readBytes(path);
+}
+
+/**
+ * Creates or truncates the file and writes `data`: a string as UTF-8, or bytes as they are (a
+ * `u8[]`, or what a typed array or `DataView` views). The bytes are copied at the call, so
+ * changing them before it is done doesn't change the file. A string is encoded at the call too, on
+ * the calling thread, as in Node: write a very long one in parts with `openWrite`.
+ */
+export async function writeFile(
+  path: string,
+  data: string | (readonly u8[]) | ViewBytes,
+): Promise<void> {
+  await write(path, data, false);
+}
+
+/** Appends `data` (as `writeFile` takes it), creating the file if needed. */
+export async function appendFile(
+  path: string,
+  data: string | (readonly u8[]) | ViewBytes,
+): Promise<void> {
+  await write(path, data, true);
+}
+
+/** `readFile`, blocking the calling thread. */
+export function readFileSync(path: string): string {
+  return readTextSync(path);
+}
+
+/** `readFileBytes`, blocking the calling thread. */
+export function readFileBytesSync(path: string): u8[] {
+  return readBytesSync(path);
+}
+
+/** `writeFile`, blocking the calling thread; bytes are written from their own memory. */
+export function writeFileSync(path: string, data: string | (readonly u8[]) | ViewBytes) {
+  writeSync(path, data, false);
+}
+
+/** `appendFile`, blocking the calling thread; bytes are written from their own memory. */
+export function appendFileSync(path: string, data: string | (readonly u8[]) | ViewBytes) {
+  writeSync(path, data, true);
+}

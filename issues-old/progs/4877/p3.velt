@@ -1,0 +1,2 @@
+function f(): void throws RangeError { throw new TypeError("t"); }
+try { f(); } catch (e) { console.log((e as Error).message); }

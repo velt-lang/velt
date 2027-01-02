@@ -1,0 +1,2 @@
+function w<T>(x: [T, string]) { const y: [T | null, string] = x; return y[1]; }
+console.log(w([1, "a"]));

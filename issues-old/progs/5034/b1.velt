@@ -1,0 +1,11 @@
+function lastOf<T>(pair: [T, T]): T {
+  const xs: readonly T[] = pair;
+  pair[1] = pair[0];
+  return xs[xs.length - 1];
+}
+
+function either<A, B>(pair: [A, B]): readonly (A | B)[] {
+  return pair;
+}
+
+console.log(lastOf([1, 2]), lastOf(["a", "b"]), either(["x", 3]).length);

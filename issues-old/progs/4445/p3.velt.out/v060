@@ -1,0 +1,5 @@
+p3.velt:3:13: error: cannot convert to or from JSON: `{ k: void }` contains `void`, which has no JSON form
+  = note: JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, `Map<string, T>`, structs, classes and object literals of those, and `JsonValue`
+
+p3.velt:2:13: error: cannot print a value of type `void`
+exit 1

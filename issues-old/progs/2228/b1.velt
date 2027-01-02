@@ -1,0 +1,7 @@
+function main() {
+  const r: readonly u8[] = [1, 2];
+  const w = r as u8[];
+  w[0] = 7;
+  w.push(3);
+  console.log(r.join(",")); // prints 7,2,3
+}

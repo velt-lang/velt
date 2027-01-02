@@ -1,0 +1,3 @@
+b1.velt:13:21: error: mismatched types
+  = note: expected (B, f64) => void, found (never) => void
+exit 1

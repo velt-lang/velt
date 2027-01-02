@@ -1,0 +1,1 @@
+const v: any = JSON.parse('{"user":5}'); console.log(v.user.name, v.user?.name?.first);

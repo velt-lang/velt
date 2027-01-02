@@ -1,0 +1,2 @@
+panic: TypeError: adopting a promise held in unknown is not supported yet (#3425) at std/prelude/promise.velt:126:10
+exit 101

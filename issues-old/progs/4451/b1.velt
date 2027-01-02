@@ -1,0 +1,10 @@
+class Box {
+  x: i64 = 1;
+}
+
+function main() {
+  const a: any = new Box();
+  console.log(String(a));
+  const f: any = 1.5;
+  console.log(String(f));
+}

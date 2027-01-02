@@ -1,0 +1,4 @@
+p1.velt:5:20: error: mismatched types
+  = note: expected unknown, found Promise<f64>
+  = note: `Promise<f64>` does not declare `implements unknown`
+exit 1

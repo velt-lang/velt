@@ -1,0 +1,8 @@
+import { serve } from "velt/net/http/server";
+async function handler(req: Request): Promise<Response> {
+  return new Response(`path=${new URL(req.url).pathname} body=${await req.text()}`);
+}
+async function main() {
+  const s = await serve({ port: 18571 }, handler);
+  console.log("up");
+}

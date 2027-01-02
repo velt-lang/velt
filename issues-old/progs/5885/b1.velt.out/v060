@@ -1,0 +1,9 @@
+b1.velt:9:3: error: method `get` does not have the same signature as the base class method it overrides
+
+b1.velt:10:12: error: method `find` does not have the same signature as the base class method it overrides
+
+b1.velt:15:4: error: method `[Symbol.iterator]` has a different signature than required by `Iterable`
+  = note: declare the generator's result as `Iterator<T0, never>`: its error type is part of the result type
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

@@ -1,0 +1,3 @@
+interface Shape extends Error { status: number }
+const e = Object.assign(new Error("no"), { status: 404 }) as Shape;
+console.log(e.status, e.message, e instanceof Error);

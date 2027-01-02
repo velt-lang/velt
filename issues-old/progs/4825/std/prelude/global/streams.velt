@@ -1,0 +1,11 @@
+// Global (loaded when a module names one of these): WHATWG streams, as in Node
+// (https://veltlang.com/docs/std/io/streams/).
+export { ReadableStream } from "velt/io/streams/streams";
+export { ReadableStreamDefaultController } from "velt/io/streams/controller";
+export { ReadableStreamDefaultReader } from "velt/io/streams/reader";
+export {
+  ReadableStreamReadResult,
+  ReadableStreamIteratorOptions,
+  UnderlyingSource,
+  QueuingStrategy,
+} from "velt/io/streams/types";

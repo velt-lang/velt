@@ -1,0 +1,2 @@
+p3.velt:2:119: error: the value of `super.x++` is not supported yet: read `super.x` first, then write `super.x = …`
+exit 1

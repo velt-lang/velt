@@ -1,0 +1,5 @@
+b2.velt:3:7: error: the type `N` does not implement `Has<string>`
+  = note: required by `N extends Has<string>` of function `hs`
+
+b2.velt:1:1: error: `main` function not found in the root module
+exit 1

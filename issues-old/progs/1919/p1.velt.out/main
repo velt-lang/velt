@@ -1,0 +1,5 @@
+p1.velt:3:29: error: a value of type `{ v: f64; w: f64 }` converts to `Inner` by copying its fields, and this program assigns field `v`, which the other object would not see
+  --> p1.velt:4:9: `v` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `Inner` made from a `{ v: f64; w: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ v: o.inner.v }` (a new object in TypeScript too), or declare the parameter or variable as `{ v: f64; w: f64 }`
+exit 1

@@ -1,0 +1,7 @@
+import { catchPanic, PanicError } from "velt/task";
+async function work(): Promise<number> { await sleep(20); const a: number[] = []; return a[5]; }
+async function w(p: Promise<number>): Promise<number> { return await p; }
+async function main() {
+  const r = await Promise.allSettled([catchPanic(() => { const p = work(); return Promise.all([w(p), w(p)]); })]);
+  console.log(r.length, r[0].status);
+}

@@ -1,0 +1,2 @@
+type E = { type: "a"; n: number } | { type: "b" };
+const t: E["type"] = "a"; console.log(t);

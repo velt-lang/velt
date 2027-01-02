@@ -1,0 +1,11 @@
+p1.velt:3:35: error: cannot index a value of type `F`
+
+p1.velt:5:19: error: cannot index a value of type `F`
+
+p1.velt:6:1: error: cannot index a value of type `F`
+
+p1.velt:6:28: error: `in` with a key known only at run time is not supported on `F`
+  = note: Velt objects have fixed fields, so `in` tests a key known while compiling: a string literal (`"a" in o`), a symbol constant, or a private name (`#x in o`); keys known only at run time need a `Record<string, V>` or a `Map`
+
+p1.velt:6:37: error: cannot index a value of type `F`
+exit 1

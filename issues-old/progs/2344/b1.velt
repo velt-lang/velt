@@ -1,0 +1,2 @@
+const x: any = { children: undefined };
+console.log(x.children); // Node: undefined

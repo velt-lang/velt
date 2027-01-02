@@ -1,0 +1,19 @@
+// velt/text (internal): `Cursor`, what a `RegExp` changes and closes (regexp.velt), in an object of its
+// own, which the methods reach through a receiver they may not change.
+
+import { hookCall } from "velt/lang/intrinsics";
+
+/** A `RegExp`'s `lastIndex`, and the block of its compiled pattern (engine.velt `regexOpen`,
+ * `regexCopy`), closed with its regex: one object for both, as each regex has its own of each. */
+export class Cursor {
+  at: Atomic<f64> = new Atomic<f64>(0);
+  readonly block: u64;
+
+  constructor(block: u64) {
+    this.block = block;
+  }
+
+  [Symbol.dispose]() {
+    hookCall("regex_close", this.block);
+  }
+}

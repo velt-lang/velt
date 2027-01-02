@@ -1,0 +1,12 @@
+== check
+
+thread 'velt-compile' (28879) panicked at crates/veltc/src/driver/units_net.rs:50:13:
+ICE: by std's unit the check says: /home/user/iss/progs/3105/m1/src/lib.velt:1:1: `main` function not found in the root module; whole it says: /home/user/iss/progs/3105/m1/src/lib.velt:1:1: `main` function not found in the root module; /home/user/iss/progs/3105/m1/src/lib.velt:6:10: the function passed to `with` may use module state: it calls a function value (through `Asks.toJSON`)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+== check src/lib.velt
+== check tests/a.test.velt
+== test
+running /home/user/iss/progs/3105/m1/tests/a.test.velt (ran: not cacheable, it uses the clock, the file system and 1 more)
+ok asks
+
+test result: ok. 1 passed; 0 failed

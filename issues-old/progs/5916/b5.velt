@@ -1,0 +1,3 @@
+function rest<T extends { kind: string }>(t: T): number { const { kind, ...rest } = t; return Object.keys(rest).length; }
+console.log(rest({ kind: "a", b: 1 })); // Node: 1
+// velt: error: `...rest` of a value of type `T` is not supported yet

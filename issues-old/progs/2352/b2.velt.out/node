@@ -1,0 +1,4 @@
+a,direct
+a,direct,table
+a,direct,table,callback
+exit 0

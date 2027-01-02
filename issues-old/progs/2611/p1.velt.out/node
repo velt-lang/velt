@@ -1,0 +1,4 @@
+true false undefined
+undefined {}
+undefined
+exit 0

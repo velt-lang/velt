@@ -1,0 +1,7 @@
+%o [ [ 1 ], [ 2, [ 3 ] ] ]
+%o []
+%o { xs: [ 1, 2 ] }
+%o { a: { b: { c: [Object] } } }
+%o Uint8Array(2) [ 1, 2 ]
+%o RegExp { source: 'a+', flags: 'g', global: true, sticky: false }
+exit 0

@@ -1,0 +1,3 @@
+const u = new Uint8Array([1, 2]);
+const w: Uint8Array | undefined = u;
+console.log(w?.[9] ?? 1, u[9] ?? 2);

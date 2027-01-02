@@ -1,0 +1,13 @@
+p1.velt:1:21: error: `Array` cannot be extended yet
+  = note: use a class with an array field instead
+
+p1.velt:2:26: error: no method named `push` found for type `Stack`
+
+p1.velt:2:37: error: no method named `push` found for type `Stack`
+
+p1.velt:2:70: error: no field `length` on type `Stack`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.velt:1:71: error: no field `length` on type `Stack`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

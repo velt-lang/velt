@@ -1,0 +1,25 @@
+class N {
+  depth: number;
+  parent: WeakRef<N> | null = null; // or `parent: weak N | null = null;` with #3448
+  children: N[] = [];
+  constructor(depth: number) { this.depth = depth; }
+}
+function build(depth: number): N {
+  const n = new N(depth);
+  if (depth < 3) {
+    const c = build(depth + 1);
+    c.parent = new WeakRef(n);
+    n.children.push(c);
+  }
+  return n;
+}
+function main() {
+  const root = build(0);
+  let leaf = root;
+  while (leaf.children.length > 0) leaf = leaf.children[0];
+  let ups = 0;
+  let cur = leaf.parent?.deref();
+  while (cur !== undefined) { ups++; cur = cur.parent?.deref(); }
+  console.log(ups);
+}
+main();

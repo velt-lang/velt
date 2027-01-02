@@ -1,0 +1,33 @@
+import { Channel, channel } from "velt/sync";
+class R {
+  n: i64 = 1;
+  [Symbol.dispose]() { console.log("dispose", this.n); }
+}
+class Holder {
+  r: R | null = null;
+  put(x: R): bool { this.r = x; return true; }
+  take(): R | null { const x = this.r; this.r = null; return x; }
+}
+const h = shared(new Mutex(new Holder()));
+const ch = channel<R>(1);
+function store(r: R) {
+  h.with((v) => v.put(r));
+}
+function handOnLike(r: R) {
+  store(r);
+  const x = h.with((v) => v.take());
+  if (x != null) {
+    ch.trySend(x);
+  }
+}
+async function make(): Promise<R> {
+  return new R();
+}
+async function helper() {
+  const r: R = await make();
+  handOnLike(r);
+}
+async function main() {
+  await helper();
+  console.log("sent", ch.tryReceive() != null);
+}

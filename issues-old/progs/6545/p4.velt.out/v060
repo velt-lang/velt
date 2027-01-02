@@ -1,0 +1,21 @@
+p4.velt:2:119: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p4.velt:2:119: error: `??=`, `||=` and `&&=` are not supported yet on a target that calls a function
+  = note: store the index or object in a variable first: `const k = f(); m[k] ??= v;`
+
+p4.velt:2:134: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p4.velt:2:134: error: `??=`, `||=` and `&&=` are not supported yet on a target that calls a function
+  = note: store the index or object in a variable first: `const k = f(); m[k] ??= v;`
+
+p4.velt:2:149: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p4.velt:2:149: error: `??=`, `||=` and `&&=` are not supported yet on a target that calls a function
+  = note: store the index or object in a variable first: `const k = f(); m[k] ??= v;`
+
+p4.velt:2:171: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p4.velt:2:47: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+
+p4.velt:2:98: error: `super` can only be used as `super(...)` in a constructor or `super.method(...)`
+exit 1

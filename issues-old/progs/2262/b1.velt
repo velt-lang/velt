@@ -1,0 +1,7 @@
+class T {
+  data: f64[] = [0, 0, 0, 0];
+  [Symbol.index](i: usize, j: usize): f64 { return this.data[i * 2 + j]; }
+  [Symbol.setIndex](i: usize, j: usize, v: f64): void { this.data[i * 2 + j] = v; }
+}
+const t = new T();
+console.log(t[0]);   // error: method `index]` takes 2 arguments but 1 argument was supplied

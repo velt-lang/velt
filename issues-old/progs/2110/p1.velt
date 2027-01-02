@@ -1,0 +1,2 @@
+const g = function* () { yield; yield 1; };
+for (const v of g()) console.log(v);

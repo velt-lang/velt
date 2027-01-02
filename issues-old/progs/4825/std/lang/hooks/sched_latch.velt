@@ -1,0 +1,347 @@
+// velt/lang/hooks (internal): one-shot latches in the executor in Velt (sched.velt, #2649):
+// `velt_sched_latch_new` / `_free` / `_open` / `_wait`'s jobs, the waking half of `new Promise`
+// (std/lang/promise/settle.velt keeps the settled value). Opening queues a waiter of the task
+// being polled in its microtask queue at once, with credit (sched_micro.velt), as Node queues a
+// promise's reactions inside `resolve`; other waiters are woken. A waiter that is a started
+// promise of that task, at rest, is not queued but run on at once (`settleNow`): the function of
+// a `new Promise` takes its settlement and finishes, so the promise is settled when `resolve`
+// returns, as in Node, and whoever awaits it later finds it so.
+//
+// A latch: its reference count (the handle, each wait), whether it is open, and its waits (a
+// list linked through them). A wait is a heap future (rt_abi_async.md §1): its header, then its
+// latch, its waiter's waker (0 when none), its ticket once queued at the opening, and its link.
+// Workers (#2649 step 3): the latch's reference count is atomic, and with more than one thread at
+// the executor its state (open, the waits, a wait's waker and ticket) is guarded by a lock word
+// of its own, taken for a few stores (a promise settled on one worker wakes its waiter on
+// another; sched_lock.velt says when); wakes happen after the lock is given back.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
+import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
+import * as lk from "./sched_lock";
+import * as nd from "./sched_node";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+const L_REFS: usize = 0;
+const L_OPEN: usize = 8;
+const L_WAITS: usize = 16;
+const L_LOCK: usize = 24;
+/** 1 when the latch was made with one thread at the executor for good (`lk.noneForGood`). */
+const L_PLAIN: usize = 28;
+const L_SIZE: usize = 32;
+
+const W_LATCH: usize = 16;
+const W_WAKER: usize = 24;
+const W_TICKET: usize = 32;
+const W_NEXT: usize = 40;
+/** A wait that is not in its latch's list. */
+const W_SIZE: usize = 48;
+
+/** A closed latch, its handle's reference held. */
+export function latchNew(): u64 {
+  const l = m.alloc(L_SIZE);
+  m.st(l + L_REFS, 1);
+  m.st(l + L_OPEN, 0);
+  m.st(l + L_WAITS, 0);
+  m.st(l + L_LOCK, 0);
+  m.st32(l + L_PLAIN, lk.noneForGood() ? 1 : 0);
+  return l as u64;
+}
+
+/** Takes latch `a`'s lock for an operation of kind `k` (sched_lock.velt `kind`). */
+@inline("always")
+function lock(a: usize, k: u32): void {
+  if ((k & lk.LK_ON) !== 0) {
+    lk.take(a + L_LOCK);
+  }
+}
+
+/** Gives latch `a`'s lock back (`k`: `lock`'s result). */
+@inline("always")
+function unlock(a: usize, k: u32): void {
+  if ((k & lk.LK_ON) !== 0) {
+    m.store32(a + L_LOCK, 0);
+  } else {
+    lk.done(k);
+  }
+}
+
+/** Gives a reference to latch `l` back: the last frees it. */
+export function latchFree(l: u64): void {
+  freeRef(l as usize, plain(l as usize));
+}
+
+/**
+ * Does latch `a` need no lock or count (`L_PLAIN`: one thread at the executor, `LK_NONE`)? Its own
+ * word, read in the line the operation reads anyway (cheaper than the mode's global).
+ */
+@inline("always")
+function plain(a: usize): bool {
+  return m.ld32(a + L_PLAIN) !== 0;
+}
+
+/** `latchFree` of latch `a`, `plain` with one thread at the executor (`LK_NONE`). */
+@inline("always")
+function freeRef(a: usize, plain: bool): void {
+  if (plain) {
+    // One thread at the executor: a plain count.
+    const n = m.ld(a + L_REFS) - 1;
+    m.st(a + L_REFS, n);
+    if (n === 0) {
+      m.release(a, L_SIZE);
+    }
+    return;
+  }
+  if (m.dec(a + L_REFS) === 1) {
+    m.release(a, L_SIZE);
+  }
+}
+
+/** A wait of latch `l`, with header entries `poll` and `drop`. */
+export function latchWait(l: u64, poll: usize, drop: usize): usize {
+  const a = l as usize;
+  if (plain(a)) {
+    m.st(a + L_REFS, m.ld(a + L_REFS) + 1);
+  } else {
+    m.inc(a + L_REFS);
+  }
+  const w = m.alloc(W_SIZE);
+  m.st(w, poll);
+  m.st(w + 8, drop);
+  m.st(w + W_LATCH, a);
+  m.st(w + W_WAKER, 0);
+  m.st(w + W_TICKET, 0);
+  m.st(w + W_NEXT, 1);
+  return w;
+}
+
+/** Opens latch `l` (once): each waiter queued on the task being polled, or woken. */
+export function latchOpen(l: u64): void {
+  // With one thread at the executor (`LK_NONE`), a copy with the lock's tests folded away.
+  const a = l as usize;
+  if (plain(a)) {
+    openAs(a, lk.LK_NONE);
+  } else {
+    openAs(a, lk.kind());
+  }
+}
+
+/** `latchOpen` of latch `a`, an operation of kind `lkind` (sched_lock.velt). */
+@inline("always")
+function openAs(a: usize, lkind: u32): void {
+  lock(a, lkind);
+  if (m.ld(a + L_OPEN) !== 0) {
+    unlock(a, lkind);
+    return;
+  }
+  m.st(a + L_OPEN, 1);
+  const e = t.here();
+  const current = e === 0 ? 0 : m.ld(e + t.E_CURRENT);
+  let w = m.ld(a + L_WAITS);
+  m.st(a + L_WAITS, 0);
+  // The wakers of waiters of other tasks, woken once the lock is given back (the first in a
+  // word, any more in a raw buffer made on demand: most latches have one waiter, and an array
+  // made at every opening cost an allocation each).
+  const shared = (lkind & lk.LK_ON) !== 0;
+  let first: usize = 0;
+  let more: usize = 0;
+  let n: usize = 0;
+  let cap: usize = 0;
+  // The first waiter that is a promise of the task being polled, at rest: run on after the lock
+  // is given back (`settleNow`). std's latches have one waiter each (the function of a `new
+  // Promise`, a queued call of an async generator); any others are queued in their order.
+  let own: usize = 0;
+  while (w !== 0) {
+    const next = m.ld(w + W_NEXT);
+    m.st(w + W_NEXT, 1);
+    const k = m.ld(w + W_WAKER);
+    m.st(w + W_WAKER, 0);
+    if (k !== 0) {
+      if (current !== 0 && wk.taskOf(k) === current) {
+        if (own === 0 && k !== current && atRest(k)) {
+          own = k;
+        } else {
+          m.st(w + W_TICKET, micro.enqueue(current, k, true) as usize);
+        }
+      } else if (!shared) {
+        m.wakeOwned(k);
+      } else if (first === 0) {
+        first = k;
+      } else {
+        if (n === cap) {
+          // Full: the old buffer (room for `old`, all used) is freed with the size it was made
+          // with, which the allocator checks (sized frees).
+          const old = cap;
+          cap = old === 0 ? 4 : 2 * old;
+          const grown = m.alloc(8 * cap);
+          if (more !== 0) {
+            m.copy(grown, more, 8 * old);
+            m.release(more, 8 * old);
+          }
+          more = grown;
+        }
+        m.st(more + 8 * n, k);
+        n++;
+      }
+    }
+    w = next;
+  }
+  unlock(a, lkind);
+  if (own !== 0) {
+    settleNow(current, own);
+  }
+  if (first !== 0) {
+    wakeAfter(first, more, n, cap);
+  }
+}
+
+/**
+ * Is started promise `n` at rest: not running (a `resolve` called from inside its own poll), not
+ * waiting for its turn on its task's yield list, not given up by its owner, not catching a panic
+ * (whose poll goes through sched_node_catch.velt)? Only then does the opening run it on; any
+ * other waiter is queued. A node among its task's woken ones (`QUEUED`) may be run: `run` leaves
+ * the flag to the woken stack's own run, which then finds it finished.
+ */
+@inline("always")
+function atRest(n: usize): bool {
+  const busy = nd.FINISHED | nd.RUNNING | nd.DETACHED | nd.CATCHES | nd.YIELDING;
+  return (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) === nd.STARTED;
+}
+
+/**
+ * Runs promise `n` of task `task` (being polled here) on from its wait on the latch just opened,
+ * with the waker reference the wait held, in place of a queue entry for it.
+ *
+ * For the function of a `new Promise` (std/lang/promise/settle.velt `settlement`), which waits
+ * for nothing else: it takes its settlement and finishes, so the promise is settled before
+ * `resolve` returns, and the reactions of those who await it are queued now, in the order they
+ * started waiting, as Node queues them inside `resolve`, each at the back of the queue (the task
+ * has no credit to give then: a waiter an entry resumed takes its credit with its `await`'s
+ * step, before any of its code, and so any `resolve`, runs). With an entry of its own, the
+ * settling waited for that entry's turn: whoever came to await the promise meanwhile took the
+ * entry's place and ran ahead of everything queued since the `resolve`, where Node queues a
+ * reaction attached to a settled promise behind it (#3775), and those already waiting on a
+ * shared promise were queued a turn late when another awaiter came in between.
+ *
+ * For a function that awaits such a promise as its owner (it polls the promise's function with
+ * its own waker, sched_node.velt `pollNode`), the run takes the settlement in and stops at the
+ * `await`'s own step, which is queued at the back as the entry would have been: its code goes
+ * on in the same turn as before.
+ */
+@noInline
+function settleNow(task: usize, n: usize): void {
+  // The task's await word raised, as for a started promise's first run (sched_node.velt
+  // `firstRun`): synchronous code goes on after this, so an `await` in `n` takes its step, and
+  // what the settling wakes is queued and not left to a poll that would come first only if
+  // nothing else ran (sched_all.velt `allWakeByRef`).
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  // A run of `n`'s own, also when `resolve` was called from code an owner is polling (an
+  // adoption, sched_node.velt `pollNode`): with that mark left set, `n` could not poll the
+  // promise it awaits itself, which would be left without an awaiter for `n`'s next run
+  // (sched_node_lost.velt `nested`), and no entry is queued here to bring that run about.
+  const e = t.here();
+  const adopting = m.ld(e + t.E_ADOPTING);
+  m.st(e + t.E_ADOPTING, 0);
+  nd.run(task, n, false, 1);
+  m.st(e + t.E_ADOPTING, adopting);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  if ((m.load32(n + nd.N_FLAGS) & nd.FINISHED) === 0 && jd.lone(n)) {
+    // Its settlers are gone (std/lang/promise/settle.velt `ABANDONED`): nothing wakes it any more,
+    // nor maybe those that wait for it, in `main`'s root task too.
+    jd.release(n);
+  } else {
+    nd.release(n);
+  }
+}
+
+/**
+ * Wakes `first` and the `n` wakers in raw buffer `more` (room for `cap`, freed), after a locked
+ * opening.
+ */
+@noInline
+function wakeAfter(first: usize, more: usize, n: usize, cap: usize): void {
+  m.wakeOwned(first);
+  for (let i: usize = 0; i < n; i++) {
+    m.wakeOwned(m.ld(more + 8 * i));
+  }
+  if (more !== 0) {
+    m.release(more, 8 * cap);
+  }
+}
+
+/** A wait's poll: ready once the latch is open (and its queued step reached). */
+export function waitPoll(w: usize, cx: usize): u32 {
+  const a = m.ld(w + W_LATCH);
+  if (plain(a)) {
+    return waitPollAs(w, a, cx, lk.LK_NONE);
+  }
+  return waitPollAs(w, a, cx, lk.kind());
+}
+
+/** `waitPoll`, an operation of kind `lkind` (sched_lock.velt). */
+@inline("always")
+function waitPollAs(w: usize, a: usize, cx: usize, lkind: u32): u32 {
+  const waker = m.ld(cx + 8);
+  lock(a, lkind);
+  if (m.ld(a + L_OPEN) !== 0) {
+    const ticket = m.ld(w + W_TICKET) as u64;
+    unlock(a, lkind);
+    if (ticket === 0) {
+      return 1;
+    }
+    const k = t.exec() === 0 ? 0 : wk.taskOf(waker);
+    if (k === 0 || micro.reached(k, ticket, waker)) {
+      m.st(w + W_TICKET, 0);
+      return 1;
+    }
+    return 0;
+  }
+  const old = m.ld(w + W_WAKER);
+  if (old !== waker) {
+    m.st(w + W_WAKER, m.wakerClone(waker));
+    if (old !== 0) {
+      m.wakerDrop(old);
+    }
+  }
+  if (m.ld(w + W_NEXT) === 1) {
+    m.st(w + W_NEXT, m.ld(a + L_WAITS));
+    m.st(a + L_WAITS, w);
+  }
+  unlock(a, lkind);
+  return 0;
+}
+
+/** A wait's drop: out of its latch's list, its waker and its reference to the latch given back. */
+export function waitDrop(w: usize): void {
+  const a = m.ld(w + W_LATCH);
+  if (plain(a)) {
+    waitDropAs(w, a, lk.LK_NONE);
+  } else {
+    waitDropAs(w, a, lk.kind());
+  }
+}
+
+/** `waitDrop`, an operation of kind `lkind` (sched_lock.velt). */
+@inline("always")
+function waitDropAs(w: usize, a: usize, lkind: u32): void {
+  lock(a, lkind);
+  if (m.ld(w + W_NEXT) !== 1) {
+    let at = a + L_WAITS;
+    while (m.ld(at) !== 0 && m.ld(at) !== w) {
+      at = m.ld(at) + W_NEXT;
+    }
+    if (m.ld(at) === w) {
+      m.st(at, m.ld(w + W_NEXT));
+    }
+  }
+  const k = m.ld(w + W_WAKER);
+  m.st(w + W_WAKER, 0);
+  unlock(a, lkind);
+  if (k !== 0) {
+    m.wakerDrop(k);
+  }
+  freeRef(a, lkind === lk.LK_NONE);
+  m.release(w, W_SIZE);
+}

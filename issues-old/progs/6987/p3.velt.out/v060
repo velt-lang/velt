@@ -1,0 +1,4 @@
+p3.velt:1:78: error: expected expression, found `class`
+
+p3.velt:1:84: error: expected identifier, found `extends`
+exit 1

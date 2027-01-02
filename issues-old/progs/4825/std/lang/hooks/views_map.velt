@@ -1,0 +1,134 @@
+// velt/lang/hooks (internal): the map of array and record views (views.velt): a table of
+// `(object, type, view)` word triples keyed by the pair of the object's address and the view
+// type's number plus one (neither ever 0), open addressing with linear probing. One map for every
+// object's views, so the first view of an object costs no block of its own: a map is a block
+// `[used, cap, triples…]` held in a field (0: empty, freed when it empties), from fn_props_mem.velt.
+// A removal shifts the triples after it back, so no slot is ever marked removed and a lookup stops
+// at the first empty slot. The caller holds the lock.
+
+import { inline } from "velt/lang/intrinsics";
+import { alloc, free } from "./fn_props_mem";
+import { ld, slotOf, st } from "./weak_mem";
+
+const M_USED: usize = 0;
+const M_CAP: usize = 8;
+const M_ITEMS: usize = 16;
+const ITEM: usize = 24;
+const FIRST_CAP: usize = 16;
+
+/** The triple at slot `i` of map `m`. */
+@inline("always")
+function itemAt(m: usize, i: usize): usize {
+  return m + M_ITEMS + i * ITEM;
+}
+
+/** The home slot of the key `(obj, ty)` in a map of `cap` slots. */
+@inline("always")
+function homeOf(obj: usize, ty: usize, cap: usize): usize {
+  return slotOf(obj ^ (ty << 3), cap);
+}
+
+/** The slot holding `(obj, ty)` in map `m`, or the empty slot where it would go. */
+function probe(m: usize, obj: usize, ty: usize): usize {
+  const cap = ld(m + M_CAP);
+  let i = homeOf(obj, ty, cap);
+  while (true) {
+    const at = itemAt(m, i);
+    const o = ld(at);
+    if (o === 0 || (o === obj && ld(at + 8) === ty)) {
+      return i;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** The view of `(obj, ty)` in the map held at `field`, or 0. */
+export function viewsGet(field: usize, obj: usize, ty: usize): usize {
+  const m = ld(field);
+  if (m === 0) {
+    return 0;
+  }
+  const at = itemAt(m, probe(m, obj, ty));
+  return ld(at) === obj ? ld(at + 16) : 0;
+}
+
+/** `(obj, ty)` set to `view` (not 0) in the map held at `field`. */
+export function viewsSet(field: usize, obj: usize, ty: usize, view: usize): void {
+  let m = ld(field);
+  // At most three quarters full, so a probe always ends at an empty slot.
+  if (m === 0 || (ld(m + M_USED) + 1) * 4 > ld(m + M_CAP) * 3) {
+    m = grow(field);
+  }
+  const at = itemAt(m, probe(m, obj, ty));
+  if (ld(at) === 0) {
+    st(at, obj);
+    st(at + 8, ty);
+    st(m + M_USED, ld(m + M_USED) + 1);
+  }
+  st(at + 16, view);
+}
+
+/** The map held at `field` with twice the slots (or its first ones), its triples moved over. */
+function grow(field: usize): usize {
+  const old = ld(field);
+  const cap = old === 0 ? FIRST_CAP : ld(old + M_CAP) * 2;
+  const m = alloc(M_ITEMS + cap * ITEM);
+  st(m + M_CAP, cap);
+  if (old !== 0) {
+    const n = ld(old + M_CAP);
+    for (let i: usize = 0; i < n; i++) {
+      const from = itemAt(old, i);
+      const o = ld(from);
+      if (o !== 0) {
+        const ty = ld(from + 8);
+        const at = itemAt(m, probe(m, o, ty));
+        st(at, o);
+        st(at + 8, ty);
+        st(at + 16, ld(from + 16));
+      }
+    }
+    st(m + M_USED, ld(old + M_USED));
+    free(old);
+  }
+  st(field, m);
+  return m;
+}
+
+/** Removes `(obj, ty)` from the map held at `field`, which holds it. */
+export function viewsRemove(field: usize, obj: usize, ty: usize): void {
+  const m = ld(field);
+  let hole = probe(m, obj, ty);
+  const mask = ld(m + M_CAP) - 1;
+  // Each triple after the hole, up to an empty slot, moves into it unless its home slot lies
+  // after the hole (cyclically) and up to where it is: a lookup from its home would not pass the
+  // hole then.
+  let j = hole;
+  while (true) {
+    j = (j + 1) & mask;
+    const from = itemAt(m, j);
+    const o = ld(from);
+    if (o === 0) {
+      break;
+    }
+    const home = homeOf(o, ld(from + 8), mask + 1);
+    const stays = hole <= j ? home > hole && home <= j : home > hole || home <= j;
+    if (!stays) {
+      const to = itemAt(m, hole);
+      st(to, o);
+      st(to + 8, ld(from + 8));
+      st(to + 16, ld(from + 16));
+      hole = j;
+    }
+  }
+  const at = itemAt(m, hole);
+  st(at, 0);
+  st(at + 8, 0);
+  st(at + 16, 0);
+  const used = ld(m + M_USED) - 1;
+  if (used === 0) {
+    free(m);
+    st(field, 0);
+  } else {
+    st(m + M_USED, used);
+  }
+}

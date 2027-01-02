@@ -1,0 +1,272 @@
+// velt/collections (internal): `Set<T>`, an insertion-ordered hash set with JS `Set` semantics,
+// plus the ES2025 set algebra (`union`, `intersection`, `difference`, `symmetricDifference`,
+// `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`).
+//
+// Built on the prelude `Map<T, bool>` (Robin Hood index over dense insertion-ordered entries),
+// so elements compare as map keys do: numbers, bool and strings by value, objects (class
+// instances, object types, arrays, interface and function values) by identity, as in JS, and
+// tuples part by part. `add` takes ownership of the element; `values()` and the algebra results
+// hold the stored elements (objects shared, as in JS); `forEach` borrows.
+
+import { isExactClass, share } from "velt/lang/intrinsics";
+import { adaptMismatch } from "velt/lang/hooks/adapt";
+import { anyFnArg } from "velt/lang/hooks/any_methods";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, MAP_KEY_AT, SET_WALK } from "velt/lang/hooks/keys";
+import { iteratorCursor, MapCursor } from "velt/lang/map/cursor";
+import {
+  setDifference,
+  setIntersection,
+  setIsDisjointFrom,
+  setIsSubsetOf,
+  setIsSupersetOf,
+  setSymmetricDifference,
+  setUnion,
+} from "./set_algebra";
+import { visitElements } from "velt/lang/map/visit";
+import { keyWalk } from "velt/lang/map/walk";
+import { SetPairWalk } from "./set_pair_walk";
+
+/** An insertion-ordered set of unique values. */
+export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
+  private items: Map<T, bool> = new Map<T, bool>();
+
+  /**
+   * A set holding each distinct element of `values` (like JS `new Set(values)`), in
+   * first-occurrence order. Leaves `values` as it is; the set shares the elements, like JS.
+   * Each element goes through `add`, so a subclass's own `add` sees every one, as in JS
+   * (ECMA-262's "adder"; `Map`'s constructor calls `set` the same way).
+   */
+  constructor(values: readonly T[] = []) {
+    for (const v of values) {
+      this.add(v);
+    }
+  }
+
+  /** A set holding each distinct element of `xs` (shared), in first-occurrence order. */
+  static from(xs: readonly T[]): Set<T> {
+    return new Set<T>(xs);
+  }
+
+  /** Number of elements. */
+  get size(): usize {
+    return this.items.size;
+  }
+
+  /**
+   * Inserts `value`; a value already present keeps its position (the new copy is dropped).
+   * Returns the set itself, as in JS (`s.add(1).add(2)`); a result nobody uses costs nothing.
+   */
+  add(value: T): this {
+    this.items.set(value, true);
+    return this;
+  }
+
+  /** Whether `value` is in the set. */
+  has(value: T): bool {
+    return this.items.has(value);
+  }
+
+  /** Removes `value`; returns whether it was present. */
+  delete(value: T): bool {
+    return this.items.delete(value);
+  }
+
+  /** Removes every element. */
+  clear() {
+    this.items.clear();
+  }
+
+  /** Whether the set has no elements. */
+  isEmpty(): bool {
+    return this.items.size == 0;
+  }
+
+  /**
+   * An iterator over the elements in insertion order, objects shared as in JS, which walks the
+   * set live: it visits elements added while it runs and skips deleted ones (`[...s.values()]`
+   * makes an array of them).
+   */
+  values(): SetIterator<T> {
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
+  }
+
+  /** The same iterator as `values()` (JS gives sets `keys` for `Map`'s sake). */
+  keys(): SetIterator<T> {
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
+  }
+
+  /**
+   * An iterator over `[value, value]` for each element in insertion order (JS's `entries`,
+   * shaped as `Map`'s), walking the set live as `values()` does.
+   */
+  entries(): SetIterator<[T, T]> {
+    return new SetIterator<[T, T]>(new SetPairWalk<T>(this.items), iteratorCursor(this.items));
+  }
+
+  /**
+   * An iterator over the elements in insertion order, as `values()`. It reads the set itself,
+   * never a subclass's `values`, as in JS.
+   */
+  [Symbol.iterator](): Iterator<T> {
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
+  }
+
+  // A `for...of` over `s.values()`, `s.keys()` or `s.entries()` walks the set's map live through
+  // these, as one over a map's does (`velt_sema` `for_map.rs`).
+
+  /** A cursor before the first element. */
+  [MAP_CURSOR](): MapCursor {
+    return this.items[MAP_CURSOR]();
+  }
+
+  /** Moves `c` to the next element; false past the last. */
+  [MAP_ADVANCE](c: MapCursor): bool {
+    return this.items[MAP_ADVANCE](c);
+  }
+
+  /** The element `c` is at. */
+  [MAP_KEY_AT](c: MapCursor): T {
+    return this.items[MAP_KEY_AT](c);
+  }
+
+  /** `[element, element]` for the element `c` is at, as `entries()` gives it. */
+  [MAP_ENTRY_AT](c: MapCursor): [T, T] {
+    const x = this.items[MAP_KEY_AT](c);
+    const pair: [T, T] = [share(x), x];
+    return pair;
+  }
+
+  /** What a loop over the set held as `any` walks: a subclass's own `[Symbol.iterator]()` too. */
+  [SET_WALK](): Iterator<T> {
+    return this[Symbol.iterator]();
+  }
+
+  /** Visits the elements in insertion order, borrowing them. */
+  forEach(f: (value: T) => void) {
+    visitElements(this.items, f);
+  }
+
+  // The set algebra follows ES2025 (std/collections/set_algebra.velt): it reads this set's own
+  // elements, never a subclass's members, and of `other` only `size` (once, first), `has` and
+  // `keys`, in the spec's order. `other` is any `ReadonlySetLike<T>`: a `Set` (the direct path,
+  // taken after one class test), a `Map` (its keys) or an object with the three members. Its
+  // elements are this set's type, where TypeScript's methods take any (`Set<number>.union` of a
+  // `Set<string>` is a compile error here). The result is a plain `Set`.
+
+  /** Elements of this set, then those of `other` not in it. */
+  union(other: ReadonlySetLike<T>): Set<T> {
+    if (other instanceof Set) {
+      return setUnion(this, other as Set<T>);
+    }
+    return setUnion(this, other);
+  }
+
+  /**
+   * Elements of this set that are also in `other`: in this set's order, asking `other.has`,
+   * unless `other` is smaller, whose `keys` are then looked up here, in its order.
+   */
+  intersection(other: ReadonlySetLike<T>): Set<T> {
+    if (other instanceof Set) {
+      return setIntersection(this, other as Set<T>);
+    }
+    return setIntersection(this, other);
+  }
+
+  /**
+   * Elements of this set that are not in `other`. A copy of this set loses each element
+   * `other.has` reports, asked while walking this set as it is then (what `other` adds or
+   * deletes here counts, as in Node), or each of `other`'s `keys` when `other` is smaller.
+   */
+  difference(other: ReadonlySetLike<T>): Set<T> {
+    if (other instanceof Set) {
+      return setDifference(this, other as Set<T>);
+    }
+    return setDifference(this, other);
+  }
+
+  /**
+   * Elements in exactly one of the two sets (this set's first, then `other`'s). This set is
+   * copied after `other.keys` is called, as in Node.
+   */
+  symmetricDifference(other: ReadonlySetLike<T>): Set<T> {
+    if (other instanceof Set) {
+      return setSymmetricDifference(this, other as Set<T>);
+    }
+    return setSymmetricDifference(this, other);
+  }
+
+  /** Whether every element of this set is in `other` (asking `other.has` until one is not). */
+  isSubsetOf(other: ReadonlySetLike<T>): bool {
+    if (other instanceof Set) {
+      return setIsSubsetOf(this, other as Set<T>);
+    }
+    return setIsSubsetOf(this, other);
+  }
+
+  /** Whether every element of `other` is in this set (reading `other.keys` until one is not). */
+  isSupersetOf(other: ReadonlySetLike<T>): bool {
+    if (other instanceof Set) {
+      return setIsSupersetOf(this, other as Set<T>);
+    }
+    return setIsSupersetOf(this, other);
+  }
+
+  /** Whether the sets share no element (`other.has`, or its `keys` when smaller). */
+  isDisjointFrom(other: ReadonlySetLike<T>): bool {
+    if (other instanceof Set) {
+      return setIsDisjointFrom(this, other as Set<T>);
+    }
+    return setIsDisjointFrom(this, other);
+  }
+}
+
+/**
+ * `s.forEach(f)` through `any`: `f(value, value, whole)` per element, in insertion order;
+ * `whole` is `s` as an `any` of its own class (a class extending `Set`, with its own members).
+ */
+function anySet_forEach<T>(s: Set<T>, args: any[], whole: any): any {
+  const f = anyFnArg(args, 0);
+  // As `anyMap_forEach` (std/lang/hooks/any_array_methods.velt).
+  if (!isExactClass(s)) {
+    s.forEach((x) => {
+      const value: any = x;
+      f(value, value, whole);
+    });
+    return undefined;
+  }
+  for (const x of s) {
+    const value: any = x;
+    f(value, value, whole);
+  }
+  return undefined;
+}
+
+// The copy an interface adapter passes for a `Set<unknown>` parameter (std/lang/hooks).
+
+/** A set of any type held by `v`, as a `Set<unknown>` of its elements. */
+function unknownSetIn(v: unknown): Set<unknown> {
+  if (!(v instanceof Set)) {
+    adaptMismatch(v, "a Set<unknown>");
+  }
+  const out = new Set<unknown>();
+  const a = v as any;
+  a.forEach((x: any) => {
+    out.add(x);
+  });
+  return out;
+}
+
+/** Writes the elements of `s` back into the set `v` holds (`unknownSetIn`). */
+function unknownSetOut(v: unknown, s: Set<unknown>): void {
+  const a = v as any;
+  a.clear();
+  for (const x of s) {
+    a.add(x);
+  }
+}
+
+/**
+ * TypeScript's `ReadonlySet<T>`: a `Set<T>` that a variable or parameter declared with this
+ * type may not change (`add`, `delete` and `clear` are errors through it).
+ */
+export type ReadonlySet<T> = Set<T>;

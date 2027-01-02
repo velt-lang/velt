@@ -1,0 +1,3 @@
+p4.velt:1:14: error: a tuple of length 2 has no element at index 2
+  = note: TypeScript refuses this too (TS2493); give the element a default (`x = …`) or leave the name out
+exit 1

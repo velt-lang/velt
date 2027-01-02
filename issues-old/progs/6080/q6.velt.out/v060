@@ -1,0 +1,15 @@
+q6.velt:2:26: error: `Record<string, unknown[]>` is not an interface
+
+q6.velt:3:129: error: a function's rest parameter whose type its type parameters decide (`...args: T extends X ? [] : [Y]`) is not supported yet (#943)
+  = note: a value of a generic function type can have one: `const f: <T>(x: T, ...args: T extends X ? [] : [Y]) => void = (x, ...args) => { … }`
+
+q6.velt:3:86: error: mismatched types
+  = note: expected { [K in keyof E]: …[] }, found {  }
+
+q6.velt:4:8: error: the type `Events` does not satisfy the constraint `Record<string, unknown[]>`
+  = note: required by `E extends Record<string, unknown[]>` of class `Em` (it has no constructor)
+
+q6.velt:3:153: error: cannot index a value of type `{ [K in keyof E]: …[] }`
+
+q6.velt:3:172: error: spread arguments (`f(...xs)`) are not supported yet
+exit 1

@@ -1,0 +1,2 @@
+p4.velt:2:20: error: cannot infer the type of field `update` from its initializer; write `update: T = ...`
+exit 1

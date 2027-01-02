@@ -1,0 +1,8 @@
+function main(): void {
+  const f: (x?: number, y?: number) => string = (x?: number, y?: number, z?: number) => x + "," + y + "," + z;
+  const g: (x?: number) => string = f;
+  const h: () => string = g; // error
+  const a: any = h;
+  console.log(a(1, 2, 3), a(1), h(), g(4), f(5, 6));
+}
+main();

@@ -1,0 +1,6 @@
+p1.velt:3:31: error: cannot infer type parameter `A` of function `bags`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p1.velt:3:36: error: mismatched types
+  = note: expected Bag<Promise<_>>[], found (Bag<Promise<f64, Error>> | Bag<Promise<f64>>)[]
+exit 1

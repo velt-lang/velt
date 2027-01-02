@@ -1,0 +1,4 @@
+const a: string[] = ["x"];
+const v: any[] = a;
+v[0] = 5;
+console.log(a[0]);

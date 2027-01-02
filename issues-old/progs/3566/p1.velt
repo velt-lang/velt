@@ -1,0 +1,7 @@
+const m = "b".match(/(a)?b/);
+if (m) {
+  console.log(m[1] === undefined, m[1] ?? "none", m.length);
+  console.log(m);
+}
+const u = "http://host".match(/^(\w+):\/\/(\w+)(?::(\d+))?$/);
+if (u) console.log(u[3] ?? "80", u[3] ? "port" : "noport");

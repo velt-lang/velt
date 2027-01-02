@@ -1,0 +1,4 @@
+class T1 { valueOf(): number { throw new Error("no"); } }
+class T2 { valueOf(k = 11): number { if (k < 0) throw new Error("x"); return k; } }
+try { console.log("" + new T1()); } catch (e) { console.log("caught", (e as Error).message); }
+console.log("" + new T2());

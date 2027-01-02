@@ -1,0 +1,307 @@
+// velt/lang/hooks (internal): the owner of a started promise of the executor in Velt
+// (sched_node.velt) waits for its finish, which its task may run on another worker.
+//
+// A promise handed to another task (a `spawn` argument) is awaited or dropped by its owner on
+// one worker while its task finishes it on another (#2881, #2891). The two meet only in the
+// flags and the awaiter word, as in `finish` (sched_node_finish.velt):
+// - The finish sets FINISHED with an atomic or, and the owner's drop sets DETACHED the same way:
+//   whichever comes second sees the other's bit in the old word and drops the result (once).
+// - The owner stores its waker with an atomic swap and then reads FINISHED again; the finish
+//   sets FINISHED, then takes the waker with an atomic swap. Either the finish finds the waker
+//   (and wakes it), or the owner finds FINISHED (and takes its waker back, or finds it gone,
+//   taken by the finish, which wakes it). With a plain load and store, the owner could read the
+//   flags before FINISHED was set and store its waker after the finish found the word empty: the
+//   owner was never woken (a waiter of a `Promise.all` of spawns, and so `main`, waited for
+//   ever: #2891).
+// - The finish runs in a poll of the node's task, which one worker polls at a time. An owner on
+//   that task (the common case: a task awaits a promise it made) runs on the same thread, as do
+//   both with one worker and no rescue (sched_lock.velt `LK_NONE`, which never changes): then
+//   the owner reads and writes the awaiter word and the flags as before, with no swap and no
+//   second read (`ownSide`). The finish sees whose waker it takes: its task's own (the task
+//   itself) is cleared with a plain store, as no other thread can store one while that owner
+//   waits; an empty word needs no swap either, as an owner storing its waker after the finish
+//   read it reads FINISHED again and wakes itself.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import * as jd from "./sched_join_dead";
+import * as lk from "./sched_lock";
+import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
+import * as nc from "./sched_node_catch";
+import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
+import * as wk from "./sched_wake";
+import * as wp from "./sched_wake_pause";
+
+/** The waker of whoever awaits a node (sched_node.velt's head). */
+export const N_AWAITER: usize = 32;
+
+/**
+ * In a finished node's `N_CX`, which its state needs no more: the rest is the ticket of the entry
+ * its finish queued for its awaiter (`reactsAt`). No address has this bit.
+ */
+export const REACTS: usize = 1 << 63;
+
+/** Finished node `n`'s awaiter, on its task, has its reaction queued as the entry `ticket`. */
+@inline("always")
+export function reactsAt(n: usize, ticket: u64): void {
+  m.st(n + nd.N_CX, (ticket as usize) | REACTS);
+}
+
+/**
+ * Did the reaction of finished node `n` (`reactsAt`) run, for its awaiter polling it with `cx`? An
+ * awaiter of several promises (`await Promise.all([a, b])`, compiled in place) is polled at the
+ * first one's too: this one is pending until its own, as in Node, and that entry wakes `cx`.
+ */
+@noInline
+export function reactionRan(n: usize, cx: usize): bool {
+  const w = m.ld(cx + 8);
+  const k = t.exec() === 0 ? 0 : wk.taskOf(w);
+  return k === 0 || micro.reached(k, (m.ld(n + nd.N_CX) & ~REACTS) as u64, w);
+}
+
+/**
+ * The owner waits for node `n`: its waker is woken when `n` finishes. The finish may run on
+ * another worker meanwhile (module docs): a finish that came first is seen in the flags after the
+ * waker is stored, and the waker is woken then (the owner polls again and finds it finished).
+ * Inlined: a pending poll of a node ends here (sched_node.velt `pollNode`).
+ */
+@inline("always")
+export function awaitNode(n: usize, cx: usize): u32 {
+  const cw = m.ld(cx + 8);
+  if (m.load(n + nd.N_REFS) === 2) {
+    // No waker of it left: a join it is a child of may be one nothing can wake.
+    jd.awaits(n, cw);
+    const r = awaitWith(n, cw);
+    awaitedIdle(n, cw);
+    return r;
+  }
+  if ((m.load32(n + nd.N_FLAGS) & tr.HANDED_OVER) !== 0) {
+    // Handed over: its task's last run may give its reference back after the count above was
+    // read (sched_join_dead.velt `release`), so the count is read again after the store.
+    wp.beforeAwait(n + nd.N_REFS);
+    const r = awaitWith(n, cw);
+    awaitedIdle(n, cw);
+    return r;
+  }
+  return awaitWith(n, cw);
+}
+
+/**
+ * Started node `n`, with no waker of it left (its owner's and its task's references only), was
+ * just awaited with waker `cw` (`awaitNode`). When `cw` is of another task than the node's (the
+ * promise was handed to it, #4108), the node never settles and that waker would never wake
+ * anything, but would keep what it is of from being found waiting for ever: it is taken back with
+ * a swap (the node's own task may take it with one too; the second gets 0) and dropped. By what it
+ * is of (#4163):
+ * - the task itself (its root's waker): its park then drops the promise, and the drop hands the
+ *   node back to its task to give up (sched_node_lost.velt `droppedAway`);
+ * - a promise of it, which is being run: the run's end looks at what it left (sched_join_dead.velt
+ *   `release`), as for one that awaits a promise of its own task;
+ * - a child's record of a join it polls: the poll's end looks whether anything can still wake the
+ *   join (sched_join_dead.velt `quiet`).
+ * Not a node running, woken, yielding or catching, nor one that finished meanwhile. True if the
+ * waker was taken back: `n` never settles.
+ */
+@noInline
+export function awaitedIdle(n: usize, cw: usize): bool {
+  const vt = m.ld(cw) - t.main();
+  if (vt === t.E_VT) {
+    if (cw === m.ld(n + nd.N_TASK)) {
+      return false;
+    }
+  } else if ((vt !== t.E_ALL_VT && vt !== t.E_NODE_VT) || !pollsAway(n)) {
+    return false;
+  }
+  // Read after the store, which is what decides: its task gives a reference back (a run's end,
+  // sched_join_dead.velt `release`, or a waker given back up a chain, `after`) and then swaps the
+  // word (sched_node_lost.velt `awayIdle`), this thread stores and then reads the count, so either
+  // that swap finds the waker or this read finds 2 references. The decrement is acquire-release,
+  // not sequentially consistent, but both sides reach the word with a swap: when that swap comes
+  // first in the word's order, the store reads from it, and the decrement before it happens
+  // before this read.
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED;
+  if (
+    (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
+  ) {
+    return false;
+  }
+  const w = m.swap(n + N_AWAITER, 0);
+  if (w === 0) {
+    return false;
+  }
+  m.wakerDrop(w);
+  if (vt === t.E_ALL_VT) {
+    // The record is the join's own, which this thread polls: it outlives the clone.
+    jd.idleAway(cw);
+    return true;
+  }
+  const e = t.here();
+  if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
+    awaitsAway(cw);
+  }
+  return true;
+}
+
+/**
+ * Does this thread poll a spawned task (`main`'s root is never found parked) that is not node
+ * `n`'s? The node may have let go of its task meanwhile (0: it finished).
+ */
+function pollsAway(n: usize): bool {
+  const e = t.here();
+  const k = e === 0 ? 0 : m.ld(e + t.E_CURRENT);
+  const nt = m.ld(n + nd.N_TASK);
+  return k !== 0 && nt !== 0 && k !== nt && jd.spawned(k);
+}
+
+/**
+ * The poll with waker `cw` keeps no waker on what it awaits, which nothing can finish any more
+ * (a join handle of a task parked for good, sched_join.velt `joinPollAs`; a signal nothing can
+ * abort, std/task/signal_core.velt): where `cw` is the
+ * root's waker of the task this thread is polling, its park may find it with no promise listed.
+ */
+@noInline
+export function awaitsAwayIfOwn(cw: usize): void {
+  if (m.ld(cw) !== t.main() + t.E_VT) {
+    return;
+  }
+  const e = t.here();
+  if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
+    awaitsAway(cw);
+  }
+}
+
+/**
+ * Task `k`, on its thread, gave its root's waker back in `awaitedIdle`: nothing but that promise
+ * could wake it, so its park may find it with no promise listed (sched_task.velt `AWAITS_AWAY`).
+ * Its list starts empty as a first listed promise starts it (sched_task_lost.velt `listRare`).
+ */
+@noInline
+function awaitsAway(k: usize): void {
+  if (!t.has(k, t.LOST)) {
+    m.st(k + t.T_LISTED, 0);
+    m.st(k + t.T_LOST, 0);
+    t.flags(k, wk.counting() ? t.LOST | t.LINKED : t.LOST, 0);
+  }
+  t.flags(k, t.AWAITS_AWAY | t.LOCALS, 0);
+}
+
+/**
+ * `awaitNode` with waker `cw` (cloned), not a cx's: a shared promise's hub on another task
+ * (sched_share_away.velt) registers its first waiting holder's waker.
+ */
+@inline("always")
+export function awaitWith(n: usize, cw: usize): u32 {
+  if (lk.mode() === lk.LK_NONE) {
+    return awaitOwn(n, m.wakerClone(cw));
+  }
+  if (wk.counting()) {
+    // Out of line, so the pause costs the common path no saved registers.
+    return awaitPaused(n, cw);
+  }
+  return awaitAway(n, cw);
+}
+
+/** `awaitWith` with the counters on: a test may hold the window before the task's load open. */
+@noInline
+function awaitPaused(n: usize, cw: usize): u32 {
+  wp.taskRead();
+  return awaitAway(n, cw);
+}
+
+/** `awaitWith` with the locks on: the owner may run on another worker than the node's task. */
+@inline("always")
+function awaitAway(n: usize, cw: usize): u32 {
+  const w = m.wakerClone(cw);
+  // A nonzero task: `taskOf` is 0 for wakers of no task, and so is a node that let go of its own
+  // (sched_node_done.velt).
+  const nt = m.ld(n + nd.N_TASK);
+  if (nt !== 0 && wk.taskOf(cw) === nt) {
+    return awaitOwn(n, w);
+  }
+  const old = m.swap(n + N_AWAITER, w);
+  if (old !== 0) {
+    m.wakerDrop(old);
+  }
+  if ((m.load32(n + nd.N_FLAGS) & nd.FINISHED) !== 0) {
+    finishedMeanwhile(n);
+  }
+  return 0;
+}
+
+/** `awaitWith` for an owner on the node's task (module docs): waker `w` (its own) stored plainly. */
+@inline("always")
+function awaitOwn(n: usize, w: usize): u32 {
+  const old = m.ld(n + N_AWAITER);
+  m.st(n + N_AWAITER, w);
+  if (old !== 0) {
+    m.wakerDrop(old);
+  }
+  return 0;
+}
+
+/**
+ * Takes node `n`'s awaiter (0 if none) for its finish on task `task`, nd.FINISHED set already: with
+ * a swap only when the owner may run on another worker (module docs). The task's own root waker
+ * is cleared with a plain store, which rests on an invariant: only a direct await by the task's
+ * root stores that waker, and such an await ends only with the promise (its drop clears the
+ * word), so no other task's await can swap into the word meanwhile. Combinators poll with wakers
+ * of their own, which map to no task and take the swap.
+ */
+@inline("always")
+export function finishAwaiter(n: usize, task: usize): usize {
+  if (lk.mode() === lk.LK_NONE) {
+    return takePlain(n);
+  }
+  const w = m.load(n + N_AWAITER);
+  if (w === 0) {
+    // An owner storing its waker now reads nd.FINISHED after it (`awaitNode`).
+    return 0;
+  }
+  if (w === task) {
+    // The task's root waits: it runs on this thread.
+    m.st(n + N_AWAITER, 0);
+    return w;
+  }
+  return m.swap(n + N_AWAITER, 0);
+}
+
+/** Takes node `n`'s awaiter (0 if none), which no other thread touches meanwhile. */
+@inline("always")
+export function takePlain(n: usize): usize {
+  const w = m.ld(n + N_AWAITER);
+  if (w !== 0) {
+    m.st(n + N_AWAITER, 0);
+  }
+  return w;
+}
+
+/**
+ * With the locks on, does the owner of started node `n` run on its task's thread, so that the
+ * finish never runs meanwhile (module docs)? `fl`: the flags the caller read before (with one
+ * worker, sched_node.velt `nodeDrop` asks only whether the owner runs on a worker).
+ */
+@inline("always")
+export function ownSide(n: usize, fl: u32): bool {
+  const e = t.here();
+  const nt = m.ld(n + nd.N_TASK);
+  if (nt === 0) {
+    // It let go of its task as it finished (sched_node_done.velt): no finish left to race, when
+    // the caller's flags `fl`, read before this, say so; stale ones take the other path.
+    return (fl & nd.FINISHED) !== 0;
+  }
+  return e !== 0 && m.ld(e + t.E_CURRENT) === nt;
+}
+
+/**
+ * Node `n` finished while its owner stored its waker (`awaitNode`): the waker taken back and
+ * woken, unless the finish took it (and woke it) already.
+ */
+@noInline
+function finishedMeanwhile(n: usize): void {
+  const w = m.swap(n + N_AWAITER, 0);
+  if (w !== 0) {
+    m.wakeOwned(w);
+  }
+}

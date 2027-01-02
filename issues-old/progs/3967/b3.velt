@@ -1,0 +1,4 @@
+const o: any = { f: (x: number): number => x + 1 };
+async function ahelper(): Promise<number> { return o.f(2); }
+async function afixed(): Promise<number> throws RangeError { return await ahelper(); }
+// error: `afixed` throws `TypeError`, which its `throws` clause does not allow

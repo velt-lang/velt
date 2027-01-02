@@ -1,0 +1,4 @@
+b1.velt:12:4: error: field `￿Symbol(demo.mark)` conflicts with the field inherited from `Def`
+
+b1.velt:15:4: error: cannot cast `Def<T, El>` as `MarkedDef<T, El>`
+exit 1

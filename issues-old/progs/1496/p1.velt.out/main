@@ -1,0 +1,4 @@
+p1.velt:2:12: error: the constructor of `WeakMap` takes 0 arguments but 1 argument was supplied
+
+p1.velt:3:12: error: the constructor of `WeakSet` takes 0 arguments but 1 argument was supplied
+exit 1

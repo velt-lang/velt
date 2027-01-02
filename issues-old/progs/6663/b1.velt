@@ -1,0 +1,36 @@
+type Item<T> = T extends (infer U)[] ? U : never;
+type AskedList<T> = [T] extends [any[]] ? undefined : null;
+function isList<T>(): bool {
+  const list: any = undefined as AskedList<T>;
+  return list === undefined;
+}
+
+interface Compared {}
+class Typed<U> implements Compared {
+  readonly #old: U[];
+  constructor(list: U[]) {
+    this.#old = list.slice();
+  }
+}
+function hand(typed: (() => Compared) | null): void {}
+
+class Signal<T> {
+  #value: T;
+  constructor(value: T) {
+    this.#value = value;
+  }
+  get value(): T {
+    const value = this.#value;
+    hand(isList<T>() ? () => new Typed<Item<T>>(value as any as Item<T>[]) : null);
+    return this.#value;
+  }
+}
+
+type SignalOf<T> = [T] extends [object] ? T extends any[] ? Signal<T> : T : Signal<T>;
+function signal<T>(value: T): SignalOf<T> {
+  return new Signal<T>(value) as any as SignalOf<T>;
+}
+
+function main(): void {
+  const state = signal({ name: "x" });
+}

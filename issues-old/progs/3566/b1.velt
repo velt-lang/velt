@@ -1,0 +1,5 @@
+const m = "b".match(/(a)?b/);
+if (m) {
+  console.log(m[1] === undefined, m[1] ?? "none", m.length);
+  console.log(m);
+}

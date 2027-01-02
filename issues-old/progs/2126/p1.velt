@@ -1,0 +1,1 @@
+try { (Array.prototype as any).push.call(undefined, 1); } catch (e) { console.log("caught", e instanceof TypeError); }

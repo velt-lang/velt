@@ -1,0 +1,13 @@
+async function fails(message: string): Promise<number> {
+  await Promise.resolve();
+  throw new Error(message);
+}
+
+let kept: Promise<number>[] = [];
+
+async function main(): Promise<void> {
+  const first = fails("first");
+  const shared = fails("second");
+  kept = [first, shared.clone(), shared];
+  console.log("end", kept.length);
+}

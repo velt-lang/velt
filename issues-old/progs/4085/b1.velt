@@ -1,0 +1,20 @@
+let calls = 0;
+class Asks {
+  f: () => number;
+  constructor(f: () => number) { this.f = f; }
+  toJSON(): number { return this.f(); }
+}
+class CodeError extends Error {
+  code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
+}
+class Res {
+  [Symbol.dispose]() { console.log("disposed"); }
+}
+function main() {
+  using r = new Res();
+  const book: shared<Mutex<number>> = shared(new Mutex(7));
+  const e = book.with((n) => new CodeError(`E${n}`, "failed")); // error: the function passed to `with` may use module state … (through `CodeError.constructor` -> `Asks.toJSON`)
+  console.log(e.code, e.message);
+  console.log(JSON.stringify(new Asks(() => ++calls)));
+}

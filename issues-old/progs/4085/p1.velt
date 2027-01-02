@@ -1,0 +1,2 @@
+const s = new SuppressedError(new Error("a"), new Error("b"), "m");
+console.log(s instanceof SuppressedError, s.message);

@@ -1,0 +1,7 @@
+// velt/process (internal): whether a file descriptor is a terminal under a JS host (`#tty`'s
+// default variant, std/imports.velt): a page has no terminal, so none is.
+
+/** Whether file descriptor `fd` is a terminal: never under a JS host. */
+export function isTerminal(fd: i32): bool {
+  return false;
+}

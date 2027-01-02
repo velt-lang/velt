@@ -1,0 +1,3 @@
+p3.velt:2:8: error: `Object.defineProperties` is not supported yet
+  = note: Velt objects have the fields their type declares (#922)
+exit 1

@@ -1,0 +1,4 @@
+const args: unknown[] = ["%s!", "hi"];
+console.log(...args);
+const ns = [1, 2];
+console.log("n", ...ns);

@@ -1,0 +1,5 @@
+b1.velt:2:38: error: a function type can't say `throws never`
+  = note: any function of these parameters and result may be stored in it, also one that throws: leave the clause out, and call the function in a `try` where nothing may leave
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

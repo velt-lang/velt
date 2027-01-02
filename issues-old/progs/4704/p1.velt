@@ -1,0 +1,4 @@
+class S { run: () => Promise<string> = async (x?: number) => "m " + x; }
+async function main() {
+  console.log(await (new S().run as any)(3));
+}

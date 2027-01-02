@@ -1,0 +1,4 @@
+function f<T extends 1 | 2 | 3>(a: T, b: T) { console.log(a + b, a - b, a * b, a < b, -a); }
+f<1 | 2 | 3>(1, 2);
+function m<T extends number>(a: T[]) { let s = 0; for (const x of a) s += x; return s; }
+console.log(m([1, 2, 3]));

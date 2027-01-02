@@ -1,0 +1,4 @@
+const pair: [string, number] = ["a", 1];
+for (const v of pair) {
+  console.log(v);
+}

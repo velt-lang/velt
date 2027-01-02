@@ -1,0 +1,19 @@
+function num(s: string) {
+  if (s === "") return { ok: "n" as const, e: "none" };
+  return { ok: "y" as const, v: Number(s) };
+}
+
+// 1. A class field typed by its initial value.
+class S {
+  last = num("7");
+  val(): number {
+    if (this.last.ok === "n") return -1;
+    return this.last.v;
+  }
+}
+console.log(new S().val()); // Node: 7
+
+// 2. A filter by the tag, whose result TypeScript narrows.
+const rs = [num("1"), num(""), num("3")];
+const vs: number[] = rs.filter((r) => r.ok === "y").map((r) => r.v);
+console.log(vs); // Node: [ 1, 3 ]

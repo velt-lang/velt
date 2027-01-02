@@ -1,0 +1,3 @@
+class N { next: N | null = null; v: number; constructor(v: number) { this.v = v; } }
+function f(x: N): number { const r = (x.next ??= new N(7)); return r.v + x.next.v; }
+console.log(f(new N(1)));

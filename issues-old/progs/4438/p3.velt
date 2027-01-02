@@ -1,0 +1,2 @@
+const o = { [Symbol.toPrimitive](h: string) { return 42; } };
+console.log(`${o}`);

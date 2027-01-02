@@ -1,0 +1,2 @@
+p5.velt:1:7: error: expected pattern, found `enum`
+exit 1

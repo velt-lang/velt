@@ -1,0 +1,2 @@
+const ro: readonly number[] = [1, 2];
+//    ^ hover: number[]   (tsc: readonly number[])

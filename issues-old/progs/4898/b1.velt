@@ -1,0 +1,23 @@
+import { listen } from "velt/net";
+
+interface Ui {
+  open(url: string): bool;
+}
+
+class User implements Ui {
+  #tab: Promise<i64, Error> | null = null;
+
+  open(url: string): bool {
+    this.#tab = this.#visit(url);
+    return true;
+  }
+
+  async #visit(url: string): Promise<i64, Error> {
+    return (await fetch(url)).status as i64;
+  }
+}
+
+const ui: Ui = new User();
+console.log(ui.open("http://127.0.0.1:1"));
+const listener = await listen("127.0.0.1:0");
+listener.close();

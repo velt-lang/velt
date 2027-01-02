@@ -1,0 +1,6 @@
+p1.velt:1:22: error: cannot infer the type of field `y` from its initializer; write `y: T = ...`
+
+p1.velt:2:27: error: cannot infer the type of parameter `b` from its default; write `b: T = ...`
+
+p1.velt:4:40: error: cannot infer the type of parameter `by` from its default; write `by: T = ...`
+exit 1

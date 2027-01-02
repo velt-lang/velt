@@ -1,0 +1,5 @@
+abstract class Base { abstract [Symbol.iterator](): Iterator<number>; }
+class Three extends Base { *[Symbol.iterator]() { yield 3; } }
+class Four extends Base { *[Symbol.iterator]() { yield 4; } }
+const bs: Base[] = [new Three(), new Four()];
+console.log(bs.map(b => [...(b as Iterable<number>)]));

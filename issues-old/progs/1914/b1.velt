@@ -1,0 +1,3 @@
+let h = { vs: [1, 2, 3] };          // module-level
+function g(a: number[], n: number) { console.log(a.length, n); }
+g(h.vs, (h.vs = []).length);         // compiles; with a local `h` it's an exclusivity error

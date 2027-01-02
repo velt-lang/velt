@@ -1,0 +1,63 @@
+// velt/process/child (internal): the child-process functions, in a build compiled with the
+// executor in Velt (#2649 step 4): the `std-scheduler` variant of
+// `#child-rt` (std/imports.velt), with the names and signatures of the default variant's
+// (std/process/child/rt.velt). Each calls its twin of the executor's (child_reactor.velt, which
+// passes to its OS's) by role (`hookCall`, velt_common `std_hooks.rs`): a program loads the
+// executor only when live code starts or uses a child (#2882).
+// `execSync` doesn't come here: it runs without the executor (`#exec-sync`: exec_sync_posix.velt,
+// exec_sync_win32.velt).
+
+import { IoResult } from "velt/native/result";
+import { IoStatus } from "velt/native/status";
+import { hookCall } from "velt/lang/intrinsics";
+import { CommandSpec } from "velt/process/child/spec";
+import { RawOutput } from "./rt";
+// The reactor's text decoding reaches `EncodingError`, a class extending `Error`, which can't
+// arrive in the middle of a check (velt_loader std_index's (a1) rule): it is loaded with this.
+import "velt/encoding/errors";
+
+export { RawOutput, resultOf } from "./rt";
+
+export function childSpawn(spec: CommandSpec): IoResult<u64> {
+  return hookCall("sched_child_spawn", spec);
+}
+
+export function childPid(c: u64): u32 {
+  return hookCall("sched_child_pid", c);
+}
+
+export function childExitCode(c: u64): i64 {
+  return hookCall("sched_child_exit_code", c);
+}
+
+export async function childWait(c: u64): Promise<IoResult<i32>> {
+  return await hookCall("sched_child_wait", c);
+}
+
+export function childKill(c: u64, signal: i32): IoStatus {
+  return hookCall("sched_child_kill", c, signal);
+}
+
+export function childClose(c: u64) {
+  hookCall("sched_child_close", c);
+}
+
+export async function childRead(c: u64, which: u32, max: u64): Promise<IoResult<u8[]>> {
+  return await hookCall("sched_child_read", c, which, max);
+}
+
+export async function childReadString(c: u64, which: u32, max: u64): Promise<IoResult<string>> {
+  return await hookCall("sched_child_read_string", c, which, max);
+}
+
+export async function childWrite(c: u64, data: string): Promise<IoStatus> {
+  return await hookCall("sched_child_write", c, data);
+}
+
+export async function childCloseStdin(c: u64): Promise<IoStatus> {
+  return await hookCall("sched_child_close_stdin", c);
+}
+
+export async function childOutput(spec: CommandSpec, input: string): Promise<IoResult<RawOutput>> {
+  return await hookCall("sched_child_output", spec, input);
+}

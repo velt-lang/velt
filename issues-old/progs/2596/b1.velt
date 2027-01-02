@@ -1,0 +1,10 @@
+function box<T>(initial: T): { get value(): T; set value(v: T) } {
+  let v = initial;
+  return {
+    get value() { return v; },
+    set value(x: T) { v = x; },
+  };
+}
+const b = box(1);
+b.value = 2;
+console.log(b.value);

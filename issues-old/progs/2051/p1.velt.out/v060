@@ -1,0 +1,26 @@
+p1.velt:4:53: error: cannot find type `ErrorOptions` in this scope
+
+p1.velt:2:11: error: the constructor of `Error` takes 0 to 1 arguments but 2 arguments were supplied
+
+p1.velt:3:15: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.velt:3:28: error: cannot tell whether a `Error` has "cause"
+  = note: `in` with a string key is supported on object types, classes, interfaces and `Record`s; built-in and standard library values are not supported yet
+
+p1.velt:3:55: error: cannot tell whether a `Error` has "cause"
+  = note: `in` with a string key is supported on object types, classes, interfaces and `Record`s; built-in and standard library values are not supported yet
+
+p1.velt:4:69: error: the base class constructor takes 0 to 1 arguments but 2 arguments were supplied
+
+p1.velt:5:161: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.velt:5:186: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.velt:6:13: error: the constructor of `RangeError` takes 0 to 1 arguments but 2 arguments were supplied
+
+p1.velt:6:47: error: no field `cause` on type `RangeError`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

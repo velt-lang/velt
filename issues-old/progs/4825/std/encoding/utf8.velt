@@ -1,0 +1,91 @@
+// velt/encoding (internal): UTF-8: encoding, and strict and lossy decoding in Velt. Validation
+// (`utf8Valid`, `validPrefix`) is in utf8_valid.velt.
+
+import { EncodingError } from "velt/encoding/errors";
+import { arrayWithCapacity } from "velt/lang/intrinsics";
+import { maximalSequence } from "velt/encoding/utf8_valid";
+import { utf8Bytes } from "velt/lang/bytes/encodings";
+import { strictText } from "velt/lang/bytes/utf8_text";
+
+/** The UTF-8 bytes of `s` (a copy). */
+export function utf8Encode(s: string): u8[] {
+  return utf8Bytes(s);
+}
+
+/**
+ * Decodes UTF-8. Throws `EncodingError` if `data` is not valid UTF-8 (overlong forms,
+ * surrogates and code points above U+10FFFF are invalid).
+ */
+export function utf8Decode(data: u8[]): string {
+  const r = strictText(data);
+  if (r == null) {
+    throw new EncodingError(`Invalid UTF-8 at offset ${firstInvalid(data)}`);
+  }
+  return r;
+}
+
+/**
+ * Decodes UTF-8, replacing each maximal invalid subsequence with U+FFFD (WHATWG / Unicode
+ * "substitution of maximal subparts", as `TextDecoder` and Rust's `from_utf8_lossy` do).
+ */
+export function utf8DecodeLossy(data: u8[]): string {
+  const bad = firstInvalid(data);
+  if (bad < 0) {
+    return validToString(data);
+  }
+  const out: u8[] = arrayWithCapacity(data.length + 8);
+  let i: usize = 0;
+  while (i < data.length) {
+    if (data[i] < 0x80) {
+      out.push(data[i]);
+      i++;
+      continue;
+    }
+    const len = sequenceAt(data, i);
+    if (len > 0) {
+      for (let k: usize = 0; k < (len as usize); k++) {
+        out.push(data[i + k]);
+      }
+      i += len as usize;
+    } else {
+      out.push(0xef);
+      out.push(0xbf);
+      out.push(0xbd);
+      i += (-len) as usize;
+    }
+  }
+  return validToString(out);
+}
+
+/** Offset of the first byte of `data` that starts an invalid UTF-8 sequence, or -1. */
+export function firstInvalid(data: u8[]): i64 {
+  let i: usize = 0;
+  const n = data.length;
+  while (i < n) {
+    if (data[i] < 0x80) {
+      i++;
+      continue;
+    }
+    const len = sequenceAt(data, i);
+    if (len < 0) {
+      return i as i64;
+    }
+    i += len as usize;
+  }
+  return -1;
+}
+
+// Length of the valid sequence starting at `i`, or minus the length of its maximal invalid
+// subpart (std/encoding/utf8_valid.velt `maximalSequence`).
+function sequenceAt(data: u8[], i: usize): i64 {
+  return maximalSequence(data, i, data.length);
+}
+
+/** Bytes known to be valid UTF-8 (encoder output, repaired lossy input) as a string. */
+export function validToString(bytes: u8[]): string {
+  const r = strictText(bytes);
+  if (r == null) {
+    panic("ICE: std/encoding produced invalid UTF-8");
+  }
+  return r;
+}

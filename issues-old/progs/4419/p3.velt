@@ -1,0 +1,2 @@
+const o = { [Symbol.toStringTag]: "x" };
+console.log(String(o));

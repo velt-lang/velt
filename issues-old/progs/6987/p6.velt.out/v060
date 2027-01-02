@@ -1,0 +1,4 @@
+p6.velt:2:47: error: cannot apply binary operator `<` to type `P`
+
+p6.velt:2:54: error: cannot apply unary operator `+` to type `P`
+exit 1

@@ -1,0 +1,8 @@
+// 260 interfaces, each holding the next; the last one holds the function
+interface Q260 { cb: (x?: number) => number }
+// ...
+const held: any = b;               // a Q0
+// `cur` walks down to the Q260
+const f = cur.cb as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));                 // Node: 5, velt: 1

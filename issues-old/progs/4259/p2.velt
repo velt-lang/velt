@@ -1,0 +1,7 @@
+function main() {
+  const zs = [4];
+  try { Object.freeze(zs); zs.push(1); } catch (e) { console.log(String(e), zs); }
+  const o = { a: 1 };
+  try { Object.freeze(o); o.a = 2; } catch (e) { console.log(String(e), o); }
+}
+main();

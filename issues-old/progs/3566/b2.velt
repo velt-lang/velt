@@ -1,0 +1,15 @@
+const m = /(a)|x/.exec("x")!;
+class Token { text = "t"; set(): void { this.text = m[1]; } }
+const t = new Token();
+t.set();
+console.log(t.text === undefined);        // Node: true   Velt: false (a field)
+function given(p: string): boolean { p = m[1]; return p === undefined; }
+console.log(given("p"));                  // Node: true   Velt: false (a parameter assigned one)
+function passed(p: string): boolean { return p === undefined; }
+console.log(passed(m[1]));                // Node: true   Velt: false (a parameter given one)
+const typed: string = m[1];
+console.log(typed === undefined);         // Node: true   Velt: false (a variable with a type)
+let whole = "w";
+function set(): void { whole = m[1]; }
+set();
+console.log(whole === undefined);         // Node: true   Velt: false (a module's variable that a function sets)

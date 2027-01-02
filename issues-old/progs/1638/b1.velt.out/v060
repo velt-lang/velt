@@ -1,0 +1,6 @@
+b1.velt:2:21: error: mismatched types
+  = note: expected f64, found T
+
+b1.velt:3:10: error: cannot apply binary operator `*` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Mul<f64>`
+exit 1

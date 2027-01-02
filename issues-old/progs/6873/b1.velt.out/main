@@ -1,0 +1,4 @@
+b1.velt:4:19: error: cannot find `b` in this scope
+
+b1.velt:6:11: error: cannot find `cur` in this scope
+exit 1

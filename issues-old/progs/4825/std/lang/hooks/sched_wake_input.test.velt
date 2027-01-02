@@ -1,0 +1,289 @@
+// velt/lang/hooks (tests): a task woken by input during its own poll is queued on the input at the
+// poll's end, in a program that hands no promises over too (sched_turn_fresh.velt `inputWokeHere`,
+// `wokenAgain`, sched_run_input.velt `queuedOnInput`, #4453), run by `velt test
+// std/`, which builds one program for all of std's tests: one that hands promises over, so each
+// check holds in either kind. A wake from off the workers (a blocking pool's thread) marks the
+// running task (`NOTIFIED` with `S_FRESH`); a wake from a task's run does not. A promise woken on
+// the task's thread during its poll leaves what woke it (`nodeWokenHere`). Hand-made task and
+// worker blocks stand in for the poll and the worker.
+import { describe, expect, it } from "velt/test";
+import { Ptr, export as cExport } from "velt/ffi";
+import { addressAtomicLoad, addressAtomicStore, exportedAddress } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import * as mr from "velt/lang/hooks/mem_raw";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as nw from "velt/lang/hooks/sched_node_wake";
+import * as ri from "velt/lang/hooks/sched_run_input";
+import * as t from "velt/lang/hooks/sched_task";
+import * as tf from "velt/lang/hooks/sched_turn_fresh";
+import * as tw from "velt/lang/hooks/sched_turn_work";
+import * as sw from "velt/lang/hooks/sched_wake";
+
+/** Bytes of a hand-made task block: past every field these read or write. */
+const TASK: usize = 256;
+
+/** A task block in state `s`, with `T_SKIPPED` bits `sk`. */
+function task(s: u32, sk: u32): usize {
+  const k = m.zeroed(TASK);
+  m.st32(k + t.T_STATE, s);
+  m.st32(k + t.T_SKIPPED, sk);
+  return k;
+}
+
+/** A worker block in shared mode with nothing queued. */
+function worker(): usize {
+  const e = m.zeroed(t.E_SIZE);
+  m.st32(e + t.E_MODE, t.M_SHARED);
+  return e;
+}
+
+/** The state without the class bits (`S_FRESH`), which only handed rejections keep. */
+function plain(k: usize): u32 {
+  return m.ld32(k + t.T_STATE) & ~tw.S_FRESH;
+}
+
+/** Does `wokenAgain` say only input woke task `k` (in state `s`, bits `sk`)? */
+function wokenAgainOf(s: u32, sk: u32): bool {
+  const k = task(s, sk);
+  try {
+    const input = tf.wokenAgain(k);
+    expect(plain(k)).toBe(t.SCHEDULED);
+    expect(m.ld32(k + t.T_SKIPPED) & (tf.N_INPUT | tf.N_TURN | tf.N_TIMED)).toBe(0);
+    return input;
+  } finally {
+    m.release(k, TASK);
+  }
+}
+
+/** Where `queue` puts task `k` on a fresh worker: 1 the input, 2 `E_AGAIN`, 0 elsewhere. */
+function queuedOn(k: usize, queue: (e: usize, k: usize) => void): u32 {
+  const e = worker();
+  try {
+    queue(e, k);
+    if (m.ld(e + t.E_IHEAD) === k) {
+      return 1;
+    }
+    return m.ld(e + t.E_AGAIN) === k ? 2 : 0;
+  } finally {
+    m.release(e, t.E_SIZE);
+  }
+}
+
+describe("a wake of a running task, in a program that hands no promises over (#4453)", () => {
+  it("marks it woken by input from off the workers, and not from a task's run", () => {
+    const k = task(t.RUNNING, 0);
+    const out = m.zeroed(16);
+    try {
+      m.storeRelease(out + 8, k);
+      // SAFETY: an `@export`ed `void* f(void*)`, what the thread runs.
+      expect(th.startDetached(unsafe { exportedAddress(wakeOffWorkers) }, out)).toBe(true);
+      const start = performance.now();
+      while (loadWord(out) === 0 && performance.now() - start < 10000) {}
+      expect(loadWord(out)).toBe(1);
+      const s = m.ld32(k + t.T_STATE);
+      expect(s).toBe(t.NOTIFIED | tw.S_FRESH);
+      expect(tf.inputWoke(s)).toBe(true);
+      // From this test's run, a task's: no cause.
+      m.st32(k + t.T_STATE, t.RUNNING);
+      sw.wake(k);
+      expect(m.ld32(k + t.T_STATE)).toBe(t.NOTIFIED);
+      expect(tf.inputWoke(t.NOTIFIED)).toBe(false);
+    } finally {
+      m.release(k, TASK);
+      if (loadWord(out) !== 0) {
+        m.release(out, 16);
+      }
+    }
+  });
+
+  it("is queued again after a poll that woke it, saying whether only input did", () => {
+    expect(wokenAgainOf(t.NOTIFIED | tw.S_FRESH, 0)).toBe(true);
+    expect(wokenAgainOf(t.NOTIFIED, 0)).toBe(false);
+    const k = task(t.NOTIFIED | tw.S_FRESH, 0);
+    try {
+      tf.queuedAfter(k, t.NOTIFIED | tw.S_FRESH);
+      expect(plain(k)).toBe(t.SCHEDULED);
+    } finally {
+      m.release(k, TASK);
+    }
+  });
+
+  it("says only input woke a task whose promises only input woke on its thread", () => {
+    // A blocking pool's result its poll found (sched_task.velt `wakeAsInput`), the task itself
+    // not woken: the order the reported program lost (#4461 review).
+    expect(wokenAgainOf(t.RUNNING, tf.N_INPUT)).toBe(true);
+    expect(wokenAgainOf(t.NOTIFIED | tw.S_FRESH, tf.N_INPUT)).toBe(true);
+    // A turn's wake of a promise, or of the task, or none recorded: not input's.
+    expect(wokenAgainOf(t.RUNNING, tf.N_TURN)).toBe(false);
+    expect(wokenAgainOf(t.RUNNING, tf.N_INPUT | tf.N_TURN)).toBe(false);
+    expect(wokenAgainOf(t.NOTIFIED | tw.S_FRESH, tf.N_INPUT | tf.N_TURN)).toBe(false);
+    expect(wokenAgainOf(t.NOTIFIED, tf.N_INPUT)).toBe(false);
+    expect(wokenAgainOf(t.RUNNING, 0)).toBe(false);
+  });
+
+  it(
+    "records a promise's wake on the task's thread as input only while input is dispatched",
+    () => {
+      const e = t.here();
+      const k = task(t.RUNNING, 0);
+      try {
+        if (e === 0) {
+          // Off the workers every wake is input's.
+          tf.nodeWokenHere(k);
+          expect(m.ld32(k + t.T_SKIPPED)).toBe(tf.N_INPUT);
+          return;
+        }
+        const d = m.ld32(e + t.E_DISPATCH);
+        try {
+          m.st32(e + t.E_DISPATCH, t.D_INPUT);
+          tf.nodeWokenHere(k);
+          expect(m.ld32(k + t.T_SKIPPED)).toBe(tf.N_INPUT);
+          m.st32(k + t.T_SKIPPED, 0);
+          m.st32(e + t.E_DISPATCH, 0);
+          tf.nodeWokenHere(k);
+          expect(m.ld32(k + t.T_SKIPPED)).toBe(tf.N_TURN);
+        } finally {
+          m.st32(e + t.E_DISPATCH, d);
+        }
+      } finally {
+        m.release(k, TASK);
+      }
+    },
+  );
+
+  it("records a promise's wake during its task's poll, in every program", () => {
+    const e = t.here();
+    if (e === 0) {
+      return;
+    }
+    // A started node of a running task, which this worker polls (for the call only).
+    const k = task(t.RUNNING, 0);
+    const n = m.zeroed(TASK);
+    m.st(n + nd.N_TASK, k);
+    m.st(n + nd.N_REFS, 2);
+    m.st32(n + nd.N_FLAGS, nd.STARTED);
+    const cur = m.ld(e + t.E_CURRENT);
+    const d = m.ld32(e + t.E_DISPATCH);
+    try {
+      m.st(e + t.E_CURRENT, k);
+      m.st32(e + t.E_DISPATCH, t.D_INPUT);
+      nw.nodeWake(n);
+      m.st(e + t.E_CURRENT, cur);
+      m.st32(e + t.E_DISPATCH, d);
+      expect(m.ld(k + t.T_WOKEN)).toBe(n);
+      expect(m.ld32(k + t.T_STATE)).toBe(t.RUNNING);
+      expect(m.ld32(k + t.T_SKIPPED) & (tf.N_INPUT | tf.N_TURN)).toBe(tf.N_INPUT);
+    } finally {
+      m.st(e + t.E_CURRENT, cur);
+      m.st32(e + t.E_DISPATCH, d);
+      m.release(n, TASK);
+      m.release(k, TASK);
+    }
+  });
+
+  it("wakes a blocking pool's result found by a poll as input", () => {
+    const e = t.here();
+    // A waker (its vtable's `wake_by_ref`, entry 2) that stores the dispatch it was woken in.
+    const vt = m.zeroed(32);
+    const w = m.zeroed(16);
+    try {
+      // SAFETY: an `@export`ed `void f(void*)`, what the vtable's entry is.
+      m.st(vt + 16, unsafe { exportedAddress(recordDispatch) });
+      m.st(w, vt);
+      m.st32(w + 8, 99);
+      t.wakeAsInput(w, false);
+      if (e !== 0) {
+        expect(m.ld32(w + 8)).toBe(t.D_INPUT);
+        expect(m.ld32(e + t.E_DISPATCH)).not.toBe(t.D_INPUT);
+      }
+    } finally {
+      m.release(w, 16);
+      m.release(vt, 32);
+    }
+  });
+
+  it("queues a task woken during its poll on the input only when input woke it", () => {
+    const here = (was: u32, sk: u32): bool => {
+      const k = task(was, sk);
+      try {
+        return tf.inputWokeHere(k, was);
+      } finally {
+        m.release(k, TASK);
+      }
+    };
+    expect(here(t.NOTIFIED | tw.S_FRESH, 0)).toBe(true);
+    expect(here(t.NOTIFIED, 0)).toBe(false);
+    expect(here(t.YIELDED, 0)).toBe(false);
+    // The poll's end (`ended`, `runEnd`): on the input, or left to the caller (0).
+    const ended = (was: u32, mode: u32): u32 => {
+      const k = task(was, 0);
+      let said = 2;
+      try {
+        const on = queuedOn(k, (e: usize, k: usize): void => {
+          said = ri.queuedOnInput(e, k, mode, was) ? 1 : 0;
+        });
+        // What it says is what it did.
+        expect(said).toBe(on);
+        return on;
+      } finally {
+        m.release(k, TASK);
+      }
+    };
+    expect(ended(t.NOTIFIED | tw.S_FRESH, t.M_SHARED)).toBe(1);
+    expect(ended(t.NOTIFIED | tw.S_FRESH, 0)).toBe(1);
+    expect(ended(t.NOTIFIED, t.M_SHARED)).toBe(0);
+    expect(ended(t.YIELDED, t.M_SHARED)).toBe(0);
+    // A lazy worker 0 runs it next instead (`E_AGAIN`, the caller's).
+    expect(ended(t.NOTIFIED | tw.S_FRESH, t.M_LAZY)).toBe(0);
+  });
+
+  it("queues a task input woke during its poll after the tasks a poll spawned before", () => {
+    const e = worker();
+    const spawned = task(t.SCHEDULED, 0);
+    const k = task(t.SCHEDULED, 0);
+    try {
+      m.st(e + t.E_HEAD, spawned);
+      m.st(e + t.E_TAIL, spawned);
+      m.st(e + t.E_RLEN, 1);
+      m.st(e + t.E_SPAWNED, spawned);
+      ri.inputRequeue(e, k);
+      expect(m.ld(e + t.E_IHEAD)).toBe(k);
+      // A fair pass over the second queue as it stands runs the spawned task first.
+      expect(m.ld(e + t.E_FAIR_LEFT)).toBe(1);
+      expect(m.ld(e + t.E_SPAWNED)).toBe(0);
+    } finally {
+      m.release(e, t.E_SIZE);
+      m.release(spawned, TASK);
+      m.release(k, TASK);
+    }
+  });
+});
+
+/**
+ * A thread the C library runs (`startDetached`), as a blocking pool's is: wakes the running task
+ * whose block is the word at `out + 8` (sched_wake.velt `wake`), then stores 1 at `out`.
+ */
+@cExport("std_test_wake_input_off_workers")
+function wakeOffWorkers(out: Ptr<u8> | null): Ptr<u8> | null {
+  const a = mr.addr(out);
+  sw.wake(loadWord(a + 8));
+  // SAFETY: `out` is the test's word, which it reads until this is there.
+  unsafe {
+    addressAtomicStore<usize>(a, 1, "release");
+  }
+  return null;
+}
+
+/** A hand-made waker's `wake_by_ref`: stores this thread's dispatch at `w + 8`. */
+@cExport("std_test_wake_input_record_dispatch")
+function recordDispatch(w: Ptr<u8> | null): void {
+  const e = t.here();
+  m.st32(mr.addr(w) + 8, e !== 0 ? m.ld32(e + t.E_DISPATCH) : 0);
+}
+
+/** The word at `a`, read with acquire ordering. */
+function loadWord(a: usize): usize {
+  // SAFETY: `a` is a live block of the test's.
+  return unsafe { addressAtomicLoad<usize>(a, "acquire") };
+}

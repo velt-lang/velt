@@ -1,0 +1,5 @@
+export interface ServerFnErrorShape extends Error {
+  status: number;
+  data?: unknown;
+}
+export function isServerFnError(error: unknown): error is ServerFnErrorShape { /* a brand check */ }

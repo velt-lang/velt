@@ -1,0 +1,3 @@
+function log(s: string): void {}
+const o = { k: log("a") };
+switch (o.k) { case undefined: console.log("u"); break; default: console.log("d"); }

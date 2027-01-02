@@ -1,0 +1,4 @@
+// Timers at 0, 10, 20, 30 ms under nested joins. Node: k l m n. Velt: k n l m.
+const n = step("n", 30); const m = step("m", 20); const l = step("l", 10); const k = step("k", 0);
+busy(60);
+await Promise.all([Promise.all([n, k]), Promise.all([m, l])]);

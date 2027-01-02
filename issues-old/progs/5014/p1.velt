@@ -1,0 +1,4 @@
+function view<T>(v: T): T & { extra: number } { return v as T & { extra: number }; }
+const o: any = { a: 1 };
+Object.defineProperty(o, "extra", { value: 5, enumerable: true });
+console.log(view({ a: 1 }).a);

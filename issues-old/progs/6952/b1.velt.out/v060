@@ -1,0 +1,3 @@
+b1.velt:1:58: error: this `instanceof` test is always false: no `EncodingError` value is a `RangeError`
+  = note: `EncodingError` values are instances of `EncodingError` or of its subclasses, and `RangeError` is neither
+exit 1

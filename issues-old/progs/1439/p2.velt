@@ -1,0 +1,2 @@
+interface M { k: number } function ks(x: string | M) { return Object.keys(x as object); } console.log(ks({ k: 1 }));
+function f<T>(x: T | undefined) { return x === undefined ? "u" : "v"; } console.log(f<unknown>(null), f<unknown>(undefined));

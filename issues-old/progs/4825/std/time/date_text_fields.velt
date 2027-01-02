@@ -1,0 +1,135 @@
+// velt/time (internal): the numbers of a date text and what they stand for (`Date.parse`,
+// date_text.velt).
+
+/** The numbers read from a date text; `settle` decides which is the year, month and day. */
+export class DateFields {
+  year: i64 = 0;
+  month: i64 = 1;
+  dayOfMonth: i64 = 1;
+  hour: i64 = 0;
+  minute: i64 = 0;
+  second: i64 = 0;
+  ms: i64 = 0;
+  /** Minutes from UTC. */
+  offset: i64 = 0;
+  /** Is the text in the standard's format: year, month, day, and a year of 0-99 as written? */
+  standard: bool = false;
+  /** The month a name gave, or 0. */
+  namedMonth: i64 = 0;
+  /** What `am` (0) or `pm` (12) adds to the hour; -1 without one. */
+  halfDay: i64 = -1;
+  /** The zone's sign (0: no zone), and its hours and minutes (-1: not given yet). */
+  zoneSign: i64 = 0;
+  zoneHour: i64 = -1;
+  zoneMinute: i64 = -1;
+  private days: i64[] = [1, 1, 1];
+  private dayCount: i64 = 0;
+  private times: i64[] = [0, 0, 0, 0];
+  private timeCount: i64 = 0;
+
+  hasDay(): bool {
+    return this.dayCount > 0;
+  }
+
+  hasTime(): bool {
+    return this.timeCount > 0;
+  }
+
+  /** Takes the next number of the date: false when there are three already. */
+  addDay(n: i64): bool {
+    if (this.dayCount === 3) {
+      return false;
+    }
+    this.days[this.dayCount] = n;
+    this.dayCount++;
+    return true;
+  }
+
+  /** Takes the next number of the time: false when there are four already. */
+  addTime(n: i64): bool {
+    if (this.timeCount === 4) {
+      return false;
+    }
+    this.times[this.timeCount] = n;
+    this.timeCount++;
+    return true;
+  }
+
+  /** Takes the last number of the time: the parts after it are 0. */
+  addLastTime(n: i64): void {
+    this.addTime(n);
+    this.timeCount = 4;
+  }
+
+  /** Can `n` be the part of the time that comes next (after an hour)? */
+  expectsTime(n: i64): bool {
+    const most = this.timeCount === 3 ? 999 : 59;
+    return this.timeCount > 0 && this.timeCount < 4 && n <= most;
+  }
+
+  expectsZoneMinute(n: i64): bool {
+    return this.zoneHour >= 0 && this.zoneMinute < 0 && n <= 59;
+  }
+
+  /** The zone `hours` from UTC. */
+  setZone(hours: i64): void {
+    this.zoneSign = hours < 0 ? -1 : 1;
+    this.zoneHour = hours * this.zoneSign;
+    this.zoneMinute = 0;
+  }
+
+  isUtc(): bool {
+    return this.zoneHour === 0 && this.zoneMinute === 0;
+  }
+
+  isLocal(): bool {
+    return this.zoneSign === 0;
+  }
+
+  /** Sets year to offset from the numbers read: false when they are no date. */
+  settle(): bool {
+    if (this.dayCount === 0 || !this.settleDay() || !this.settleTime()) {
+      return false;
+    }
+    const hours = this.zoneHour < 0 ? 0 : this.zoneHour;
+    const minutes = this.zoneMinute < 0 ? 0 : this.zoneMinute;
+    this.offset = this.zoneSign * (hours * 60 + minutes);
+    // V8 counts an offset's seconds in 32 bits, and takes no more than fit a signed number.
+    return (hours * 3600 + minutes * 60) % 0x100000000 <= 0x7fffffff;
+  }
+
+  private settleDay(): bool {
+    const [a, b, c] = [this.days[0], this.days[1], this.days[2]];
+    const dayFirst = a >= 1 && a <= 31;
+    if (this.namedMonth > 0) {
+      this.month = this.namedMonth;
+      if (dayFirst) {
+        [this.dayOfMonth, this.year] = [a, b];
+      } else {
+        [this.year, this.dayOfMonth] = [a, b];
+      }
+    } else if (this.standard || !dayFirst) {
+      [this.year, this.month, this.dayOfMonth] = [a, b, c];
+    } else {
+      [this.month, this.dayOfMonth, this.year] = [a, b, c];
+    }
+    if (!this.standard && this.year >= 0 && this.year <= 99) {
+      this.year += this.year < 50 ? 2000 : 1900;
+    }
+    return this.month >= 1 && this.month <= 12 && this.dayOfMonth >= 1 && this.dayOfMonth <= 31;
+  }
+
+  private settleTime(): bool {
+    [this.hour, this.minute, this.second, this.ms] = this.times;
+    if (this.halfDay >= 0) {
+      if (this.hour > 12) {
+        return false;
+      }
+      this.hour = this.hour % 12 + this.halfDay;
+    }
+    if (this.hour === 24) {
+      return this.minute === 0 && this.second === 0 && this.ms === 0;
+    }
+    return this.hour < 24 && this.minute < 60 && this.second < 60 && this.ms < 1000;
+  }
+}

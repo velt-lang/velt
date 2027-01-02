@@ -1,0 +1,14 @@
+type R = Record<string, number>;
+const r = new Proxy({ a: 1 } as R, {
+  set(t: any, k: string | symbol, v: any): boolean {
+    return false;
+  },
+}) as R;
+function put(x: R): void {
+  x.b = 1;
+}
+try {
+  put(r);
+} catch (e) {
+  console.log((e as Error).message);
+}

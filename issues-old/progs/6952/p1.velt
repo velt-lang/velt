@@ -1,0 +1,4 @@
+const d = new TextDecoder();
+const part = new Uint8Array([0xe2, 0x82]);
+const rest = new Uint8Array([0xac]);
+console.log(d.decode(part, { stream: true }) + d.decode(rest));

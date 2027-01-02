@@ -1,0 +1,6 @@
+p4.velt:1:23: error: a generator must declare its return type
+  = note: TypeScript allows this (it infers `Generator<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `Generator<T>`, where `T` is the type of the values it yields
+
+p4.velt:2:17: error: class `Range` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => Range = Range;` (#943)
+exit 1

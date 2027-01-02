@@ -1,0 +1,2 @@
+const k: keyof number[] = "length";
+console.log(k);

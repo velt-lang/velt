@@ -1,0 +1,100 @@
+// velt/crypto (internal): the ChaCha20 stream cipher (RFC 8439 §2.3-2.4): add-rotate-xor on
+// `u32` words, constant time by construction (no branches or indexes on the key or the data).
+// This file has the state and the one-block function in scalar words; chacha20_simd.velt XORs
+// data with the keystream four blocks at a time, in place, so encrypting a record allocates
+// nothing.
+
+import "velt/prelude/bits";
+
+/** Little-endian `u32` at `off` of `b`. */
+export function load32le(b: u8[], off: usize): u32 {
+  return (
+    (b[off] as u32) |
+    ((b[off + 1] as u32) << 8) |
+    ((b[off + 2] as u32) << 16) |
+    ((b[off + 3] as u32) << 24)
+  );
+}
+
+/** `x` little-endian into `b[off..off + 4]`. */
+export function store32le(b: u8[], off: usize, x: u32) {
+  b[off] = (x & 0xff) as u8;
+  b[off + 1] = ((x >>> 8) & 0xff) as u8;
+  b[off + 2] = ((x >>> 16) & 0xff) as u8;
+  b[off + 3] = (x >>> 24) as u8;
+}
+
+/**
+ * The state for `key` (32 bytes): "expand 32-byte k", the key words, then the block counter
+ * (word 12) and the nonce (words 13-15), both zero until `chachaSetNonce`.
+ */
+export function chachaState(key: u8[]): u32[] {
+  const s: u32[] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
+  for (let i: usize = 0; i < 8; i++) {
+    s.push(load32le(key, 4 * i));
+  }
+  for (let i = 0; i < 4; i++) {
+    s.push(0);
+  }
+  return s;
+}
+
+/** Sets the nonce words of `state` to the 12-byte `nonce`. */
+export function chachaSetNonce(state: u32[], nonce: u8[]) {
+  if (nonce.length < 12 || state.length < 16) {
+    panic(`ICE: ChaCha20 nonce of ${nonce.length} bytes, state of ${state.length} words`);
+  }
+  // One 12-byte load and the three words out of it, the counter word kept.
+  const v = velt_simd_u8x16_as_u32x4(velt_simd_u8x16_load_partial(nonce, 0, 12));
+  state[13] = velt_simd_u32x4_lane(v, 0);
+  state[14] = velt_simd_u32x4_lane(v, 1);
+  state[15] = velt_simd_u32x4_lane(v, 2);
+}
+
+// Declared directly (loading `velt/simd` costs compile time); `chachaSetNonce` checks the lengths.
+declare function velt_simd_u8x16_load_partial(from: u8[], at: u64, count: u64): u8x16;
+declare function velt_simd_u8x16_as_u32x4(v: u8x16): u32x4;
+declare function velt_simd_u32x4_lane(v: u32x4, index: u64): u32;
+
+function quarter(x: u32[], a: usize, b: usize, c: usize, d: usize) {
+  x[a] = x[a] + x[b];
+  x[d] = (x[d] ^ x[a]).rotateLeft(16);
+  x[c] = x[c] + x[d];
+  x[b] = (x[b] ^ x[c]).rotateLeft(12);
+  x[a] = x[a] + x[b];
+  x[d] = (x[d] ^ x[a]).rotateLeft(8);
+  x[c] = x[c] + x[d];
+  x[b] = (x[b] ^ x[c]).rotateLeft(7);
+}
+
+/**
+ * The 64-byte keystream block of `state` (its counter in word 12) into `x` (16 words): the
+ * one-time Poly1305 key, and the reference the four-block path is tested against.
+ */
+export function chachaBlock(state: u32[], x: u32[]) {
+  for (let i: usize = 0; i < 16; i++) {
+    x[i] = state[i];
+  }
+  for (let r = 0; r < 10; r++) {
+    quarter(x, 0, 4, 8, 12);
+    quarter(x, 1, 5, 9, 13);
+    quarter(x, 2, 6, 10, 14);
+    quarter(x, 3, 7, 11, 15);
+    quarter(x, 0, 5, 10, 15);
+    quarter(x, 1, 6, 11, 12);
+    quarter(x, 2, 7, 8, 13);
+    quarter(x, 3, 4, 9, 14);
+  }
+  for (let i: usize = 0; i < 16; i++) {
+    x[i] = x[i] + state[i];
+  }
+}
+
+/** The one-time Poly1305 key (the first 32 bytes of block 0, RFC 8439 §2.6) into `out[0..32]`. */
+export function chachaPolyKey(state: u32[], x: u32[], out: u8[]) {
+  state[12] = 0;
+  chachaBlock(state, x);
+  for (let i: usize = 0; i < 8; i++) {
+    store32le(out, 4 * i, x[i]);
+  }
+}

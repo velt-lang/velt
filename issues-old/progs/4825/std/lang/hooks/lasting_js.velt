@@ -1,0 +1,43 @@
+// velt/lang/hooks (internal): blocks as long-lived as a thread (mem_raw.velt `lastingZeroed`) and
+// module state blocks (module_blocks.velt `blockZeroed`) on a JS host, the `js` variant of
+// `#mem-lasting` (std/imports.velt): wasi-libc's `calloc`, as under WASI. The JS host's one thread
+// ends with the module, so none outlives a count, and it has no environment to turn the debug
+// runtime's block counters on.
+
+import { Ptr } from "velt/ffi/ptr";
+
+declare c("c") function calloc$lasting(n: usize, size: usize): Ptr<u8> | null;
+declare c("c") function free$lasting(p: Ptr<u8> | null): void;
+
+/** `n` bytes set to 0, aligned to 16, freed with `lastingRelease`. */
+export function lastingZeroed(n: usize): usize {
+  const p = blockZeroed(n);
+  if (p === 0) {
+    panic("out of memory");
+  }
+  return p;
+}
+
+/** Frees what `lastingZeroed` gave. */
+export function lastingRelease(p: usize): void {
+  blockFree(p);
+}
+
+/** `n` bytes set to 0, aligned to 16; 0 when there is no memory. */
+export function blockZeroed(n: usize): usize {
+  // SAFETY: calloc has no precondition.
+  return Ptr.addressOf(unsafe { calloc$lasting(1, n) });
+}
+
+/** Frees what `blockZeroed` gave. */
+export function blockFree(p: usize): void {
+  // SAFETY: `p` came from calloc and is not used after.
+  unsafe {
+    free$lasting(Ptr.orNull<u8>(p));
+  }
+}
+
+/** No environment: the counters stay off. */
+export function statsAsked(): bool {
+  return false;
+}

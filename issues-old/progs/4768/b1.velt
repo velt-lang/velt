@@ -1,0 +1,8 @@
+class Calc<T extends { base: number; add(x: number): number }> {
+  constructor(public v: T) {}
+  run(): number {
+    return this.v.add(this.v.base);
+  }
+}
+const self = { base: 5, k: 10, add(x: number): number { return x + this.k; } };
+console.log(new Calc(self).run());

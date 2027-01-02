@@ -1,0 +1,3 @@
+class A { static hi(): string { return "s"; } }
+class B extends A { static y = ""; static { B.y = super.hi(); } }
+console.log(B.y);

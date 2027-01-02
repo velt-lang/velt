@@ -1,0 +1,25 @@
+const custom = Symbol.for("nodejs.util.inspect.custom");
+
+struct P {
+  x: number;
+  [custom](): string {
+    return "P<custom>";
+  }
+}
+
+class C {
+  x: number = 1;
+  [custom](): string {
+    return "C<custom>";
+  }
+}
+
+function main() {
+  const p: P = { x: 1 };
+  console.log(p);        // P<custom>
+  console.log({ p: p }); // { p: P { x: 1 } }   expected { p: P<custom> }
+  console.log([p]);      // [ P { x: 1 } ]      expected [ P<custom> ]
+  const c = new C();
+  console.log(c);        // C<custom>
+  console.log({ c: c }); // { c: C<custom> }
+}

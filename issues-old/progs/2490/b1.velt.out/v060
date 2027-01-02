@@ -1,0 +1,2 @@
+panic: TypeError: `o` was checked, but a closure set it to null before this use at b1.velt:1:121
+exit 101

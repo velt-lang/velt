@@ -1,0 +1,56 @@
+2350	NICE	left: any call with a missing number argument throws (Node NaN), typeof of a class with field #call prints function, object literal for an empty interface is refused (tsc accepts)	2350/b2.velt 2350/b3.velt 2350/b5.velt
+2349	LATER	proxy array and proxied Function fixed; typeof this with no arguments in an any-held function with optional parameter still a TypeError; comment's generic reactive<T> proxy shape not rerun	2349/b3.velt
+2344	DONE	both programs: undefined member read printed undefined; mixed array as tuple printed tup 3, as Node	2344/b1.velt 2344/b2.velt
+2341	NICE	any call with too few arguments now throws a catchable TypeError instead of returning NaN as Node	2341/b1.velt
+2331	MUST	tuple captured by a closure loses aliasing: prints [ 1, 2 ] where Node prints [ 1, 7 ], no message	2331/b1.velt 2331/p1.velt
+2315	DONE	loop of serve, close, listen on the same port: 8 parallel runs of 3000 on two cores, each printed failures 0; close() is documented to free the port before it returns	2315/m1/src/main.velt
+2307	NICE	Host with a path and absolute form now right; Host: [::1 still answers 500 instead of 400	2307/m1/src/main.velt
+2306	MUST	segfault fixed; destructuring past the end of an array still panics, e.g. const [cmd, arg] = line.split(" ") (Node gives undefined); also typed-array reduce without initial value, {} = 5, early module const read	2306/p7.velt 2306/p2.velt
+2298	DONE	call borrowing one any parameter and moving the other, used through a function value: compiled and printed [ 1 ] as Node	2298/p1.velt
+2294	LATER	sleep ordering programs from the text and comments now match Node order (race winners, joins, then chain, yield); left: comment's unlisted race variants and golden/bench notes, not checked	2294/p1.velt 2294/p2.velt
+2286	LATER	internal: fed.rs still reads class definitions from cx.defs (read in source); no failing program reached	2286/m1/src/p3.velt
+2263	NICE	rest-parameter indexer still also reports "takes one key, not 3"	2263/p1.velt
+2262	NICE	indexer arity error still names the method index] / setIndex]	2262/p1.velt
+2229	LATER	method call through any and Reflect.set storing a captured array in a handler still compile silently	2229/m1/src/p1.velt 2229/m1/src/p2.velt
+2228	NICE	inferred local of readonly array now refused; cast r as number[] of a readonly array still allows writes	2228/p1.velt
+2206	LATER	method with typed parameter on an any-held object literal converted to a generic interface still a TypeError (Node prints hook 7)	2206/b1.velt
+2188	LATER	needs a Windows arm64 machine; not run
+2182	DONE	widened generator throw() reaches the inner catch: output identical to Node (5 lines)	2182/p1.velt
+2177	NICE	generator expression with no yield is still not assignable to Generator<number> (mismatched types)	2177/p1.velt
+2175	LATER	dropping a suspended generator still runs its finally (Node does not)	2175/p1.velt
+2174	OWNER	o as Point holding undefined still throws at the cast; comment says keeping undefined needs a decision together with #1710	2174/p1.velt
+2173	DONE	class generator method that throws, implementing an interface: compiled and printed caught x as Node	2173/p1.velt
+2172	SIGX	shows only inside sigx server/index.ts closure (comment); reductions compile and match Node; sigx not run	2172/p3.velt
+2159	NICE	Float64Array.of(1e21).toLocaleString() still prints 1e,+21	2159/p2.velt
+2158	LATER	compound update through a cast to a subset of fields is still refused with a clear message, same in v0.6.0	2158/p1.velt
+2157	DONE	shared promise that rejects, panics under catchPanic, or whose first waiter loses a race: every other awaiter settled, no hang (caught 1/caught 2; 1 rejected; 0 then 7)	2157/p1.velt 2157/p5.velt 2157/p6.velt
+2155	DONE	failing any as number, any field copy, f16, boolean, bad discriminant were all caught by try/catch; unique symbol cast ran without a panic	2155/p1.velt 2155/p2.velt
+2152	LATER	any[] read past the end prints undefined now; tuple passed as any[] still refused on purpose with a clear message	2152/p1.velt 2152/p2.velt
+2150	NICE	wrong-typed store through an any[] view is catchable but the message still names no view or location	2150/p1.velt
+2143	LATER	JS-host serve still compares parseInt(content-length) > maxBody so non-numbers pass (read in hosted/queued.velt; host build not run); native server answers 400	2143/m1/src/main.velt
+2139	NICE	any holding a Map converted to Map<string, Record<string, string>> still a TypeError (Node prints 1)	2139/p1.velt
+2134	LATER	needs Cloudflare Workers host modules; not run
+2127	DONE	any to Record conversion printed 1 both by default and with VELT_EAGER_STD=1	2127/p1.velt
+2126	LATER	Array.prototype push/map with undefined this or array-like still panic "not supported yet"	2126/p1.velt 2126/p2.velt
+2125	DONE	any holding a Proxy converted to Record: printed x,y 2 as Node	2125/p1.velt
+2123	LATER	this-function returned through spawn is still !== the original (v0.6.0 said true); plain function stays equal; Node has no spawn	2123/p1.velt
+2118	DONE	arithmetic and comparison on T extends number and on a literal-union bound (explicit type arguments) matched Node	2118/p1.velt 2118/p2.velt
+2117	DONE	c.plus(c) twice on generic class returning its argument printed 1 1 as Node	2117/p1.velt
+2112	LATER	overriding without override keyword still refused with a hint to add it (as v0.6.0); generic method override refused even with override (needs dynamic dispatch)	2112/p1.velt 2112/p3.velt
+2111	DONE	reading a property of undefined this was caught as TypeError: caught true as Node	2111/p1.velt
+2110	LATER	bare yield; and yield null beside a class instance in a generator expression still refused with clear errors, as v0.6.0	2110/p1.velt 2110/p2.velt
+2106	LATER	needs APFS/NTFS to see; manifest names with Unicode case-folding letters, not run
+2103	LATER	needs an AVX-512 FP16 machine; not run
+2091	LATER	debug --host build by-products in the deploy directory; needs the wasm host toolchain, not run
+2087	LATER	arguments in a function declaration, and in a plain function expression, still cannot find (clear error, as v0.6.0)	2087/p1.velt
+2086	DONE	declared this:any function in an object cast through unknown to an interface, called through any: printed 3 and 4 as Node	2086/p1.velt
+2081	NICE	handler-write error still names a1.out, a field the captured class does not have	2081/m1/src/main.velt
+2067	NICE	m.get("a")![0] = 2 on a Map of tuples is still a compile error (Node writes through)	2067/p1.velt
+2066	DONE	o.b.c() with o.b undefined was caught: caught Cannot read properties of undefined (reading 'c') as Node	2066/p1.velt
+2063	DONE	NaN stored in Float32Array, Float64Array and DataView gave canonical bits 7fc00000 / 7ff80000 as Node	2063/p1.velt
+2054	NICE	empty reason phrase still gives statusText "OK" and latin1 header value is read as UTF-8 (other items not run)	2054/m1/p1.velt
+2040	LATER	native prints as expected; the fault is on wasm targets and no wasm runtime is built here, not run	2040/p1.velt
+2021	LATER	a .slice() copy pushed into a stored container in an RwLock read is still refused with the misleading message	2021/p1.velt
+2019	DONE	export * cycles: 3-file complete graph printed [ 'n0', 'n1', 'n2' ], 40-file ring printed 0 39, complete graph of 10 printed 0 9, all at once	2019/m1/main.velt 2019/ring/main.velt 2019/k10/main.velt
+2018	NICE	fa[r()] still reads the typed array r() assigned (prints 20, Node 2)	2018/p1.velt
+2015	LATER	library that stores a program closure and spawns it still not reported at compile time (a run-time panic stops it)	2015/m1/src/main.velt

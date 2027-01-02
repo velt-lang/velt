@@ -1,0 +1,6 @@
+function viaK(o: any, v: any): void { o.k = v; }
+function setK(o: any, v: any): void { viaK(o, v); }
+const f = setK;
+const o: any = {};
+f(o, [1]);
+console.log(o.k);

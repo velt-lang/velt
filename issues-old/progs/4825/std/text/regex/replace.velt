@@ -1,0 +1,245 @@
+// velt/text (internal): JavaScript's `replace` and `split` with a regular expression, over the
+// matches of a program (find.velt).
+
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+import {
+  hookCall,
+  inline,
+  ptrFromAddress,
+  ptrToAddress,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+} from "velt/lang/intrinsics";
+import { after, find, findAll } from "velt/text/regex/find";
+import { inPair, textOf } from "velt/text/regex/offsets";
+import { Program } from "velt/text/regex/program";
+import { placesOf } from "velt/text/regex/replacement";
+import { GROUP, LEFT, NAMED } from "velt/text/regex/replacement_parts";
+import { Search } from "velt/text/regex/search";
+import {
+  cutWords,
+  emptyWords,
+  freeWords,
+  pushWords,
+  setSlot,
+  slotAt,
+  wordsIn,
+} from "velt/text/regex/words";
+import { pushText } from "velt/lang/string/builder_push";
+
+/** The parts of `replacement` (`placesOf`) for a pattern with the groups `names`, each named one as
+ * its number: a name no group has stands for nothing, an empty place. */
+function partsOf(replacement: string, names: string[]): u64 {
+  const named = names.some((name) => name != "");
+  const list = placesOf(replacement, names.length, named);
+  if (named) {
+    const n = wordsIn(list);
+    for (let k: usize = 0; k < n; k += 2) {
+      if (slotAt(list, k) == NAMED) {
+        const from = slotAt(list, k + 2) as u64;
+        const name = byteSlice(replacement, from, slotAt(list, k + 3) as u64, UNCOUNTED);
+        const g = names.indexOf(name) + 1;
+        setSlot(list, k, g > 0 ? GROUP : 0);
+        setSlot(list, k + 1, g as i64);
+        // The name's place.
+        k += 2;
+        setSlot(list, k, 0);
+        setSlot(list, k + 1, 0);
+      }
+    }
+  }
+  return list;
+}
+
+/** The most bytes of a subject appended to a builder where they are. */
+const MAX_PIECE: usize = 1 << 30;
+
+/** The length word of a piece of `n` bytes for `pushText`: the bytes in the
+ * low half, and in the high half its UTF-16 code units when the subject is ASCII (as many), 0
+ * for the builder to count them. */
+@inline("always")
+function counted(n: u64, ascii: bool): u64 {
+  return ascii ? n | (n << 32) : n;
+}
+
+/** `s` with the first match of `prog` (every match when `all`) replaced by `replacement`,
+ * expanded as `substitution` does. The result is built in one buffer, the text between two
+ * matches copied into it from the subject's own bytes. */
+export function replaceMatches(
+  prog: Program,
+  names: string[],
+  s: string,
+  replacement: string,
+  all: bool,
+): string {
+  const plain = !replacement.includes("$");
+  const stride = plain ? 2 : 2 * (prog.groups as usize) + 2;
+  const m = new Search(stride);
+  const len = strByteLen(s);
+  const ascii = strLen(s) == len;
+  if (all) {
+    findAll(prog, m, s);
+  } else if (find(prog, m, s, 0, false)) {
+    m.found = m.slots;
+  }
+  const found = m.found;
+  if (found.length == 0) {
+    return s.clone();
+  }
+  const parts = plain ? 0 : partsOf(replacement, names);
+  const partWords = wordsIn(parts);
+  // A plain replacement is appended from where its bytes are, as the pieces of the subject are.
+  const textAt = strDataAddress(replacement);
+  const textBytes = strByteLen(replacement);
+  const textAscii = strLen(replacement) == textBytes;
+  const textSize = counted(textBytes as u64, textAscii);
+  let buf: string = hookCall("strbuf_new", len as u64);
+  let last: usize = 0;
+  for (let at: usize = 0; at < found.length; at += stride) {
+    const start = found[at] as usize;
+    if (start > last) {
+      const n = (start - last) as u64;
+      // An all-ASCII subject has no pair to be inside of.
+      const split = !ascii && (inPair(s, last, len) || inPair(s, start, len));
+      if (start - last > MAX_PIECE || split) {
+        const piece = textOf(s, last, start);
+        hookCall("str_append", buf, piece);
+      } else {
+        const at = strDataAddress(s) + last;
+        const size = counted(n, ascii);
+        // SAFETY: `last < start <= len` are offsets of `s`, which this call borrows and nothing
+        // changes until it returns; the bytes are only read, by the append below, into `buf`,
+        // which is not `s`, and they are whole characters (`split` above).
+        const bytes = unsafe { ptrFromAddress<u8>(at) };
+        pushText(buf, ptrToAddress(bytes) as u64, size);
+      }
+    }
+    if (plain && textBytes > MAX_PIECE) {
+      hookCall("str_append", buf, replacement);
+    } else if (plain && textBytes != 0) {
+      // SAFETY: `replacement` is borrowed for the call and not changed; its bytes are whole
+      // characters, only read by the append, into `buf`, which is not `replacement`.
+      const bytes = unsafe { ptrFromAddress<u8>(textAt) };
+      pushText(buf, ptrToAddress(bytes) as u64, textSize);
+    }
+    for (let k: usize = 0; k < partWords; k += 2) {
+      const kind = slotAt(parts, k);
+      const arg = slotAt(parts, k + 1);
+      if (kind >= 0) {
+        if (arg - kind > (MAX_PIECE as i64)) {
+          const text = byteSlice(replacement, kind as u64, arg as u64, UNCOUNTED);
+          hookCall("str_append", buf, text);
+        } else if (arg > kind) {
+          const at = textAt + (kind as usize);
+          const size = counted((arg - kind) as u64, textAscii);
+          // SAFETY: as above, whole characters: a `$` or `>` is before and after them.
+          const bytes = unsafe { ptrFromAddress<u8>(at) };
+          pushText(buf, ptrToAddress(bytes) as u64, size);
+        }
+        continue;
+      }
+      // A range of the subject: a group's (unset: nothing), or before or after the match.
+      const group = 2 * (arg as usize);
+      const from = kind == LEFT ? 0 : kind == GROUP ? found[at + group] : found[at + 1];
+      const to = kind == LEFT ? found[at] : kind == GROUP ? found[at + group + 1] : len as i64;
+      if (from < 0 || to <= from) {
+        continue;
+      }
+      const a = from as usize;
+      const b = to as usize;
+      const split = !ascii && (inPair(s, a, len) || inPair(s, b, len));
+      if (b - a > MAX_PIECE || split) {
+        const piece = textOf(s, a, b);
+        hookCall("str_append", buf, piece);
+      } else {
+        const at = strDataAddress(s) + a;
+        const size = counted((b - a) as u64, ascii);
+        // SAFETY: `a < b <= len` are offsets of `s` (a group's or the match's ends, or its
+        // start or end), which this call borrows unchanged; the bytes are only read, by the
+        // append below, into `buf`, which is not `s`, and they are whole characters (`split`).
+        const bytes = unsafe { ptrFromAddress<u8>(at) };
+        pushText(buf, ptrToAddress(bytes) as u64, size);
+      }
+    }
+    last = found[at + 1] as usize;
+  }
+  freeWords(parts);
+  const rest = textOf(s, last, len);
+  hookCall("str_append", buf, rest);
+  let out: string = hookCall("strbuf_finish", buf);
+  return out;
+}
+
+/** JavaScript's `s.split(re, limit)`: where the pieces between the matches of `prog` start and end,
+ * each followed by the match's groups (-1 for one that did not take part); at most `limit` pairs (0:
+ * any number), in a block (words.velt). An empty match where the last piece ended, or at the end,
+ * splits nothing. */
+export function splitPlaces(prog: Program, s: string, limit: usize): u64 {
+  const m = new Search(2 * (prog.groups as usize) + 2);
+  const len = strByteLen(s);
+  // Room for a few pieces: a line of fields has them.
+  let places = emptyWords(16);
+  if (len == 0) {
+    if (!find(prog, m, s, 0, false)) {
+      places = pushWords(places, 0, 0);
+    }
+    return places;
+  }
+  let last: usize = 0;
+  let pos: usize = 0;
+  while (pos < len && find(prog, m, s, pos, false)) {
+    const start = m.slots[0] as usize;
+    const end = m.slots[1] as usize;
+    if (start >= len) {
+      break;
+    }
+    if (end == last) {
+      pos = after(s, start, prog.units);
+      continue;
+    }
+    places = pushWords(places, last as i64, start as i64);
+    for (let k: usize = 2; k < m.slots.length; k += 2) {
+      places = pushWords(places, m.slots[k], m.slots[k + 1]);
+    }
+    if (limit != 0 && wordsIn(places) >= 2 * limit) {
+      cutWords(places, 2 * limit);
+      return places;
+    }
+    last = end;
+    // An empty match would be found again from its own place, and not taken: the search goes
+    // on a character further.
+    pos = end > start ? end : after(s, end, prog.units);
+  }
+  places = pushWords(places, last as i64, len as i64);
+  return places;
+}
+
+/** `s` with every character that means something in a pattern escaped with a backslash. */
+export function escapePattern(s: string): string {
+  let out = "";
+  let from: usize = 0;
+  const n = strByteLen(s);
+  for (let i: usize = 0; i < n; i++) {
+    const c = strByteAt(s, i as u64);
+    // JavaScript's syntax characters: the ones an escape stands for with the `u` flag too.
+    const meta =
+      c == 0x24 ||
+      (c >= 0x28 && c <= 0x2b) ||
+      c == 0x2e ||
+      c == 0x3f ||
+      (c >= 0x5b && c <= 0x5e) ||
+      (c >= 0x7b && c <= 0x7d);
+    if (meta) {
+      out += byteSlice(s, from as u64, i as u64, UNCOUNTED);
+      out += "\\";
+      from = i;
+    }
+  }
+  if (from == 0 && out == "") {
+    return s.clone();
+  }
+  out += byteSlice(s, from as u64, n as u64, UNCOUNTED);
+  return out;
+}

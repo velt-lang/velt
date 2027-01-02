@@ -1,0 +1,3 @@
+const o = { get [Symbol.toStringTag](): string { return "Lit"; } };
+class C { get [Symbol.toStringTag](): string { return "Cls"; } }
+console.log(String(o), String(new C()));

@@ -1,0 +1,176 @@
+// velt/simd (internal): the CPU's AES round instructions as methods of `u8x16` (#2401,
+// https://veltlang.com/docs/std/simd/ "AES instructions"): x86's AES-NI (Intel's `_mm_aesenc_si128`
+// & co.) and the ARMv8 ones (ACLE `vaeseq_u8` & co.), named after the instruction, on the state
+// as FIPS-197 lays it out (byte 0 first, column by column).
+//
+// Every method always works, on every CPU: it is the instruction where the CPU has it, the other
+// architecture's instructions where those are what the CPU has (`aesenc` is ARM's `aese` and
+// `aesmc` with a zero key, `aese` is x86's `aesenclast` after an XOR), and otherwise an exact
+// emulation (std/simd/aes_emulation.velt). The emulation is a boolean circuit with no tables, so
+// its work does not depend on the data, but it is far slower than the instructions: check
+// `u8x16.hasAes()` where speed matters.
+//
+// `u8x16.hasAesX86()` (velt/arch/x86's `Aes.isSupported()`) is AES-NI with the PCLMULQDQ, SSSE3
+// and SSE4.1 every such CPU has, and `u8x16.hasAesArm()` (velt/arch/arm's `Aes.isSupported()`)
+// FEAT_AES with FEAT_PMULL: what AES-GCM needs, so a function gated on one
+// (`@targetFeature("aes-x86")`) has the carry-less multiplication too, and both are bare
+// instructions there. The checks are false on another architecture, on WebAssembly, in debug
+// (Cranelift) builds, and with `VELT_SIMD_DISABLE=aes` or `clmul`; elsewhere they are the CPU's
+// answer, read once at start-up (std/lang/cpu), or constant in a build whose `--cpu` has them.
+
+import { Aes as AesArm } from "velt/arch/arm/aes";
+import { Aes as AesX86 } from "velt/arch/x86/aes";
+import {
+  invMixColumns,
+  invSubShift,
+  mixColumns,
+  subBytes,
+  subShift,
+} from "velt/simd/aes_emulation";
+
+// The instructions themselves: only where the check is true.
+declare function velt_simd_u8x16_aesenc(state: u8x16, rk: u8x16): u8x16;
+declare function velt_simd_u8x16_aesenclast(state: u8x16, rk: u8x16): u8x16;
+declare function velt_simd_u8x16_aesdec(state: u8x16, rk: u8x16): u8x16;
+declare function velt_simd_u8x16_aesdeclast(state: u8x16, rk: u8x16): u8x16;
+declare function velt_simd_u8x16_aesimc(a: u8x16): u8x16;
+declare function velt_simd_u8x16_aeskeygenassist(a: u8x16): u8x16;
+declare function velt_simd_u8x16_aese(state: u8x16, key: u8x16): u8x16;
+declare function velt_simd_u8x16_aesd(state: u8x16, key: u8x16): u8x16;
+declare function velt_simd_u8x16_aesmc(a: u8x16): u8x16;
+declare function velt_simd_u8x16_aesimc_arm(a: u8x16): u8x16;
+
+extend u8x16 {
+  /** Whether the CPU has x86's AES-NI, with PCLMULQDQ, SSSE3 and SSE4.1 (false off x86-64, in debug builds, and with `VELT_SIMD_DISABLE=aes` or `clmul` unless `--cpu` includes them). Deprecated: velt/arch/x86's `Aes.isSupported()`. */
+  static hasAesX86(): bool {
+    return AesX86.isSupported();
+  }
+
+  /** Whether the CPU has the ARMv8 AES instructions, with PMULL (false off arm64, in debug builds, and with `VELT_SIMD_DISABLE=aes` or `clmul`). Deprecated: velt/arch/arm's `Aes.isSupported()`. */
+  static hasAesArm(): bool {
+    return AesArm.isSupported();
+  }
+
+  /** Whether the AES methods are instructions here rather than the much slower emulation: `hasAesX86()` or `hasAesArm()`. */
+  static hasAes(): bool {
+    return AesX86.isSupported() || AesArm.isSupported();
+  }
+
+  /** x86 AESENC: one encryption round, ShiftRows, SubBytes and MixColumns of `this`, then XOR the round key `rk`. */
+  aesenc(rk: u8x16): u8x16 {
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesenc(this, rk);
+    }
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesmc(velt_simd_u8x16_aese(this, u8x16.splat(0))).xor(rk);
+    }
+    return mixColumns(subShift(this)).xor(rk);
+  }
+
+  /** x86 AESENCLAST: the last encryption round, ShiftRows and SubBytes of `this`, then XOR `rk`. */
+  aesenclast(rk: u8x16): u8x16 {
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesenclast(this, rk);
+    }
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aese(this, u8x16.splat(0)).xor(rk);
+    }
+    return subShift(this).xor(rk);
+  }
+
+  /** x86 AESDEC: one round of the equivalent inverse cipher, InvShiftRows, InvSubBytes and InvMixColumns of `this`, then XOR `rk` (a decryption key passed through `aesimc`). */
+  aesdec(rk: u8x16): u8x16 {
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesdec(this, rk);
+    }
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesimc_arm(velt_simd_u8x16_aesd(this, u8x16.splat(0))).xor(rk);
+    }
+    return invMixColumns(invSubShift(this)).xor(rk);
+  }
+
+  /** x86 AESDECLAST: the last decryption round, InvShiftRows and InvSubBytes of `this`, then XOR `rk`. */
+  aesdeclast(rk: u8x16): u8x16 {
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesdeclast(this, rk);
+    }
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesd(this, u8x16.splat(0)).xor(rk);
+    }
+    return invSubShift(this).xor(rk);
+  }
+
+  /** AESIMC (x86 and ARM): InvMixColumns of `this`, which turns an encryption round key into one for `aesdec`. */
+  aesimc(): u8x16 {
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesimc(this);
+    }
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesimc_arm(this);
+    }
+    return invMixColumns(this);
+  }
+
+  /**
+   * x86 AESKEYGENASSIST with round constant `rcon` (0–255): with X1 and X3 the 32-bit lanes 1 and 3
+   * of `this`, lanes SubWord(X1), RotWord(SubWord(X1)) ^ rcon, SubWord(X3), RotWord(SubWord(X3)) ^ rcon.
+   */
+  aeskeygenassist(rcon: u32): u8x16 {
+    if (rcon > 255) {
+      panic("RangeError: u8x16.aeskeygenassist: rcon must be 0 to 255");
+    }
+    const constant = u32x4.splat(0).withLane(1, rcon).withLane(3, rcon).asU8x16();
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aeskeygenassist(this).xor(constant);
+    }
+    if (AesArm.isSupported()) {
+      // `aese` with a zero key is SubBytes after ShiftRows: byte `j` of SubBytes(this) is byte
+      // `i` of it where ShiftRows moves byte `j` to `i`.
+      const t = velt_simd_u8x16_aese(this, u8x16.splat(0));
+      return u8x16
+        .shuffle(t, t, 4, 1, 14, 11, 1, 14, 11, 4, 12, 9, 6, 3, 9, 6, 3, 12)
+        .xor(constant);
+    }
+    const s = subBytes(this);
+    return u8x16
+      .shuffle(s, s, 4, 5, 6, 7, 5, 6, 7, 4, 12, 13, 14, 15, 13, 14, 15, 12)
+      .xor(constant);
+  }
+
+  /** ARM AESE: XOR the round key `key` into `this`, then ShiftRows and SubBytes. */
+  aese(key: u8x16): u8x16 {
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aese(this, key);
+    }
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesenclast(this.xor(key), u8x16.splat(0));
+    }
+    return subShift(this.xor(key));
+  }
+
+  /** ARM AESD: XOR `key` into `this`, then InvShiftRows and InvSubBytes. */
+  aesd(key: u8x16): u8x16 {
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesd(this, key);
+    }
+    if (AesX86.isSupported()) {
+      return velt_simd_u8x16_aesdeclast(this.xor(key), u8x16.splat(0));
+    }
+    return invSubShift(this.xor(key));
+  }
+
+  /** ARM AESMC: MixColumns of `this`. */
+  aesmc(): u8x16 {
+    if (AesArm.isSupported()) {
+      return velt_simd_u8x16_aesmc(this);
+    }
+    if (AesX86.isSupported()) {
+      // InvShiftRows and InvSubBytes, undone by AESENC's ShiftRows and SubBytes: its MixColumns is left.
+      return velt_simd_u8x16_aesenc(
+        velt_simd_u8x16_aesdeclast(this, u8x16.splat(0)),
+        u8x16.splat(0),
+      );
+    }
+    return mixColumns(this);
+  }
+}

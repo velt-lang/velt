@@ -1,0 +1,382 @@
+// velt/reflect (internal): reading a dynamic value's type and entries, identities and the
+// visit stack (the module's functions; https://veltlang.com/docs/std/reflect/).
+
+import {
+  anyReflectCount,
+  anyReflectHook,
+  anyReflectInfo,
+  anyReflectName,
+  anyReflectOptional,
+  anyReflectValue,
+  identity as valueIdentity,
+  isTypedProxy,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  toAny,
+} from "velt/lang/intrinsics";
+import { RuntimeType } from "velt/reflect/runtime_type";
+
+/**
+ * This thread's visits (`beginVisit`), outermost first: how many there are, the first
+ * `VISIT_SLOTS` identities in thread-locals, and the deeper ones in a block of words
+ * (`blockBytes`: the identities, and a hash table of those past `DEEP_SCANNED`; 0 until a visit
+ * nests that deep; given back when the visits return to the thread-locals). A visit never suspends,
+ * so the visits of a thread form one stack; a walk started inside another sets the outer one's
+ * aside (`suspendVisits`).
+ */
+const VISIT_DEPTH = new ThreadLocal<u64>(0);
+const VISIT0 = new ThreadLocal<u64>(0);
+const VISIT1 = new ThreadLocal<u64>(0);
+const VISIT2 = new ThreadLocal<u64>(0);
+const VISIT3 = new ThreadLocal<u64>(0);
+const VISIT_DEEP = new ThreadLocal<u64>(0);
+const VISIT_SLOTS: u64 = 4;
+
+/** What `v` holds at run time. */
+export function typeOf(v: any): RuntimeType {
+  // `kind|repr|name|hooks`, and more after it for a class. The name of a type without one of its
+  // own may hold a `|` (`(f64 | string)[]`); such a type has no hooks, and nothing after them.
+  const info = anyReflectInfo(v);
+  const parts = info.split("|");
+  const kind = parts[0];
+  if (kind == "array" || kind == "tuple" || kind == "function" || kind == "shared") {
+    const start = info.indexOf("|", info.indexOf("|") + 1) + 1;
+    return new RuntimeType(kind, parts[1], info.slice(start, info.lastIndexOf("|")), []);
+  }
+  const hooks: string[] = parts[3].length == 0 ? [] : parts[3].split(",");
+  return new RuntimeType(kind, parts[1], parts[2], hooks);
+}
+
+/** The kind of what `v` holds (`typeOf(v).kind`), without the rest. */
+export function kindOf(v: any): string {
+  const info = anyReflectInfo(v);
+  return info.slice(0, info.indexOf("|"));
+}
+
+/**
+ * How many entries `v` lists, or -1 when it cannot list them (a proxy, an object with a field no
+ * `any` can hold):
+ * - an object, a class instance or a struct: its fields, in JavaScript's key order (array index
+ *   names first), without ES private fields (`#x`), symbol keys and functions (a member that may
+ *   hold a function or something else, `null` too, is listed); an object literal's getter is
+ *   listed with the fields;
+ * - an array or a tuple: its elements;
+ * - a `Map<string, V>` or a `Record<string, V>`: its entry positions, in insertion order (a
+ *   deleted entry is listed with the name `""` and the value `undefined`);
+ * - a `Map` with keys that are not strings (`repr` `keyed`): its entry slots' keys and values
+ *   alternating, in insertion order, named `"key"` and `"value"`; a `Set`: its slots' elements,
+ *   named `"value"`; a subclass of either without fields of its own, as that class (a deleted
+ *   slot is listed with the name `""` and the value `undefined`);
+ * - a `shared` cell: the value it holds;
+ * - anything else: none.
+ */
+export function entryCount(v: any): i64 {
+  return anyReflectCount(v);
+}
+
+/** The name of entry `i` of `v` (`entryCount`): a field's or a key's; `""` for an element. */
+export function entryName(v: any, i: i64): string {
+  return anyReflectName(v, i);
+}
+
+/**
+ * Whether entry `i` of `v` (`entryCount`) is a field that may be absent, read from its type alone
+ * (no getter runs): an object or struct type's optional field (`a?: T`), which `Object.keys`
+ * lists only while it holds a value. Such a field holding `undefined` is absent, as one set to
+ * `undefined` is (both are held as no value). A class's optional field is always there (ES2022
+ * class fields): false.
+ */
+export function entryOptional(v: any, i: i64): bool {
+  return anyReflectOptional(v, i);
+}
+
+/**
+ * The value of entry `i` of `v` (`entryCount`): `undefined` for an absent optional field, a
+ * deleted entry or an `i` out of range. Reading a getter's entry runs the getter.
+ */
+export function entryValue(v: any, i: i64): any {
+  return anyReflectValue(v, i);
+}
+
+/**
+ * What the `toJSON(key)` method of the class instance `v` holds returns (`typeOf(v).hasHook(
+ * "toJSON")`), `undefined` when it has none. For a proxy (kind `"proxy"`), the plain value
+ * Node's `JSON.stringify` reads through its traps: an array of its elements for an array
+ * target, else an object of its own enumerable keys and their values. The key U+0001 `size` is
+ * reserved: in a program that compares sets or keyed maps held as `any`, a `Map` or `Record`
+ * with string keys answers it with its live entries' count (std's comparison asks it).
+ */
+export function callToJSON(v: any, key: string): any {
+  return anyReflectHook(v, key);
+}
+
+/**
+ * The identity of `v`: the same number for the same object, array or function (an `any` holding
+ * one included), 0 for a value without one (a number, a string, a struct held by value).
+ */
+export function identity<T>(v: T): u64 {
+  return valueIdentity(v);
+}
+
+/**
+ * `v` as an `any`, converted when it runs: what a walk does with a typed `Proxy` (`isProxy`) or
+ * an interface value. Unlike `v as any`, it asks nothing more of `T`'s values than reading them.
+ */
+export function dynamicOf<T>(v: T): any {
+  return toAny(v);
+}
+
+/** Whether `v`, of a class or object type, is a typed `Proxy` (always false for other types). */
+export function isProxy<T>(v: T): bool {
+  return isTypedProxy(v);
+}
+
+/**
+ * Starts visiting the value with identity `id` (`identity`): false when it is being visited
+ * already, so it contains itself. Visits nest per thread; each successful `beginVisit` needs an
+ * `endVisit`.
+ */
+export function beginVisit(id: u64): bool {
+  const n = VISIT_DEPTH.get();
+  if (n > 0 && isVisiting(id, n)) {
+    return false;
+  }
+  if (n == 0) {
+    VISIT0.set(id);
+  } else if (n == 1) {
+    VISIT1.set(id);
+  } else if (n == 2) {
+    VISIT2.set(id);
+  } else if (n == 3) {
+    VISIT3.set(id);
+  } else {
+    pushDeep(n - VISIT_SLOTS, id);
+  }
+  VISIT_DEPTH.set(n + 1);
+  return true;
+}
+
+// Whether `id` is among the `n` (at least one) visits under way: the slots, the first
+// `DEEP_SCANNED` deep visits in one loop, then the deeper ones' hash table.
+function isVisiting(id: u64, n: u64): bool {
+  if (VISIT0.get() == id) {
+    return true;
+  }
+  if (n == 1) {
+    return false;
+  }
+  if (VISIT1.get() == id) {
+    return true;
+  }
+  if (n == 2) {
+    return false;
+  }
+  if (VISIT2.get() == id) {
+    return true;
+  }
+  if (n == 3) {
+    return false;
+  }
+  if (VISIT3.get() == id) {
+    return true;
+  }
+  if (n == VISIT_SLOTS) {
+    return false;
+  }
+  const deep = n - VISIT_SLOTS;
+  const p = VISIT_DEEP.get() as usize;
+  const scanned = deep < DEEP_SCANNED ? deep : DEEP_SCANNED;
+  const end = p + 8 + (scanned as usize) * 8;
+  for (let a = p + 8; a < end; a += 8) {
+    if (visitWord(a) == id) {
+      return true;
+    }
+  }
+  if (deep <= DEEP_SCANNED) {
+    return false;
+  }
+  return tableFind(p, id) != 0;
+}
+
+/** Ends the innermost visit `beginVisit` started. */
+export function endVisit(): void {
+  const n = VISIT_DEPTH.get();
+  if (n == 0) {
+    return;
+  }
+  VISIT_DEPTH.set(n - 1);
+  if (n <= VISIT_SLOTS) {
+    return;
+  }
+  const p = VISIT_DEEP.get() as usize;
+  const k = n - 1 - VISIT_SLOTS;
+  if (k >= DEEP_SCANNED) {
+    tableRemove(p, visitWord(p + 8 + (k as usize) * 8));
+  }
+  if (k == 0) {
+    // SAFETY: `p` came from `rawAlloc` in `pushDeep` with room for its words; nothing uses it
+    // after.
+    unsafe {
+      rawFree(p, blockBytes(visitWord(p) as usize));
+    }
+    VISIT_DEEP.set(0);
+  }
+}
+
+/** How many visits are under way on this thread: a mark for `endVisitsTo` (std code). */
+export function visitDepth(): u64 {
+  return VISIT_DEPTH.get();
+}
+
+/**
+ * Sets this thread's visits under way aside and starts with none: a walk started inside another
+ * one (a `JSON.stringify` that a replacer calls) sees none of the outer walk's values as its own
+ * ancestors, as each call keeps its own stack in JavaScript. `resumeVisits` puts them back.
+ */
+export function suspendVisits(): [u64, u64, u64, u64, u64, u64] {
+  const aside: [u64, u64, u64, u64, u64, u64] = [
+    VISIT_DEPTH.get(),
+    VISIT0.get(),
+    VISIT1.get(),
+    VISIT2.get(),
+    VISIT3.get(),
+    VISIT_DEEP.get(),
+  ];
+  VISIT_DEPTH.set(0);
+  VISIT_DEEP.set(0);
+  return aside;
+}
+
+/**
+ * Ends the visits started since `suspendVisits` gave `aside`, and puts back the ones it set
+ * aside.
+ */
+export function resumeVisits(aside: [u64, u64, u64, u64, u64, u64]): void {
+  endVisitsTo(0);
+  VISIT_DEPTH.set(aside[0]);
+  VISIT0.set(aside[1]);
+  VISIT1.set(aside[2]);
+  VISIT2.set(aside[3]);
+  VISIT3.set(aside[4]);
+  VISIT_DEEP.set(aside[5]);
+}
+
+/** Ends the visits started after `mark` (`visitDepth`), as an error thrown through them left them. */
+export function endVisitsTo(mark: u64): void {
+  while (VISIT_DEPTH.get() > mark) {
+    endVisit();
+  }
+}
+
+/**
+ * The deep visits found by one loop; deeper ones are also kept in the block's hash table, so
+ * deep nesting costs O(1) per visit instead of a scan of every visit under way.
+ */
+const DEEP_SCANNED: u64 = 8;
+
+// The deep block: `[capacity, identity × capacity, table × 2·capacity]`. The table holds the deep
+// visits from `DEEP_SCANNED` on, by open addressing with linear probing (0 is an empty place: an
+// identity is an address, never 0), at most half full.
+function blockBytes(cap: usize): usize {
+  return (1 + cap * 3) * 8;
+}
+
+// Puts `id` at position `k` of the deep block, growing it first when full.
+function pushDeep(k: u64, id: u64): void {
+  let p = VISIT_DEEP.get() as usize;
+  const cap: usize = p == 0 ? 0 : (visitWord(p) as usize);
+  if ((k as usize) >= cap) {
+    const next = cap == 0 ? 16 : cap * 2;
+    const q = rawAlloc(blockBytes(next));
+    setVisitWord(q, next as u64);
+    for (let i: usize = 0; i < cap; i++) {
+      setVisitWord(q + 8 + i * 8, visitWord(p + 8 + i * 8));
+    }
+    // An empty table, then the deep visits it holds again at the new size.
+    const t = q + 8 + next * 8;
+    for (let i: usize = 0; i < next * 2; i++) {
+      setVisitWord(t + i * 8, 0);
+    }
+    for (let i = DEEP_SCANNED as usize; i < cap; i++) {
+      tableAdd(q, visitWord(q + 8 + i * 8));
+    }
+    if (p != 0) {
+      // SAFETY: `p` came from `rawAlloc` here with room for `cap`; nothing uses it after.
+      unsafe {
+        rawFree(p, blockBytes(cap));
+      }
+    }
+    p = q;
+    VISIT_DEEP.set(p as u64);
+  }
+  setVisitWord(p + 8 + (k as usize) * 8, id);
+  if (k >= DEEP_SCANNED) {
+    tableAdd(p, id);
+  }
+}
+
+// The home place of `id` in a table of `mask + 1` places (a Fibonacci hash: identities are
+// aligned addresses, so their low bits alone would crowd).
+function tableHome(id: u64, mask: u64): u64 {
+  return ((id * 0x9e3779b97f4a7c15) >> 32) & mask;
+}
+
+// The address of `id`'s place in block `p`'s table, or 0 if it is not there.
+function tableFind(p: usize, id: u64): usize {
+  const cap = visitWord(p);
+  const mask = cap * 2 - 1;
+  const t = p + 8 + (cap as usize) * 8;
+  let i = tableHome(id, mask);
+  while (true) {
+    const a = t + (i as usize) * 8;
+    const w = visitWord(a);
+    if (w == id) {
+      return a;
+    }
+    if (w == 0) {
+      return 0;
+    }
+    i = (i + 1) & mask;
+  }
+}
+
+function tableAdd(p: usize, id: u64): void {
+  const cap = visitWord(p);
+  const mask = cap * 2 - 1;
+  const t = p + 8 + (cap as usize) * 8;
+  let i = tableHome(id, mask);
+  while (visitWord(t + (i as usize) * 8) != 0) {
+    i = (i + 1) & mask;
+  }
+  setVisitWord(t + (i as usize) * 8, id);
+}
+
+// Removes `id` from block `p`'s table by emptying its place. Visits end in the reverse of the
+// order they started (and a grown table is filled again in that order), so every identity placed
+// after `id` is gone already, and none sits past this place on its probe path.
+function tableRemove(p: usize, id: u64): void {
+  const cap = visitWord(p);
+  const mask = cap * 2 - 1;
+  const t = p + 8 + (cap as usize) * 8;
+  let i = tableHome(id, mask);
+  while (visitWord(t + (i as usize) * 8) != id) {
+    i = (i + 1) & mask;
+  }
+  setVisitWord(t + (i as usize) * 8, 0);
+}
+
+// The word at `a`, in this thread's block of visits: 8 bytes, a `u64` on every target (an
+// identity is a `u64`, and a `usize` would be 4 bytes on wasm32).
+function visitWord(a: usize): u64 {
+  // SAFETY: `a` is a word of the block `rawAlloc` gave `pushDeep`, not freed yet.
+  return unsafe { addressLoad<u64>(a) };
+}
+
+function setVisitWord(a: usize, v: u64): void {
+  // SAFETY: as `visitWord`.
+  unsafe {
+    addressStore<u64>(a, v);
+  }
+}

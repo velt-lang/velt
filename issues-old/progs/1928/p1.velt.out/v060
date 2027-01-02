@@ -1,0 +1,2 @@
+p1.velt:2:55: error: no method named `shout` found for type `S`
+exit 1

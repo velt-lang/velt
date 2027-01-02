@@ -1,0 +1,1 @@
+function pick(v: any) { return v.default ?? v; } console.log(typeof pick(() => 1), pick(3), pick("s"), pick({ default: 2 }));

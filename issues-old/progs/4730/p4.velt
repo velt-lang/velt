@@ -1,0 +1,6 @@
+const r: Record<string, number> = new Proxy({ a: 1 } as Record<string, number>, {});
+console.log({ ...r });
+interface P { a: number }
+const o = { a: 1, z: 2 };
+const p: P = new Proxy(o as P, {});
+console.log(Object.keys({ ...p }));

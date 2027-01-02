@@ -1,0 +1,2 @@
+b1.velt:8:10: error: cannot infer the type of field `last` from its initializer; write `last: T = ...`
+exit 1

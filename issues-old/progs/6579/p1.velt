@@ -1,0 +1,6 @@
+const o: any = {};
+o.a = 1;
+console.log(o);
+const cnt: any = { a: 1 };
+delete cnt.a;
+console.log(cnt);

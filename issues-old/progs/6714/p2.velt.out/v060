@@ -1,0 +1,6 @@
+p2.velt:2:47: error: `??=`, `||=` and `&&=` are not supported yet on a target that calls a function
+  = note: store the index or object in a variable first: `const k = f(); m[k] ??= v;`
+
+p2.velt:2:81: error: value of type `N | null` may be null
+  = note: use `?.v` or check `!= null` first
+exit 1

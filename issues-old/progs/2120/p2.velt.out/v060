@@ -1,0 +1,6 @@
+p2.velt:1:11: error: cannot find `BigInt` in this scope
+
+p2.velt:1:51: error: cannot find `BigInt` in this scope
+
+p2.velt:1:75: error: cannot find `BigInt` in this scope
+exit 1

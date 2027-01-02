@@ -1,0 +1,16 @@
+// The result of a call through a function value passed straight to a closure that spawns its
+// parameter: `run(f())`.
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const job: Job = async () => {
+    n++;
+  };
+  const f = (): Job => job;
+  const run = (j: Job) => {
+    spawn(j());
+  };
+  run(f());
+  await sleep(10);
+  console.log(`n ${n}`);
+}

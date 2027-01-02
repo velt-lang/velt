@@ -1,0 +1,3 @@
+extend string { shout(): string { return this.toUpperCase(); } }
+function f<S extends string>(s: S): string { return s.shout(); }
+console.log(f("a"));

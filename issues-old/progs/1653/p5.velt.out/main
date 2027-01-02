@@ -1,0 +1,2 @@
+{ the: 2, constructor: 1, of: 1, toString: 1 }
+exit 0

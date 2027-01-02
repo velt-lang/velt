@@ -1,0 +1,1 @@
+try { mayThrowSyntax(); } catch (e) { console.log(e instanceof RangeError ? "range" : "other"); }

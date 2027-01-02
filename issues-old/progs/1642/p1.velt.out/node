@@ -1,0 +1,5 @@
+{ a: 1, [Symbol(s)]: 2 } 2 [ 'a' ]
+5
+3 4 true
+3
+exit 0

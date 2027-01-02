@@ -1,0 +1,2 @@
+p2.velt:2:10: error: `an indexed access type` needs an object type; found `E`
+exit 1

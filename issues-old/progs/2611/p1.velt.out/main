@@ -1,0 +1,4 @@
+false true object
+object {"a":null}
+null
+exit 0

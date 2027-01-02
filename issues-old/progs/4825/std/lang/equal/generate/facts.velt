@@ -1,0 +1,274 @@
+// velt/lang/equal/generate (internal): what the generator of `equalByContent` and
+// `equalByFields` (index.velt) reads off the model: how fields are read, which types can hold
+// themselves, how the members of a union of several number types compare.
+
+import { Model, Output, Type, Field } from "velt/generate";
+
+/** Is `name` written as `v.name` (an identifier), not `v["name"]`? */
+function isIdentifier(name: string): bool {
+  const n = name.length as i64;
+  if (n == 0) {
+    return false;
+  }
+  for (let i: i64 = 0; i < n; i++) {
+    const c = name.charCodeAt(i);
+    const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+    if (!letter && !(i > 0 && c >= 48 && c <= 57)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The expression reading field `f` of the value `v` (of model type `t`). */
+export function member(out: Output, model: Model, f: Field, v: string): string {
+  // A field an extension adds to the type's objects is read through the extension's type.
+  const holder = f.via >= 0 ? `(${v} as ${model.type(f.via).spelling})` : v;
+  return isIdentifier(f.name) ? `${holder}.${f.name}` : `${holder}[${out.literal(f.name)}]`;
+}
+
+/**
+ * Is the field out of reach of generated code: an ES private field (`#x`, private to its class
+ * as in JavaScript) or a symbol key?
+ */
+export function unreadable(f: Field): bool {
+  return (
+    f.isEsPrivate ||
+    f.name.startsWith("#") ||
+    (f.name.startsWith("[Symbol.") && f.name.endsWith("]")) ||
+    f.name.startsWith("\u{ffff}")
+  );
+}
+
+/** Is `t` compared by its fields (a class too, as `deepEqual` and `toEqual` both look into one)? */
+export function byFields(t: Type): bool {
+  return t.kind == "object" || t.kind == "struct" || t.kind == "class";
+}
+
+/**
+ * What a std type that keeps its state private (`opaque` to the model) is compared as: a bigint
+ * (velt/math's `BigInt`) by its value, `===` (#1088); a typed array by its elements; "" for any
+ * other.
+ */
+export function opaqueKind(t: Type): string {
+  if (t.kind != "opaque") {
+    return "";
+  }
+  const q = t.qualifiedName;
+  if (q == "std/math/bigint::BigInt") {
+    return "bigint";
+  }
+  return q.startsWith("std/lang/typed_array/") && q.endsWith("Array") ? "typed" : "";
+}
+
+/** The types whose values a comparison of a `t` compares by content. */
+function parts(model: Model, t: Type): i64[] {
+  const k = t.kind;
+  if (k == "object" || k == "struct" || k == "class") {
+    const out: i64[] = [];
+    for (const f of t.fields) {
+      if (!unreadable(f)) {
+        out.push(f.type);
+      }
+    }
+    for (const s of t.subclasses) {
+      out.push(s);
+    }
+    return out;
+  }
+  if (k == "union") {
+    return t.arms;
+  }
+  if (k == "array" || k == "tuple" || k == "option" || k == "map") {
+    return t.args;
+  }
+  if (k == "record" || k == "set") {
+    return t.args;
+  }
+  return [];
+}
+
+/**
+ * Can a value of type `t` hold another value of its own type through the parts the comparison
+ * follows? Only such values can hold themselves, so only they are compared under the cycle
+ * guard.
+ */
+export function canHoldItself(model: Model, t: Type): bool {
+  const seen: i64[] = [];
+  const work: i64[] = parts(model, t).slice();
+  while (work.length > 0) {
+    const id = work.pop()!;
+    if (id == t.id) {
+      return true;
+    }
+    if (!seen.includes(id)) {
+      seen.push(id);
+      for (const p of parts(model, model.type(id))) {
+        work.push(p);
+      }
+    }
+  }
+  return false;
+}
+
+/** Is class `s` class `c` or one that extends it? */
+export function extendsClass(model: Model, s: i64, c: i64): bool {
+  let at = s;
+  while (at >= 0) {
+    if (at == c) {
+      return true;
+    }
+    at = model.type(at).base;
+  }
+  return false;
+}
+
+/**
+ * How a number member of a union holds its number: `f` (a float), `i` (a signed integer), `u`
+ * (an unsigned one), or "" for a member that is no number. A numeric literal type is a member
+ * holding its constant.
+ */
+export function numberClass(t: Type): string {
+  if (t.kind == "number") {
+    if (t.repr.startsWith("f")) {
+      return "f";
+    }
+    return t.repr.startsWith("u") ? "u" : "i";
+  }
+  if (t.kind == "literal") {
+    const s = t.literal;
+    if (s.length == 0 || s.startsWith("\"") || s == "true" || s == "false") {
+      return "";
+    }
+    for (let i: i64 = 0; i < (s.length as i64); i++) {
+      const c = s.charCodeAt(i);
+      if (!(c == 45 || (c >= 48 && c <= 57))) {
+        return "f";
+      }
+    }
+    return "i";
+  }
+  return "";
+}
+
+/**
+ * Whether two values of number members of a union, `x` (class `cx`) and `y` (class `cy`),
+ * hold the same number, exactly, telling `-0` from `0` as `Object.is` does (Node's
+ * `util.isDeepStrictEqual` and `toEqual` both do).
+ */
+export function numbersEqual(cx: string, x: string, cy: string, y: string): string {
+  if (cx == "f" && cy == "f") {
+    return `floatEqual(${x} as f64, ${y} as f64, true)`;
+  }
+  if (cx == "f") {
+    return numbersEqual(cy, y, cx, x);
+  }
+  if (cy == "f") {
+    return cx == "i"
+      ? `intFloatEqual(${x} as i64, ${y} as f64, true)`
+      : `uintFloatEqual(${x} as u64, ${y} as f64, true)`;
+  }
+  if (cx == cy) {
+    const r = cx == "i" ? "i64" : "u64";
+    return `(${x} as ${r}) == (${y} as ${r})`;
+  }
+  return cx == "i"
+    ? `intUintEqual(${x} as i64, ${y} as u64)`
+    : `intUintEqual(${y} as i64, ${x} as u64)`;
+}
+
+/**
+ * Whether optional field `name` is present in both `a` and `b` or in neither: a field left out
+ * differs from one set to `undefined` (`"a" in x`), in `util.isDeepStrictEqual` and here in
+ * `toEqual` too (Vitest's ignores `undefined` members).
+ */
+export function presence(out: Output, name: string, a: string, b: string): string {
+  const key = out.literal(name);
+  return `((${key} in ${a}) == (${key} in ${b}))`;
+}
+
+/**
+ * May field `f` of `t` be left unset by a constructor that lets `this` escape before assigning it
+ * (the language's unset fields, #4226)? Only a class's field of a type without an empty value: a
+ * class instance, a `Map`, a function or an interface value (an interface, `object` or `Function`,
+ * the model's `interface` kind; #4273). The code compares such a field with `fieldLeftUnset`,
+ * which is a constant `false` where no constructor leaves it unset.
+ */
+export function mayBeLeftUnset(model: Model, t: Type, f: Field): bool {
+  // A class's getters aren't fields of the model (only an object literal type's are), so each
+  // field here is a slot.
+  if (t.kind != "class") {
+    return false;
+  }
+  const k = model.type(f.type).kind;
+  return k == "class" || k == "map" || k == "function" || k == "interface";
+}
+
+/**
+ * Compares a field a constructor may leave unset (`mayBeLeftUnset`): read, it is `undefined`
+ * while unset, as in JavaScript, so two unset fields are equal and an unset one equals no set one;
+ * two set ones compare as `c`. `fieldLeftUnset` is a constant `false` where no constructor leaves
+ * the field unset, so the test folds away.
+ */
+export function unsetOr(xa: string, xb: string, c: string): string {
+  const ua = `fieldLeftUnset(${xa})`;
+  const ub = `fieldLeftUnset(${xb})`;
+  return `(!(${ua} || ${ub}) ? ${c} : (${ua} == ${ub}))`;
+}
+
+/** Is `t` an object or struct of a few plain fields (numbers, strings, booleans, enums)? */
+export function inlineable(model: Model, t: Type): bool {
+  if (!(t.kind == "object" || t.kind == "struct") || t.fields.length > 8) {
+    return false;
+  }
+  for (const fld of t.fields) {
+    const ft = model.type(fld.type);
+    const plain =
+      ft.kind == "number" || ft.kind == "string" || ft.kind == "boolean" || ft.kind == "enum";
+    if (!plain || fld.optional || unreadable(fld) || fld.isGetter) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The type two members `x` and `y` of a union compare as when they may hold one object (#5379):
+ * the base class of two related classes, whose comparison goes by the objects' own class, or
+ * the interface of the two, compared by what it holds. -1 when they hold no common object.
+ */
+export function comparedAs(model: Model, x: i64, y: i64): i64 {
+  const a = model.type(x);
+  const b = model.type(y);
+  if (a.kind == "class" && b.kind == "class") {
+    return extendsClass(model, x, y) ? y : extendsClass(model, y, x) ? x : -1;
+  }
+  if (a.kind == "interface" && (b.kind == "interface" || b.kind == "class" || b.kind == "object")) {
+    return x;
+  }
+  return b.kind == "interface" && (a.kind == "class" || a.kind == "object") ? y : -1;
+}
+
+/**
+ * The comparison of two objects of which one has keys its type lacks: as the `any` they convert to,
+ * which lists them.
+ */
+export function keptKeysEqual(a: string, b: string, deep: bool): string {
+  const any = `equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep ? "true" : "false"})`;
+  return `if (keepsKeys(${a}) || keepsKeys(${b})) { return ${any}; }`;
+}
+
+/**
+ * The condition under which `a` or `b`, of class type `t`, is an instance of a generic subclass whose
+ * type arguments `t` doesn't give, "" when there is none: what it holds is read as an `any`.
+ */
+export function genericTest(model: Model, t: Type, a: string, b: string): string {
+  const tests: string[] = [];
+  for (const id of t.genericSubclasses) {
+    const g = model.type(id);
+    if (g.privateField.length == 0) {
+      tests.push(`${a} instanceof ${g.spelling} || ${b} instanceof ${g.spelling}`);
+    }
+  }
+  return tests.join(" || ");
+}

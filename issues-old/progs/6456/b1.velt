@@ -1,0 +1,10 @@
+type One = { many: false; value: string };
+type Many = { many: true; value: string[] };
+
+function Pick(p: One | Many): JSX.Element {
+  return <p>picked</p>;
+}
+
+const called = Pick({ many: true, value: ["a"] });
+const written = <Pick many={true} value={["a"]} />;
+console.log(called !== null, written !== null);

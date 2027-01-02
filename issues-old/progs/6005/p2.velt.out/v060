@@ -1,0 +1,2 @@
+p2.velt:1:17: error: expected `}`, found `[`
+exit 1

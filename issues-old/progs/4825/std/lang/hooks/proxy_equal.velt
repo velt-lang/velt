@@ -1,0 +1,121 @@
+// velt/lang/hooks (internal): deep equality of a pair where one side is a proxy, as Node's
+// `util.isDeepStrictEqual` compares it (#4274): through the proxy's traps, so a proxy with none
+// compares as its target. std/lang/equal/generated.velt's `equalDynamic` calls it by role
+// (`deep_eq_proxy`), and only in a program that makes a proxy (`stdUsed("proxy")`, the `Proxy`
+// constructor's), so other programs neither load nor test for it. That is `deepEqual` of `any`
+// values; `toEqual` compares an `any` by identity (std/lang/equal/generate), and reaches this
+// only for an interface value holding a proxy (`deep`).
+//
+// Node first compares the prototypes. Velt's handlers have no `getPrototypeOf` trap, so a proxy's
+// prototype is its target's, through proxies of proxies; what Velt compares for it is the
+// runtime type, as for any value (`equalDynamic`). A built-in whose state is in internal slots
+// (a `Map`, `Set`, `Date`, `RegExp`, error, typed array, `ArrayBuffer`, `DataView`, `Buffer` or
+// function)
+// compares by that state only with its own kind: a proxy of one is none of those to Node, so it
+// differs from the built-in itself (two such proxies compare as objects). Then come the own
+// enumerable keys, which `Object.keys` lists through the `ownKeys` and
+// `getOwnPropertyDescriptor` traps, each value read through the `get` trap (an array target's
+// keys are its indices).
+//
+// A trap that throws: `deepEqual` declares no error, so the error ends the program with its
+// message (`Uncaught Error: …`), where Node passes it to `deepEqual`'s caller.
+
+import { Set } from "velt/collections/set";
+import { Proxy } from "velt/lang/proxy";
+import { equalAny } from "velt/lang/equal/generated";
+import { PROXY_TARGET } from "velt/lang/hooks/keys";
+import { anyReflectInfo } from "velt/lang/intrinsics";
+import { ArrayBuffer } from "velt/lang/typed_array/core";
+import { BufferView } from "velt/lang/typed_array/buffer_view";
+
+/** `a` and `b` (one or both a proxy) deeply equal (`deep`: by `toEqual`'s rules). */
+export function deepEqProxy(a: any, b: any, deep: bool): bool {
+  if (a === b) {
+    return true;
+  }
+  const t = targetType(a);
+  if (t != targetType(b)) {
+    return false;
+  }
+  // A proxy of a function is a function, and functions compare by identity.
+  if (t.startsWith("function|")) {
+    return false;
+  }
+  if (a instanceof Proxy != b instanceof Proxy && slotted(a)) {
+    return false;
+  }
+  // As Node: the same own enumerable keys, each value equal. `b`'s keys go into a `Map` once
+  // (the prelude's, no module to load), not `Object.hasOwn` per key: that would throw what a
+  // `getOwnPropertyDescriptor` trap throws, an error the generated `equalByContent` can't declare.
+  const ka = Object.keys(a);
+  const kb = new Map<string, bool>();
+  for (const k of Object.keys(b)) {
+    kb.set(k, true);
+  }
+  if (ka.length != kb.size) {
+    return false;
+  }
+  for (const k of ka) {
+    if (!kb.has(k) || !same(a[k], b[k], deep)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * What stands for the prototype of `v`, or of the target of the proxy `v` is, through proxies of
+ * proxies: its runtime type (`kind|repr|name`, as `equalDynamic` compares), an array's and an
+ * object's without their element and field types, since Node's arrays share one prototype, and
+ * so do its plain objects.
+ */
+function targetType(v: any): string {
+  if (v instanceof Proxy) {
+    return targetType(v[PROXY_TARGET]());
+  }
+  const info = anyReflectInfo(v);
+  const kind = info.slice(0, info.indexOf("|"));
+  if (kind == "array" || kind == "tuple") {
+    return "array";
+  }
+  if (kind == "object" || kind == "record") {
+    return "object";
+  }
+  const repr = info.indexOf("|", info.indexOf("|") + 1);
+  return info.slice(0, info.indexOf("|", repr + 1));
+}
+
+/**
+ * Is `v`, or the target of the proxy `v` is, a built-in Node compares by its internal slots (a
+ * `Map`, `Set`, `Date`, `RegExp`, error, typed array, `DataView` or `ArrayBuffer`, or an instance
+ * of a class extending one), a `Buffer` (a byte array, `u8[]`) or a function? By the class chain (`instanceof`), so a
+ * program's own class that only shares a name with one is not. A `RegExp` by its reflected type
+ * instead (below), so a program's subclass of `RegExp` is not taken for one.
+ */
+function slotted(v: any): bool {
+  if (v instanceof Proxy) {
+    return slotted(v[PROXY_TARGET]());
+  }
+  if (v instanceof Error || v instanceof Map || v instanceof Set || v instanceof Date) {
+    return true;
+  }
+  if (v instanceof BufferView || v instanceof ArrayBuffer) {
+    return true;
+  }
+  const info = anyReflectInfo(v);
+  // A `RegExp`, told from a program's own class of that name by the hooks std's declares (a
+  // `toString` and Node's custom inspect), so the regex module isn't loaded to test for it.
+  if (
+    info.startsWith("class||RegExp|") && info.indexOf("Symbol(nodejs.util.inspect.custom)") >= 0
+  ) {
+    return true;
+  }
+  // A function, and a `Buffer`: Velt's buffers are byte arrays (`u8[]`, std/prelude/bytes.velt),
+  // so a proxy of any `u8[]` differs from it (in Node a plain array's proxy equals the array).
+  return info.startsWith("function|") || info.startsWith("array||u8[]|");
+}
+
+/** Two values read through the proxies, compared as the rest of the comparison does. */
+function same(x: any, y: any, deep: bool): bool {
+  return equalAny(x, y, deep);
+}

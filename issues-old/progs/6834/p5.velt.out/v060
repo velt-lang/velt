@@ -1,0 +1,2 @@
+p5.velt:1:14: error: static fields must be initialized
+exit 1

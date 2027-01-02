@@ -1,0 +1,16 @@
+p1.velt:8:48: error: cannot move `x` here: `x.c` is already borrowed by this call
+  --> p1.velt:8:41: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+p1.velt:9:48: error: cannot move `cs` here: `cs[..]` is already borrowed by this call
+  --> p1.velt:9:39: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+p1.velt:10:63: error: cannot move `c` here: it is already borrowed by this call
+  --> p1.velt:10:58: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+p1.velt:11:54: error: cannot move `c` here: it is already borrowed by this call
+  --> p1.velt:11:49: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

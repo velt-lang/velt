@@ -1,0 +1,17 @@
+MyURL {
+  rec: UrlRecord {
+    scheme: 'https',
+    username: '',
+    password: '',
+    hasHost: true,
+    host: 'a',
+    port: '',
+    path: '/',
+    opaque: false,
+    hasQuery: false,
+    query: '',
+    hasFragment: false,
+    fragment: ''
+  }
+}
+exit 0

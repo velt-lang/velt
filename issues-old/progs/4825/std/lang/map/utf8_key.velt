@@ -1,0 +1,43 @@
+// velt/lang/map (internal): a string key's hash and equality computed from its UTF-8 bytes in an
+// array, for `Map<string, V>`'s `getUtf8`, `hasUtf8` and `setUtf8` (std/prelude/map_utf8.velt),
+// which look a key up without making a string.
+//
+// `utf8KeyHash` is the hash string keys are stored under (`strHash`, std/lang/hooks/str_key.velt,
+// and velt_codegen_llvm `strings.rs`'s inline copy for short strings), over the same words;
+// utf8_key.test.velt compares them.
+
+import { arrayReadAddress, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { hashAt, hashBySecretAt, tailWord, wordAt } from "velt/lang/hooks/str_key";
+
+/** The hash of the string whose UTF-8 bytes are `b` (what its string key is stored under). */
+export function utf8KeyHash(b: readonly u8[]): u64 {
+  // SAFETY: `b` is neither grown nor dropped while its bytes are read.
+  return unsafe { hashAt(arrayReadAddress(b), b.length) };
+}
+
+/** `strHashBySecret` of the string whose UTF-8 bytes are `b`. */
+export function utf8KeyHashBySecret(b: readonly u8[], secret: u64): u64 {
+  // SAFETY: `b` is neither grown nor dropped while its bytes are read.
+  return unsafe { hashBySecretAt(arrayReadAddress(b), b.length, secret) };
+}
+
+/** Whether the string `s` is the text whose UTF-8 bytes are `b` (string keys compare by bytes). */
+export function utf8KeyEquals(s: string, b: readonly u8[]): bool {
+  const n = b.length;
+  if (strByteLen(s) != n) {
+    return false;
+  }
+  const sa = strDataAddress(s);
+  // SAFETY: `b` is neither grown nor dropped while its bytes are read.
+  const ba = unsafe { arrayReadAddress(b) };
+  let i: usize = 0;
+  while (i + 8 <= n) {
+    // SAFETY: bytes `i` to `i + 7` are inside both, which have `n` bytes.
+    if (unsafe { wordAt(sa + i) } != unsafe { wordAt(ba + i) }) {
+      return false;
+    }
+    i += 8;
+  }
+  // SAFETY: the last `n - i` bytes of both.
+  return i == n || unsafe { tailWord(sa + i, n - i) } == unsafe { tailWord(ba + i, n - i) };
+}

@@ -1,0 +1,9 @@
+import { catchPanic } from "velt/task";
+async function boom(): Promise<string> { await sleep(1); panic("boom"); }
+async function main() {
+  try {
+    const r = await catchPanic((): Promise<any> => boom());
+    console.log("no", r);
+  } catch (e) { console.log("caught 1"); }
+}
+main();

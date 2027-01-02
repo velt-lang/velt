@@ -1,0 +1,5 @@
+type T = { next: { name: string } };
+const seen: string[] = [];
+const x = new Proxy<T>({ next: { name: "a" } }, { get(t, k) { seen.push(String(k)); return Reflect.get(t, k); } });
+x.next.name += "c";
+console.log(seen.join());

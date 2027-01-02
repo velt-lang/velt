@@ -1,0 +1,4 @@
+async function work(): Promise<number> { await sleep(20); const a: number[] = []; if (a.length === 0) throw new Error("boom"); return 1; }
+async function w(p: Promise<number>, n: number) { try { await p; } catch (e) { console.log("caught", n); } }
+const p = work();
+await Promise.all([w(p, 1), w(p, 2)]);

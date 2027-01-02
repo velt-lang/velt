@@ -1,0 +1,4 @@
+p1.velt:2:13: error: spread arguments (`f(...xs)`) are not supported yet
+
+p1.velt:4:18: error: spread arguments (`f(...xs)`) are not supported yet
+exit 1

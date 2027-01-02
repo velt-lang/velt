@@ -1,0 +1,14 @@
+class Owner { items: C[] = []; }
+class C {
+  id: number; owner: Owner;
+  constructor(id: number, owner: Owner) { this.id = id; this.owner = owner; }
+  [Symbol.dispose]() {}
+}
+function main() {
+  const o = new Owner();
+  const lock = new RwLock<{ items: C[] }>({ items: [] });
+  lock.write((x) => { x.items.push(new C(200, o)); x.items = []; });
+  o.items = [];
+  console.log("end");
+}
+main();

@@ -1,0 +1,7 @@
+type F = (n: i64) => i64;
+class H { f: shared<F>; constructor(f: shared<F>) { this.f = f; } }
+const h = new H(shared((x: i64): i64 => x + 1));
+h.f(1);    // error: no method named `f` found for type `H`
+(h.f)(1);  // the same error
+const g = h.f;
+g(1);      // works

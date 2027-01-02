@@ -1,0 +1,10 @@
+{
+  x: {
+    y: DataView {
+      [byteLength]: 4,
+      [byteOffset]: 0,
+      [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 }
+    }
+  }
+}
+exit 0

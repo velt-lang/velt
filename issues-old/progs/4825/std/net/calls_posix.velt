@@ -1,0 +1,102 @@
+// velt/net (internal): the C library's socket functions velt/net's sockets on the reactor of the
+// executor in Velt call (std/net/fd_socket.velt, fd_io.velt, fd_addr.velt and std/lang/hooks/
+// sched_io_write.velt; `#net-calls`), as macOS and Linux declare them. Windows' Winsock differs
+// in its types (a `SOCKET` is a handle, results are `int`s), names (`closesocket`) and errors:
+// std/net/calls_win32.velt gives the same names there.
+//
+// Pointers are `Ptr`s and integers the C types', as the headers declare them: `velt native
+// headers --std` checks this file against them (crates/veltc/src/native/headers/std_check.rs).
+// One C symbol has one signature in a program, so a program's own declarations of these symbols
+// match. `socklen_t` is an unsigned 32-bit integer on macOS and Linux.
+
+import { StrBytes } from "velt/ffi/str_bytes";
+import { Ptr } from "velt/ffi/ptr";
+
+/** C's `struct sockaddr`: velt/net passes the addresses of the ones it lays out. */
+export declare c type sockaddr;
+/** C's `struct addrinfo`: `getaddrinfo`'s results, which velt/net reads and frees. */
+export declare c type addrinfo;
+
+export declare c("c") function socket(family: i32, kind: i32, protocol: i32): i32;
+export declare c("c") function connect$net(fd: i32, addr: Ptr<sockaddr> | null, len: u32): i32;
+export declare c("c") function bind(fd: i32, addr: Ptr<sockaddr> | null, len: u32): i32;
+export declare c("c") function listen(fd: i32, backlog: i32): i32;
+export declare c("c") function getsockopt(
+  fd: i32,
+  level: i32,
+  name: i32,
+  value: Ptr<u8> | null,
+  len: Ptr<u32> | null,
+): i32;
+export declare c("c") function setsockopt(
+  fd: i32,
+  level: i32,
+  name: i32,
+  value: Ptr<u8> | null,
+  len: u32,
+): i32;
+export declare c("c") function getsockname(
+  fd: i32,
+  addr: Ptr<sockaddr> | null,
+  len: Ptr<u32> | null,
+): i32;
+export declare c("c") function getpeername(
+  fd: i32,
+  addr: Ptr<sockaddr> | null,
+  len: Ptr<u32> | null,
+): i32;
+/** The message of `errno` `e` (a NUL-terminated text the caller doesn't free). */
+export declare c("c") function strerror(e: i32): Ptr<u8>;
+export declare c("c") function close$net(fd: i32): i32;
+export declare c("c") function close$io(fd: i32): i32;
+export declare c("c") function recv$net(fd: i32, buf: Ptr<u8> | null, n: usize, flags: i32): isize;
+export declare c("c") function send$io(fd: i32, buf: Ptr<u8> | null, n: usize, flags: i32): isize;
+/** A datagram's receive and send (UDP sockets: std/net/udp/udp_sched.velt). */
+export declare c("c") function recvfrom$net(
+  fd: i32,
+  buf: Ptr<u8> | null,
+  n: usize,
+  flags: i32,
+  addr: Ptr<sockaddr> | null,
+  len: Ptr<u32> | null,
+): isize;
+export declare c("c") function sendto$net(
+  fd: i32,
+  buf: Ptr<u8> | null,
+  n: usize,
+  flags: i32,
+  addr: Ptr<sockaddr> | null,
+  len: u32,
+): isize;
+export declare c("c") function shutdown$net(fd: i32, how: i32): i32;
+export declare c("c") function shutdown$io(fd: i32, how: i32): i32;
+/** A limit of the system's by its `_SC_*` name (std/net/fd_linger.velt). */
+export declare c("c") function sysconf$net(name: i32): i64;
+/** A pipe's read (a child process's: std/process/child/child_sched.velt). */
+export declare c("c") function read$net(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function memmove$text(dst: Ptr<u8> | null, src: StrBytes, n: usize): Ptr<u8> | null;
+
+/** Copies a string's bytes to an address. */
+export function bcopy$text(src: StrBytes, dst: Ptr<u8> | null, n: usize): void {
+  // SAFETY: the caller's destination holds `n` bytes, the string as many.
+  unsafe {
+    memmove$text(dst, src, n);
+  }
+}
+
+export declare c("c") function freeaddrinfo(ai: Ptr<addrinfo> | null): void;
+
+/**
+ * Is `getaddrinfo`'s failure an OS error, worded as one? No: an `EAI_*` code, which Rust words
+ * "failed to lookup address information: …".
+ */
+export const GAI_OS_ERROR: bool = false;
+
+/** The message of `getaddrinfo`'s failure `e` (a NUL-terminated text the caller doesn't free). */
+export declare c("c") function gai_strerror(e: i32): Ptr<u8>;
+export declare c("c") function inet_ntop(
+  family: i32,
+  src: Ptr<u8> | null,
+  dst: Ptr<u8> | null,
+  size: u32,
+): Ptr<u8> | null;

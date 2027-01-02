@@ -1,0 +1,8 @@
+p1.velt:1:45: error: `JSON.parse(text, reviver)` is not supported yet: it needs `any` to have its JavaScript meaning (#924)
+  = note: parse the document as a `JsonValue` and revive that: `JSON.parseValue(text).revive((key: string, v: JsonValue) => …)`
+  = note: `JSON.parse`'s second argument is its options (`{ maxDepth, comments, trailingCommas }`)
+
+p1.velt:2:53: error: the value parameter of a callback of `JSON.stringify` must be written `v: JsonValue` (#924)
+  = note: the callback gets each value as a `JsonValue`, not as a JavaScript value: `typeof`, arithmetic and comparisons on it would not do what they do in Node until `any` has its JavaScript meaning (#924)
+  = note: write `(key, v: JsonValue) => …` and read the value with `v.isNumber()`, `v.asNumber()` and the other `JsonValue` methods
+exit 1

@@ -1,0 +1,79 @@
+// velt/process (internal): standard input: `Stdin` (for its `isTTY`), `stdin`, and reading it by
+// lines or whole, as text or bytes (`readLine`, `lines`, `readAll`, `readAllBytes` and their
+// `*Sync` twins), over std's read-ahead buffer (std/process/stdin_buffer.velt).
+
+import { IoError } from "velt/io/error";
+import { isatty } from "velt/process/tty";
+import { StdinRead, readAll as readRest, readLine as readNextLine } from "./stdin_buffer";
+import { stdinReadAll, stdinReadLine } from "#process-rt";
+
+/** The line `r` holds, or null at the end of input; throws the error it ended on. */
+function lineOf(r: StdinRead): string | null {
+  if (r.error !== null) {
+    throw r.error;
+  }
+  return r.eof ? null : r.text;
+}
+
+/** `r` as read whole; throws the error it ended on. */
+function whole(r: StdinRead): StdinRead {
+  if (r.error !== null) {
+    throw r.error;
+  }
+  return r;
+}
+
+/** Standard input, for its `isTTY` (read it with `readLine`, `lines` or `readAll`). */
+export struct Stdin {
+  /** Whether standard input is a terminal (Node's `process.stdin.isTTY`). Cached. */
+  get isTTY(): bool {
+    return isatty(0);
+  }
+}
+
+/** Standard input (for `stdin.isTTY`). */
+export const stdin: Stdin = {};
+
+/** The next line without its "\n" / "\r\n", or null at end of input. */
+export async function readLine(): Promise<string | null> {
+  return lineOf(await stdinReadLine());
+}
+
+/** The remaining lines, as `readLine` reads them: `for await (const line of lines())`. */
+export async function* lines(): AsyncGenerator<string> {
+  while (true) {
+    const r = await stdinReadLine();
+    if (r.eof) {
+      return;
+    }
+    if (r.error !== null) {
+      throw r.error;
+    }
+    yield r.text;
+  }
+}
+
+/** `readLine` that blocks the calling thread. */
+export function readLineSync(): string | null {
+  return lineOf(readNextLine());
+}
+
+/** Everything left on standard input. */
+export async function readAll(): Promise<string> {
+  return whole(await stdinReadAll(true)).text;
+}
+
+/** `readAll` that blocks the calling thread. */
+export function readAllSync(): string {
+  return whole(readRest(true)).text;
+}
+
+/** Everything left on standard input, as raw bytes. */
+export async function readAllBytes(): Promise<u8[]> {
+  return whole(await stdinReadAll(false)).bytes;
+}
+
+/** `readAllBytes` that blocks the calling thread. */
+export function readAllBytesSync(): u8[] {
+  return whole(readRest(false)).bytes;
+}

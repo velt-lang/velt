@@ -1,0 +1,6 @@
+class X { v = 1; }
+class Pair { a: X; b: X; constructor(a: X, b: X) { this.a = a; this.b = b; } }
+const x = new X();
+const q = new Pair(x, x).clone();
+const r = [x, x].clone();
+console.log(q.a === q.b, r[0] === r[1]);

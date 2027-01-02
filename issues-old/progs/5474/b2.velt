@@ -1,0 +1,8 @@
+function run(f: (r: R) => string, r: R): string {
+  return f(r);
+}
+try {
+  run((r) => String(r.b), failing); // `failing`: a proxy whose `get` trap throws
+} catch (e) {
+  console.log((e as Error).message);
+}

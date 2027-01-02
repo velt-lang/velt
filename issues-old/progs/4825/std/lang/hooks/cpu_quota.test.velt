@@ -1,0 +1,118 @@
+// velt/lang/hooks (tests): the parsing behind the default worker count's limits (cpu_quota.velt,
+// #4562): the cgroup line of `/proc/self/cgroup` (v2, v1's `cpu` controller, a hybrid system's),
+// cgroup v2's `cpu.max`, a quota over its period rounded up, and a Windows job's CPU rate cap.
+import { describe, expect, it } from "velt/test";
+import { addressStore, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import * as cq from "./cpu_quota";
+import * as m from "./sched_mem";
+
+/** `s` in a block of its own, NUL-ended: its address (freed by `free`). */
+function text(s: string): usize {
+  const n = strByteLen(s);
+  const b = m.zeroed(n + 1);
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: inside the block.
+    unsafe {
+      addressStore<u8>(b + i, strByteAt(s, i as u64));
+    }
+  }
+  return b;
+}
+
+function free(b: usize, s: string): void {
+  m.release(b, strByteLen(s) + 1);
+}
+
+/** The path `groupPath` finds in `s` (v2 or v1), up to the line's end; null without one. */
+function pathIn(s: string, v2: boolean): string | null {
+  const b = text(s);
+  const at = cq.groupPath(b, strByteLen(s), v2);
+  let out: string | null = null;
+  if (at >= 0) {
+    let end = at as usize;
+    while (end < strByteLen(s) && cq.byte(b, end) !== 10) {
+      end++;
+    }
+    out = s.slice(at as i64, end as i64);
+  }
+  free(b, s);
+  return out;
+}
+
+/** The hierarchy `cq.hierarchy` picks for `/proc/self/cgroup` text `s`. */
+function hierarchyOf(s: string): u32 {
+  const b = text(s);
+  const h = cq.hierarchy(b, strByteLen(s));
+  free(b, s);
+  return h;
+}
+
+/** The cores of `cpu.max` text `s`. */
+function maxOf(s: string): usize {
+  const b = text(s);
+  const n = cq.maxQuota(b, strByteLen(s));
+  free(b, s);
+  return n;
+}
+
+describe("velt/lang/hooks the default worker count's cgroup limits", () => {
+  it("finds the process's cgroup path", () => {
+    expect(pathIn("0::/user.slice/app.scope\n", true)).toBe("/user.slice/app.scope");
+    expect(pathIn("0::/\n", true)).toBe("/");
+    // A hybrid system: v1 controllers, then the v2 line last.
+    const hybrid = "12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n0::/init.scope\n";
+    expect(pathIn(hybrid, true)).toBe("/init.scope");
+    expect(pathIn(hybrid, false)).toBe("/docker/abc");
+    // v1 only: `cpu` alone or among others, not `cpuset` or `cpuacct` alone.
+    expect(pathIn("3:cpuset:/a\n2:cpuacct:/b\n1:cpu:/c\n", false)).toBe("/c");
+    expect(pathIn("3:cpuset:/a\n2:cpuacct:/b\n", false)).toBe(null);
+    expect(pathIn("3:cpuset:/a\n", true)).toBe(null);
+    // Without a trailing newline.
+    expect(pathIn("0::/x", true)).toBe("/x");
+  });
+
+  it("reads cgroup v2's cpu.max, rounded up", () => {
+    expect(maxOf("200000 100000\n")).toBe(2);
+    expect(maxOf("150000 100000\n")).toBe(2);
+    expect(maxOf("50000 100000\n")).toBe(1);
+    expect(maxOf("max 100000\n")).toBe(0);
+    expect(maxOf("garbage")).toBe(0);
+    expect(maxOf("100000")).toBe(0);
+  });
+
+  it("divides v1's quota by its period, rounded up; -1 is none", () => {
+    expect(cq.cores(400000, 100000)).toBe(4);
+    expect(cq.cores(250000, 100000)).toBe(3);
+    expect(cq.cores(-1, 100000)).toBe(0);
+    expect(cq.cores(100000, 0)).toBe(0);
+  });
+
+  it("reads the quota from v1's cpu controller when the process has one, else from v2", () => {
+    const hybrid = "12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n0::/init.scope\n";
+    expect(hierarchyOf(hybrid)).toBe(cq.V1_CPU);
+    expect(hierarchyOf("1:cpu:/c\n")).toBe(cq.V1_CPU);
+    // A hybrid host whose v1 hierarchies leave the cpu controller to v2.
+    expect(hierarchyOf("4:memory:/docker/abc\n0::/init.scope\n")).toBe(cq.V2_CPU);
+    expect(hierarchyOf("0::/\n")).toBe(cq.V2_CPU);
+    expect(hierarchyOf("3:cpuset:/a\n")).toBe(cq.NO_CPU);
+    expect(hierarchyOf("")).toBe(cq.NO_CPU);
+  });
+});
+
+describe("velt/lang/hooks the default worker count's Windows job cap", () => {
+  it("counts a hard cap of every processor's time, rounded up", () => {
+    // On and a hard cap: 25% of 16 processors.
+    expect(cq.rateCores(0x5, 2500, 16)).toBe(4);
+    expect(cq.rateCores(0x5, 2600, 16)).toBe(5);
+    // Not a hard cap, by weight, off, or all of it: no cap.
+    expect(cq.rateCores(0x1, 2500, 16)).toBe(0);
+    expect(cq.rateCores(0x7, 2500, 16)).toBe(0);
+    expect(cq.rateCores(0x4, 2500, 16)).toBe(0);
+    expect(cq.rateCores(0x5, 10000, 16)).toBe(0);
+    // Minimum and maximum rates (never together with a hard cap): the maximum, the high half, caps;
+    // the rate itself is then a weight, not a cap.
+    expect(cq.rateCores(0x11, (5000 << 16) | 1000, 8)).toBe(4);
+    expect(cq.rateCores(0x11, (10000 << 16) | 1000, 8)).toBe(0);
+    expect(cq.rateCores(0x10, (5000 << 16) | 1000, 8)).toBe(0);
+  });
+});

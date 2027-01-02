@@ -1,0 +1,6 @@
+const s: any = "x";
+const m: any = Symbol("m");
+s.padEnd(3, m);    // Velt: "xSy"
+s.includes(m);     // Velt: false
+s.indexOf(m);      // Velt: -1
+s.startsWith(m);   // Velt: false

@@ -1,0 +1,5 @@
+interface I { [Symbol.dispose](): void; }
+class C implements I { [Symbol.dispose]() { console.log("disposed"); } }
+function make(): I { return new C(); }
+function main() { using d: I = make(); console.log("body"); }
+main();

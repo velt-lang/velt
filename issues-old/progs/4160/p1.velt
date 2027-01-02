@@ -1,0 +1,6 @@
+const pool: S[] = [];
+class S { self: S | null = null; constructor(public id: number) {}
+  [Symbol.dispose]() { console.log("S dispose " + this.id); pool.push(this.self!); this.self = null; } }
+function make(i: number): S { const s = new S(i); s.self = s; return s; }
+function main() { for (let i = 0; i < 3; i++) { using d = make(i); } console.log("pool", pool.length); }
+main();

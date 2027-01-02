@@ -1,0 +1,8 @@
+interface Counter { n: number; label?: string; tag?: string }
+const p: Counter = new Proxy({ n: 3, tag: "x" } as Counter, {});
+console.log({ ...p });
+p.label = "y";
+console.log({ ...p, n: 4 }, JSON.stringify(p));
+delete p.tag;
+console.log(p, Object.keys({ ...p }));
+for (const k in p) console.log(k);

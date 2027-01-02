@@ -1,0 +1,19 @@
+class Tagged extends DataView {
+  tag = "t";
+  constructor(b: ArrayBuffer) { super(b); }
+}
+class Bag extends Set<string> {
+  owner: string = "me";
+}
+const b1 = new ArrayBuffer(2);
+const b2 = new ArrayBuffer(2);
+new DataView(b2).setUint8(0, 1);
+const x = new Tagged(b1);
+const y = new Tagged(b2);
+const s1 = new Bag();
+const s2 = new Bag();
+s2.add("x");
+console.log(deepEqual(x, y));                         // (1)
+const xa: any = x, ya: any = y, sa: any = s1, sb: any = s2;
+console.log(deepEqual(xa, ya), deepEqual(sa, sb));    // (2)
+console.log(x);                                       // (3)

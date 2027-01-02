@@ -1,0 +1,4 @@
+p3.velt:1:79: error: mismatched types
+  = note: expected (string | f64)[], found string[] | f64[]
+  = note: `string[] | f64[]` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

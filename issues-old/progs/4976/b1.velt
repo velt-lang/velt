@@ -1,0 +1,2 @@
+const rows = [[(): number => 1, (): string => "x"], [(): number => 2, (): string => "y"]];
+for (const [f, g] of rows) console.log(`${f()}${g()}`);

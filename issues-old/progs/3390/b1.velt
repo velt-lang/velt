@@ -1,0 +1,4 @@
+if (here == home || here == 0 || !needsTransfer(value)) {
+  const v = here == home ? value : transfer(value);
+  openLatch(guard.with((g) => slot.with((s) => s.settle({ status: "fulfilled", value: v }))));
+}

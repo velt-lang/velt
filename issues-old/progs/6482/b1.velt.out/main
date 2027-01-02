@@ -1,0 +1,4 @@
+the value passed in: longest turn of the first thread: 7 ms
+reads a variable: longest turn of the first thread: 7 ms
+reads it, awaits, computes: longest turn of the first thread: 6 ms
+exit 0

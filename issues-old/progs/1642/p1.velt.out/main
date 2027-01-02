@@ -1,0 +1,3 @@
+p1.velt:2:101: error: mismatched types
+  = note: expected string, found symbol
+exit 1

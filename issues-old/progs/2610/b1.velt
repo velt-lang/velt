@@ -1,0 +1,7 @@
+const o = { v: undefined };
+o.v = null as any;
+console.log(o.v);       // Node: null. Velt: prints nothing
+console.log("after");   // both: after
+
+const p: { v: undefined } = { v: null as any };
+console.log(p.v);       // Node: null. Velt: prints nothing

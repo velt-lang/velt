@@ -1,0 +1,6 @@
+const o: any = { valueOf: () => 5, toString: () => "T" };
+const p: any = { a: 1, b: "x" };
+console.log(isNaN(o));            // Node: false. Velt: TypeError: the value is not a number (it is an object)
+console.log(Math.max(o, 1));      // Node: 5. Velt: the same TypeError
+console.log(new Date(o).getTime()); // Node: 5. Velt: TypeError: the value is not a string | f64 | Date
+console.log(o in p);              // Node: false (the key is "T"). Velt: TypeError: a key of this type is not supported through `any` yet (#924)

@@ -1,0 +1,3 @@
+class Box { n = 1; }
+class Svc { rw = new RwLock(new Box()); get() { return this.rw.read((c) => c.n); } }
+console.log(new Svc().get());

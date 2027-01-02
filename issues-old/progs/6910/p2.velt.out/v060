@@ -1,0 +1,7 @@
+p2.velt:4:46: error: the type `T` does not implement `{ id: f64 }`
+  = note: required by `T extends { id: f64 }` of function `id`
+
+p2.velt:6:66: error: the type `T` does not implement `HasId`
+  = note: required by `T extends HasId` of function `h`
+  = note: `HasId` has only fields: a type satisfies it by having them (id: f64)
+exit 1

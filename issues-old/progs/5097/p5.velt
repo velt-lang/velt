@@ -1,0 +1,2 @@
+const a = BigInt(5);
+const s: string = a.toI64();

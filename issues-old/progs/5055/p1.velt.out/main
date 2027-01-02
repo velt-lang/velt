@@ -1,0 +1,3 @@
+p1.velt:2:38: error: using `p` (the tuple `["a", string]`) as `readonly (string | "a")[]` is not supported yet with elements that fit two members of the union
+  = note: copy it: `[...p]`
+exit 1

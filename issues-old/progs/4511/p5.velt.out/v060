@@ -1,0 +1,4 @@
+p5.velt:2:11: error: a value of type `{ name: string }` converts to `Record<string, any>` by copying its fields, and this program writes to such a record, which the object would not see
+  --> p5.velt:3:1: written here
+  = note: build the record with the fields you need (`{ a: x.a }`)
+exit 1

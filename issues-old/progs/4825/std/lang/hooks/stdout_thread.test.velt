@@ -1,0 +1,45 @@
+// velt/lang/hooks (tests): what a thread std didn't start prints (a C library's, calling an
+// exported function) isn't lost with the thread. Such a thread calls no `threadEnd`: its end
+// publishes its buffer (stdout_buffer.velt `endThread`, through `#stdout-os`' `watchThreadExit`).
+// The thread here starts through the executor's `#sched-thread`, outside the executor.
+import { export as cExport } from "velt/ffi";
+import { exportedAddress, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { describe, expect, it } from "velt/test";
+import { startDetached } from "#sched-thread";
+import { yieldThread } from "#stdout-os";
+import * as buf from "./stdout_buffer";
+import * as shared from "./stdout_shared";
+
+const LINE = "  (printed by a thread std didn't start)\n";
+
+/** Set by the thread once it printed. */
+const PRINTED = new Atomic<bool>(false);
+
+@cExport("std_stdout_thread_test")
+function threadMain(arg: usize): usize {
+  const line = LINE;
+  buf.append(strDataAddress(line), strByteLen(line));
+  PRINTED.store(true, "release");
+  return arg;
+}
+
+/** The bytes the shared buffer holds, and the writes of it to the OS so far. */
+function published(): u64 {
+  return (shared.sharedLen() as u64) + shared.WRITES.load("relaxed") * 1000000;
+}
+
+describe("the end of a thread std didn't start", () => {
+  it("publishes what the thread printed", () => {
+    buf.flush();
+    const before = published();
+    // SAFETY: `threadMain` is `@export`ed as a thread's start function.
+    const started = startDetached(unsafe { exportedAddress(threadMain) }, 0);
+    expect(started).toBe(true);
+    const from = performance.now();
+    while (published() === before && performance.now() - from < 20000) {
+      yieldThread();
+    }
+    expect(PRINTED.load("acquire")).toBe(true);
+    expect(published() === before).toBe(false);
+  });
+});

@@ -1,0 +1,2 @@
+p1.velt:2:13: error: cannot cast `string | () => string throws Error` as `() => string throws RangeError`
+exit 1

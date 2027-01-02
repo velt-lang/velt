@@ -1,0 +1,9 @@
+const s = new Set<unknown>();
+function g() {
+  let n = 1;
+  function h() { return n; }
+  function id<T>(x: T): T { h(); return x; }
+  s.add(h);
+}
+g(); g();
+console.log(s.size);

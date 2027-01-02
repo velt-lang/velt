@@ -1,0 +1,2 @@
+panic: TypeError: spreading a proxy typed as a class or object type is not supported yet (#823) at p7.velt:4:16
+exit 101

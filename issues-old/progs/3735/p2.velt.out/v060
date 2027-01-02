@@ -1,0 +1,11 @@
+eval g
+eval h
+inspect
+%o %s I S {}
+eval i
+eval j
+eval k
+inspect
+inspect
+%O|%s I S {} I
+exit 0

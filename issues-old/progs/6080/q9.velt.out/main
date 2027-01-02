@@ -1,0 +1,2 @@
+q9.velt:1:70: error: cannot cast `Record<string, T[K]>` as `Pick<T, K>`
+exit 1

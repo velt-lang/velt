@@ -1,0 +1,7 @@
+import { Row } from "./row";
+export class One implements Row { id = 1; name(): string { return "one"; } }
+export class State { n: number = 0; text: string = ""; }
+export function last(r: Row): void {
+  const s = shared(new Mutex<State>(new State()));
+  s.with((st) => { st.n++; st.text = JSON.stringify(r); });
+}

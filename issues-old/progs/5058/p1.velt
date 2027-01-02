@@ -1,0 +1,5 @@
+interface Ref<A extends readonly unknown[], R> { (...args: A): R; __key: string; }
+function logAll<T>(xs: T[]) { for (const x of xs) console.log(typeof x); }
+const f = ((s: string): void => {}) as Ref<[string], void>;
+const xs: Ref<never, unknown>[] = [f];
+logAll(xs);

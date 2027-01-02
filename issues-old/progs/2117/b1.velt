@@ -1,0 +1,9 @@
+class B<T> {
+  constructor(public v: T) {}
+  plus(o: B<T>): B<T> { return new B<T>(o.v); }
+  [Symbol.add](o: B<T>): B<T> { return new B<T>(o.v); }
+}
+const c = new B<number>(1);
+c.plus(c);
+c.plus(c);
+const s = c + c; // fine too

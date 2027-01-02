@@ -1,0 +1,2 @@
+const plain: any = function (a: number, b: number) { return a + b; };
+try { console.log(plain(1)); } catch (e) { console.log("threw"); }

@@ -1,0 +1,101 @@
+// velt/lang/hooks (internal): the clocks of `#clock` on Windows: the performance counter
+// (`QueryPerformanceCounter`, which Node's `performance.now()` and Rust's `Instant` read) and
+// `GetSystemTimePreciseAsFileTime` for the wall clock (Rust's `SystemTime`), into this thread's
+// buffer, so a read allocates nothing.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import { CLOCK_FREQUENCY } from "./process_statics";
+
+/**
+ * Win32's `LARGE_INTEGER` and `FILETIME` (both 8 bytes). `GetSystemTimePreciseAsFileTime` takes
+ * `LPFILETIME`, a pointer to the struct by its tag (`_FILETIME`), which is the name the header
+ * check (`velt native headers --std`) takes it by.
+ */
+declare c type LARGE_INTEGER;
+declare c type _FILETIME;
+
+declare c("c") function QueryPerformanceCounter$clock(count: Ptr<LARGE_INTEGER> | null): i32;
+declare c("c") function QueryPerformanceFrequency$clock(freq: Ptr<LARGE_INTEGER> | null): i32;
+declare c("c") function GetSystemTimePreciseAsFileTime(time: Ptr<_FILETIME> | null): void;
+declare c("c") function calloc$clock(n: usize, size: usize): Ptr<u8> | null;
+
+/** 100 ns ticks from 1601-01-01 (the `FILETIME` epoch) to 1970-01-01. */
+const EPOCH_TICKS: i64 = 116444736000000000;
+
+/** This thread's 8-byte buffer (0 before its first use): from the C library, kept for its life. */
+const BUFFER = new ThreadLocal<u64>(0);
+
+/** This thread's buffer, made on first use; 0 when the C library has no memory. */
+function buffer(): usize {
+  let p = BUFFER.get() as usize;
+  if (p === 0) {
+    // SAFETY: calloc has no precondition; its result is checked.
+    const block = unsafe { calloc$clock(1, 8) };
+    if (block === null) {
+      return 0;
+    }
+    p = Ptr.addressOf(block);
+    BUFFER.set(p as u64);
+  }
+  return p;
+}
+
+/** The performance counter in nanoseconds (0 when this thread has no buffer). */
+export function monotonicNs(): u64 {
+  const p = buffer();
+  if (p === 0) {
+    return 0;
+  }
+  return counterAt(p);
+}
+
+/**
+ * The performance counter in nanoseconds, read into `p` (8 bytes, 8-aligned, the caller's for this
+ * call): no thread's buffer to find (the executor's worker block holds one: sched_clock_at.velt
+ * `clockBefore`).
+ */
+export function monotonicNsAt(p: usize): u64 {
+  return counterAt(p);
+}
+
+/** The performance counter in nanoseconds, read into `p` (a `LARGE_INTEGER` the caller holds). */
+function counterAt(p: usize): u64 {
+  let f = CLOCK_FREQUENCY.load("relaxed");
+  if (f === 0) {
+    // SAFETY: `p` holds a LARGE_INTEGER that only this call uses; the call succeeds on every
+    // Windows since XP.
+    unsafe {
+      QueryPerformanceFrequency$clock(Ptr.orNull<LARGE_INTEGER>(p));
+    }
+    // SAFETY: inside the LARGE_INTEGER, which the call filled.
+    f = unsafe { addressLoad<u64>(p) };
+    CLOCK_FREQUENCY.store(f, "relaxed");
+  }
+  // SAFETY: as above.
+  unsafe {
+    QueryPerformanceCounter$clock(Ptr.orNull<LARGE_INTEGER>(p));
+  }
+  // SAFETY: as above.
+  const c = unsafe { addressLoad<u64>(p) };
+  if (f === 0) {
+    return 0;
+  }
+  // Whole seconds and the rest apart: `c * 10^9` overflows after half an hour at 10 MHz.
+  return (c / f) * 1000000000 + ((c % f) * 1000000000) / f;
+}
+
+/** The wall clock in nanoseconds since the Unix epoch (0 when this thread has no buffer). */
+export function realtimeNs(): i64 {
+  const p = buffer();
+  if (p === 0) {
+    return 0;
+  }
+  // SAFETY: this thread's buffer holds a FILETIME, which only this call uses.
+  unsafe {
+    GetSystemTimePreciseAsFileTime(Ptr.orNull<_FILETIME>(p));
+  }
+  // SAFETY: inside the buffer, which the call filled (the ticks, little-endian).
+  const ticks = unsafe { addressLoad<i64>(p) };
+  return (ticks - EPOCH_TICKS) * 100;
+}

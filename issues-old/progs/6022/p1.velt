@@ -1,0 +1,14 @@
+enum En { A = 1, B, C = 10 }
+const n: number = En.B;
+function f(x: number) { return x; }
+const xs: number[] = [En.B, En.C];
+console.log(n, f(En.C), xs, Math.max(En.A, En.C), En.B as number);
+const e: En = En.B;
+console.log(En.B + 1, e > 1, e < En.C, e === n);
+let i: En = En.A; i++; console.log(i);
+switch (n) { case En.B: console.log("B"); break; default: console.log("other"); }
+console.log(xs[En.A], En.B.toFixed(1));
+const r: Record<number, string> = { [En.A]: "a" }; console.log(r);
+enum St { On = "on" }
+console.log(St.On.toUpperCase());
+const m: number = 2; console.log(m as En, En[2]);

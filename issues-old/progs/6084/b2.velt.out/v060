@@ -1,0 +1,6 @@
+b2.velt:3:15: error: mismatched types
+  = note: expected f64, found string
+
+b2.velt:3:23: error: mismatched types
+  = note: expected f64, found string[]
+exit 1

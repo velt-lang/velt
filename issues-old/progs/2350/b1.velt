@@ -1,0 +1,3 @@
+function n(): null { return null; }
+const x: any = n;
+console.log(x());

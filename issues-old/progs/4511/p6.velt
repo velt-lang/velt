@@ -1,0 +1,5 @@
+class User { name = "ann"; }
+function set(o: Record<string, any>) { o.age = 2; }
+const u = new User();
+set(u);
+console.log("after");

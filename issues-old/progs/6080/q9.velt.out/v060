@@ -1,0 +1,6 @@
+q9.velt:1:70: error: cannot infer type parameter `V` of `Object.fromEntries`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+q9.velt:1:89: error: mismatched types
+  = note: expected [string, _][], found (K | T[K])[][]
+exit 1

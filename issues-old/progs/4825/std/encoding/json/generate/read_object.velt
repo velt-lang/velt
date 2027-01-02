@@ -1,0 +1,352 @@
+// velt/encoding/json (internal): the bodies the generator of `readJson` (read.velt) writes for
+// arrays, tuples, objects, structs and classes, `Map<string, V>` and `Record<K, V>`.
+
+import { Model, Output, Type } from "velt/generate";
+import { hiddenKey, isDynamic, isIdentifier } from "velt/encoding/json/generate/facts";
+import { choices, messageQuote, recordKeys } from "velt/encoding/json/generate/choice";
+import {
+  isJsonValue,
+  nullableExpr,
+  readExpr,
+  readInto,
+  readNullable,
+  utf8Length,
+} from "velt/encoding/json/generate/read_value";
+
+/** The body of `readJson<T>` for a `Map<string, V>`: each member `set` in document order. */
+export function readMap(out: Output, model: Model, t: Type): void {
+  out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
+  out.line(`const out: ${out.typeName(t.id)} = new Map();`);
+  readEntries(out, model, t.args[1], (k: string, x: string): string => `out.set(${k}, ${x});`);
+  out.line(`return out;`);
+}
+
+/**
+ * The body of `readJson<T>` for a `Record<K, V>`: with `string` keys every member, with
+ * literal keys (`"cpu" | "mem"`, a string enum) the members it names (others are skipped), all
+ * of them required.
+ */
+export function readRecord(out: Output, model: Model, t: Type): void {
+  // The entries go into a map in document order (a literal-key record cannot be made empty),
+  // which becomes the record (the hook `recordFromMap`, std/lang/hooks/record.velt, checks it for
+  // array-index keys, as the glue did).
+  out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
+  const kn = out.typeName(t.args[0]);
+  const vn = out.typeName(t.args[1]);
+  out.line(`const m: Map<${kn}, ${vn}> = new Map();`);
+  const key = model.type(t.args[0]);
+  const done = `return recordFromMap(m);`;
+  if (key.kind == "string") {
+    readEntries(out, model, t.args[1], (k: string, x: string): string => `m.set(${k}, ${x});`);
+    out.line(done);
+    return;
+  }
+  const keys = recordKeys(model, key);
+  const cs = choices(model, key);
+  const n = keys.length as i64;
+  // Up to 64 keys are required, as the compiler's decoder tracked them.
+  const required = n <= 64;
+  if (required) {
+    for (let i: i64 = 0; i < n; i++) {
+      out.line(`let seen${i} = false;`);
+    }
+  }
+  out.line(`while (true) {`);
+  out.line(`const step = r.nextKey();`);
+  out.line(`if (step == 0) { break; }`);
+  out.line(`if (step != 1) { throw jsonFailed("object"); }`);
+  out.line(`const len = r.keyLength();`);
+  for (let i: i64 = 0; i < n; i++) {
+    const lit = out.literal(keys[i]);
+    const value = cs[i].member >= 0 ? `__member<${kn}>(${cs[i].member})` : cs[i].source;
+    out.line(`if (len == ${utf8Length(keys[i])} && r.keyIs(${lit})) {`);
+    out.line(`try {`);
+    readInto(out, model, t.args[1], "x");
+    out.line(`m.set(${value}, x);`);
+    out.line(`} catch (fail) { jsonFailedIn(fail, ${out.literal("." + keys[i])}); throw fail; }`);
+    if (required) {
+      out.line(`seen${i} = true;`);
+    }
+    out.line(`continue;`);
+    out.line(`}`);
+  }
+  out.line(`if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`);
+  out.line(`}`);
+  if (required) {
+    for (let i: i64 = 0; i < n; i++) {
+      const missing = out.literal(`field ${messageQuote(keys[i])}`);
+      out.line(`if (!seen${i}) { throw jsonFailed(${missing}); }`);
+    }
+  }
+  out.line(done);
+}
+
+/**
+ * The members of an object read as entries (a map's, a record's with `string` keys): the key,
+ * the value of type `vid`, and `put(key, value)`'s statement storing them.
+ */
+export function readEntries(
+  out: Output,
+  model: Model,
+  vid: i64,
+  put: (k: string, x: string) => string,
+): void {
+  out.line(`while (true) {`);
+  out.line(`const step = r.nextKey();`);
+  out.line(`if (step == 0) { break; }`);
+  out.line(`if (step != 1) { throw jsonFailed("object"); }`);
+  out.line(`const k = r.key();`);
+  out.line(`try {`);
+  readInto(out, model, vid, "x");
+  out.line(put("k", "x"));
+  out.line(`} catch (fail) { jsonFailedIn(fail, "." + k); throw fail; }`);
+  out.line(`}`);
+}
+
+/**
+ * The body of `readJson<T>` for an array (`T` is `E[]` or `readonly E[]`), filled in a variable of
+ * type `E[]`: a read-only one has no `push`.
+ */
+export function readArray(out: Output, model: Model, t: Type): void {
+  out.line(`if (!r.openArray()) { throw jsonFailed("array"); }`);
+  out.line(`const out: (${out.typeName(t.args[0])})[] = [];`);
+  out.line(`let i: i64 = 0;`);
+  out.line(`while (true) {`);
+  out.line(`const step = r.arrayNext();`);
+  out.line(`if (step == 0) { break; }`);
+  out.line(`if (step != 1) { throw jsonFailed("array"); }`);
+  out.line(`try {`);
+  readInto(out, model, t.args[0], "x");
+  out.line(`out.push(x);`);
+  out.line("} catch (fail) { jsonFailedIn(fail, `[${i}]`); throw fail; }");
+  out.line(`i++;`);
+  out.line(`}`);
+  out.line(`return out;`);
+}
+
+/** The body of `readJson<T>` for a tuple: an array of exactly its length. */
+export function readTuple(out: Output, model: Model, t: Type): void {
+  const n = t.args.length as i64;
+  const expected = out.literal(`array of length ${n}`);
+  out.line(`if (!r.openArray()) { throw jsonFailed(${expected}); }`);
+  // The element being read (-1: none), whose index a failure's path starts with.
+  out.line(`let at: i64 = -1;`);
+  out.line(`try {`);
+  const names: string[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    out.line(`if (r.arrayNext() != 1) { throw jsonFailed(${expected}); }`);
+    out.line(`at = ${i};`);
+    const name = `e${i}`;
+    readInto(out, model, t.args[i], name);
+    out.line(`at = -1;`);
+    names.push(name);
+  }
+  out.line(`if (r.arrayNext() != 0) { throw jsonFailed(${expected}); }`);
+  out.line(`return [${names.join(", ")}];`);
+  out.line("} catch (fail) { if (at >= 0) { jsonFailedIn(fail, `[${at}]`); } throw fail; }");
+}
+
+/**
+ * The body of `readJson<T>` for an object, a struct or a class: keys matched against the
+ * field names (by length first, then in place in the reader), a repeated key replacing the
+ * earlier value, unknown keys skipped (or rejected), every field required; the value built at
+ * the end, a class or struct without running its constructor. One `try` adds the path of the
+ * field being read (`at`) to any failure. When each object of the type lists its keys in an
+ * order of its own (`Type.perObject`), the object lists them in the order the text first names
+ * them, as Node's does: `keys` notes the field of each key read (velt/encoding/json/key_order),
+ * the rest follow in declaration order, and `__setKeyOrder` stores that in the object built.
+ */
+export function readObject(out: Output, model: Model, t: Type): void {
+  out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
+  const fields = t.fields;
+  const n = fields.length as i64;
+  const own = t.perObject && n > 0;
+  if (own) {
+    out.line(`let keys = JsonKeys.none();`);
+  }
+  // A required field's local is empty (`null`) until its key is read; an option's starts as
+  // the option's nothing, the value it keeps when the key is absent (an absent `a?: T`).
+  const empty: string[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const ft = model.type(fields[i].type);
+    if (isDynamic(ft)) {
+      // `undefined` where its key is absent, as JavaScript reads it: a value of its type.
+      out.line(`let f${i}: any = undefined;`);
+      empty.push("");
+    } else if (fields[i].optional) {
+      // `a?: T` (absent until its key is read; `null` leaves it absent) and `a?: T | null`
+      // (`null` is a present `null`).
+      out.line(`let f${i}: ${out.typeName(ft.id)} | undefined = undefined;`);
+      empty.push("");
+    } else if (ft.kind == "literal") {
+      // A literal type holds no data: whether its key was read.
+      out.line(`let f${i} = false;`);
+      empty.push("seen");
+    } else if (ft.kind == "option") {
+      const nothing = ft.literal == "null" ? "null" : "undefined";
+      out.line(`let f${i}: ${out.typeName(ft.id)} = ${nothing};`);
+      empty.push("");
+    } else {
+      out.line(`let f${i}: ${out.typeName(ft.id)} | null = null;`);
+      empty.push("null");
+    }
+  }
+  if (n > 0) {
+    out.line(`let at: i64 = -1;`);
+  }
+  out.line(`try {`);
+  out.line(`while (true) {`);
+  if (n > 0) {
+    out.line(`at = -1;`);
+  }
+  out.line(`const step = r.nextKey();`);
+  out.line(`if (step == 0) { break; }`);
+  out.line(`if (step != 1) { throw jsonFailed("object"); }`);
+  if (n > 0) {
+    out.line(`const len = r.keyLength();`);
+  }
+  // One `if`/`else if` per key; a key read goes on to the key order's bookkeeping, written once
+  // after them (the field's index is in `at`).
+  let first = true;
+  for (let i: i64 = 0; i < n; i++) {
+    const f = fields[i];
+    if (hiddenKey(f)) {
+      // A symbol key: no key of the document names it (it stays absent).
+      continue;
+    }
+    const name = out.literal(f.name);
+    // The key's length in UTF-8 bytes, as the reader counts it.
+    const bytes = utf8Length(f.name);
+    out.line(`${first ? "if" : "} else if"} (len == ${bytes} && r.keyIs(${name})) {`);
+    first = false;
+    out.line(`at = ${i};`);
+    const ft = model.type(f.type);
+    const read =
+      ft.kind == "option"
+        ? nullableExpr(out, model, ft.args[0], ft.literal == "undefined")
+        : f.optional && !holdsNull(ft)
+          ? nullableExpr(out, model, f.type, true)
+          : readExpr(out, model, f.type);
+    if (read.length > 0) {
+      out.line(`f${i} = ${read};`);
+    } else if (f.optional && ft.kind != "option" && !holdsNull(ft)) {
+      readNullable(out, model, f.type, true, `${out.typeName(f.type)} | undefined`, "v");
+      out.line(`f${i} = v;`);
+    } else {
+      readInto(out, model, f.type, "v");
+      out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
+    }
+  }
+  // An unknown key: its value is skipped (a malformed one fails at `.<key>`; with unknown keys
+  // rejected, any does).
+  const skip = `if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`;
+  if (first) {
+    out.line(skip);
+  } else {
+    out.line(`} else {`);
+    out.line(skip);
+    if (own) {
+      out.line(`continue;`);
+    }
+    out.line(`}`);
+    if (own) {
+      out.line(`keys = keys.note(at);`);
+    }
+  }
+  out.line(`}`);
+  const props: string[] = [];
+  const segs: string[] = [];
+  const later: i64[] = [];
+  // A required field a symbol keys: no key of a document names it, so decoding fails there.
+  let dead = false;
+  // The required fields' tests (true: no key named the field) and what the failure expected.
+  const tests: string[] = [];
+  const names: string[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const f = fields[i];
+    segs.push(out.literal(`.${f.name}`));
+    if (dead) {
+      continue;
+    }
+    const shown = f.name.startsWith("\u{ffff}") ? `[${f.name.slice(1)}]` : f.name;
+    const missing = out.literal(`field "${shown}"`);
+    if (hiddenKey(f)) {
+      if (!f.optional) {
+        checkMissing(out, tests, names);
+        out.line(`throw jsonFailed(${missing});`);
+        dead = true;
+      }
+      // An optional one stays absent.
+      continue;
+    }
+    if (empty[i] == "null") {
+      tests.push(`f${i} == null`);
+      names.push(missing);
+    } else if (empty[i] == "seen") {
+      tests.push(`!f${i}`);
+      names.push(missing);
+    }
+    const key = isIdentifier(f.name) ? f.name : out.literal(f.name);
+    const value = empty[i] == "seen" ? model.type(f.type).literal : `f${i}`;
+    if (f.optional && t.kind != "class") {
+      // Set below only when its key was read: an object's `a?: T` left out is absent
+      // (generated code may set a readonly field of a value it built).
+      later.push(i);
+      continue;
+    }
+    props.push(`${key}: ${value}`);
+  }
+  if (!dead) {
+    checkMissing(out, tests, names);
+  }
+  const obj = `{ ${props.join(", ")} }`;
+  const made = t.kind == "object" ? obj : `__construct<${out.typeName(t.id)}>(${obj})`;
+  if (dead) {
+    // Nothing to build.
+  } else if (own) {
+    out.line(`const o: ${out.typeName(t.id)} = ${made};`);
+    for (const i of later) {
+      const f = fields[i];
+      const target = isIdentifier(f.name) ? `o.${f.name}` : `o[${out.literal(f.name)}]`;
+      out.line(`if (f${i} !== undefined) { ${target} = f${i}; }`);
+    }
+    out.line(`__setKeyOrder(o, keys.word(${n}));`);
+    out.line(`return o;`);
+  } else if (later.length == 0) {
+    out.line(`return ${made};`);
+  } else {
+    out.line(`const o: ${out.typeName(t.id)} = ${made};`);
+    for (const i of later) {
+      const f = fields[i];
+      const target = isIdentifier(f.name) ? `o.${f.name}` : `o[${out.literal(f.name)}]`;
+      out.line(`if (f${i} !== undefined) { ${target} = f${i}; }`);
+    }
+    out.line(`return o;`);
+  }
+  if (n > 0) {
+    out.line(
+      `} catch (fail) { if (at >= 0) { jsonFailedIn(fail, [${segs.join(", ")}][at]); } throw fail; }`,
+    );
+  } else {
+    out.line(`} catch (fail) { throw fail; }`);
+  }
+}
+
+/**
+ * Writes the check that every required field was read: `tests[i]` holds when the `i`-th was not,
+ * and the first such field's `names[i]` is what the failure expected. One test of all of them,
+ * so a type has one failing branch here, not one per field.
+ */
+function checkMissing(out: Output, tests: string[], names: string[]): void {
+  if (tests.length == 1) {
+    out.line(`if (${tests[0]}) { throw jsonFailed(${names[0]}); }`);
+  } else if (tests.length > 1) {
+    const all = tests.join(", ");
+    out.line(`if (${tests.join(" || ")}) { throw jsonMissing([${all}], [${names.join(", ")}]); }`);
+  }
+}
+
+/** Does a value of `t` hold a JSON `null` itself: an `any`, a `JsonValue`? */
+function holdsNull(t: Type): bool {
+  return isDynamic(t) || isJsonValue(t);
+}

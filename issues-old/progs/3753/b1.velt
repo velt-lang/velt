@@ -1,0 +1,6 @@
+function f(b: boolean | "x"): true | "x" | "y" {
+  return b || "y";
+}
+function main() {
+  console.log(f(true), f(false), f("x"));
+}

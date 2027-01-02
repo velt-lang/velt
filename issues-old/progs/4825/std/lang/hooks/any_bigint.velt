@@ -1,0 +1,149 @@
+// velt/lang/hooks (internal): operators on `any` values holding a bigint (velt/math's
+// `BigInt`, #1088), as JavaScript runs them. `+` of two bigints is their sum, with a string their
+// text; the comparisons and `==` compare by value, also with a number. A bigint can't take part
+// in an operator TypeScript types `number` (`-`, `*`, ..., where Node gives a bigint), and a
+// bigint mixed with a number in arithmetic is Node's TypeError: both stop, as a symbol does.
+// Velt calls the class's own methods through the `any` (`v.add(w)`), so this module names no
+// math type. The operators call in here behind `stdUsed("anyBigint")` (velt_vir bigint_eq.rs
+// `ANY_BIGINT`): only a program that can hold a bigint as `any` compiles any of it (#4233).
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+
+/** Node's TypeError for a bigint mixed with another type in arithmetic. */
+const MIXED = "TypeError: Cannot mix BigInt and other types, use explicit conversions";
+
+/** Between bigints held as `any`, where Node's result is a bigint (the decided stop, #1088). */
+const BIG_RESULT =
+  "TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`";
+
+/** Node's TypeError for `ToNumber` of a bigint (`+b`, `Math.floor(b)`). */
+export const TO_NUMBER = "TypeError: Cannot convert a BigInt value to a number";
+
+/**
+ * A bigint as an operand of an operator TypeScript types `number` (`-`, `*`, `/`, `%`, `**`,
+ * the bitwise ones, unary `-`, `~`, `+`) beside `other` (the bigint itself for a unary one)
+ * stops. Beside a value that is no bigint this is Node's TypeError; between bigints Node
+ * computes a bigint, which the `number` the operator gives can't hold.
+ */
+export function anyBigNumber(other: any): never {
+  if (typeof other !== "bigint") {
+    panic(MIXED);
+  }
+  panic(BIG_RESULT);
+}
+
+/** `a + b` where either holds a bigint and neither a string (`anyAdd`). */
+export function anyBigAdd(a: any, b: any): any {
+  if (typeof a !== "bigint" || typeof b !== "bigint") {
+    panic(MIXED);
+  }
+  return a.add(b);
+}
+
+/**
+ * The order of `a` and `b`, either holding a bigint and the other a primitive (`anyRelational`):
+ * -1, 0 or 1, `NaN` where no ordering holds. A bigint and a number compare by value (`10n <
+ * 10.5`); a string is read as a bigint, as JavaScript's StringToBigInt reads it (`2n < "3"`; `2n
+ * < "2.5"` has no order).
+ */
+export function anyBigCompare(a: any, b: any): number {
+  return typeof a === "bigint" ? bigCompare(a, b) : -bigCompare(b, a);
+}
+
+/** The order of the bigint `big` and the primitive `v` ([`anyBigCompare`]). */
+function bigCompare(big: any, v: any): number {
+  const t = typeof v;
+  if (t === "bigint") {
+    const c: i64 = big.compareTo(v);
+    return c as number;
+  }
+  if (t === "string") {
+    return bigCompareText(big, v as string);
+  }
+  const c: number = big.compareNumber(+v);
+  return c;
+}
+
+/**
+ * The order of the bigint `big` and the integer the string `s` holds, read as JavaScript's
+ * StringToBigInt reads it: surrounding whitespace, a sign only on decimal digits, a `0x`, `0o` or
+ * `0b` prefix, `""` is `0`; `NaN` for anything else (`"2.5"`, `"1e3"`). Exact at every size: the
+ * digits are compared with `big`'s own in the string's radix.
+ */
+function bigCompareText(big: any, s: string): number {
+  const trimmed = s.trim();
+  const t = trimmed.length == 0 ? "0" : trimmed;
+  const n = strByteLen(t);
+  let radix: u8 = 10;
+  let at: usize = 0;
+  let negative = false;
+  const first = strByteAt(t, 0);
+  if (first == 0x30 && n > 2) {
+    // The radix letter, in either case.
+    const letter = strByteAt(t, 1) | 0x20;
+    radix = letter == 0x78 ? 16 : letter == 0x6f ? 8 : letter == 0x62 ? 2 : 10;
+    at = radix == 10 ? 0 : 2;
+  } else if (first == 0x2b || first == 0x2d) {
+    negative = first == 0x2d;
+    at = 1;
+    if (n == 1) {
+      return NaN;
+    }
+  }
+  for (let i = at; i < n; i++) {
+    if (digitAt(t, i) >= radix) {
+      return NaN;
+    }
+  }
+  while (at + 1 < n && strByteAt(t, at as u64) == 0x30) {
+    at++;
+  }
+  if (strByteAt(t, at as u64) == 0x30) {
+    negative = false;
+  }
+  const own: string = big.toString(radix as number);
+  const below = strByteAt(own, 0) == 0x2d;
+  if (below != negative) {
+    return below ? -1 : 1;
+  }
+  const from: usize = below ? 1 : 0;
+  const mine = strByteLen(own) - from;
+  const theirs = n - at;
+  if (mine != theirs) {
+    return mine < theirs == below ? 1 : -1;
+  }
+  let c = 0;
+  for (let i: usize = 0; i < theirs && c == 0; i++) {
+    c = (digitAt(own, from + i) as number) - (digitAt(t, at + i) as number);
+  }
+  return below ? -c : c;
+}
+
+/** The value of the digit at byte `i` of `t`, letters in either case; 255 for no digit. */
+function digitAt(t: string, i: usize): u8 {
+  const b = strByteAt(t, i as u64);
+  if (b >= 0x30 && b <= 0x39) {
+    return b - 0x30;
+  }
+  const lower = b | 0x20;
+  return lower >= 0x61 && lower <= 0x7a ? lower - 0x57 : 255;
+}
+
+/**
+ * `a == b` where either holds a bigint and neither an object (`anyLooseEq` takes an object's
+ * `ToPrimitive` first): two bigints and a bigint with a number or a boolean compare by value
+ * (`1n == 1`, `1n == true`), a string read as StringToBigInt reads it (`255n == "255"`, exact at
+ * every size; `2n == "2.0"` is false); `null` and `undefined` equal no bigint.
+ */
+export function anyBigLooseEq(a: any, b: any): boolean {
+  return typeof a === "bigint" ? bigLooseEq(a, b) : bigLooseEq(b, a);
+}
+
+/** `big == v` of a bigint `big` ([`anyBigLooseEq`]). */
+function bigLooseEq(big: any, v: any): boolean {
+  const t = typeof v;
+  if (t === "bigint" || t === "number" || t === "boolean" || t === "string") {
+    return bigCompare(big, v) === 0;
+  }
+  return false;
+}

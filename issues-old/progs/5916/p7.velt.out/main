@@ -1,0 +1,2 @@
+p7.velt:1:79: error: no field `v` on type `B`
+exit 1

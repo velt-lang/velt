@@ -1,0 +1,7 @@
+interface Ref<A extends readonly unknown[], R> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+const pair = ((s: string, n: number) => {}) as Ref<[string, number], void>;
+pair.__key = "pair";
+console.log(pair.__key);

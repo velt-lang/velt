@@ -1,0 +1,5 @@
+const b = step("b", 0);   // await sleep(0), then logs and returns "b"
+const a = step("a", 30);
+busy(60);
+console.log(await Promise.race([a, b]));
+await a;                  // used again: `a` is a shared promise

@@ -1,0 +1,5 @@
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t as any, { get: (o: any, k: any) => o[k] }) as T;
+}
+export function never(x: any): void { wrap(x as C); }
+// first in main: if (performance.now() < 0) { never(null); }

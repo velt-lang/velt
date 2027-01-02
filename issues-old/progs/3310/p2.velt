@@ -1,0 +1,6 @@
+function main() {
+  const f = (x: number): number => x > 0 ? g() : 0;
+  const g = (): number => f(0);
+  console.log(f(1), g());
+}
+main();

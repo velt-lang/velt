@@ -1,0 +1,3 @@
+2286/m1/src/main.velt:8:37: error: `app2` cannot be captured by a nested function
+  = note: nested declarations cannot use the local variables of enclosing functions
+  = note: use an arrow function instead: `const f = (...) => { ... };`

@@ -1,0 +1,49 @@
+// velt/gpu (internal): an image of several depths for each pixel.
+
+import { DepthTexture2D } from "velt/gpu/depth_texture_2d";
+import type { Vec2i } from "velt/gpu/vec2i";
+
+/**
+ * An image with several depths for each pixel, its samples, as an image with smooth edges is drawn
+ * with. A `@gpu` function takes it as a parameter and only reads it. On the graphics card it is a
+ * texture of the library's; this value is what the same function reads on the processor.
+ */
+export class DepthTextureMultisampled2D {
+  private constructor(private readonly images: readonly DepthTexture2D[]) {}
+
+  /**
+   * The image whose first samples are `depths[0]`, row by row from the top, and so on. Throws a
+   * `RangeError` where there is none, or where the number of pixels is another.
+   */
+  static of(
+    width: i32,
+    height: i32,
+    depths: readonly (readonly f32[])[],
+  ): DepthTextureMultisampled2D {
+    if (depths.length == 0) {
+      throw new RangeError("a pixel has at least one sample");
+    }
+    return new DepthTextureMultisampled2D(depths.map((d) => DepthTexture2D.of(width, height, d)));
+  }
+
+  /** The width and height in pixels. */
+  size(): Vec2i {
+    return this.images[0].size();
+  }
+
+  /** The number of depths of each pixel: WebGPU has 4. */
+  samples(): i32 {
+    return this.images.length as i32;
+  }
+
+  /**
+   * A depth of the pixel at `at`, column and row from 0: that with the number `sample`, from 0. One
+   * outside stops the program on the processor; on the graphics card it is some depth, or 0.
+   */
+  load(at: Vec2i, sample: i32): f32 {
+    if (sample < 0 || sample >= this.samples()) {
+      panic(`RangeError: the texture has no sample ${sample}`);
+    }
+    return this.images[sample as usize].load(at);
+  }
+}

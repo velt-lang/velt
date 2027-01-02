@@ -1,0 +1,6 @@
+2 f 1 g
+Class constructor X cannot be invoked without 'new'
+string
+undefined undefined
+t Symbol(q)
+exit 0

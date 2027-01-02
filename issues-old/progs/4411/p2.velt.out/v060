@@ -1,0 +1,5 @@
+p2.velt:1:13: error: `new Array(n)` would hold `n` empty slots, which Velt has no value for
+  = note: write `new Array<T>(n).fill(value)` or `Array.from({ length: n }, (_, i) => ...)`
+
+p2.velt:2:13: error: the constructor of `AggregateError` takes 1 argument but 2 arguments were supplied
+exit 1

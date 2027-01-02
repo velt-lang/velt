@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a VNode (it is an object)
+exit 101

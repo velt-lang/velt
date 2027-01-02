@@ -1,0 +1,2 @@
+const m = new Map<string, (x: readonly number[]) => number>([["a", (x) => x.length]]);
+const v: Map<string, (x: number[]) => number> = m;   // Velt: mismatched types; tsc: ok

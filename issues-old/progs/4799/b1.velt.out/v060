@@ -1,0 +1,6 @@
+b1.velt:2:19: error: cannot infer type parameter `T` of `Promise.all`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+b1.velt:2:31: error: mismatched types
+  = note: expected Promise<_>[], found { then: ((f64) => void) => void }[]
+exit 1

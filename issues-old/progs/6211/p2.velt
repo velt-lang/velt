@@ -1,0 +1,6 @@
+async function u(): Promise<number> { return 1; }
+async function c(): Promise<number> { return 2; }
+for (const r of await Promise.allSettled([u(), c()])) console.log(r.status);
+for (const r of await Promise.all([u(), c()])) console.log(r);
+const rows: [string, number][] = [["x", 1]];
+for (const row of rows) for (const cell of row) console.log(cell);

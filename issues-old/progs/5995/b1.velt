@@ -1,0 +1,11 @@
+/** Tags of other packages. One that isn't in `IntrinsicElements` is looked up here. */
+export type ForeignElements = { mesh: { position?: Vec3 | (() => Vec3) } };
+
+/** As `jsx`, for those tags. The values are converted to what this one's `values` holds. */
+export function jsxForeign(
+  tag: string,
+  names: string[],
+  values: any[],
+  children: Child[],
+  key: string | null,
+): Element;

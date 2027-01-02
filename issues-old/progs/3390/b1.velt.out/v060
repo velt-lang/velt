@@ -1,0 +1,32 @@
+b1.velt:1:5: error: cannot find `here` in this scope
+
+b1.velt:1:13: error: cannot find `home` in this scope
+
+b1.velt:1:21: error: cannot find `here` in this scope
+
+b1.velt:1:35: error: cannot find `needsTransfer` in this scope
+
+b1.velt:1:49: error: cannot find `value` in this scope
+
+b1.velt:2:13: error: cannot find `here` in this scope
+
+b1.velt:2:21: error: cannot find `home` in this scope
+
+b1.velt:2:28: error: cannot find `value` in this scope
+
+b1.velt:2:36: error: cannot find `transfer` in this scope
+
+b1.velt:2:45: error: cannot find `value` in this scope
+
+b1.velt:3:3: error: cannot find `openLatch` in this scope
+
+b1.velt:3:13: error: cannot find `guard` in this scope
+
+b1.velt:3:25: error: type annotations needed for parameter `g`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+b1.velt:3:31: error: cannot find `slot` in this scope
+
+b1.velt:3:42: error: type annotations needed for parameter `s`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

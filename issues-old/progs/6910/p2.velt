@@ -1,0 +1,7 @@
+interface User { id: number; n: string }
+interface HasId { id: number }
+function id<T extends { id: number }>(t: T) { return t.id; }
+function u<T extends User>(t: T) { return id(t); }
+function h<T extends HasId>(t: T) { return t.id; }
+function w<T extends { id: number; n: string }>(t: T) { return h(t); }
+console.log(u({ id: 1, n: "a" }), w({ id: 2, n: "b" }));

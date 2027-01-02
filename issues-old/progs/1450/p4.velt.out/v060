@@ -1,0 +1,3 @@
+p4.velt:1:13: error: `await` is only allowed inside async functions
+  = note: mark the enclosing function or arrow `async`
+exit 1

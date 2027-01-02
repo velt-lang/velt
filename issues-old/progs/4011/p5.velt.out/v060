@@ -1,0 +1,6 @@
+p5.velt:4:19: error: cannot infer type parameter `T` of `Promise.all`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p5.velt:4:31: error: mismatched types
+  = note: expected Promise<_>[], found (f64 | Promise<f64>)[]
+exit 1

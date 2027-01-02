@@ -1,0 +1,262 @@
+// velt/lang/hooks (internal): the raw memory of the executor in Velt (sched.velt, #2649): words
+// read and written at an address, atomically where other threads read them too, the allocator
+// compiled code uses (`rawAlloc`, mimalloc in a release runtime; the debug runtime checks every
+// block's size when it is freed), the C library's for the blocks that live as long as the
+// worker (which the leak counters would otherwise report), and the calls through a waker's table (rt_abi_async.md §1: clone, wake,
+// wake_by_ref, drop at offsets 0, 8, 16, 24 of the table the header's first word points to).
+// Every address passed here is one the executor allocated, or a waker header from a `cx`. The
+// plain helpers (pointers, the allocators, words one thread owns) are mem_raw.velt's, which code
+// that runs no task imports without this file.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressAtomicStore,
+  addressCall,
+  inline,
+  noInline,
+  stateDrop,
+} from "velt/lang/intrinsics";
+import { ld, st } from "./mem_raw";
+import * as os from "#sched-os";
+
+export {
+  addr,
+  alloc,
+  copy,
+  lastingRelease,
+  lastingZeroed,
+  ld,
+  ld32,
+  ptr,
+  ptrTo,
+  release,
+  scratch,
+  st,
+  st32,
+  zeroed,
+} from "./mem_raw";
+
+/** The word at `a`, read atomically: other threads change it. */
+@inline("always")
+export function load(a: usize): usize {
+  // SAFETY: an aligned word every thread changes atomically.
+  return unsafe { addressAtomicLoad<usize>(a, "seqcst") };
+}
+
+@inline("always")
+export function load32(a: usize): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicLoad<u32>(a, "seqcst") };
+}
+
+/**
+ * The word at `a`, read atomically but unordered: what it guards was ordered before by how the
+ * reader came by the address (a handle passed through a channel, a lock taken after).
+ */
+@inline("always")
+export function loadRelaxed(a: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicLoad<usize>(a, "relaxed") };
+}
+
+/**
+ * Stores `v` at `a` atomically but unordered: the same instruction as `st`, for a word another
+ * thread reads with an atomic load while this one may write it (no data race).
+ */
+@inline("always")
+export function storeRelaxed(a: usize, v: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(a, v, "relaxed");
+  }
+}
+
+@inline("always")
+export function load32Relaxed(a: usize): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicLoad<u32>(a, "relaxed") };
+}
+
+/**
+ * Stores `v` at `a` after everything this thread wrote before (a release): a thread that reads
+ * `v` with `load` sees those writes too.
+ */
+@inline("always")
+export function storeRelease(a: usize, v: usize): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<usize>(a, v, "release");
+  }
+}
+
+@inline("always")
+export function store32(a: usize, v: u32): void {
+  // SAFETY: as `load`.
+  unsafe {
+    addressAtomicStore<u32>(a, v, "seqcst");
+  }
+}
+
+/** Makes the `u32` at `a` `v` if it is `expected`; the value it had. */
+@inline("always")
+export function cas32(a: usize, expected: u32, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<u32>(a, expected, v, "seqcst", "seqcst") };
+}
+
+/** Makes the word at `a` `v` if it is `expected`; the value it had. */
+@inline("always")
+export function cas(a: usize, expected: usize, v: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicCas<usize>(a, expected, v, "seqcst", "seqcst") };
+}
+
+/** Spin locks that gave the core away (sched_debug.velt's view). */
+export const SPIN_YIELDS = new Atomic<usize>(0);
+/**
+ * A reactor whose sockets each have a poll request (Windows' AFD polls, reactor_afd_poll.velt):
+ * requests lost (a poll or a submission failed) and made anew by `rearm` (sched_debug.velt's view).
+ */
+export const POLLS_LOST = new Atomic<usize>(0);
+export const POLLS_REOPENED = new Atomic<usize>(0);
+
+/**
+ * Takes the spin lock word at `a` (0 free, 1 held), after a first attempt failed: spins a while,
+ * then gives the core away between attempts, so a holder the OS took off its core (a loaded
+ * machine) gets to run and let go.
+ */
+@noInline
+export function spinLock(a: usize): void {
+  let spins: u32 = 0;
+  while (cas32(a, 0, 1) !== 0) {
+    spins++;
+    if (spins > 64) {
+      if (spins === 65) {
+        // Rare: counted for sched_debug.velt's view.
+        SPIN_YIELDS.add(1, "relaxed");
+      }
+      os.yieldCore();
+    }
+  }
+}
+
+/** Gives the core away (a thread waiting on another that the OS may have taken off its core). */
+export function yieldCore(): void {
+  os.yieldCore();
+}
+
+/** Adds 1 to the count at `a`, ordered with every other ordered operation; the count before. */
+@inline("always")
+export function incOrdered(a: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(a, "add", 1, "seqcst") };
+}
+
+/** Adds 1 to the count at `a`; the count before. */
+@inline("always")
+export function inc(a: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(a, "add", 1, "relaxed") };
+}
+
+/** Adds `v` to the word at `a` (wrapping), ordered as `dec`; the word before. */
+@inline("always")
+export function addOrdered(a: usize, v: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(a, "add", v, "acqrel") };
+}
+
+/** Takes 1 from the count at `a`; the count before. */
+@inline("always")
+export function dec(a: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(a, "sub", 1, "acqrel") };
+}
+
+/** Sets the bits `v` in the `u32` at `a`; the word before. */
+@inline("always")
+export function or32(a: usize, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<u32>(a, "or", v, "seqcst") };
+}
+
+/** Flips the bits `v` in the `u32` at `a`; the word before. */
+@inline("always")
+export function xor32(a: usize, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<u32>(a, "xor", v, "seqcst") };
+}
+
+/** Clears the bits not in `v` in the `u32` at `a`; the word before. */
+@inline("always")
+export function and32(a: usize, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<u32>(a, "and", v, "seqcst") };
+}
+
+/** Makes the `u32` at `a` `v`; the word before. */
+@inline("always")
+export function swap32(a: usize, v: u32): u32 {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<u32>(a, "exchange", v, "seqcst") };
+}
+
+/** Makes the word at `a` `v`; the word before. */
+@inline("always")
+export function swap(a: usize, v: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(a, "exchange", v, "seqcst") };
+}
+
+/** Pushes `t` on the stack whose head is at `head`, linked through `t + next`. */
+export function pushStack(head: usize, t: usize, next: usize): void {
+  let h = load(head);
+  while (true) {
+    st(t + next, h);
+    // SAFETY: as `load`.
+    const was = unsafe { addressAtomicCas<usize>(head, h, t, "seqcst", "seqcst") };
+    if (was === h) {
+      return;
+    }
+    h = was;
+  }
+}
+
+/** Takes the whole stack whose head is at `head`: its top. */
+@inline("always")
+export function takeStack(head: usize): usize {
+  // SAFETY: as `load`.
+  return unsafe { addressAtomicRmw<usize>(head, "exchange", 0, "seqcst") };
+}
+
+/** One more reference to waker `w`. */
+export function wakerClone(w: usize): usize {
+  // SAFETY: `w` is a waker header; its table's first entry is `clone`.
+  return unsafe { addressCall(ld(ld(w)), w) };
+}
+
+/** Wakes waker `w`, giving its reference back. */
+export function wakeOwned(w: usize): void {
+  // SAFETY: as `wakerClone`; entry 1 is `wake`.
+  unsafe {
+    stateDrop(ld(ld(w) + 8), w);
+  }
+}
+
+/** Wakes waker `w`, keeping its reference. */
+export function wakeByRef(w: usize): void {
+  // SAFETY: as `wakerClone`; entry 2 is `wake_by_ref`.
+  unsafe {
+    stateDrop(ld(ld(w) + 16), w);
+  }
+}
+
+/** Gives waker `w`'s reference back. */
+export function wakerDrop(w: usize): void {
+  // SAFETY: as `wakerClone`; entry 3 is `drop`.
+  unsafe {
+    stateDrop(ld(ld(w) + 24), w);
+  }
+}

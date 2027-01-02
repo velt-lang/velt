@@ -1,0 +1,3 @@
+export * from "./f3";
+export * from "./f4";
+export const n2 = 2;

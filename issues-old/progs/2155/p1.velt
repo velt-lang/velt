@@ -1,0 +1,11 @@
+const x: any = "s";
+try { const n = x as number; console.log(n); } catch (e) { console.log("caught"); }
+interface Binding<T = any> { value: T }
+const b: Binding<any> = { value: "s" };
+try { const t: Binding<number> = b; console.log(t.value); } catch (e) { console.log("caught2"); }
+const K: unique symbol = Symbol("k");
+const s: any = Symbol("z");
+try { const k = s as typeof K; console.log(typeof k); } catch (e) { console.log("caught3"); }
+type M = { kind: "a"; n: number } | { kind: "b"; s: string };
+const k: any = "c";
+try { const m = { kind: k, n: 1 } as M; console.log(m.kind); } catch (e) { console.log("caught4"); }

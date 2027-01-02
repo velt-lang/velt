@@ -1,0 +1,3 @@
+const keys = JSON.parseValue('["b", 1]');
+JSON.stringify({ a: 1, b: 2, "1": 3 }, keys); // Node: {"b":2,"1":3}
+// Velt: error: the replacer of `JSON.stringify` cannot be a `JsonValue`

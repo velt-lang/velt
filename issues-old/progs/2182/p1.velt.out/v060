@@ -1,0 +1,4 @@
+outer caught r
+{"value":1,"done":false}
+outer caught inject
+exit 0

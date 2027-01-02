@@ -1,0 +1,2 @@
+p2.velt:3:23: error: `Object.defineProperty` of an `any` or `unknown` value is not supported yet (#924)
+exit 1

@@ -1,0 +1,8 @@
+interface Has<E> { get(): E }
+type H<E> = <N extends Has<E>>(n: N) => string;
+const hs: H<string> = (n) => n.get().toUpperCase();
+const hn: H<number> = hs; // mismatched types
+
+type Bx<E extends string> = <N extends E>(n: N) => void;
+const w: Bx<"a" | "b"> = (n) => {};
+const na: Bx<"a"> = w; // mismatched types: the bound is a type parameter, not known to be a string

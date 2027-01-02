@@ -1,0 +1,8 @@
+['GET /f.txt HTTP/1.1', 'Host: a b', 'Connection: close'] -> HTTP/1.1 400 Bad Request | Bad Request
+['GET /f.txt HTTP/1.1', 'Host: [::1', 'Connection: close'] -> HTTP/1.1 500 Internal Server Error | Internal Server Error
+['GET /f.txt HTTP/1.1', 'Host: x/../outside', 'Connection: close'] -> HTTP/1.1 400 Bad Request | Bad Request
+['GET /f.txt HTTP/1.1', 'Host: evil/sub', 'Connection: close'] -> HTTP/1.1 400 Bad Request | Bad Request
+['GET /f.txt HTTP/1.1', 'Host: x?y', 'Connection: close'] -> HTTP/1.1 400 Bad Request | Bad Request
+['GET /f.txt HTTP/1.1', 'Host: x#y', 'Connection: close'] -> HTTP/1.1 400 Bad Request | Bad Request
+['GET /f.txt HTTP/1.1', 'Host: ok', 'Connection: close'] -> HTTP/1.1 200 OK | path=/f.txt body=
+['GET http://evil/f.txt HTTP/1.1', 'Host: ok', 'Connection: close'] -> HTTP/1.1 200 OK | path=/f.txt body=

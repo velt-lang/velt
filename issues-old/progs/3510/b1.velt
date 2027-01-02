@@ -1,0 +1,28 @@
+class N {
+  v: number;
+  constructor(v: number) { this.v = v; }
+}
+function id(n: N): N { return n; }
+function cond(c: boolean): string {
+  const a = new N(1);
+  const b = new N(2);
+  const w: weak N | null = c ? a : b;
+  return `${w?.v ?? "null"}`;
+}
+function call(): string {
+  const a = new N(3);
+  const w: weak N | null = id(a);
+  return `${w?.v ?? "null"}`;
+}
+function plain(): string {
+  const a = new N(4);
+  const w: weak N | null = a;
+  return `${w?.v ?? "null"}`;
+}
+function later(c: boolean): string {
+  const a = new N(5);
+  const b = new N(6);
+  const w: weak N | null = c ? a : b;
+  return `${w?.v ?? "null"} ${a.v}`;
+}
+console.log(cond(true), call(), plain(), later(true));

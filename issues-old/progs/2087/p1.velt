@@ -1,0 +1,4 @@
+function f() { return arguments.length; }
+console.log(f());
+const g = function (a: number, b?: number) { return arguments.length; };
+console.log(g(1));

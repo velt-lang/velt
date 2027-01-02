@@ -1,0 +1,2 @@
+extend string { length(): i64 { return 1; } }
+console.log("a");

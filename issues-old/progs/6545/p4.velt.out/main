@@ -1,0 +1,6 @@
+p4.velt:2:119: error: `&&=`, `||=` and `??=` on `super.x` are not supported yet: write the test and `super.x = …`
+
+p4.velt:2:134: error: `&&=`, `||=` and `??=` on `super.x` are not supported yet: write the test and `super.x = …`
+
+p4.velt:2:149: error: `&&=`, `||=` and `??=` on `super.x` are not supported yet: write the test and `super.x = …`
+exit 1

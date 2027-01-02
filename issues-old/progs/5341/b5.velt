@@ -1,0 +1,4 @@
+// d7
+const e = { n: 1, a: 2 };
+const v: readonly (Record<string, unknown> | Record<string, number | string>)[] = [e];
+console.log(String((v[0] as Record<string, number | string>).a));

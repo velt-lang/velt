@@ -1,0 +1,7 @@
+interface Ctx { later(): Promise<number> }
+class Bad implements Ctx { async later(): Promise<number> { throw new Error("no"); } }
+interface P { later?: () => Promise<number> }
+function mk(c: Ctx): P { return { later: c.later }; }
+const l: Ctx = { async later() { return 6; } };
+async function go() { console.log(await mk(l).later!()); }
+go();

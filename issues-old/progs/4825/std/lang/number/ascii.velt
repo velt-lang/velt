@@ -1,0 +1,15 @@
+// velt/lang/number (internal): ASCII bytes as a string, for the number printers whose text can be
+// longer than the inline words of velt/lang/number/text: radix digits (velt/lang/number/radix) and
+// exact decimals (velt/lang/number/exact).
+
+import { hookCall } from "velt/lang/intrinsics";
+import { pushU8s } from "velt/lang/string/builder_push";
+
+/** The first `len` bytes of `bytes`, all ASCII, as a string. */
+export function asciiText(bytes: u8[], len: usize): string {
+  const n = len as u64;
+  let out: string = hookCall("strbuf_new", n);
+  pushU8s(out, bytes, n, n);
+  let text: string = hookCall("strbuf_finish", out);
+  return text;
+}

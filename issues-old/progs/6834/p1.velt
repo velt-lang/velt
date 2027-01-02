@@ -1,0 +1,2 @@
+class Poller { timer: number | undefined; n = 1; }
+console.log(new Poller());

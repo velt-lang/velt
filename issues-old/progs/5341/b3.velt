@@ -1,0 +1,4 @@
+// d3
+const a = new Map([["a", 1]]);
+const v: readonly (Iterable<unknown> | Iterable<[string, number]>)[] = [a];
+console.log([...(v[0] as Iterable<[string, number]>)][0][0], v[0] === a, v.indexOf(a));

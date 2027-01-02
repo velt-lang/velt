@@ -1,0 +1,3 @@
+const g = function* () {};
+function use(x: Generator<number>): void { console.log(x.next().done); }
+use(g());

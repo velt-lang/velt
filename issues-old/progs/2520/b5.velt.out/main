@@ -1,0 +1,30 @@
+b5.velt:1:16: error: cannot find type `S` in this scope
+
+b5.velt:1:11: error: cannot find type `Emit` in this scope
+
+b5.velt:1:24: error: cannot find `a` in this scope
+
+b5.velt:2:16: error: cannot find type `T` in this scope
+
+b5.velt:2:11: error: cannot find type `Emit` in this scope
+
+b5.velt:3:20: error: cannot find type `S` in this scope
+
+b5.velt:3:15: error: cannot find type `Emit` in this scope
+
+b5.velt:3:32: error: cannot find `a` in this scope
+
+b5.velt:4:20: error: cannot find type `T` in this scope
+
+b5.velt:4:15: error: cannot find type `Emit` in this scope
+
+b5.velt:5:33: error: cannot find type `S` in this scope
+
+b5.velt:5:28: error: cannot find type `Emit` in this scope
+
+b5.velt:6:28: error: cannot find type `T` in this scope
+
+b5.velt:6:23: error: cannot find type `Emit` in this scope
+
+b5.velt:1:1: error: `main` function not found in the root module
+exit 1

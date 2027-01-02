@@ -1,0 +1,10 @@
+// velt/net/dns (internal): the resolver function where the executor in Velt doesn't run (the
+// default variant of `#net-dns`, std/imports.velt: WebAssembly), with the name and signature of
+// the `std-scheduler` variant (std/net/dns/rt_sched.velt). No runtime resolves names there: it
+// fails with `ENOTSUP`.
+
+import { IoResult } from "velt/native/result";
+
+export async function dnsLookup(host: string): Promise<IoResult<string[]>> {
+  return { code: 12, message: "operation not supported on this platform", value: [] };
+}

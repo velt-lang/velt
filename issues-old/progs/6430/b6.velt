@@ -1,0 +1,5 @@
+type A = { a: number };
+type Extra = { tag?: string };
+const o: A = { a: 1 };
+(o as unknown as Extra).tag = "t";
+console.log(JSON.stringify(Object.assign({ a: 9, z: 1 }, o))); // Node: {"a":1,"z":1,"tag":"t"}, Velt: {"a":1,"z":1}

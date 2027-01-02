@@ -1,0 +1,6 @@
+const r: Record<string, (x: readonly number[]) => number> = { a: (x) => { throw new Error("r" + x.length); } };
+const s: Record<string, (x: number[]) => number> = r;
+try { s["a"]([1]); } catch (e) { console.log("caught", (e as Error).message); }
+const a: readonly ((x: readonly number[]) => number)[] = [(x) => { throw new Error("a" + x.length); }];
+const b: readonly ((x: number[]) => number)[] = a;
+try { b[0]([1, 2]); } catch (e) { console.log("caught", (e as Error).message); }

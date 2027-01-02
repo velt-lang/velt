@@ -1,0 +1,17 @@
+async function slow(): Promise<void> { await sleep(50); }
+async function step(n: i64, signal: AbortSignal): Promise<i64, Error> {
+  await Promise.race([slow(), signal.whenAborted()]);
+  if (signal.aborted) { throw new Error("aborted"); }
+  return n;
+}
+async function* gen(signal: AbortSignal): AsyncGenerator<i64, Error> {
+  for (let n: i64 = 0; n < 3; n++) { yield await step(n, signal); }
+}
+async function main() {
+  const c = new AbortController();
+  try {
+    for await (const x of ReadableStream.from(gen(c.signal))) { console.log("got", x); c.abort("enough"); }
+    console.log("ended");
+  } catch (e) { console.log("caught", e); }
+  console.log("main done");
+}

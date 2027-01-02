@@ -1,0 +1,8 @@
+b2.velt:1:1: error: `main` function not found in the root module
+
+b2.velt:1:141: error: cannot find type `TcpStream` in this scope
+
+b2.velt:1:152: error: cannot find type `IoError` in this scope
+
+b2.velt:1:162: error: cannot find type `AbortError` in this scope
+exit 1

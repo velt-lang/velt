@@ -1,0 +1,3 @@
+type U = { k: "a"; v: number } | { k: "b"; w: string };
+const us: U[] = [{ k: "a", v: 1 }];
+if (us[0].k === "a") console.log(us[0].v); // no field `v` on type `U`

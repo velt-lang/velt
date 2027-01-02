@@ -1,0 +1,2 @@
+// Global (loaded when a module names it): Node's `BufferEncoding` (velt/lang/lib_types).
+export { BufferEncoding } from "velt/lang/lib_types/buffer_encoding";

@@ -1,0 +1,18 @@
+const s = "ab", f = () => 9, t = s.slice(2);
+
+let a = "";
+if (f() > 1) a = s[9];
+a === undefined;                         // Node: true. Two values meet here, one of them a real ""
+
+let c = ""; c = s[9];
+const g = () => c === undefined; g();    // Node: true. A closure reads it
+
+let k = "k"; const set = () => { k = ""; };
+k = s[9]; k === undefined;               // Node: true. A closure assigns it, anywhere
+
+switch (x) { case "a": c = s[9]; case "b": c === undefined; }   // Node: true for "a". No `break`
+
+encodeURIComponent(s[9]);                // Node: undefined
+JSON.stringify(s[f()]);                  // Node: undefined, here '""'
+const w = f() > 1 ? s[9] : t; w ?? "x";  // Node: x
+let u = s[9]; u += s[9];                 // Node: NaN, here undefinedundefined

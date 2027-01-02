@@ -1,0 +1,5 @@
+b2.velt:7:5: error: property 'push' does not exist on type 'readonly u8[]' (TypeScript's TS2339)
+  = note: a read-only array has no methods that change it; copy it first (`[...xs]`) to get an array you may change
+
+b2.velt:8:3: error: index signature in type 'readonly u8[]' only permits reading (TypeScript's TS2542)
+exit 1

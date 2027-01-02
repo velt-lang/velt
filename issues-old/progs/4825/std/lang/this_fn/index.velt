@@ -1,0 +1,139 @@
+// velt/lang/this_fn: the value of a function expression with a `this: any` parameter
+// (https://veltlang.com/docs/reference/functions/ "Function expressions"), whose `this` is the object it is called
+// on, as in JavaScript. Sema makes `function (this: any, a: A) { body }` a `ThisFn` holding the
+// closure `(this, arguments) => { let a: A = arguments[0]; body }`, held as a `Function`. A call
+// passes the receiver: a method call through a proxy or an `any` (velt_vir's call slots), a call
+// of a member read some other way (`o[k](x)`, `o.f?.(x)`, `o.f(x)` with `f: Function`) through
+// `callOn`, and `call` (`[THIS_FN_APPLY]`), `apply` and `bind` (`[THIS_FN_BIND]`) below; a plain call `f(x)`
+// passes `undefined`. `typeof` is `"function"`.
+
+import { anyIsList, hash, noInline, noteStdUse } from "velt/lang/intrinsics";
+import { anyArgList } from "velt/lang/hooks/any_ops";
+import { THIS_FN_APPLY, THIS_FN_BIND, THIS_FN_HASH, THIS_FN_SAME } from "velt/lang/hooks/keys";
+
+export { literalMethod } from "./literal_method";
+
+/** A function value whose `this` is bound at the call (module docs). */
+export class ThisFn {
+  #f: Function;
+  // The body uses `arguments`, which is then its own, not the list `apply` was given.
+  #ownsArguments: boolean;
+  // An object literal's method read as a value (literal_method.velt): the method, by which two
+  // such values are the same (`THIS_FN_SAME`), its name and its number of parameters; else
+  // `undefined`.
+  #key: any;
+  #name: any;
+  #length: any;
+
+  constructor(
+    f: Function,
+    ownsArguments: boolean = false,
+    key: any = undefined,
+    name: any = undefined,
+    length: any = undefined,
+  ) {
+    // std code that calls a function with a `this` asks whether one can exist (`stdUsed`).
+    noteStdUse("ThisFn");
+    this.#f = f;
+    this.#ownsArguments = ownsArguments;
+    this.#key = key;
+    this.#name = name;
+    this.#length = length;
+  }
+
+  /** `f.name`: an object literal's method's name, else `undefined`. */
+  get name(): any {
+    return this.#name;
+  }
+
+  /** `f.length`: an object literal's method's number of parameters, else `undefined`. */
+  get length(): any {
+    return this.#length;
+  }
+
+  /**
+   * `f === g` through `any` (velt_vir `any_same_body`): the same value, or two reads of one
+   * object literal's method, as in JavaScript, where they are the one function stored.
+   */
+  [THIS_FN_SAME](other: ThisFn): bool {
+    if (this === other) {
+      return true;
+    }
+    const key: any = this.#key;
+    return key !== undefined && key === other.#key;
+  }
+
+  /** The hash agreeing with `[THIS_FN_SAME]` (velt_vir `any_hash_body`). */
+  [THIS_FN_HASH](): u64 {
+    const key: any = this.#key;
+    if (key === undefined) {
+      return hash(this);
+    }
+    return hash(key);
+  }
+
+  /** The call with `self` as `this` and `args` as the arguments. */
+  [THIS_FN_APPLY](self: any, args: any[]): any {
+    const f: any = this.#f;
+    return f(self, args);
+  }
+
+  /** `f.apply(thisArg, args)`: `null` or `undefined` passes no arguments. */
+  apply(self: any, args?: any): any {
+    if (args == null) {
+      return this[THIS_FN_APPLY](self, []);
+    }
+    // One expression and one call: any other shape here keeps a slot's `_Ganyapply_` out of a
+    // caller in a function expression, or `[THIS_FN_APPLY]` out of this (bench/any_ops/apply).
+    const list: any[] = anyIsList(args) && !this.#ownsArguments ? args : this.#listOf(args);
+    return this[THIS_FN_APPLY](self, list);
+  }
+
+  // A list to read, or to copy for a body that uses `arguments`.
+  @noInline
+  #listOf(args: any): any[] {
+    const list = anyArgList(args);
+    return this.#ownsArguments ? list.slice() : list;
+  }
+
+  /**
+   * `f.bind(thisArg, ...bound)`: a function whose `this` is `self`, whatever the call passes,
+   * and whose arguments start with `bound`. (`f.call(thisArg, ...args)` is `[THIS_FN_APPLY]`: velt_vir's
+   * `this_fn_call_keys` passes the arguments of both as one array.)
+   */
+  [THIS_FN_BIND](self: any, bound: any[]): Function {
+    const f: any = this.#f;
+    const g = (_ignored: any, args: any[]): any => {
+      const all: any[] = [];
+      for (const b of bound) {
+        all.push(b);
+      }
+      for (const a of args) {
+        all.push(a);
+      }
+      return f(self, all);
+    };
+    const out: any = new ThisFn(g);
+    return out;
+  }
+}
+
+/**
+ * `o.m(...args)` where sema read the member `f` some other way than a slot call through `any`
+ * (`o[k](...)`, `o.m?.(...)`, a typed `o` with `m: Function`): a `ThisFn` gets `self` as
+ * `this`, any other function the plain call.
+ */
+export function callOn(f: any, self: any, args: any[]): any {
+  if (f instanceof ThisFn) {
+    return f[THIS_FN_APPLY](self, args);
+  }
+  return f(...args);
+}
+
+/** `o.m?.(...args)`: `undefined` when `f` is `null` or `undefined`, without evaluating `args`. */
+export function callOptOn(f: any, self: any, args: () => any[]): any {
+  if (f == null) {
+    return undefined;
+  }
+  return callOn(f, self, args());
+}

@@ -1,0 +1,9 @@
+p2.velt:2:28: error: only an `Error` can be thrown, not a `Error | null`
+  = note: write `throw new Error(...)`, or a class of your own that extends `Error`
+
+p2.velt:3:38: warning: a comparison with `null` tells nothing here: a caught error is always an `Error`
+  = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
+
+p2.velt:3:63: warning: a comparison with `null` tells nothing here: a caught error is always an `Error`
+  = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
+exit 1

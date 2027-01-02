@@ -1,0 +1,2 @@
+Tag { a: 1 } [ Tag { a: 1 } ]
+exit 0

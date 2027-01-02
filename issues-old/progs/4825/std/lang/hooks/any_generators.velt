@@ -1,0 +1,113 @@
+// velt/lang/hooks (internal): a spread and an array pattern through `any` (`velt_sema`
+// `for_any.rs` `any_iterator_values`, `any_take.rs`) in a program that may hold a generator as
+// `any` (`velt_sema` `throws/any_generators.rs`); other programs use std/lang/hooks/any_values.velt
+// and read patterns by index, and do not load this module. Its calls through `any` (a generator's
+// `next()` and `return()`) are the program's: what they throw reaches the spread's or the
+// pattern's `catch` (`velt_common::std_modules::ANY_CALL_MODULES`).
+
+import { anyElements } from "velt/lang/hooks/any_elements";
+import { anyValues } from "velt/lang/hooks/any_values";
+import { accessorUncaught } from "velt/lang/record/uncaught";
+
+/**
+ * What a spread of `x` takes: a generator's values, from its `next()` until it is done (what its
+ * body throws leaves the spread), as an array; anything else as `anyValues` gives it.
+ */
+export function anyGenValues(x: any, helper: bool): any {
+  if (x instanceof Generator) {
+    const out: any[] = [];
+    while (true) {
+      const r = x.next();
+      if (r.done) {
+        return out;
+      }
+      out.push(r.value);
+    }
+  }
+  return anyValues(x, helper);
+}
+
+/**
+ * An array pattern's reads from the value held in an `any` (`const [a, [b], c = d] = x`,
+ * `velt_sema` `any_take.rs`): a generator gives its values one at a time, each bound (its
+ * default, nested pattern or assignment target run) before the next is read, and is closed
+ * after the last element, or before an error an element throws leaves the pattern, as
+ * JavaScript's destructuring does; anything else the pattern reads by index from `src`.
+ */
+export class AnyTake {
+  /** The generator taken apart, or what is read by index (`anyElements`). */
+  readonly src: any;
+  /** Is `src` a generator, read through `next()`? */
+  readonly gen: bool;
+  // The generator is done, threw or was closed: no more `next()` and no `return()`.
+  private done: bool;
+
+  constructor(src: any, gen: bool) {
+    this.src = src;
+    this.gen = gen;
+    this.done = !gen;
+  }
+
+  /** The generator's next value; `undefined` once it is done (a hole reads one too). */
+  next(): any {
+    if (this.done) {
+      return undefined;
+    }
+    // A `next()` that throws leaves it done: JavaScript doesn't close it then.
+    this.done = true;
+    const r = this.src.next();
+    if (r.done) {
+      return undefined;
+    }
+    this.done = false;
+    return r.value;
+  }
+
+  /** The reads of a nested array pattern of `n` elements from `x`, an element of this one. */
+  of(x: any, n: usize, proxied: bool): AnyTake {
+    return anyTake(x, n, proxied);
+  }
+
+  /** `of` where its error has nowhere to go: it is uncaught. */
+  ofUncaught(x: any, n: usize, proxied: bool): AnyTake {
+    return anyTakeUncaught(x, n, proxied);
+  }
+
+  /** After the pattern's last element: closes the generator unless it is done (`return()`). */
+  close() {
+    if (!this.done) {
+      this.done = true;
+      this.src.return();
+    }
+  }
+
+  /**
+   * An element threw: closes the generator the same way before the error leaves; what
+   * `return()` throws is dropped, as the element's error is the one that leaves.
+   */
+  abort() {
+    if (!this.done) {
+      this.done = true;
+      try {
+        this.src.return();
+      } catch (e) {}
+    }
+  }
+}
+
+/** The reads of an array pattern of `n` elements from `x` (`AnyTake`); `proxied` as `anyElements` has it. */
+export function anyTake(x: any, n: usize, proxied: bool): AnyTake {
+  if (x instanceof Generator) {
+    return new AnyTake(x, true);
+  }
+  return new AnyTake(anyElements(x, n, proxied), false);
+}
+
+/** `anyTake` where its error has nowhere to go: it is uncaught. */
+export function anyTakeUncaught(x: any, n: usize, proxied: bool): AnyTake {
+  try {
+    return anyTake(x, n, proxied);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
+}

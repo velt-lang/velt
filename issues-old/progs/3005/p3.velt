@@ -1,0 +1,9 @@
+async function main() {
+  const c = new AbortController();
+  const why = new Error("user-cancel");
+  c.abort(why);
+  console.log(c.signal.reason === why);
+  try { c.signal.throwIfAborted(); } catch (e) { console.log(e === why, (e as Error).message, (e as Error).name); }
+  try { await fetch("http://127.0.0.1:1/", { signal: c.signal }); } catch (e) { console.log(e === why, (e as Error).message, (e as Error).name); }
+}
+main();
