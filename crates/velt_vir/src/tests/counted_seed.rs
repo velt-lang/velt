@@ -181,14 +181,23 @@ function main() {
 }
 ";
 
-/// Does the VIR text `v` take an `RwLock` exclusively: std's write (rw_write.velt), as the
-/// module or its prebuilt entry point?
+/// Does the VIR text `v` take an `RwLock` exclusively: std's write or its read where readers take
+/// turns (rw_write.velt), as the module or its prebuilt entry point?
 pub(super) fn writes(v: &str) -> bool {
-    v.contains("rwWrite") || v.contains("velt_hook_rw_write")
+    let calls = [
+        "rwWrite",
+        "rwReadAlone",
+        "velt_hook_rw_write",
+        "velt_hook_rw_read_alone",
+    ];
+    calls.iter().any(|c| v.contains(c))
 }
 
 /// Does the VIR text `v` take an `RwLock` beside other readers (std's `rwRead`)?
 pub(super) fn reads(v: &str) -> bool {
+    let v = v
+        .replace("rwReadAlone", "")
+        .replace("velt_hook_rw_read_alone", "");
     v.contains("rwRead") || v.contains("velt_hook_rw_read")
 }
 
