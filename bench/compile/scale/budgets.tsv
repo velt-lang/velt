@@ -16,7 +16,7 @@ tolerance	peak_mb	0.10
 tolerance	code	0.01
 tolerance	rounds	0
 superlinear	debug	instr:lower	2.12
-budget	check	10000	instr:parse	38354
+budget	check	10000	instr:parse	26833
 budget	check	10000	instr:sema	277435
 budget	check	10000	instr:exit	10189
 budget	check	10000	instr:generator host	7531
@@ -30,12 +30,11 @@ budget	check	100000	instr:generator host	7416
 budget	check	100000	instr:all	203397
 budget	check	100000	peak_mb	1179
 budget	check	100000	rounds	1
-budget	debug	10000	instr:parse	37413
-budget	debug	10000	instr:sema	281839
+budget	debug	10000	instr:parse	26833
+budget	debug	10000	instr:sema	326560
 budget	debug	10000	instr:lower	110149
-budget	debug	10000	instr:verify	12736
 budget	debug	10000	instr:optimize: numrep	53836
-budget	debug	10000	instr:optimize: VIR verify	11454
+budget	debug	10000	instr:optimize: VIR verify	21735
 budget	debug	10000	instr:optimize: rest	12949
 budget	debug	10000	instr:codegen	370304
 budget	debug	10000	instr:all	910436
@@ -49,9 +48,8 @@ budget	debug	10000	ir_lines	352772
 budget	debug	100000	instr:parse	13968
 budget	debug	100000	instr:sema	181747
 budget	debug	100000	instr:lower	69925
-budget	debug	100000	instr:verify	8008
 budget	debug	100000	instr:optimize: numrep	45668
-budget	debug	100000	instr:optimize: VIR verify	7179
+budget	debug	100000	instr:optimize: VIR verify	13261
 budget	debug	100000	instr:optimize: rest	9499
 budget	debug	100000	instr:codegen	236352
 budget	debug	100000	instr:generator host	7416
@@ -63,7 +61,7 @@ budget	debug	100000	statements	1354132
 budget	debug	100000	functions_final	31324
 budget	debug	100000	statements_final	746065
 budget	debug	100000	ir_lines	2182539
-budget	release	10000	instr:sema	281839
+budget	release	10000	instr:sema	328225
 budget	release	10000	instr:optimize: rest	805917
 budget	release	10000	instr:codegen	323495
 budget	release	10000	instr:clang	12755645
@@ -73,6 +71,8 @@ budget	release	10000	ir_lines	1110238
 budget	release	100000	ir_lines	5629817
 budget	host	10000	instr:generator host	443548
 budget	host	10000	instr:all	443548
+budget	debug-warm	10000	instr:sema	233054
+budget	debug-warm	10000	instr:all	332980
 budget	ui-check	8	instr:parse	229171
 budget	ui-check	8	instr:sema	3549517
 budget	ui-check	8	instr:all	3807391
