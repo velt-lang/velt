@@ -49,7 +49,7 @@ impl FnCx<'_, '_> {
             None => (rest.iter()).any(|v| !is_pure_value(v) || reads_element(v)),
         };
         let (key, v) = self.record_args(obj.ty)?;
-        let write = method == velt_common::std_key!(record_set) && key == self.cx.ty.str_;
+        let write = super::record_call::sets_key(method) && key == self.cx.ty.str_;
         let late = write && runs && self.trial_type(k).is_some_and(|t| self.any_key_type(t));
         late.then_some(v)
     }
@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
         let text = self.mk(H::Downcast(Box::new(place)), str_, span);
         let (rest, checked) = value;
         // By the method: a parameter's mode is inferred later.
-        let looked_up = method != velt_common::std_key!(record_set);
+        let looked_up = !super::record_call::sets_key(method);
         // A key only looked up is read in the box holding it; one that is written is a share of the
         // text there, by a name that never owns it (`text_name`): the box may have other owners.
         let text = match looked_up {

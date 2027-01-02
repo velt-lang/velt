@@ -1,0 +1,53 @@
+// check: no leaks
+// A key whose value is `undefined` is one of the object's, also where the object is seen through an `any` as a
+// type with that field optional: `in`, `Object.keys` and a spread have it (#7512).
+type P = { x?: number; y?: string | null; z?: any; f?: () => number; o?: { a?: number } };
+
+const show = (p: P): string =>
+  ["x", "y", "z", "f", "o"].filter((k) => k in p).join() + "|" + Object.keys(p).join();
+const src: any = { x: undefined, y: null, z: undefined, f: undefined, o: { a: undefined } };
+console.log(show(src), show(src as P));
+const p2: P = src;
+console.log(
+  "a" in p2.o!,
+  Object.keys(p2.o!).length,
+  Object.keys({ ...p2 }).join(),
+  p2.x,
+  p2.f === undefined,
+);
+const arr: any = [{ x: undefined }, { y: undefined }, {}, { x: 0 }];
+console.log((arr as P[]).map(show).join(";"));
+
+class K {
+  x: number | undefined = undefined;
+  y = "k";
+}
+
+const k: any = new K();
+console.log(show(k));
+const g: any = {
+  get x(): number | undefined {
+    return undefined;
+  },
+  y: "g",
+};
+console.log(show(g));
+const r: Record<string, any> = {};
+r["y"] = undefined;
+const rr: any = r;
+console.log(show(rr));
+delete r["y"];
+console.log(show(rr));
+const j: any = JSON.parse('{"x":1,"y":null}');
+console.log(show(j), JSON.stringify(j as P));
+
+function each(ps: P[]): string {
+  return ps.map(show).join(" / ");
+}
+
+console.log(each([{ x: undefined }, src]));
+for (const q in (src as P)) {
+  console.log(q);
+}
+const { x = 5, ...rest } = src as P;
+console.log(x, Object.keys(rest).join());

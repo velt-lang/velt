@@ -171,23 +171,43 @@ fn lits_reaching(cx: &Ctx, g: &Graph, f: DefId) -> Option<Vec<usize>> {
     Some(lits)
 }
 
+/// How far a settle's value was let cross ([`open`]).
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(super) enum Opened {
+    No,
+    /// Only closures that cross for a reason kept in std (`Why::kept`) reach its `transfer`: the
+    /// value crosses in std, for a reason kept there too.
+    Kept,
+    Yes,
+}
+
 /// Lets the value of each settle whose `transfer` may now run off its task cross (`openers`, and
-/// the settles opened so far in `settled`); whether one did.
+/// the settles opened so far in `settled`); whether one did. A closure of std's that crosses only
+/// because a function std shares has its shape (`Why::kept`) says nothing of the promises the
+/// program settles: its settle opens for std alone.
 pub(super) fn open(
     g: &Graph,
     openers: &[Option<Vec<usize>>],
-    settled: &mut [bool],
+    settled: &mut [Opened],
     p: &mut Propagation,
 ) -> bool {
     let mut opened = false;
     for (i, s) in g.settles.iter().enumerate() {
-        let open = match &openers[i] {
-            None => true,
-            Some(lits) => lits.iter().any(|&n| p.flags[n] & CROSSES != 0),
+        let crosses = |n: usize| p.flags[n] & CROSSES != 0;
+        let kept = |n: usize| p.why[n].is_some_and(|w| w.kept);
+        let now = match &openers[i] {
+            None => Opened::Yes,
+            Some(lits) if lits.iter().any(|&n| crosses(n) && !kept(n)) => Opened::Yes,
+            Some(lits) if lits.iter().any(|&n| crosses(n)) => Opened::Kept,
+            Some(_) => Opened::No,
         };
-        if open && !settled[i] {
-            settled[i] = true;
-            p.set(s.node, CROSSES, Some(s.why));
+        if now > settled[i] {
+            settled[i] = now;
+            let why = Why {
+                kept: now == Opened::Kept && s.why.std,
+                ..s.why
+            };
+            p.set(s.node, CROSSES, Some(why));
             opened = true;
         }
     }

@@ -297,6 +297,7 @@ impl FnLower<'_, '_> {
         ];
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let st = self.any_slot(desc, SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
         let ok = self.rvalue_temp(Ty::Bool, ok);
         let (read, done) = (self.new_block(), self.new_block());

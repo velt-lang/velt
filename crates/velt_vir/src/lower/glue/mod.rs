@@ -53,6 +53,7 @@
 //! the whole `Dog`.
 
 mod any_array_drop;
+mod by_secret;
 mod calls;
 mod clone;
 pub(in crate::lower) mod closure_left;
@@ -142,8 +143,12 @@ pub(crate) enum Glue {
     BitsEq,
     /// `(p) -> u64`: a `struct` value's hash, agreeing with `BitsEq`.
     BitsHash,
-    /// `(a, b) -> bool`, `(p) -> u64`: `BitsEq` and `BitsHash` of a counted `struct`, given the
-    /// data pointers of `any` or interface values holding it (its boxes).
+    /// `(p, secret) -> u64`: as `Hash` and `BitsHash`, of a tuple or a `struct` value, by a map's secret
+    /// (`hash_by_secret`).
+    HashBySecret,
+    BitsHashBySecret,
+    /// `(a, b) -> bool`, `(data, secret) -> u64`: `BitsEq` and `BitsHash` (by a map's secret, where it is
+    /// not 0) of a `struct`, given the data pointers of `any` or interface values holding it.
     DataBitsEq,
     DataBitsHash,
     ObjDrop,
@@ -162,6 +167,15 @@ pub(crate) enum Glue {
     /// `(p)`: the keys an object keeps that its type lacks (extra_keys.rs), not null, dropped:
     /// out of the code that drops an object without any (drop.rs).
     ExtrasDrop,
+    /// `(e, key, out) -> bool`: a share of the value of `key` into `out`, where the extra keys `e` of an object
+    /// (extra_keys.rs), not null, have it. These four are of the type `any` (extra_once.rs).
+    ExtrasGet,
+    /// `(e, key) -> bool`: have they the key?
+    ExtrasHas,
+    /// `(ep, key)`: the key deleted from those in the hidden field at `ep`, which have it.
+    ExtrasRemove,
+    /// `(ep, key, v)`: the value at `v`, taken, written to the key there, or added.
+    ExtrasPut,
     /// `(obj) -> obj`: the object with its fields and the keys it keeps that its type lacks, which
     /// it has, as another (held_order.rs).
     KeptCopy,
@@ -386,7 +400,10 @@ impl Glue {
             | Glue::WatchLocked
             | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
-            Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
+            Glue::Clone | Glue::Share | Glue::ExtrasRemove => (vec![Ptr, Ptr], Unit),
+            Glue::ExtrasGet => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::ExtrasHas => (vec![Ptr, Ptr], Bool),
+            Glue::ExtrasPut => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::AnyErrorInto => (vec![Ptr, Ptr], Unit),
             Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
@@ -406,7 +423,10 @@ impl Glue {
             | Glue::KeySame
             | Glue::BitsEq
             | Glue::DataBitsEq => (vec![Ptr, Ptr], Bool),
-            Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
+            Glue::Hash | Glue::BitsHash => (vec![Ptr], U64),
+            Glue::HashBySecret | Glue::BitsHashBySecret | Glue::DataBitsHash | Glue::AnyHash => {
+                (vec![Ptr, U64], U64)
+            }
             Glue::Trace
             | Glue::TraceIn
             | Glue::ObjTrace
@@ -421,7 +441,6 @@ impl Glue {
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
-            Glue::AnyHash => (vec![Ptr], U64),
             Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
@@ -500,8 +519,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::Hash => lw.hash_body(args[0], ty),
             Glue::BitsEq => lw.bits_eq_body(args[0], args[1], ty),
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
+            Glue::HashBySecret => lw.hash_by_secret_body(args[0], a(1), ty, false),
+            Glue::BitsHashBySecret => lw.hash_by_secret_body(args[0], a(1), ty, true),
             Glue::DataBitsEq => lw.data_bits_eq_body(args[0], args[1], ty),
-            Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
+            Glue::DataBitsHash => lw.data_bits_hash_body(args[0], a(1), ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleCell | Glue::CycleGone => {
@@ -510,6 +531,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
+            Glue::ExtrasGet | Glue::ExtrasHas | Glue::ExtrasRemove | Glue::ExtrasPut => {
+                lw.extras_once_body(g, &args)
+            }
             Glue::KeptCopy => lw.kept_copy_body(args[0], ty),
             Glue::SpreadTaken => lw.spread_taken_glue([args[0], args[1], args[2]], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
@@ -548,7 +572,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyTruthy => lw.any_truthy_body(args[0], ty),
             Glue::AnySame => lw.any_same_body(args[0], args[1], args[2], ty),
             Glue::AnyNumber => lw.any_number_body(args[0], ty),
-            Glue::AnyHash => lw.any_hash_body(args[0], ty),
+            Glue::AnyHash => lw.any_hash_body(args[0], a(1), ty),
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }
@@ -660,10 +684,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Keep recursive drops out of line so the children's array drop can inline
         // (bench/showcase/tsx/render.velt). Other drops may inline to elide allocations
         // (bench/proxy/proxy_forward_receiver.velt).
-        let out_of_line = matches!(g, Glue::AnyArrayLoop)
-            || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
-                && lw.cx.tracked_class(ty)
-                && lw.cx.reaches_itself_typed(ty));
+        let out_of_line = matches!(
+            g,
+            Glue::AnyArrayLoop
+                | Glue::ExtrasGet
+                | Glue::ExtrasHas
+                | Glue::ExtrasRemove
+                | Glue::ExtrasPut
+        ) || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
+            && lw.cx.tracked_class(ty)
+            && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it. And one whose failures
         // return to the caller rather than stop: inlined, its slow path would sit in the caller's hot
