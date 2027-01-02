@@ -1184,8 +1184,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
   - `VELT_UNITS`: with nothing set `velt check` and debug builds start from std's checked unit where
     there is one for this compiler and std (the toolchain's `lib/std-unit`, or what `velt cache warm`
-    left) and the program costs less so, and say and do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release
-    builds do too. The other values are for tests (`docs/internals/design/build-architecture.md`).
+    left) and the program costs less so, and say and do the same as without. A `--release` build does
+    so from the toolchain's unit alone, also with the build cache off, chosen by the program alone
+    (`docs/internals/README.md` "The same bytes"); a toolchain with none that can be used builds the program
+    whole and warns once, naming the file. `off`: none of them does, and `velt cache warm` makes none. `auto`: as with
+    nothing set, and a `velt` that carries no unit (cargo's) takes one in the build cache for release builds too. The other values are for tests (`docs/internals/design/build-architecture.md`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the

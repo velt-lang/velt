@@ -92,7 +92,7 @@ pub(super) fn load(
     dest: VirFor,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    super::units_key::for_release(opts.release && !sess.generator_build);
+    super::units_key::for_release(opts, opts.release && !sess.generator_build);
     if sess.generator_build {
         // The executable host always brings the generator protocol, even when its short
         // root has none of the signs of a large build in `units_pay`. Use a prepared unit
@@ -223,7 +223,10 @@ fn load_where_it_pays(
                 *scope = by_units;
                 return Ok(loaded);
             }
-            (true, Some(_)) => lacks(opts, scope, sess.units_key, Lacks::Facts),
+            (true, Some(_)) => {
+                super::units_key::say_unusable(opts);
+                lacks(opts, scope, sess.units_key, Lacks::Facts);
+            }
             (false, _) => {}
         }
         return again(sess, loaded, scope);
@@ -235,6 +238,7 @@ fn load_where_it_pays(
     }
     if !served(sess, &by_units, &loaded) {
         all_std::say_unserved();
+        super::units_key::say_unusable(opts);
         lacks(opts, scope, sess.units_key, Lacks::Facts);
         return Ok(loaded);
     }
@@ -246,7 +250,8 @@ fn load_where_it_pays(
 /// background, for a later one. Not for those that no such unit serves.
 pub(super) fn lacks(opts: &BuildOptions, scope: &CheckScope, key: Option<u64>, what: Lacks) {
     let release = opts.release && !scope.check_only;
-    if all_std::auto(release) && opts.target.is_none() && !scope.jit {
+    let alone = super::units_key::by_the_toolchain();
+    if all_std::auto(release) && !alone && opts.target.is_none() && !scope.jit {
         super::units_background::want_std(key, what);
     }
 }

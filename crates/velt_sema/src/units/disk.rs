@@ -244,6 +244,15 @@ pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Bran
     differ
 }
 
+/// The last unit that didn't decode ([`load`]).
+static REFUSED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The file of the last unit on disk that didn't decode, since the last call: its check was made
+/// without it.
+pub fn units_take_refused_file() -> Option<PathBuf> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// std's unit from `path`, over std's `modules` (a load's, in any order), its AST in `arena`,
 /// with where each of its modules is in `modules` (its own order is the one it was saved with)
 /// and the unit to decode again ([`OnDisk`]); `None` when there is none or it does not
@@ -278,6 +287,9 @@ pub(crate) unsafe fn load<'m>(
         bytes.len(),
         t.elapsed().as_secs_f64() * 1e3,
     ));
+    if cx.is_none() {
+        *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_path_buf());
+    }
     let (cx, opened) = cx?;
     let on_disk = OnDisk {
         bytes,

@@ -188,6 +188,16 @@ call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime h
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
 thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-libc.
 
+**The same bytes.** What `velt build --release` makes depends on the toolchain and the program, and on
+nothing else: not on what was built or checked before, on the build cache (warmed, empty or off), the
+folder or the home. It rests on this: an installed toolchain carries std's checked unit
+(`lib/std-unit`), and a release build starts from that one or, by rules that read the program alone
+(`driver/units_pay.rs`), from none. It reads and leaves no note of earlier builds, and takes no unit
+made in the cache (the one with a program's packages is made there). A program built by the unit isn't the
+same to the byte as one built whole (`Error`'s method table has the slots of `cause` in the unit), so a
+toolchain whose unit is missing or damaged says so, and a `velt` built by cargo, which carries none,
+makes other bytes than an installed one. Tested by `crates/veltc/tests/release_same_bytes.rs`.
+
 ## Crates
 
 | Crate | Role |
