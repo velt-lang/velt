@@ -30,7 +30,7 @@ describe("the tags of velt's own packages", () => {
   it("are the release's afterwards, and all else is as it was", () => {
     const before = (tag: string): string => manifest(
       `\n    // serves\n    "velt/net/http/server": {\n      ${OURS}, tag:  "${tag}", // the release\n      path: "packages/http-server" },\n` +
-        `    json: "1.2", w: { ${OURS}, path: 'packages/web', tag: '${tag}' }`,
+        `    json: "1.2", w: { ${OURS}, path: 'packages/gui', tag: '${tag}' }`,
     );
     const { text, packages } = withReleaseTags(before("v0.6.0"), "v0.7.0");
     expect(text).toBe(before("v0.7.0").replace("'v0.7.0'", `"v0.7.0"`));
@@ -38,6 +38,16 @@ describe("the tags of velt's own packages", () => {
       "velt/net/http/server v0.6.0 -",
       "w v0.6.0 -",
     ]);
+  });
+
+  it("lead to the directory the package has in this release", () => {
+    const was = `w: { ${OURS}, path: 'packages/web', tag: "v0.6.0" }`;
+    expect(moved(was)).toBe(`w: { ${OURS}, path: "packages/http-router", tag: "v0.7.0" }`);
+    // Its name written by hand, as the error for `web` asks.
+    const named = `"velt/net/http/router": { ${OURS}, tag: "v0.6.0", path: "packages/web" }`;
+    expect(moved(named)).toBe(
+      `"velt/net/http/router": { ${OURS}, tag: "v0.7.0", path: "packages/http-router" }`,
+    );
   });
 
   it("are found by the repository, however its address is written", () => {
@@ -88,7 +98,7 @@ describe("the tags of velt's own packages", () => {
       ["http-server", `, path: "packages/http-server"`, "velt/net/http/server"],
       ["http-server", "", "velt/net/http/server"],
       ["host-cloudflare", `, path: "packages/host-cloudflare"`, "velt/cloudflare/host"],
-      ["web", `, path: "packages/web"`, "velt/web"],
+      ["web", `, path: "packages/web"`, "velt/net/http/router"],
     ]) {
       const dep = `"${name}": { ${OURS}, tag: "v0.6.0"${place} }`;
       const { text, packages } = withReleaseTags(manifest(dep), "v0.7.0");

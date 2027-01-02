@@ -1,0 +1,34 @@
+import { log, Out } from "../core";
+
+/** What `f` writes, as text. */
+export function view(f: (out: Out) => void): string {
+  const out = new Out();
+  f(out);
+  return out.parts.join("");
+}
+
+/** A component made by a call: a value, as a library's would be. */
+export function made<P>(draw: (props: P, out: Out) => void): (props: P, out: Out) => void {
+  log.push("made");
+  return draw;
+}
+
+/** One with state of its own: `setup` runs first, and gives what draws. */
+export function stateful<P>(setup: (props: P) => (out: Out) => void): (props: P, out: Out) => void {
+  return (props, out) => {
+    const draw = setup(props);
+    draw(out);
+    draw(out);
+  };
+}
+
+/** Shows `part`, or `message` in its place when it throws: what it wrote until then is taken back. */
+export function guarded(out: Out, part: (out: Out) => void, message: string): void {
+  const mark = out.mark();
+  try {
+    part(out);
+  } catch (e) {
+    out.cut(mark);
+    out.add(`[${message}]`);
+  }
+}

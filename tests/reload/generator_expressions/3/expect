@@ -1,3 +1,5 @@
-action: restart
-reason: the layout of source::{closure#0} generator changed
+action: swap
 get /: each 3, later 2, declared 2
+jit get /next: next each 2 again
+jit get /end: ended closed 2
+get /hold: holds each 3

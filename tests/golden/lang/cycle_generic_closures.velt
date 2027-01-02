@@ -1,0 +1,114 @@
+// check: no leaks
+// Cycles through generic function values: held in a field, by another closure, in an array, a map, an
+// object, as `unknown`; made by a function, a getter, a method, in a generic class, async; and one
+// closure held as an `any`. What a closure still referred to leads to is live, the rest is garbage.
+// Expected output: Node's.
+type Same = <T>(value: T) => T;
+type Later = <T>(value: T) => Promise<T>;
+class Node {
+  same: Same | null = null;
+  later: Later | null = null;
+  call: (() => number) | null = null;
+  list: Same[] = [];
+  map: Map<string, Same> = new Map();
+  part: { same: Same; n: number } | null = null;
+  hidden: unknown = null;
+  any: any = null;
+  peer: Node | null = null;
+  readonly name: string;
+  readonly id: number;
+
+  constructor(id: number) {
+    this.id = id;
+    this.name = `node ${id}, a string on the heap`;
+  }
+  get own(): Same {
+    return <T>(value: T): T => (this.name.length > 0 ? value : value);
+  }
+  pick<T>(value: T): T {
+    return this.name.length > 0 ? value : value;
+  }
+  arrow = <T>(value: T): T => (this.id >= 0 ? value : value);
+}
+
+class Box<U> {
+  same: Same | null = null;
+  first: U;
+
+  constructor(first: U) {
+    this.first = first;
+  }
+}
+
+function sameOf(n: Node): Same {
+  return <T>(value: T): T => (n.name.length > 0 ? value : value);
+}
+
+function boxed<U>(u: U): Box<U> {
+  const b = new Box<U>(u);
+  b.same = <T>(value: T): T => {
+    const kept: U = b.first;
+    return kept === undefined ? value : value;
+  };
+  return b;
+}
+
+function make(form: number, id: number): Node {
+  const n = new Node(id);
+  const f = sameOf(n);
+  switch (form) {
+    case 0: n.same = f; break;
+    case 1: n.call = () => f(n.id); break;
+    case 2: n.list.push(f, sameOf(n)); n.list.push(f); break;
+    case 3: n.map.set("a", f); n.map.set("b", f); break;
+    case 4: n.part = { same: f, n: id }; break;
+    case 5: n.hidden = f; break;
+    case 6: n.same = n.own; break;
+    case 7: n.same = <T>(value: T): T => n.pick(value); break;
+    case 8: n.same = n.arrow; break;
+    case 9: n.later = async <T>(value: T): Promise<T> => (n.id >= 0 ? value : value); break;
+    case 10: n.any = (v: number): number => v + n.id; break;
+    case 11: n.hidden = (v: number): number => v + n.id; break;
+    case 12: n.peer = new Node(id + 1); n.peer.same = f; break;
+    case 13: {
+      let count = 0;
+      n.same = <T>(value: T): T => {
+        count += n.id;
+        return count >= 0 ? value : value;
+      };
+      break;
+    }
+    default: break;
+  }
+  return n;
+}
+
+async function main() {
+  const sames: Same[] = [];
+  const hidden: unknown[] = [];
+  const anys: any[] = [];
+  const calls: (() => number)[] = [];
+  let later: Later | null = null;
+  for (let i = 0; i < 14 * 1500; i++) {
+    const n = make(i % 14, i);
+    if (i % 1400 < 14) {
+      const s = n.same ?? n.peer?.same ?? n.list[1] ?? n.map.get("b") ?? n.part?.same;
+      if (s != null) { sames.push(s); }
+      if (n.call != null) { calls.push(n.call); }
+      if (i % 14 === 5) { hidden.push(n.hidden); }
+      if (n.any != null) { anys.push(n.any); }
+      later = n.later ?? later;
+    }
+    boxed(i);
+    boxed(`text ${i} on the heap`);
+  }
+  let t = 0;
+  for (const s of sames) { t += s(1) + s("abc").length; }
+  for (const c of calls) { t += c(); }
+  for (const a of anys) { t += a(1); }
+  for (const h of hidden) { t += (h as Same)(2); }
+  console.log(sames.length, calls.length, anys.length, hidden.length, t);
+  console.log(await later!("late"), sames[0]("first"), typeof hidden[0]);
+}
+
+await main();
