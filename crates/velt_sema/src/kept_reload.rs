@@ -558,6 +558,10 @@ pub(crate) fn same_source<'c>(
         let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             return None;
         };
+        // (Its second definition is made again beside it, `collect/jsx_written.rs`.)
+        if crate::collect::jsx_written::is_second(&f.name) {
+            return None;
+        }
         let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
             return None;
         };
