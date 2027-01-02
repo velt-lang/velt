@@ -5,20 +5,30 @@
 //! what the tests reach, through the functions the harness registers. `velt test` keeps a test's result only
 //! for a program that reaches none: such a test passes again as long as its program is the same.
 
-use velt_vir::vir::Program;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
+use velt_common::std_hooks::prebuilt;
+use velt_opt::Follow;
+use velt_vir::vir::{FuncId, Linkage, Program};
+
+use super::std_cache::Found;
 use super::{BuildError, Session};
 
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
-/// ntdll's translation of a status to a Win32 error, giving up the thread's turn, and the end of
-/// the process (std/lang/hooks/exit.velt `endProcess`), as the runtime's exit was.
+/// ntdll's translation of a status to a Win32 error, giving up the thread's turn, the raise of
+/// an error a catch ends, and the end of the process (std/lang/hooks/exit.velt `endProcess`), as the
+/// runtime's exit was.
 const PURE_C: &[&str] = &[
     "RtlNtStatusToDosError",
     "SwitchToThread",
+    "sched_yield",
     "exit",
     "ExitProcess",
+    "abort",
+    "_Unwind_RaiseException",
     "malloc",
     "calloc",
     "realloc",
@@ -118,17 +128,11 @@ pub(crate) const UNKNOWN: &str = "more than the build can tell (its registration
 /// `files <file 0>|<file 1>|…`: what each file's tests reach, from the function that registers
 /// them (`harness_source`'s `__velt_r<i>`), the other files' left out. Asked before the program
 /// is optimized (`super::compile_to_vir`): the functions known by their names are all there.
-pub(crate) fn reaches(program: &Program) -> String {
+pub(crate) fn reaches(program: &Program, objects: &[(&'static str, Found)]) -> String {
+    let known = entries_reach(objects);
     let files = harness_files(program);
     if files == 0 {
-        return describe(program, &|symbol| {
-            is_test_runner(symbol)
-                || is_cpu_start(symbol)
-                || is_output_writer(symbol)
-                || is_lock_wait(symbol)
-                || is_map_secret(symbol)
-                || is_heap_check(symbol)
-        });
+        return describe(program, &known, &follow);
     }
     let each: Vec<String> = (0..files)
         .map(|i| {
@@ -139,42 +143,175 @@ pub(crate) fn reaches(program: &Program) -> String {
             match present {
                 // Inlined into `main`: what it reaches is mixed with the others'.
                 false => "?".to_string(),
-                true => describe(program, &|symbol: &str| {
-                    is_test_runner(symbol)
-                        || is_cpu_start(symbol)
-                        || is_output_writer(symbol)
-                        || is_lock_wait(symbol)
-                        || is_map_secret(symbol)
-                        || is_heap_check(symbol)
-                        || harness_file(symbol).is_some_and(|j| j != i)
-                }),
+                true => describe(
+                    program,
+                    &known,
+                    &|symbol: &str, through| match harness_file(symbol).is_some_and(|j| j != i) {
+                        true => Follow::No,
+                        false => follow(symbol, through),
+                    },
+                ),
             }
         })
         .collect();
     format!("files {}", each.join("|"))
 }
 
-/// What `program` reaches from its entry, not following what `skip` accepts: `-` or the reasons.
-fn describe(program: &Program, skip: &dyn Fn(&str) -> bool) -> String {
-    let symbols: Vec<&str> = velt_opt::used_externs(program, skip)
-        .into_iter()
+/// How a function counts in what a program reaches: std's own work that is no input of what runs
+/// not at all, the executor's through what it calls ([`is_executor`]), any other whole.
+fn follow(symbol: &str, through: bool) -> Follow {
+    let own = is_test_runner(symbol)
+        || is_cpu_start(symbol)
+        || is_output_writer(symbol)
+        || is_lock_wait(symbol)
+        || is_map_secret(symbol)
+        || is_heap_check(symbol)
+        || is_block_count(symbol);
+    match own {
+        true => Follow::No,
+        false if is_executor(symbol) || through && serves_the_executor(symbol) => Follow::Through,
+        false => Follow::Whole,
+    }
+}
+
+/// The executor in Velt: when a task runs, on which thread and how a worker sleeps till then is no
+/// input of what the task computes, so its system calls, the clock of its timers among them, don't
+/// count. It is followed, as an instance of its generic code may be all that names a task's own, and
+/// counts again from there: what it calls outside std/lang/hooks.
+///
+/// What a program asks it about the outside does count: a descriptor's events, a signal, and how
+/// many workers the machine has.
+fn is_executor(symbol: &str) -> bool {
+    const ASKED: [&str; 3] = ["sched__io", "sched__signal", "sched__worker__count"];
+    static MODULES: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        (prebuilt::private(prebuilt::EXECUTOR).iter())
+            .filter_map(|m| m.strip_prefix("std/lang/hooks/"))
+            .map(|m| m.replace('_', "__"))
+            .collect()
+    });
+    // The C functions it exports: its waker tables and its threads.
+    symbol.starts_with("std_sched_")
+        || hooks_module(symbol)
+            .is_some_and(|m| MODULES.contains(m) && !ASKED.iter().any(|a| m.starts_with(a)))
+}
+
+/// Whether std's function `symbol` does the executor's work when that calls it: the rest of
+/// std/lang/hooks, the environment its switches are read from, and the hand-over of its pool's results.
+fn serves_the_executor(symbol: &str) -> bool {
+    let env = (symbol.strip_prefix("_V3stdP7processP")).is_some_and(|m| {
+        m.trim_start_matches(|c: char| c.is_ascii_digit())
+            .starts_with("env__")
+    });
+    env || hooks_module(symbol).is_some() || symbol.starts_with("_V3stdP4syncP9hand__offN")
+}
+
+/// The module of std/lang/hooks the item `symbol` is of, as the mangling writes it (an underscore
+/// doubled); of a function declared as an object's entry too.
+fn hooks_module(symbol: &str) -> Option<&str> {
+    let symbol = symbol
+        .strip_prefix(velt_vir::ENTRY_PREFIX)
+        .unwrap_or(symbol);
+    let rest = symbol.strip_prefix("_V3stdP4langP5hooksP")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let (len, rest) = rest.split_at(digits);
+    let at = len.parse().ok()?;
+    rest.get(at..)?.starts_with('N').then_some(())?;
+    rest.get(..at)
+}
+
+/// Whether `VELT_RC_STATS` counts the blocks a program holds (std/lang/hooks/
+/// inspect_layout_keep_native.velt): `console.log` then keeps no layout for its next value.
+fn is_block_count(symbol: &str) -> bool {
+    hooks_module(symbol) == Some("inspect__layout__keep__native")
+}
+
+/// What starts the line of an object's manifest that says what an entry of it reaches
+/// ([`entry_lines`]): `reaches:<symbol> <reasons, or ->`.
+const ENTRY: &str = "reaches:";
+
+/// What each of `entries`, functions of an object's world and the symbols programs call them by,
+/// reaches: the lines of its manifest a program that links the object is told by ([`reaches`]), as it
+/// has only their declarations. Asked before the object's functions are renamed or left out, so each
+/// says what it would in a program that has the code itself.
+pub(crate) fn entry_lines(
+    program: &Program,
+    entries: impl Iterator<Item = (usize, String)>,
+) -> Vec<String> {
+    /// A few of its reasons tell: each entry of the executor has dozens, the same ones.
+    const KEPT: usize = 3;
+    let none = HashMap::new();
+    entries
+        .map(|(at, symbol)| {
+            let from = [FuncId(at as u32)];
+            let mut reasons = reasons(program, from, &none, &follow);
+            reasons.sort_by_key(|r| r.contains('`'));
+            reasons.truncate(KEPT);
+            match reasons.is_empty() {
+                true => format!("{ENTRY}{symbol} -"),
+                false => format!("{ENTRY}{symbol} {}", reasons.join(", ")),
+            }
+        })
+        .collect()
+}
+
+/// What the entries of `objects` reach, as their manifests say, by symbol.
+fn entries_reach<'a>(objects: &'a [(&'static str, Found)]) -> HashMap<&'a str, &'a str> {
+    (objects.iter())
+        .flat_map(|(_, found)| &found.entries)
+        .filter_map(|line| line.strip_prefix(ENTRY)?.split_once(' '))
+        .collect()
+}
+
+/// What `program` reaches from its entry, following functions as `follow` says: `-` or the reasons.
+/// `known`: what the entries of the objects it links reach.
+fn describe(
+    program: &Program,
+    known: &HashMap<&str, &str>,
+    follow: &dyn Fn(&str, bool) -> Follow,
+) -> String {
+    let exported = (program.funcs.iter().enumerate())
+        .filter(|(_, f)| f.linkage == Linkage::Export)
+        .map(|(i, _)| FuncId(i as u32));
+    let reasons = reasons(program, exported, known, follow);
+    match reasons.is_empty() {
+        true => "-".to_string(),
+        false => reasons.join(", "),
+    }
+}
+
+/// The reasons of [`describe`], of what the functions `from` reach.
+fn reasons(
+    program: &Program,
+    from: impl IntoIterator<Item = FuncId>,
+    known: &HashMap<&str, &str>,
+    follow: &dyn Fn(&str, bool) -> Follow,
+) -> Vec<String> {
+    let (externs, declared) = velt_opt::used_from(program, from, follow);
+    let symbols: Vec<&str> = (externs.into_iter())
         .map(|id| program.ext(id).symbol.as_str())
         .collect();
     // A call on a descriptor is covered by what produced the descriptor, when that is there.
     let others = symbols
         .iter()
-        .any(|s| !DESCRIPTOR_C.contains(s) && reason(s).is_some());
+        .any(|s| !DESCRIPTOR_C.contains(s) && !known.contains_key(s) && reason(s).is_some());
     let mut reasons: Vec<String> = symbols
         .iter()
-        .filter(|s| !(others && DESCRIPTOR_C.contains(s)))
+        .filter(|s| !known.contains_key(**s) && !(others && DESCRIPTOR_C.contains(s)))
         .filter_map(|s| reason(s))
         .collect();
+    // An object's entries: a hook is an extern of the program, a plain function of std one it
+    // declares. One no manifest speaks of may reach anything.
+    let declared = (declared.iter()).map(|id| program.funcs[id.0 as usize].symbol.as_str());
+    for symbol in declared.chain(symbols.iter().copied().filter(|s| known.contains_key(s))) {
+        match known.get(symbol) {
+            Some(&"-") => {}
+            Some(said) => reasons.extend(said.split(", ").map(str::to_string)),
+            None => reasons.push(format!("a function of another object `{symbol}`")),
+        }
+    }
     reasons.sort();
     reasons.dedup();
-    match reasons.is_empty() {
-        true => "-".to_string(),
-        false => reasons.join(", "),
-    }
+    reasons
 }
 
 /// How many test files a harness registers (its `__velt_r<i>` functions); 0 for other programs.
@@ -224,18 +361,13 @@ pub(crate) fn of_file(record: &str, index: usize) -> Option<String> {
 /// §5): `-` or the reasons. The host's own plumbing (`velt/generate`, which reads the requests
 /// from standard input) is left out: what counts is what the generators it registers reach.
 pub(crate) fn generator_reaches(program: &Program) -> String {
-    // `std/generate::…` and `std/generate/<file>::…`; and the C functions the executor in Velt
-    // exports (`std_sched_…`: its waker tables and worker threads), live in every program that
-    // loads it, which a generator's request never reaches.
-    describe(program, &|symbol| {
-        symbol.starts_with("_V3stdP8generateN")
-            || symbol.starts_with("_V3stdP8generateP")
-            || symbol.starts_with("std_sched_")
-            || is_cpu_start(symbol)
-            || is_output_writer(symbol)
-            || is_lock_wait(symbol)
-            || is_map_secret(symbol)
-            || is_heap_check(symbol)
+    // `std/generate::…` and `std/generate/<file>::…`. A host links no object.
+    describe(program, &HashMap::new(), &|symbol, through| match symbol
+        .starts_with("_V3stdP8generateN")
+        || symbol.starts_with("_V3stdP8generateP")
+    {
+        true => Follow::No,
+        false => follow(symbol, through),
     })
 }
 
@@ -243,13 +375,15 @@ fn is_test_runner(symbol: &str) -> bool {
     symbol.contains("V3stdP4testP3runN13runRegistered")
 }
 
-/// std's start-up: the process's (exit.velt `processStart`, `SIGPIPE` ignored), and the CPU check
+/// std's start-up: the process's (exit.velt `processStart`, `SIGPIPE` ignored), the stamp
+/// `performance.now()` counts from (clock.velt `clockStart`; who reads it reads the clock too), and the CPU check
 /// (cpu.velt `cpuStart`), which asks the CPU and the OS the machine's features and reads
 /// `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, choosing among code paths that compute the same
 /// results. Facts of the machine, not input the program's output depends on: they don't count.
 fn is_cpu_start(symbol: &str) -> bool {
     symbol.starts_with("_V3stdP4langP5hooksP3cpuN8cpuStart")
         || symbol.starts_with("_V3stdP4langP5hooksP4exitN12processStart")
+        || symbol.starts_with("_V3stdP4langP5hooksP5clockN10clockStart")
 }
 
 /// std's writer of standard output and standard error (std/lang/hooks/stdout.velt and the
@@ -379,6 +513,10 @@ fn reason(symbol: &str) -> Option<String> {
     // WebAssembly's instructions (velt_vir::wasm): the linear memory's size, which grows.
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
+    }
+    // The CPU's own vector and bit instructions (velt_vir::arch): each computes from its operands.
+    if velt_vir::arch::ArchOp::of_symbol(symbol).is_some() {
+        return None;
     }
     if rest.contains("__") {
         return Some(format!("a C function `{symbol}`"));

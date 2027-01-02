@@ -104,7 +104,7 @@ pub(super) fn build_on_current_thread(
     // for a program that reaches nothing).
     let reaches = match sess.reaches.take() {
         Some(reaches) => reaches,
-        None => outside::reaches(&program),
+        None => outside::reaches(&program, &sess.prebuilt),
     };
     let backend = Backend::of_build(opts);
     let required = backend
