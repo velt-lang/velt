@@ -93,19 +93,12 @@ key that does not parse) throws `IoError`.
   `this.count++`, also `async`), a function changing an object it is given, a closure the
   handler makes, a value reached from a capture (`users.get(id)!.visits++`, `find`'s result, an
   element in a `for…of` loop, an alias, an optional chain, a conditional, an `any`), a
-  collection's own methods (`m.set(k, v)`, `xs.push(x)`, `BTreeMap.set`) and an interface or
+  collection's own methods (`m.set(k, v)`, `xs.push(x)`, `BTreeMap.set`), a write into
+  a typed array (`hist[1]++`, `fill`, `readSync` into it) and an interface or
   overridden method that changes its object. Reading a captured object is fine.
 
-  Known limits ([#854](https://github.com/velt-lang/velt/issues/854)): the check does not see
-  every change, and these still change only the
-  request's copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests
-  must share:
-  - an element of a spread copy (`[...list][0].visits++`, `const xs = [...list]; xs[0]…`) and
-    a captured value stored in a local container first (`p.rows = list; p.rows[0].visits++`,
-    `picked.push(list[0])`, `byName.set(k, u)` then `byName.get(k)!.visits++`);
-  - typed arrays and other library writes into a buffer: `hist[1]++` on a captured
-    `Int32Array`, `fill`, `sort`, `reverse`, `copyWithin`, `subarray().fill`, a view over a
-    captured buffer (`new Uint8Array(b.buffer)`), I/O that reads into a captured buffer;
+  Known limits: the check does not see every change, and these still change only the request's
+  copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests must share:
   - a field of a new object filled from the captured value by `Reflect.set(this, "out", …)`,
     then `ctx.out.push(…)` (the check does not look into std's `Reflect.set`; the same store
     through an `any` or a helper of the program's is reported);
@@ -184,11 +177,12 @@ key that does not parse) throws `IoError`.
   header name or value.
 - A handler that panics (an index out of bounds, `panic(msg)`) gets a 500 too, and the server
   keeps serving; the panic's message is printed to stderr. Over HTTP/2 only its stream fails. The
-  handler's work is abandoned, not undone (`catchPanic` in `velt/task`): what it held is leaked,
-  a `Mutex` it held stays locked, and an object it was changing keeps the change half made. A
+  handler's work is abandoned, not undone (`catchPanic` in `velt/task`): what it held is released
+  and its locks are free again, but its `finally` blocks don't run, and an object it was changing
+  keeps the change half made. A
   response already streaming when the panic happens can't become a 500: its connection (or
   HTTP/2 stream) is closed. A panic in a task the handler `spawn`s still ends the process.
-  On Windows the frames the panic unwinds leak what they owned. Under `velt dev`'s JIT and on
+  Under `velt dev`'s JIT and on
   Windows on arm64, where generated code can't catch a panic, a panic in a handler ends the
   process with 101, as an uncaught one does.
 
