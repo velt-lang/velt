@@ -72,6 +72,7 @@ impl<'m> Ctx<'m> {
             units_stage: crate::units::Stage::Both,
             library: false,
             wasm32: false,
+            whole_panics: false,
             scopes,
             prelude: FxHashMap::default(),
             prelude_type_keys: false,
