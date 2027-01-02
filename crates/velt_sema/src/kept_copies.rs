@@ -19,6 +19,8 @@ pub(crate) struct Copies {
     pub(crate) answers: Finding,
     /// The next reload's.
     ready: Slot,
+    /// One of the kept check at its end, for an edit that stays within its functions (`crate::kept_within`).
+    ready_end: Slot,
     /// The last reload's, dropped with the next [`Self::prepare`]: that takes as long as a small
     /// edit's check. (Dropping it reads nothing it borrows, `crate::kept`.)
     used: Slot,
@@ -32,6 +34,23 @@ impl Copies {
         if ready.is_none() {
             *ready = Some(Box::new(kept.clone()));
         }
+    }
+
+    /// Makes the next reload's copy of the kept check's end, once there is one.
+    fn prepare_end(&self) {
+        let Some(rules) = self.answers.found() else {
+            return;
+        };
+        let mut ready = self.ready_end.borrow_mut();
+        if let (None, Some(ended)) = (&*ready, rules.ended()) {
+            *ready = Some(Box::new(ended.copy()));
+        }
+    }
+
+    /// The copy of `ended` made ahead, or one made now.
+    pub(crate) fn take_end(&self, ended: &crate::kept_within::Ended) -> Ctx<'static> {
+        let ready = self.ready_end.take();
+        ready.map_or_else(|| ended.copy(), |copy| *copy)
     }
 
     pub(crate) fn is_ready(&self) -> bool {
@@ -118,7 +137,9 @@ impl crate::KeptCheck {
     pub fn prepare_standing_at(&self, waiting: &crate::Waiting, pause: Pause) {
         if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
-            self.copies.answers.go_on(before, waiting, pause);
+            let begun = (before, &self.owned.assumed);
+            self.copies.answers.go_on(begun, waiting, pause);
+            self.copies.prepare_end();
             self.gpu.get_or_init(|| GpuCode::of(before));
             if self.has_answers().is_some() {
                 // SAFETY: the copies are of this kept check, which one thread uses at a time, and

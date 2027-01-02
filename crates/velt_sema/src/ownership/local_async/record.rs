@@ -13,7 +13,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, FnDef, TyId, TyKind};
 use crate::timings::pass;
 use crate::visit;
 
@@ -225,6 +225,25 @@ pub(super) fn record_closure_changes(
     }
 }
 
+/// An entry of `Ctx::closure_changes`.
+type Changed = (bool, Vec<(String, velt_common::Span)>);
+
+/// What [`record_closure_changes`] and [`add_object_changes`] say of those of the closures `of` of which
+/// `Ctx::closure_changes` says anything, by their bodies and records as they are now.
+pub(crate) fn closure_changes_of(cx: &Ctx, of: &[DefId]) -> Vec<(DefId, Changed)> {
+    let said = |d: &DefId| Some((*d, cx.closure_changes.get(d)?.0));
+    (of.iter().filter_map(said))
+        .filter_map(|(c, alone)| {
+            let info = cx.try_fn(c)?;
+            let mut own = info.mutated_captures.clone();
+            if let (true, Some(Def::Fn(f))) = (alone, &cx.defs[c.0 as usize]) {
+                add_known(cx, c, f, &mut own);
+            }
+            Some((c, (alone, own)))
+        })
+        .collect()
+}
+
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
 /// changes through a method or hands to a function that does (`FnInfo::known_captures`, found
 /// once modes are inferred), and drops the closures that then change nothing.
@@ -237,17 +256,25 @@ fn add_object_changes(cx: &mut Ctx) {
         let Some(info) = cx.try_fn(c) else {
             return true;
         };
-        if *alone && !in_library(cx, c) {
-            for (i, k) in f.captures.iter().enumerate().take(64) {
-                let name = &f.body.locals[k.inner.0 as usize].name;
-                if info.known_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
-                    own.push((name.clone(), f.span));
-                }
-            }
+        if *alone {
+            add_known(cx, c, f, own);
         }
         !own.is_empty() || (f.is_async && !info.mutated_through.is_empty())
     });
     cx.closure_changes = all;
+}
+
+/// Adds to what closure `c` of the program changes, `own`, the objects it captured that it changes ([`add_object_changes`]).
+fn add_known(cx: &Ctx, c: DefId, f: &FnDef, own: &mut Vec<(String, velt_common::Span)>) {
+    let Some(info) = cx.try_fn(c).filter(|_| !in_library(cx, c)) else {
+        return;
+    };
+    for (i, k) in f.captures.iter().enumerate().take(64) {
+        let name = &f.body.locals[k.inner.0 as usize].name;
+        if info.known_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
+            own.push((name.clone(), f.span));
+        }
+    }
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?

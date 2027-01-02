@@ -27,6 +27,17 @@ impl Tables {
         Tables::from(cx, stores, again)
     }
 
+    /// These, with other stores of closures alone.
+    pub(super) fn with(&self, stores: stores::Stores) -> Tables {
+        Tables {
+            stores,
+            value_params: self.value_params.clone(),
+            replaced: self.replaced.clone(),
+            written: self.written.clone(),
+            again: Default::default(),
+        }
+    }
+
     /// Those but for the captures.
     pub(super) fn found(cx: &mut Ctx) -> Tables {
         let stores = stores::param_stores(cx);

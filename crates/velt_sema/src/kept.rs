@@ -702,7 +702,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    [None; 5],
+                                    [None; 6],
                                 ));
                             }
                         }
@@ -714,10 +714,37 @@ impl KeptCheck {
                 Some(more) => more,
                 None => reaches_more(&mut cx, &ids)?,
             };
+            let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more_fns, more), &[]));
             if let Some(rules) = copies.answers.found() {
+                let within = match more {
+                    true => Err("it reaches more of std"),
+                    false => crate::kept_within::of(
+                        (kept, &cx),
+                        (&rules, gpu.get_or_init(|| GpuCode::of(kept))),
+                        &ids,
+                        (&were, &are),
+                        |ended| copies.take_end(ended),
+                    ),
+                };
+                crate::kept_within::left(within.as_ref().err().copied());
+                match within {
+                    Ok(finished) => {
+                        let (program, diags) = finished.built(opts)?;
+                        let next = next.map(|v| v.with_said(&diags));
+                        cx.loads = None;
+                        copies.drop_later(cx);
+                        return Ok((
+                            Reloaded::Program(Box::new(program), diags),
+                            next,
+                            why,
+                            None,
+                            [None; 6],
+                        ));
+                    }
+                    Err(why) => crate::timings::say(|| format!("not within its functions: {why}")),
+                }
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
-            let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more_fns, more), &[]));
             let (program, diags) = crate::kept_again::finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|v| v.with_said(&diags));
             Ok((

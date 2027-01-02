@@ -23,11 +23,12 @@ use std::hash::Hasher;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnInfo};
-use crate::hir::{Body, Def, DefId, Expr, ExprKind as E, FnDef, PassMode, TyId};
+use crate::defs::DefInfo;
+use crate::hir::{Def, DefId, Expr, ExprKind as E, PassMode, TyId};
 use crate::units::codec::content_of;
 use crate::visit_ref;
 
+use super::answers::{answers, share_again, shared_params, Shared};
 use super::evidence::global_closure;
 use super::infer::{finish_body, settle, settle_kept_fns};
 use super::kept_fns::{keeps, KeptFns};
@@ -160,123 +161,6 @@ fn names_one(cx: &Ctx, of: &[DefId], consts: &[DefId]) -> bool {
     hit
 }
 
-/// The parameters a function borrows and shares into what it keeps, itself or through one it calls
-/// (`infer::kept_by_share`): what its caller reads of its body, which no mode says.
-type Shared = FxHashSet<(DefId, usize)>;
-
-/// [`Shared`] of all of `fns`.
-fn shared_params(cx: &Ctx, fns: &[DefId]) -> Shared {
-    let mut from: FxHashMap<(DefId, usize), Vec<(DefId, usize)>> = FxHashMap::default();
-    let mut work = vec![];
-    for &d in fns {
-        super::infer::param_shares(cx, d, &mut |k, to| match to {
-            None => work.push((d, k)),
-            Some(to) => from.entry(to).or_default().push((d, k)),
-        });
-    }
-    let mut out = Shared::default();
-    while let Some(p) = work.pop() {
-        if out.insert(p) {
-            work.extend(from.get(&p).into_iter().flatten());
-        }
-    }
-    out
-}
-
-/// Notes in `shared`, which is right for every function they call, what the functions `of` share.
-fn share_again(cx: &Ctx, of: &[DefId], shared: &mut Shared) {
-    shared.retain(|(d, _)| !of.contains(d));
-    let mut on = vec![];
-    for &d in of {
-        super::infer::param_shares(cx, d, &mut |k, to| match to {
-            None => _ = shared.insert((d, k)),
-            Some(to) => on.push(((d, k), to)),
-        });
-    }
-    // One of them may call itself.
-    while let Some(at) = on.iter().position(|(_, to)| shared.contains(to)) {
-        shared.insert(on.swap_remove(at).0);
-    }
-}
-
-/// What others can read of the answers for the functions `of`, as one number. Every field of both
-/// records is named here, so that a new one is decided on.
-fn answers(cx: &Ctx, of: &[DefId], shared: &Shared) -> u64 {
-    let mut h = FxHasher::default();
-    let modes = |h: &mut FxHasher, m: PassMode| h.write_u8(m as u8);
-    for &d in of {
-        let (DefInfo::Fn(info), Some(Def::Fn(f))) =
-            (&cx.info[d.0 as usize], &cx.defs[d.0 as usize])
-        else {
-            continue;
-        };
-        #[rustfmt::skip]
-        let FnInfo {
-            this, params, fixed_modes, escaping, keeps_fn_params, soft_params, modified_params,
-            modified_captures, written_params, written_captures, known_params, known_captures,
-            lent_fn_params,
-            // Its declaration's, or its check's, which a reload has compared already
-            // (`kept_reload::signature`).
-            name: _, name_span: _, span: _, module: _, kind: _, generics: _, ret: _, ret_span: _,
-            ret_source: _, source: _, state: _, throw_srcs: _, declared_throws: _, owner: _,
-            is_async: _, host: _, c: _, intrinsic: _, unsafe_intrinsic: _, rest: _, sig_unsafe: _,
-            generator: _, extern_sig: _, is_generator: _, is_async_gen: _, is_private: _,
-            is_getter: _, inline_marker: _, variants: _, inherits_this: _, ret_this: _,
-            assigns_capture: _,
-            // Read for its own body alone.
-            local_kinds: _, soft_moves: _, mutated_captures: _, mutated_through: _, body_facts: _,
-            // Later rules'.
-            throws: _,
-        } = &**info;
-        h.write_u32(d.0);
-        this.iter().for_each(|t| modes(&mut h, t.mode));
-        params.iter().for_each(|p| modes(&mut h, p.mode));
-        for b in [*fixed_modes, *escaping, *keeps_fn_params] {
-            h.write_u8(u8::from(b));
-        }
-        soft_params.iter().for_each(|k| h.write_usize(*k));
-        h.write_u8(0xff);
-        for w in [
-            *modified_params,
-            *modified_captures,
-            *written_params,
-            *written_captures,
-            *known_params,
-            *known_captures,
-            *lent_fn_params,
-        ] {
-            h.write_u64(w);
-        }
-        #[rustfmt::skip]
-        let FnDef {
-            params, captures, body: Body { locals, block: _ }, shares_captures,
-            name: _, generics: _, ret: _, is_async: _, is_generator: _, self_ty: _, span: _,
-            // Later rules'.
-            let_go: _, throws: _,
-        } = f;
-        for p in params {
-            modes(&mut h, p.mode);
-            h.write_u8(u8::from(locals[p.local.0 as usize].mutable));
-        }
-        for c in captures {
-            modes(&mut h, c.mode);
-            h.write_u8(u8::from(locals[c.inner.0 as usize].mutable));
-        }
-        h.write_u8(u8::from(*shares_captures));
-        for k in (0..params.len()).filter(|k| shared.contains(&(d, *k))) {
-            h.write_usize(k);
-        }
-        h.write_u8(0xff);
-        let mut forced: Vec<u32> = (cx.kept_fns.forced.iter())
-            .filter(|(of, _)| *of == d)
-            .map(|(_, l)| l.0)
-            .collect();
-        forced.sort_unstable();
-        forced.into_iter().for_each(|l| h.write_u32(l));
-    }
-    h.finish()
-}
-
 /// Visits `of` ([`family`]), whose bodies are as checked, to the end in the surroundings `cx` has.
 /// `rules`: those for kept function values are on in the end. Whether one of them keeps one.
 fn visit(cx: &mut Ctx, of: &[DefId], rules: bool) -> bool {
@@ -370,7 +254,7 @@ impl<'m> Kept<'m> {
             kept.note_reads(cx, d, &of);
             let after = swap(cx, &early, &of);
             visit(cx, &of, kept.kept_fns.on);
-            kept.own.insert(d, answers(cx, &of, &kept.shared));
+            kept.own.insert(d, answers(cx, &of, &kept.shared, false));
             for (m, (def, info)) in of.iter().zip(after) {
                 (cx.defs[m.0 as usize], cx.info[m.0 as usize]) = (def, info);
             }
@@ -505,14 +389,16 @@ impl<'m> Kept<'m> {
             todo: vec![],
             keepers: FxHashSet::default(),
             gone: FxHashSet::default(),
+            alone: None,
         }
         .run(cx, edited);
-        let done = done.and_then(
-            |asked| match sizes(cx) == after && cx.diags.len() == reported {
-                true => Ok(asked),
-                false => Err("something is reported, or a constant kept"),
-            },
-        );
+        let done =
+            done.and_then(
+                |(asked, _)| match sizes(cx) == after && cx.diags.len() == reported {
+                    true => Ok(asked),
+                    false => Err("something is reported, or a constant kept"),
+                },
+            );
         if done.is_err() {
             cx.diags.truncate(reported);
             cx.kept_consts.truncate(consts);
@@ -571,6 +457,32 @@ fn swap<'m>(
         .collect()
 }
 
+impl<'m> Kept<'m> {
+    /// The modes of the functions `edited` in `cx`, where they are as checked and every other function is
+    /// finished: what others can read of each then.
+    pub(crate) fn alone(
+        &self,
+        cx: &mut Ctx<'m>,
+        edited: &[DefId],
+    ) -> Result<Vec<(DefId, u64)>, &'static str> {
+        let early = Functions {
+            defs: cx.defs.clone(),
+            info: cx.info.clone(),
+        };
+        let again = Again {
+            kept: self,
+            early: &early,
+            shared: self.shared.clone(),
+            families: FxHashMap::default(),
+            todo: vec![],
+            keepers: FxHashSet::default(),
+            gone: FxHashSet::default(),
+            alone: Some(vec![]),
+        };
+        again.run(cx, edited).map(|(_, said)| said)
+    }
+}
+
 /// [`Kept::again`] on its way.
 struct Again<'a, 'm> {
     kept: &'a Kept<'m>,
@@ -585,10 +497,21 @@ struct Again<'a, 'm> {
     keepers: FxHashSet<DefId>,
     /// Closures the edits took away.
     gone: FxHashSet<DefId>,
+    /// The edited functions alone are as checked ([`Kept::alone`]): no other can be visited.
+    /// Then what others can read of each, whatever that is.
+    alone: Option<Read>,
 }
 
+/// What others can read of each function ([`Again::alone`]).
+type Read = Vec<(DefId, u64)>;
+
 impl<'m> Again<'_, 'm> {
-    fn run(mut self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<Vec<DefId>, &'static str> {
+    /// The functions visited, and [`Self::alone`].
+    fn run(
+        mut self,
+        cx: &mut Ctx<'m>,
+        edited: &[DefId],
+    ) -> Result<(Vec<DefId>, Read), &'static str> {
         put_back(cx, &self.kept.noted.lowered, &FxHashSet::default());
         for &d in edited {
             for d in self.roots(cx, d)? {
@@ -599,7 +522,9 @@ impl<'m> Again<'_, 'm> {
             let d = self.todo.swap_remove(at);
             self.one(cx, d)?;
         }
-        self.end(cx)
+        let mut said = self.alone.take().unwrap_or_default();
+        said.sort_unstable();
+        Ok((self.end(cx)?, said))
     }
 
     /// The functions outside every other that hold the code of `d`: itself, or the closures of a
@@ -726,7 +651,14 @@ impl<'m> Again<'_, 'm> {
         }
         let grouped = |m: &DefId| self.kept.groups.get(m).map_or(&[][..], |g| g);
         share_again(cx, of, &mut self.shared);
-        if self.kept.own.get(&d) == Some(&answers(cx, of, &self.shared)) {
+        let same = match &mut self.alone {
+            Some(said) => {
+                said.push((d, answers(cx, of, &self.shared, true)));
+                true
+            }
+            None => self.kept.own.get(&d) == Some(&answers(cx, of, &self.shared, false)),
+        };
+        if same {
             // What the others of its group raised it to before.
             let mut raised = false;
             for m in of {

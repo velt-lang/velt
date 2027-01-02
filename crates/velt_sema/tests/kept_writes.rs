@@ -26,9 +26,10 @@ fn program(functions: usize) -> String {
     format!(
         "{many}
          async function there<T>(work: () => T): Promise<T> {{ return work(); }}
-         function edited(n: number): number {{ return n + 1; }}
+         class Box {{ constructor(readonly held: number) {{}} }}
+         function edited(n: number): number {{ return n + 1;           }}
          async function main() {{
-           console.log(edited(2), {calls}0);
+           console.log(edited(2), new Box(1).held, {calls}0);
            console.log(await there(() => 3));
          }}"
     )
@@ -52,12 +53,15 @@ fn the_passes_of_a_reload_write_only_what_they_change() {
         let src = program(functions);
         let kept = kept(&src);
         kept.prepare(&Default::default());
-        let l = load_src(&src.replace("return n + 1", "return n - 1"));
+        // (An object made there: an edit that says nothing new goes through none of these passes, `kept_within`.
+        // As long as what was there, so nothing after it moves.)
+        let l = load_src(&src.replace("return n + 1;          ", "return new Box(n).held;"));
         let names = [("main".to_string(), "edited".to_string())];
         let before = velt_sema::check_work();
         let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
         r.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(kept.over_the_whole_program(), None);
+        assert!(kept.not_within_its_functions().is_some());
         let now = velt_sema::check_work();
         (
             now.written_defs - before.written_defs,

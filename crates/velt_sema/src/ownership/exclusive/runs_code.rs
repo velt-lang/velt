@@ -107,7 +107,7 @@ fn all_borrowed_writes(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FnValueWrites 
 }
 
 /// What code not known where it runs may write ([`code_written`]).
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct CodeWritten {
     /// The classes and structs.
     pub classes: FxHashSet<DefId>,

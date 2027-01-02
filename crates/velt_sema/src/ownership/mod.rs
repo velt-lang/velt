@@ -13,6 +13,7 @@
 //! from several threads at once that would share one.
 
 pub(crate) mod again;
+mod answers;
 mod boundary;
 pub(crate) mod by_program;
 mod cells;
@@ -62,7 +63,7 @@ pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
     app_props, captures_left, check_changes_after_handover, check_crossing_changes,
-    check_spawned_changes, infer_local_async, libraries_left, literals_tell,
+    check_spawned_changes, closure_changes_of, infer_local_async, libraries_left, literals_tell,
     record_changed_captures, subclasses_from, subclasses_now, Crossing, KeptCaptures, Libraries,
     ValueInstall, WholeProgram,
 };
