@@ -9,7 +9,7 @@ import { ChildProcess } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { Existing, installDir } from "../../src/toolchain/install_dir";
 import { installZig } from "../../src/toolchain/zig";
-import { A_MOMENT, holdOpen, quoted } from "../files/_held";
+import { A_MOMENT, holdOpen, untilThere } from "../files/_held";
 import { tgz } from "./_releases";
 import { failure, names, put, temp } from "./_world";
 
@@ -53,8 +53,7 @@ describe("an unpacked directory with an open file, on Windows", () => {
       (): void => installZig(dir, "top", (into: string): void => {
         const exe = put(into, "top/zig.exe", "second");
         // Open until this test says so: a rename that waited would not end before its limit.
-        const until = `while (-not (Test-Path ${quoted(done)})) { Start-Sleep -Milliseconds 20 }`;
-        holders.push(holdOpen(exe, join(marks, "open"), until));
+        holders.push(holdOpen(exe, join(marks, "open"), untilThere(done)));
         put(dir, "top/zig.exe", "first");
       }),
     );
@@ -77,7 +76,7 @@ describe("an unpacked directory with an open file, on Windows", () => {
       if (existing == "replace") {
         // The old one is open too, for as long as the new one.
         const old = put(dest, "bin/velt", "old");
-        const until = `while (-not (Test-Path ${quoted(join(marks, "new"))})) { Start-Sleep -Milliseconds 5 }; ${A_MOMENT}`;
+        const until = `${untilThere(join(marks, "new"))}; ${A_MOMENT}`;
         holders.push(holdOpen(old, join(marks, "old"), until));
       }
       const said = failure((): void => {

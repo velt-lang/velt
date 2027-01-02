@@ -24,5 +24,10 @@ export function holdOpen(path: string, marker: string, until: string): ChildProc
   return holder;
 }
 
+/** What `until` is for a file that is open until something is at `path`, or for 20 s: a test that fails ends too. */
+export function untilThere(path: string): string {
+  return `for ($n = 0; $n -lt 1000 -and -not (Test-Path ${quoted(path)}); $n++) { Start-Sleep -Milliseconds 20 }`;
+}
+
 /** What `until` is for a file that is open for a moment, well below what a rename is tried again for. */
 export const A_MOMENT: string = "Start-Sleep -Milliseconds 300";
