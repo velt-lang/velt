@@ -484,20 +484,23 @@ impl Record {
 /// The names of `slots` of the block whose descriptor is `desc`. One that holds no value but stands for a
 /// module's top-level statements, which may have done anything when they ran, is in angle brackets.
 fn names(program: &Program, desc: Option<StaticId>, slots: &[u32]) -> Vec<String> {
-    // The descriptor's names, NUL-terminated, in slot order.
-    let names = desc
-        .and_then(|d| program.statics.get(d.0 as usize))
-        .and_then(|d| {
-            (d.relocs.iter()).find_map(|(at, t)| match t {
-                Const::Static(s) if *at == 32 => program.statics.get(s.0 as usize),
-                _ => None,
-            })
+    // The descriptor's names, NUL-terminated, in slot order, and the key of each.
+    let desc = desc.and_then(|d| program.statics.get(d.0 as usize));
+    let of = |offset: u32| {
+        let to = desc?.relocs.iter().find_map(|(at, t)| match t {
+            Const::Static(s) if *at == offset => program.statics.get(s.0 as usize),
+            _ => None,
         });
-    let names: Vec<&[u8]> = names.map_or(vec![], |n| n.bytes.split(|&b| b == 0).collect());
-    let name = |&s: &u32| {
-        names
-            .get(s as usize)
-            .map(|n| String::from_utf8_lossy(n).into_owned())
+        Some(&to?.bytes[..])
+    };
+    let names: Vec<&[u8]> = of(32).map_or(vec![], |n| n.split(|&b| b == 0).collect());
+    let keys = of(56).unwrap_or_default().as_chunks::<8>().0;
+    let name = |s: &u32| {
+        let at = keys
+            .iter()
+            .position(|key| u64::from_le_bytes(*key) == u64::from(*s))?;
+        let name = names.get(at)?;
+        Some(String::from_utf8_lossy(name).into_owned())
     };
     slots.iter().filter_map(name).collect()
 }

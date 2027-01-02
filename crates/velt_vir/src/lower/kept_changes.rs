@@ -6,7 +6,9 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir;
-use velt_sema::interface::{Change, Summary, KEY_ORDERS, MARKS, SHAPES};
+use velt_sema::interface::{
+    Change, Summary, IMPLEMENTATIONS, KEY_ORDERS, MARKS, MODULE_STATE, SHAPES,
+};
 
 /// The first type of `old`'s whose number stands for another type in `new`, or for none, if there is one.
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
@@ -46,13 +48,15 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 
 /// What lowering is asked for again, or notes that it asked (not_there.rs, kept_answers.rs), where it is of new
 /// definitions.
-const ASKED: [&str; 6] = [
+const ASKED: [&str; 8] = [
     "declarations",
     "decorators",
     "flags",
     MARKS,
     SHAPES,
     KEY_ORDERS,
+    IMPLEMENTATIONS,
+    MODULE_STATE,
 ];
 
 /// The closures whose interface changed, and the functions of `files` that only one of the versions has. Refuses

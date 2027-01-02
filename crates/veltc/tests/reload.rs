@@ -479,6 +479,7 @@ reload_goldens! {
     compile_error
     constant_in_component
     constant_in_main
+    constant_more
     constant_read_later
     console_program
     constant_starts_itself

@@ -142,7 +142,7 @@ impl<'h> Cx<'h> {
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
             ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
-                let all = self.impls_of(*d);
+                let all = self.impls_for(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
             }
             ("scope_stores", _) => {
