@@ -132,6 +132,8 @@ impl FnLower<'_, '_> {
             return;
         };
         let kept = self.pad_kept(0);
+        // A cancel inside a drop or an awaited dispose has dropped those as well.
+        let outside = self.pads.take_outside();
         for s in &mut self.scopes {
             s.pad_keep = 0;
         }
@@ -141,6 +143,7 @@ impl FnLower<'_, '_> {
         });
         self.drop_glue(Place::local(c.frame), c.ty);
         self.actx().ctx = Some(c);
+        self.pads.put_outside(outside);
         self.restore_pad_kept(0, kept);
     }
 
