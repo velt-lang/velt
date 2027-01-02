@@ -268,7 +268,7 @@ impl Finder {
                     vec![]
                 })
             };
-            let (found, lasting) = self.looked(library).clone();
+            let (found, lasting) = self.as_it_runs(self.looked(library).clone());
             let mut all = or_say(self.lasting(lasting), "lasting modules");
             all.extend(or_say(self.library(found), "prebuilt hook modules"));
             all
@@ -294,6 +294,14 @@ impl Finder {
         if let Some(pinned) = pinned {
             velt_codegen_cl::load_hook_library(&pinned.file, &pinned.symbols)?;
             self.takes(pinned);
+            return Ok(found);
+        }
+        if let Some(running) = has::running().filter(|l| l.has_all(&found)) {
+            velt_codegen_cl::load_hook_library(&running.file, &running.symbols)?;
+            if self.jit.as_ref().is_some_and(|l| l.verbose) {
+                crate::style::line(format_args!("velt: {REPLACED} is open already"));
+            }
+            self.takes(running);
             return Ok(found);
         }
         let library = self.linked_library(Link {
@@ -737,6 +745,8 @@ pub(super) fn accessors(thread_locals: &[String]) -> Vec<String> {
 #[path = "prebuilt_ahead.rs"]
 mod ahead;
 pub(crate) use ahead::Ahead;
+#[path = "prebuilt_has.rs"]
+mod has;
 #[path = "prebuilt_lasting.rs"]
 pub(crate) mod lasting;
 

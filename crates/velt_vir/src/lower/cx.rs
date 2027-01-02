@@ -9,6 +9,8 @@ pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// How often that was solved.
+    pub(super) throws_solved: usize,
     /// The functions that throw nothing whatever else the program has (can_throw/calm.rs), once asked
     /// (`None` in it: none are known), and in a debug compiler what they are checked by.
     pub(super) calm: Option<Option<Box<super::can_throw::Calm>>>,
@@ -169,6 +171,8 @@ pub(super) struct Cx<'h> {
     pub(super) module_desc: Option<StaticId>,
     /// The module state slots some code assigns as a whole, once asked (module_state.rs).
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
+    /// The arrows module state's initializers make once (module_state/fixed.rs), once asked.
+    pub(super) once_made: Option<rustc_hash::FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).

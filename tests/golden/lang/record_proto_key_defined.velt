@@ -1,0 +1,26 @@
+// What defines a property makes one of `__proto__` too: a parsed text, a computed key and a copy; a write doesn't.
+const K = "__pro" + ["to__"].join("");
+const text = `{"${K}":1,"a":2}`;
+const own = (o: any): string => JSON.stringify(Object.keys(o));
+const parsed: any = JSON.parse(text);
+console.log("any", own(parsed), JSON.stringify(parsed));
+const typed = JSON.parse(text) as Record<string, number>;
+console.log("record", own(typed), JSON.stringify(typed));
+console.log("nested", JSON.stringify(JSON.parse(`{"b":${text}}`)));
+console.log("reviver", JSON.stringify(JSON.parse(text, (_k: string, v: any): any => (typeof v === "number" ? v + 1 : v))));
+const computed: Record<string, number> = { [K]: 3, b: 4 };
+console.log("computed", own(computed));
+const loose: any = { [K]: 3, b: 4 };
+console.log("computed any", own(loose));
+const cast = loose as Record<string, number>;
+console.log("cast", own(cast), own({ ...cast }), own({ ...loose }));
+const proxied: any = new Proxy(parsed, {});
+console.log("proxy", JSON.stringify(proxied), own({ ...proxied }));
+let n = 0;
+const accessors: any = { get ["g" + n](): number { return ++n; }, [K]: 5, ...parsed };
+console.log("accessors", own(accessors));
+console.log("entries", own(Object.fromEntries([[K, 1], ["c", 2]])));
+const written: Record<string, number> = {};
+written[K] = 1;
+written["a"] = 2;
+console.log("written", own(written));

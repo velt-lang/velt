@@ -53,7 +53,7 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
         ],
         &crate::dev::read_files(&sess),
         own.own().cloned().collect(),
-        [&sess.generator_inputs, &sess.c_libs, &[]],
+        [&sess.read_by_generators(), &sess.c_libs, &[]],
     );
     (opts, handed::read(&bytes).expect("whole"))
 }
@@ -345,4 +345,40 @@ fn a_save_stops_the_check_only_for_more_than_bodies() {
     ));
     let mut now = was.clone();
     assert!(now.replace(Path::new("/a/new.velt"), "").is_none());
+}
+
+/// A process that finds std's prebuilt hook objects in the cache, where the one before found none yet, has read
+/// the same for its generators: the files of those objects are none of theirs, checked once or in two rounds.
+#[test]
+fn files_of_hook_objects_are_nothing_a_generator_reads() {
+    let mut without = Session::new();
+    without.generator_inputs = ["gen", "header"].map(String::from).to_vec();
+    let mut with = Session::new();
+    with.generator_inputs = ["gen", "gen", "hook", "gen", "hook", "header"]
+        .map(String::from)
+        .to_vec();
+    // (A generator may read one of them too.)
+    with.hook_inputs = vec![1..3, 4..5];
+    assert_eq!(with.read_by_generators(), without.read_by_generators());
+}
+
+/// Nor does the check behind take them for a change of the sources: the program would be built again, and swapped
+/// for itself.
+#[test]
+fn hook_objects_that_came_meanwhile_are_no_other_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
+    let (opts, handed) = handed(dir.path(), |_| ());
+    let behind = Behind::of(handed);
+    let mut sess = cold_session(FLAGS, &Default::default(), &Default::default());
+    driver::compile_for_jit(&mut sess, &opts).expect("it builds");
+    assert_eq!(behind.superseded(&sess), None);
+    // As `sema_stage` notes the files of an object the first process didn't find.
+    let at = sess.generator_inputs.len();
+    sess.generator_inputs.push("file\tstd/one.velt".into());
+    sess.hook_inputs.push(at..at + 1);
+    assert_eq!(behind.superseded(&sess), None);
+    // What a generator read besides is one.
+    sess.generator_inputs.push("file\tdata.json".into());
+    assert!(behind.superseded(&sess).is_some());
 }

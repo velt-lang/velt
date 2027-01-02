@@ -72,6 +72,7 @@ impl FnLower<'_, '_> {
         let got = Place::local(self.temp(avt));
         let args = vec![data.clone(), self.addr(k), self.addr(got.clone())];
         let st = self.any_slot(desc.clone(), SLOT_GET_NAMED, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         self.assign(Place::local(answer), Rvalue::Use(st));
         let read = is(self, ST_OK);
         let take = self.new_block();
@@ -104,7 +105,7 @@ impl FnLower<'_, '_> {
             let out = self.any_out(out);
             hooks::record_own_get(self, [v], this, k).emit_to(self, out);
         }
-        self.ret_status(ST_OK);
+        self.ret_asked(data, key, ty);
         self.scopes.pop();
     }
 
