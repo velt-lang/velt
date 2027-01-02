@@ -84,7 +84,10 @@ impl FnCx<'_, '_> {
                 }
                 self.kept_option_casts
                     .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
-                if self.key_const_decl(v, s.span, &stmts[i + 1..], out) {
+                let rest = &stmts[i + 1..];
+                if self.key_const_decl(v, s.span, rest, out)
+                    || self.match_const_decl(v, s.span, rest, out)
+                {
                     continue;
                 }
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
