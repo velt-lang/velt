@@ -180,6 +180,14 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Report that this thread holds a lock whose callback it runs (`on`), or is about to release it:
+    /// what the lock leads to belongs to whichever task has it.
+    pub(super) fn cell_check_locked(&mut self, on: bool) {
+        if self.cells_checked() {
+            hooks::sched_cell_locked(self, ty::U8::arg(cint(i128::from(on), Ty::U8))).emit(self);
+        }
+    }
+
     /// Says that a call starts whose promise goes to another task with what the call was given: to the
     /// check above, and where a promise may be among that (`promises`) to the first share of one, which
     /// the call takes for the task and not for this one (std's sched_share.velt).
