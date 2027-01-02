@@ -37,3 +37,43 @@ fn an_object_type_no_value_has_is_none() {
     );
     assert_eq!(messages(&p), Vec::<String>::new());
 }
+
+/// What a class's method needs is reduced where a value of the class is held as `any`, which
+/// calls it by name: also what the field initializer of a class without a constructor needs.
+#[test]
+fn a_method_called_through_any_has_its_types() {
+    let p = check_src(
+        "function ask<U>(): bool { const answer: any = undefined as ([U] extends [string] ? undefined : null); return answer === undefined; }
+         class Held<U> { readonly text: bool = ask<U>(); }
+         class Cell<T> { asked(): bool { return new Held<T>().text; } get one(): bool { return new Held<T[]>().text; } }
+         function cell<T>(v: T): any { return new Cell<T>(); }
+         const c: any = new Cell<number>();
+         console.log(c.asked(), c.one, cell(\"a\").asked());",
+    );
+    assert_eq!(messages(&p), Vec::<String>::new());
+}
+
+/// A type a method called by name could need, but that can't be evaluated at that instantiation, is
+/// no error while no `any` holds a value of the class.
+#[test]
+fn a_method_no_any_calls_asks_for_nothing() {
+    let src = |last: &str| {
+        check_src(&format!(
+            "function extend<T extends {{ id: number }}, S extends object>(t: T, s: S): T & S {{ return Object.assign(t, s) as (T & S); }}
+             class Base<T extends object> {{
+               constructor(private readonly value: T) {{}}
+               all(): number {{ return Object.keys(extend({{ id: 1 }}, this.value)).length; }}
+               plain(): number {{ return 1; }}
+             }}
+             class Other {{ x(): number {{ return 2; }} }}
+             const o: any = new Other();
+             {last}"
+        ))
+    };
+    let p = src("const b = new Base<{ id: number }>({ id: 1 }); console.log(b.plain(), o.x());");
+    assert_eq!(messages(&p), Vec::<String>::new());
+    // One that is called is refused.
+    let p = src("const b: any = new Base<{ id: number }>({ id: 1 }); console.log(b.all(), o.x());");
+    let found = messages(&p);
+    assert!(found.iter().any(|m| m.contains(MESSAGE)), "{found:?}");
+}

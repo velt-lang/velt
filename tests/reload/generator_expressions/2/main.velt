@@ -1,7 +1,7 @@
 // An edit inside a generator that is a function expression, a method of an object literal or a
 // declared function: the next generator made of it runs the new code. One that has begun goes on
-// in the version it was made in, its `return` with it. Where its variables change, which one that
-// has begun holds, the program restarts. (`--exe` mode restarts.)
+// in the version it was made in, its `return` with it, also where its variables change, which it
+// holds. (`--exe` mode restarts.)
 import { serve } from "velt/net/http/server";
 
 type Source = { each: () => Generator<string>; later: () => AsyncGenerator<string> };
@@ -35,9 +35,9 @@ async function handle(path: string): Promise<string> {
       return `holds ${g.next().value}`;
     }
     case "/next":
-      return `next ${held[0].next().value}`;
+      return `next ${held[held.length - 1].next().value}`;
     case "/end":
-      held[0].return();
+      held[held.length - 1].return();
       return `ended ${ended.at(-1)}`;
     default: {
       const later: string[] = [];

@@ -299,21 +299,11 @@ impl FnLower<'_, '_> {
         } else {
             self.std_base_fields(d)
         };
-        // A class declares its fields on every object, optional ones too (`undefined` until
-        // set), as JavaScript's class fields do; not one it only declares
-        // (`FieldDef::declared_only`), absent while `undefined`.
-        let class = self.cx.adt_def(d).kind == hir::AdtKind::Class;
-        let fields: Vec<(String, bool, bool)> = (self.cx.adt_def(d).fields.iter())
+        let fields: Vec<(String, bool)> = (self.cx.adt_def(d).fields.iter())
             .enumerate()
-            .map(|(i, f)| {
-                (
-                    f.name.clone(),
-                    ((f.optional || f.cell) && !class) || f.declared_only,
-                    f.private && i < std_prefix,
-                )
-            })
+            .map(|(i, f)| (f.name.clone(), f.private && i < std_prefix))
             .collect();
-        for (i, (name, optional, internal)) in fields.iter().enumerate() {
+        for (i, (name, internal)) in fields.iter().enumerate() {
             if name.starts_with('#') || *internal {
                 continue;
             }
@@ -323,36 +313,9 @@ impl FnLower<'_, '_> {
                 continue;
             };
             let next = self.on_key(key, &prop);
-            match self.cx.presence_slot(ty, i as u32) {
-                // An optional field that keeps "absent" apart: its presence flag.
-                Some(slot) if *optional => {
-                    let vp = self.any_value_place(data, ty);
-                    let mut flag = self.field_place(&vp, ty, i as u32);
-                    if let Some(Proj::Field(x)) = flag.proj.last_mut() {
-                        *x = slot;
-                    }
-                    self.ret_present(Operand::Copy(flag), &prop);
-                }
-                // Another optional field is there while it holds a value, as `Object.keys`
-                // lists it (it cannot tell "absent" from a present `undefined`).
-                _ if *optional => {
-                    let vp = self.any_value_place(data, ty);
-                    let fp = self.field_place(&vp, ty, i as u32);
-                    let fty = self.cx.member_ty(ty, i as u32);
-                    // A class's declared field: by its rank (class_order.rs).
-                    let class = self.class_present(&fp, ty, i as u32);
-                    let present = if let Some(p) = class {
-                        p
-                    } else if self.cx.is_dynamic(fty) {
-                        self.any_defined(&fp)
-                    } else if matches!(self.cx.kind(fty), TyKind::Option(..)) {
-                        self.option_is_some(&fp, fty)
-                    } else {
-                        cint(1, Ty::Bool)
-                    };
-                    self.ret_present(present, &prop);
-                }
-                _ => self.ret_status(has_member(&prop)),
+            match self.field_there(data, (ty, d), i as u32) {
+                Some(there) => self.ret_present(there, &prop),
+                None => self.ret_status(has_member(&prop)),
             }
             self.switch_to(next);
         }
@@ -392,6 +355,48 @@ impl FnLower<'_, '_> {
         self.has_known(key, &OBJECT_PROTO);
         self.has_frozen_asked((data, key), ty);
         self.ret_status(HAS_NO)
+    }
+
+    /// Has the object at `data` of type `ty` (`d`) its field `i`: a `bool`, or `None` for one every object
+    /// of the type has.
+    pub(super) fn field_there(
+        &mut self,
+        data: vir::Local,
+        (ty, d): (TyId, hir::DefId),
+        i: u32,
+    ) -> Option<Operand> {
+        // A class declares its fields on every object, optional ones too (`undefined` until
+        // set), as JavaScript's class fields do; not one it only declares
+        // (`FieldDef::declared_only`), absent while `undefined`.
+        let def = self.cx.adt_def(d);
+        let f = &def.fields[i as usize];
+        let class = def.kind == hir::AdtKind::Class;
+        if !(((f.optional || f.cell) && !class) || f.declared_only) {
+            return None;
+        }
+        let vp = self.any_value_place(data, ty);
+        let mut fp = self.field_place(&vp, ty, i);
+        if let Some(slot) = self.cx.presence_slot(ty, i) {
+            // An optional field that keeps "absent" apart: its presence flag.
+            if let Some(Proj::Field(x)) = fp.proj.last_mut() {
+                *x = slot;
+            }
+            return Some(Operand::Copy(fp));
+        }
+        // Another optional field is there while it holds a value, as `Object.keys`
+        // lists it (it cannot tell "absent" from a present `undefined`).
+        let fty = self.cx.member_ty(ty, i);
+        // A class's declared field: by its rank (class_order.rs).
+        if let Some(p) = self.class_present(&fp, ty, i) {
+            return Some(p);
+        }
+        Some(if self.cx.is_dynamic(fty) {
+            self.any_defined(&fp)
+        } else if matches!(self.cx.kind(fty), TyKind::Option(..)) {
+            self.option_is_some(&fp, fty)
+        } else {
+            cint(1, Ty::Bool)
+        })
     }
 
     /// The answer to std's question whether the object or array is frozen (proxy_delete.velt,

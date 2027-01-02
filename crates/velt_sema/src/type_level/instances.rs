@@ -6,7 +6,8 @@
 //! a generic definition to every instantiation site (substituted; calls, function values, `new` and
 //! generic methods called through a type parameter: [`crate::inst_sites`]), from a closure to its
 //! enclosing function, and to every function that mentions a class type whose methods are
-//! dispatched dynamically ([`crate::dispatch`]). A concrete one is reduced ([`Ctx::reduce_op`]),
+//! dispatched dynamically ([`crate::dispatch`]); those a dynamic value runs by name come after
+//! ([`super::by_name`]). A concrete one is reduced ([`Ctx::reduce_op`]),
 //! which reports what can't be evaluated at that instantiation; struct, class and object types are
 //! walked through their fields, so a field of a deferred type is reduced too.
 
@@ -37,6 +38,10 @@ pub(crate) fn reach_spreads(cx: &mut Ctx) {
     }
 }
 
+/// The generic deferred types each function's instances need, with their guard bits
+/// (`inst_sites::carry_guard`) and the calls each comes through ([`Chain`]).
+pub(super) type Needs = FxHashMap<DefId, Vec<(TyId, u64, Chain)>>;
+
 /// Reduces every deferred type an instantiation reaches. Nothing to do (and no cost) in a
 /// program without deferred types.
 pub(crate) fn reach(cx: &mut Ctx) {
@@ -54,10 +59,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         .enumerate()
         .flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
     let mut rounds = Rounds::new(uses.len(), reads);
-    // The generic deferred types each function's instances need, with their guard bits
-    // (`inst_sites::carry_guard`).
-    // With the calls each comes through (`Chain`).
-    let mut needs: FxHashMap<DefId, Vec<(TyId, u64, Chain)>> = FxHashMap::default();
+    let mut needs = Needs::default();
     // The param calls whose receiver is generic in each function.
     let mut pneeds: FxHashMap<DefId, Vec<ParamCall>> = FxHashMap::default();
     // Concrete deferred types reduced so far.
@@ -173,6 +175,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             rounds.changed(*f);
         }
     }
+    super::by_name::reach(cx, &uses, &needs);
 }
 
 /// The classes with a generic implementation of an interface that has a generic method: what
@@ -193,11 +196,11 @@ fn generic_impl_classes(cx: &Ctx) -> FxHashSet<DefId> {
 
 /// The instantiation a concrete deferred type comes from: the generic definition, its type
 /// arguments and where it is used with them (a call).
-type Origin = (DefId, Vec<TyId>, Span);
+pub(super) type Origin = (DefId, Vec<TyId>, Span);
 
 /// The instantiations a deferred type comes through, innermost (the definition where it is
 /// written) first: `getA` called by `outer` called with concrete arguments.
-type Chain = Vec<Origin>;
+pub(super) type Chain = Vec<Origin>;
 
 /// `chain` (in the terms of definition `o.0`) reached through the use `o`: its arguments
 /// substituted, then `o` itself.
@@ -266,7 +269,7 @@ pub(crate) fn type_args_text(cx: &Ctx, names: &[String], args: &[TyId]) -> Strin
     }
 }
 
-fn has_params(cx: &Ctx, t: TyId) -> bool {
+pub(super) fn has_params(cx: &Ctx, t: TyId) -> bool {
     let mut ps = vec![];
     collect_params(&cx.ty, t, &mut ps);
     !ps.is_empty()
@@ -274,7 +277,7 @@ fn has_params(cx: &Ctx, t: TyId) -> bool {
 
 /// Deferred type `k` with its type parameters replaced by `args`: still a deferred type (with
 /// canonical arguments), reduced only by the caller.
-fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
+pub(super) fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
     let TyKind::Op(o, ks) = cx.ty.kind(k).clone() else {
         return cx.subst(k, args);
     };
@@ -291,7 +294,7 @@ fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
 
 /// Adds to `out` every deferred type `t` holds, through the fields of structs, classes and
 /// object types (with their arguments) too. `walked`: types already walked (recursive types end).
-fn ops_in(cx: &mut Ctx, t: TyId, walked: &mut FxHashSet<TyId>, out: &mut Vec<TyId>) {
+pub(super) fn ops_in(cx: &mut Ctx, t: TyId, walked: &mut FxHashSet<TyId>, out: &mut Vec<TyId>) {
     let kind = cx.ty.kind(t).clone();
     if let TyKind::Op(..) = kind {
         out.push(t);
