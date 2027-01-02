@@ -126,7 +126,7 @@ impl FnLower<'_, '_> {
         let n = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(n));
         self.assign(out.clone(), Rvalue::Use(n.clone()));
-        if self.view_called(ViewPart::Len, t) {
+        if self.view_called(t) {
             let join = self.new_block();
             self.view_asked(&hdr, join);
             // Through an array header's length field (below).
