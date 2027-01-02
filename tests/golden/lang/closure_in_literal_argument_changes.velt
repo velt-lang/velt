@@ -1,14 +1,7 @@
-// A closure inside an object argument that changes or replaces what another argument lends is
-// refused, as one passed directly is (#5589).
+// A closure inside an object argument that changes the array another argument lends, or puts another
+// in its place, is refused, as one passed directly is (#5589): the callee may be walking it. One that
+// changes an instance of a class is not (`closure_changes_receiver`).
 type B = { k?: () => number };
-
-class C {
-  n = 1;
-}
-
-function read(c: C, b: B): number {
-  return c.n * 10 + (b.k?.() ?? 0);
-}
 
 function sum(xs: number[], b: B): number {
   let t = 0;
@@ -19,27 +12,24 @@ function sum(xs: number[], b: B): number {
 }
 
 function main() {
-  const c = new C();
-  console.log(read(c, {
-    k: () => {
-      c.n = 7;
-      return c.n;
-    },
-  }));
   const xs = [1, 2, 3];
-  console.log(sum(xs, {
-    k: () => {
-      xs.push(9);
-      return 0;
-    },
-  }));
+  console.log(
+    sum(xs, {
+      k: () => {
+        xs.push(9);
+        return 0;
+      },
+    }),
+  );
   let ys = [1, 2];
-  console.log(sum(ys, {
-    k: () => {
-      ys = [5];
-      return 0;
-    },
-  }));
+  console.log(
+    sum(ys, {
+      k: () => {
+        ys = [5];
+        return 0;
+      },
+    }),
+  );
 }
 
 main();
