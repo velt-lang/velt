@@ -35,6 +35,7 @@ mod object_accessors;
 pub(crate) mod optional_types;
 mod param_patterns;
 mod param_props;
+mod param_queries;
 mod paren_match;
 mod patterns;
 mod postfix;
@@ -149,6 +150,8 @@ pub(crate) struct Parser<'a> {
     /// At the end of an arrow function's result type, where the `=>` after a `(…)` may be the
     /// arrow's (`result_types`).
     arrow_result: bool,
+    /// How many type queries (`typeof x` in a type) were read (`param_queries`).
+    queries: u32,
     /// Ambient declarations read so far, when the caller asked for them (`ambient`).
     pub(crate) ambient: Option<Vec<crate::Ambient>>,
     /// Build-time constants: the identifier expression (or shorthand property) starting at
@@ -262,6 +265,7 @@ impl<'a> Parser<'a> {
             spelled_global_this: false,
             no_in: false,
             arrow_result: false,
+            queries: 0,
             ambient: None,
             define_at: None,
             saw_module_syntax: false,

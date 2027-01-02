@@ -382,11 +382,11 @@ fn a_small_program_has_none_made_but_when_always_asked() {
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let Some(units) = program(dir) else { return };
-    let small = "async function main() {\n  await sleep(1);\n  console.log(3);\n}\n";
+    let small = "const a = [1, 2];\nconsole.log(`${a.length}`);\n";
     std::fs::write(dir.join("main.velt"), small).unwrap();
     let not = build(dir, "small");
     assert!(!not.contains(STARTED), "{not}");
-    let why = "none is made for this program: it loads ";
+    let why = "none is made for this program: it has no async code, regular expression or JSON";
     assert!(not.contains(why), "{not}");
     assert!(files(&units, "mark").is_empty());
     let always = |name: &str| {
@@ -399,6 +399,22 @@ fn a_small_program_has_none_made_but_when_always_asked() {
     let next = always("next");
     assert!(next.contains("std's unit loaded from disk"), "{next}");
     assert!(!next.contains(STARTED), "{next}");
+}
+
+/// A small program whose first build would go by the unit for what its text has (a `Map`) has one made where
+/// there is none, as its next builds start from it.
+#[test]
+fn a_small_program_with_a_map_has_the_unit_made() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    let map = "const m = new Map<string, number>();\nm.set(\"a\", 1);\nconsole.log(m.size);\n";
+    std::fs::write(dir.join("main.velt"), map).unwrap();
+    let first = build(dir, "first");
+    assert!(first.contains(STARTED), "{first}");
+    made(&units);
+    let next = build(dir, "next");
+    assert!(next.contains("std's unit loaded from disk"), "{next}");
 }
 
 #[test]

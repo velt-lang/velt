@@ -1,0 +1,88 @@
+// check: no leaks
+// As `using_kept_by_closure`, in async code: `await using` with either dispose or both, a task that
+// reads the variable after its block, and an async generator that is left early.
+type Read = () => number;
+
+class Sync {
+  id = 1;
+  [Symbol.dispose](): void {
+    console.log("sync", this.id);
+  }
+}
+
+class Async {
+  id = 1;
+  async [Symbol.asyncDispose](): Promise<void> {
+    await sleep(1);
+    console.log("async", this.id);
+  }
+}
+
+class Both {
+  id = 1;
+  async [Symbol.asyncDispose](): Promise<void> {
+    await sleep(1);
+    console.log("both", this.id);
+  }
+  [Symbol.dispose](): void {
+    console.log("not this one", this.id);
+  }
+}
+
+async function sync(): Promise<Read> {
+  await using x = new Sync();
+  const read = () => x.id;
+  x.id = 2;
+  return read;
+}
+
+async function async_(): Promise<Read> {
+  await using x = new Async();
+  const read = () => x.id;
+  x.id = 3;
+  return read;
+}
+
+async function both(): Promise<Read> {
+  await using x = new Both();
+  const read = () => x.id;
+  x.id = 4;
+  return read;
+}
+
+async function later(): Promise<number> {
+  let late: Promise<number> = Promise.resolve(0);
+  {
+    using x = new Sync();
+    late = (async () => {
+      await sleep(1);
+      return x.id;
+    })();
+    x.id = 5;
+  }
+  return await late;
+}
+
+async function* counted(reads: Read[]): AsyncGenerator<number> {
+  using x = new Sync();
+  reads.push(() => x.id);
+  x.id = 6;
+  yield x.id;
+  await sleep(1);
+  x.id = 7;
+  yield x.id;
+}
+
+console.log((await sync())());
+console.log((await async_())());
+console.log((await both())());
+console.log(await later());
+const reads: Read[] = [];
+for await (const n of counted(reads)) {
+  console.log(n);
+}
+for await (const n of counted(reads)) {
+  console.log(n);
+  break;
+}
+console.log(reads.map((r) => r()).join());

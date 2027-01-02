@@ -481,6 +481,9 @@ impl super::Cx<'_> {
         for (d, id) in &self.lay.class_displays {
             role(*id, "display", d.say());
         }
+        for (name, id) in &self.lay.kind_displays {
+            role(*id, "kind display", Said::Text((*name).into()));
+        }
         if let Some(id) = &self.module_desc {
             role(*id, "module", ().say());
         }

@@ -127,6 +127,21 @@ pub struct DocModule {
     pub index: bool,
 }
 
+impl DocModule {
+    /// Whether it is a file of the standard library that no program can import and whose names
+    /// are not global either: a module's inner files (`std/collections/btree/leaf`) and
+    /// `std/lang`. What they declare is reached through a module that exports it again, so the
+    /// documentation has them, but lists them nowhere.
+    pub fn internal(&self) -> bool {
+        use velt_common::std_modules::{importable, CANONICAL_PREFIX};
+        let Some(rel) = self.name.strip_prefix(CANONICAL_PREFIX) else {
+            return false;
+        };
+        let prelude = self.name.starts_with(velt_common::std_module!(prelude));
+        !prelude && !(self.index && importable(&format!("{rel}/index.velt")))
+    }
+}
+
 /// A name bound by an import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
@@ -183,7 +198,10 @@ fn extract_with(
 ) -> (DocModule, Vec<u32>) {
     let (module, _) = velt_syntax::parse_file(FileId(0), source);
     let text = Source {
-        printer: Printer { src: source },
+        printer: Printer {
+            src: source,
+            decorated: !velt_common::std_modules::is_std(name),
+        },
         comments: velt_syntax::comment_ranges(source),
         line_starts: std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i as u32 + 1))

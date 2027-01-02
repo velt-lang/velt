@@ -135,6 +135,9 @@ pub(crate) enum RetWant {
     /// Nothing to compare: `def` is a synthesized method made before the result of this
     /// function was inferred, and takes it, substituted (`collect::short_overrides`).
     Given(DefId, Vec<TyId>),
+    /// The same of one that calls the function in this field of its class
+    /// (`collect::method_fields`).
+    Field(usize, DefId, Vec<TyId>),
 }
 
 /// Where a function's body comes from.

@@ -1,0 +1,15 @@
+mutex_with_change_missed.velt:18:5: warning: `it` may be changed here after it was stored in the locked value, which got an object of its own: the change reaches only one of the two
+mutex_with_change_missed.velt:17:5: stored here: the value may not share an object with code outside the lock
+  = note: change `it` before storing it
+
+mutex_with_change_missed.velt:28:5: warning: `it` may be changed here after it was stored in the locked value, which got an object of its own: the change reaches only one of the two
+mutex_with_change_missed.velt:27:5: stored here: the value may not share an object with code outside the lock
+  = note: change `it` before storing it
+
+mutex_with_change_missed.velt:35:5: warning: `it` may be changed here after it was stored in the locked value, which got an object of its own: the change reaches only one of the two
+mutex_with_change_missed.velt:34:5: stored here: the value may not share an object with code outside the lock
+  = note: change `it` before storing it
+
+mutex_with_change_missed.velt:46:5: warning: `it` may be changed here after it was stored in the locked value, which got an object of its own: the change reaches only one of the two
+mutex_with_change_missed.velt:44:7: stored here: the value may not share an object with code outside the lock
+  = note: change `it` before storing it

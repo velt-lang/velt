@@ -1,0 +1,37 @@
+Mutex: push, change 9
+Mutex: push, function changes 9
+Mutex: function stores, change 9
+Mutex: function stores and changes 9
+Mutex: field, change 9
+Mutex: in a new object, change 9
+Mutex: part put in after 9
+Mutex: list in it 0ab
+Mutex: changed by both 9
+Mutex: twice in it 10,10
+Mutex: loop 4,4
+Mutex: under an if 9
+Mutex: finally 9
+Mutex: forEach after 10
+Mutex: under another name 9
+Mutex: change, push, change 9
+Mutex: changed, pushed, held 9 9
+RwLock: push, change 9
+RwLock: push, function changes 9
+RwLock: function stores, change 9
+RwLock: function stores and changes 9
+RwLock: field, change 9
+RwLock: in a new object, change 9
+RwLock: part put in after 9
+RwLock: list in it 0ab
+RwLock: changed by both 9
+RwLock: twice in it 10,10
+RwLock: loop 4,4
+RwLock: under an if 9
+RwLock: finally 9
+RwLock: forEach after 10
+RwLock: under another name 9
+RwLock: change, push, change 9
+RwLock: changed, pushed, held 9 9
+rounds 1,2,3
+throws 9
+returns 9 9

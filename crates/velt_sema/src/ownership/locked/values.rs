@@ -28,6 +28,8 @@ pub(super) struct Resolver {
     returning: FxHashSet<DefId>,
     /// The functions whose bodies told what a function value may be.
     pub(super) looked: FxHashSet<DefId>,
+    /// What callbacks change of their captures, for [`super::moves`].
+    pub(super) changes: crate::ownership::local_async::LockChanges,
 }
 
 impl Resolver {

@@ -493,3 +493,32 @@ setInterval(() => {
         b.iter().copied().for_each(each);
     });
 }
+
+/// The name and the tag of a value's class lie in its class's table in a build; a table that an edit changes
+/// restarts the program, so a version of `velt dev` has none there, whatever it asks.
+#[test]
+fn the_first_and_the_last_read_of_a_class_s_name_or_tag_keep_what_runs() {
+    const NAME: &str = r#"return names.get("k").o.constructor.name + [1].constructor.name;"#;
+    const TAG: &str = r#"return Object.prototype.toString.call(names.get("k").o);"#;
+    const BOTH: &str = r#"const o: any = names.get("k").o;
+  return o.constructor.name + Object.prototype.toString.call(o);"#;
+    const PLAIN: &str = "class Box { n = 1;";
+    const TAGGED: &str =
+        r#"class Box { get [Symbol.toStringTag](): string { return "Mine"; } n = 1;"#;
+    let steps = [
+        ("the first name", FIRST, NAME, "BoxArray"),
+        ("the last one gone", NAME, FIRST, "p0"),
+        ("the first tag", FIRST, TAG, "[object Object]"),
+        ("a name too", TAG, BOTH, "Box[object Object]"),
+        ("a tag of its own", PLAIN, TAGGED, "Box[object Mine]"),
+        ("that one gone", TAGGED, PLAIN, "Box[object Object]"),
+        ("the last tag gone", BOTH, NAME, "BoxArray"),
+    ];
+    let mut run = Running::start(&[("VELT_DEV_VERIFY", "1")]);
+    for (what, from, to, shows) in steps {
+        eprintln!("{what}");
+        run.save(from, to, &format!("2s 1 2 5 6 a1b1 4 {shows} kept"));
+    }
+    let said = run.dev.transcript();
+    assert!(!said.contains("is not the cold one"), "{said}");
+}

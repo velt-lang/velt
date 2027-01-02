@@ -226,6 +226,7 @@ mod extra_keys;
 mod extra_lists;
 mod extra_members;
 mod extra_names;
+mod extra_order;
 mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
@@ -427,7 +428,7 @@ pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter format
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, SEEN_UNNOTED, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -609,8 +610,7 @@ struct FnLower<'c, 'h> {
     lazy_returns: Vec<*const hir::Expr>,
     /// A `spawn`'s question whether a function is async (async_fn/ask.rs).
     ask: async_fn::Ask,
-    /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
-    /// is (any_awaited.rs).
+    /// The next call through `any` lowered is awaited at once, and, in its slot, whether it is (any_awaited.rs).
     awaited_call: bool,
     awaited_result: Option<Operand>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its

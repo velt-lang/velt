@@ -55,6 +55,9 @@ fields! {
     array_owners
     any_keys
     any_reflect
+    reflect_names
+    reflect_values
+    reflect_hooks
     any_named_reads
     any_number
     contexts

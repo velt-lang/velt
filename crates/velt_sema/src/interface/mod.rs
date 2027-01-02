@@ -77,8 +77,20 @@ pub const MODULE_STATE: &str = "module state";
 /// The fact of which types implement which interfaces, and by what.
 pub const IMPLEMENTATIONS: &str = "implementations";
 
+/// The fact of what the types that wait for their type arguments (`hir::Program::type_ops`) reduce to.
+pub const DEFERRED: &str = "deferred types";
+
 /// The fact of which orders the program's literals write the keys of a type in.
 pub const KEY_ORDERS: &str = "key orders";
+
+/// The fact of which types' objects keep the keys that their type lacks, and of what objects they are made.
+pub const EXTRA_KEYS: &str = "extra keys";
+
+/// The fact of which objects the program views as another type (`hir::Program::object_views`).
+pub const VIEWS: &str = "object views";
+
+/// What is said of the functions made for the types [`SHAPES`] tells of.
+pub const SHAPE_FNS: &str = "object types' functions";
 
 /// The fact of which functions of std a program has the code of.
 const REACHED_STD: &str = "reached std";
@@ -107,6 +119,12 @@ impl Change {
     /// Does it say which types no code names the program has? A definition that comes or goes has its own.
     pub fn is_of_shapes(&self) -> bool {
         *self == Change::Fact(SHAPES)
+    }
+
+    /// Is it of which types there are that wait for their arguments ([`DEFERRED`])? What one reduces to goes by
+    /// the type alone, so more or fewer of them say nothing of code that has the others.
+    pub fn is_of_deferred(&self) -> bool {
+        matches!(self, Change::News(DEFERRED) | Change::Fact(DEFERRED))
     }
 
     /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?
@@ -221,7 +239,8 @@ impl Summary {
         for (i, d) in p.defs.iter().enumerate() {
             let id = DefId(i as u32);
             // A variable that is gone, which only keeps its number (`crate::kept_numbers`).
-            if matches!(d, Def::Global(g) if g.is_slot && !slots.contains(&id)) {
+            if matches!(d, Def::Global(g) if g.is_slot && !slots.contains(&id) || left_of(&g.name).is_some())
+            {
                 continue;
             }
             let Def::Fn(f) = d else {
@@ -313,6 +332,13 @@ impl Summary {
             };
             let i = out.iter().take_while(|c| before(c)).count();
             out.insert(i, fact);
+        }
+        // One made for an object type that no code declares, as a view of its objects has: only code that is new
+        // makes such a type, or none does any more.
+        let (of_shapes, only_one): (Vec<&String>, Vec<&String>) =
+            only_one.into_iter().partition(|name| name.starts_with('{'));
+        if !of_shapes.is_empty() {
+            out.push(Change::News(SHAPE_FNS));
         }
         let mut fns: Vec<Change> = (self.fns.iter())
             .filter(|(name, hashes)| newer.fns.get(*name).is_some_and(|h| h != *hashes))

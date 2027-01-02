@@ -8,7 +8,7 @@
 //! until the set is stable. Programs that share nothing lower once, with today's
 //! representation everywhere.
 
-mod changes;
+pub(in crate::lower) mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
@@ -141,9 +141,13 @@ pub(super) struct Boxing {
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
     pub(super) any_keys: Known<bool>,
-    /// The program reflects on `any` values (velt/reflect): the `any` tables have the
-    /// reflection slot (any_reflect.rs).
+    /// The program reflects on `any` values (velt/reflect): the `any` tables have the reflection slot
+    /// (any_reflect.rs). What kind a value is it always answers; the entries' names and number, their
+    /// values, and what a `toJSON` returns only where the program asks that of some `any`.
     pub(super) any_reflect: Known<bool>,
+    pub(super) reflect_names: Known<bool>,
+    pub(super) reflect_values: Known<bool>,
+    pub(super) reflect_hooks: Known<bool>,
     /// A record's read through `any` may answer that the key is named as a member every object
     /// inherits (`ST_NAMED`): the place that reads asks again (any_named_get.rs).
     pub(super) any_named_reads: Known<bool>,
@@ -480,13 +484,13 @@ pub(super) struct Facts {
     array_owners: Note,
     /// `Object.keys` of an `any` is listed.
     any_keys: Note,
-    /// An `any` is reflected on.
-    any_reflect: Note,
+    any_reflect: Note, // An `any` is reflected on, and what is asked of it besides its kind.
+    reflect_names: Note,
+    reflect_values: Note,
+    reflect_hooks: Note,
     any_named_reads: Note,
-    /// An `any` is converted to a number.
-    any_number: Note,
-    /// An async context is entered.
-    contexts: Notes<TyId>,
+    any_number: Note,      // An `any` is converted to a number.
+    contexts: Notes<TyId>, // An async context is entered.
     /// A value held as `any` is called.
     any_applies: Note,
     /// A member of an `any` is called, or an element of one read by its number.

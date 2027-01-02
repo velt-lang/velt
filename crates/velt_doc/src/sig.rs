@@ -10,6 +10,10 @@ use velt_syntax::ast::{self, GenericParam, TypeExpr, TypeExprKind};
 /// Prints signatures of one source file.
 pub(crate) struct Printer<'a> {
     pub(crate) src: &'a str,
+    /// Whether decorators are part of the signatures: not for the standard library, whose own
+    /// (`@inline`, `@variant`) tell the compiler how to compile a function, not a reader how to
+    /// use it.
+    pub(crate) decorated: bool,
 }
 
 impl Printer<'_> {
@@ -27,10 +31,11 @@ impl Printer<'_> {
     }
 
     /// `@x @ns.y(args) `: decorators as written (whitespace collapsed), each followed by a space.
-    /// They are part of the API (a reader of the declaration sees them), so every target shows its
-    /// own.
+    /// A package's are part of its API (a reader of the declaration sees them), so every target
+    /// shows its own; none for the standard library ([`Printer::decorated`]).
     pub(crate) fn decorators(&self, ds: &[ast::Decorator]) -> String {
         ds.iter()
+            .filter(|_| self.decorated)
             .map(|d| format!("{} ", self.flat(d.span)))
             .collect()
     }

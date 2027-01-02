@@ -1,0 +1,37 @@
+// A cast that stops with a TypeError, in and around constants of the module.
+// (JavaScript checks no cast: the values here are what the `catch`es give.)
+const raw: any = JSON.parse('{ "n": "text", "list": [1, 2], "ok": 7 }');
+
+function read(k: string): number {
+  try {
+    return raw[k] as number;
+  } catch (e) {
+    console.log("in the function:", e instanceof TypeError);
+    return -1;
+  }
+}
+
+const A = read("n");
+const B = read("ok");
+const LATE = lateOf();
+function lateOf(): string[] {
+  try {
+    const l = raw.n as string[];
+    return l;
+  } catch (e) {
+    return ["fallback"];
+  }
+}
+function first(): void {
+  try {
+    console.log(A, B, LATE.length);
+  } catch (e) {
+    console.log("first", e instanceof TypeError);
+  }
+}
+first();
+class Conf {
+  static n = read("list");
+  size = read("n");
+}
+console.log(Conf.n, new Conf().size);

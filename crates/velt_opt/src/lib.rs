@@ -199,7 +199,7 @@ mod visit;
 mod vtable_loads;
 mod whole_copies;
 
-pub use callgraph::used_externs;
+pub use callgraph::{used_externs, used_from, Follow};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept, Reader,
 };
@@ -406,6 +406,22 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                         t,
                     );
                 }
+            }
+            // A library function of a large program grows little (`inline::budget`), so a call may come to
+            // pass a closure the callee is specialized for only as the last round ends (`sort`'s, inlined
+            // into a page's handler): the clone gets a round, in which the closure is inlined.
+            if !budget.small
+                && t.time("const_fields", || {
+                    const_fields::run(program, &mut specs, &mut away::Away::new())
+                })
+            {
+                speed_round(
+                    program,
+                    (&mut budget, &mut specs),
+                    served,
+                    (false, drops),
+                    t,
+                );
             }
             // Carried call-site hints stand for one join each (`inline::hints`), settled while the
             // inliner's record of where they came from still names these functions.

@@ -3,14 +3,16 @@
 //! lists `k`: methods and accessors are on the prototype), and
 //! `Object.prototype.toString.call(v)`, the `[object Tag]` string of each type `v` may have.
 
+mod class_dispatch;
+
+pub(crate) use class_dispatch::never_dynamic;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, Call, HookTy};
-use crate::units::asked::Question;
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     /// `Object.prototype.m` (the prelude's `Object`), as the callee of `.call`: `m`.
@@ -349,128 +351,24 @@ impl FnCx<'_, '_> {
         self.expr(&call, None, Want::Move)
     }
 
-    /// What the value of the `any` (or `object`) `s` is, by its class: `match (s) {
-    /// InstanceOf(C) => class(C, s), ..., _ => <fallback>(s) }` over every class of the program
-    /// (the standard library's too), deepest first, of type `ret`; `fallback` is the call of a
-    /// hook given the value (`<fallback>(s)`), for values that are no class instances. A proxy is
-    /// what its target is, through proxies of proxies, and none of its traps is asked.
-    pub(super) fn dynamic_class_match<R>(
-        &mut self,
-        s: hir::Expr,
-        ret: TyId,
-        fallback: impl FnOnce(ast::Expr) -> Call<R, ast::Expr>,
-        class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
-        span: Span,
-    ) -> hir::Expr {
-        let s = match self.uses_proxy() {
-            true => {
-                let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
-                let s = self.dynamic_operand(s, any);
-                hooks::proxy_target_of(ty::Any::of(s)).emit(self, any, span)
-            }
-            false => s,
-        };
-        let proxy = self.cx.prelude_adt("Proxy");
-        let only = |_: &mut Self, c| Some(c) != proxy;
-        self.dynamic_class_match_where(s, ret, fallback, only, class, span)
-    }
-
-    /// [`Self::dynamic_class_match`] over the classes `only` keeps; the others go to `fallback`
-    /// (the hook call given the value).
-    pub(super) fn dynamic_class_match_where<R>(
-        &mut self,
-        s: hir::Expr,
-        ret: TyId,
-        fallback: impl FnOnce(ast::Expr) -> Call<R, ast::Expr>,
-        only: impl Fn(&mut Self, DefId) -> bool,
-        mut class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
-        span: Span,
-    ) -> hir::Expr {
-        // A library body with a dispatch over the program's classes is the program's glue.
-        if self.cx.scopes[self.module].is_library {
-            if let Some(d) = self.body_def {
-                self.cx.note_dispatch(d);
-            }
-        }
-        let sty = s.ty;
-        let (l, mode) = self.option_binding(&s, sty, "<dyn>", false);
-        let name = format!("<dyn@{}>", span.lo);
-        if let Some(scope) = self.f.scopes.last_mut() {
-            scope.names.insert(name.clone(), l);
-        }
-        let read = synth(ast::ExprKind::Ident(ast::Ident { name, span }), span);
-        // Never in a dynamic value. Nor is an opaque C type (`declare c type`), which has
-        // no values, only pointers to them: std's writer declares `timespec` in a module a
-        // program reads on demand (std/lang/hooks/out_linux.velt).
-        let held_by_std = never_dynamic(self.cx);
-        let adts = self.cx.classes_asked(Question::Classes).clone();
-        let mut classes: Vec<(usize, DefId)> = (adts.into_iter())
-            .filter(|&d| {
-                // By units, std's classes of modules the program doesn't load have no values.
-                crate::body::lazy_std::exists(self.cx, d)
-                    && !held_by_std.contains(&d)
-                    && self.cx.adt(d).is_some_and(|a| {
-                        // A `declare c type` is never an object (#4125).
-                        a.kind == AdtKind::Class && !a.c_type
-                    })
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter(|&d| only(self, d))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|d| (self.class_depth(d), d))
-            .collect();
-        // `instanceof` asks a proxy's target, so a proxy fits its target's class too: its own arm,
-        // where there is one, asks its traps and comes first. No other value fits two classes of
-        // one depth, whose order is that of their numbers: by units std's come before the program's.
-        let proxy = self.cx.prelude_adt("Proxy");
-        classes.sort_by_key(|&(depth, d)| (Some(d) != proxy, std::cmp::Reverse(depth), d.0));
-        let mut arms = vec![];
-        for (_, c) in classes {
-            let body = class(self, c, read.clone());
-            arms.push(hir::Arm {
-                pat: self.pat(hir::PatKind::InstanceOf(c), sty, span),
-                guard: None,
-                body,
-            });
-        }
-        // The value's members are read through its descriptor.
-        self.note_dyn_members();
-        let body = fallback(read).check(self, span);
-        arms.push(hir::Arm {
-            pat: self.pat(hir::PatKind::Wildcard, sty, span),
-            guard: None,
-            body,
-        });
-        let inner = self.mk(H::Local(l, hir::UseMode::Borrow), sty, span);
-        let m = self.mk(
-            H::Match {
-                scrutinee: Box::new(inner),
-                arms,
-            },
-            ret,
-            span,
-        );
-        let pat = self.pat(hir::PatKind::Binding(l, mode), sty, span);
-        let kind = H::Match {
-            scrutinee: Box::new(s),
-            arms: vec![hir::Arm {
-                pat,
-                guard: None,
-                body: m,
-            }],
-        };
-        self.mk(kind, ret, span)
-    }
-
     /// `Object.prototype.toString.call(v)` of an `any` or `object` `v`: for a proxy the tag that its
     /// `get` trap gives (std/lang/hooks/proxy_walk.velt), else [`Self::target_tag`]'s.
     fn dynamic_to_string(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
-        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
-            return self.target_tag(s, None, span);
+        if self.cx.scopes[self.module].is_std {
+            // The hooks' bodies: the dispatch itself.
+            let through =
+                self.in_hook(velt_common::std_hook!(any_target_tag_by_class)) && self.uses_proxy();
+            let v = ast::ExprKind::Ident(ast::Ident {
+                name: "v".into(),
+                span,
+            });
+            let v = synth(v, span);
+            return self.target_tag(s, through.then_some(&v), span);
         }
         let str_ = self.cx.ty.str_;
+        if !self.uses_proxy() {
+            return self.in_one_body(s, str_, span, |v| hooks::any_instance_tag(ty::Any::of(v)));
+        }
         let any = self.any_ty().unwrap_or(s.ty);
         let s = self.share_if_place(s);
         let s = self.dynamic_operand(s, any);
@@ -489,10 +387,11 @@ impl FnCx<'_, '_> {
                     rhs: Box::new(none),
                 };
                 let held = lw.expr(v, None, Want::Borrow);
+                let own = |v| hooks::any_target_tag(ty::Any::of(v));
                 let kind = H::If {
                     cond: Box::new(lw.expr(&synth(given, span), None, Want::Move)),
                     then: Box::new(lw.expr(tag, None, Want::Move)),
-                    els: Box::new(lw.target_tag(held, Some(v), span)),
+                    els: Box::new(lw.in_one_body(held, str_, span, own)),
                 };
                 lw.mk(kind, str_, span)
             })
@@ -760,41 +659,4 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
         }
         _ => return None,
     })
-}
-
-/// The classes of std modules loaded on demand whose objects never reach an `any`, by their
-/// qualified names: a record view's source (std/lang/hooks/any_record.velt), the layout of a
-/// value being printed (std/lang/hooks/inspect_layout_container.velt), a tuple view's state
-/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views), a tuple's
-/// elements while a method calls back (std/lang/hooks/tuple_elements.velt), the
-/// properties added to an object (std/lang/hooks/added_props.velt) and a function property's
-/// descriptor (std/lang/hooks/fn_props_define.velt; only std passes one through `any`), and the
-/// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
-/// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
-/// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 11] = [
-    // A view converts to `any` as its original array. The marker of a class object's rest
-    // parameter is never made. Use the definitions, since a program can use either short name.
-    velt_common::std_hook!(array_view),
-    velt_common::std_hook!(class_marker),
-    velt_common::std_hook!(record_view_source),
-    velt_common::std_hooks::INSPECT_LAYOUT_STATE,
-    velt_common::std_hook!(tuple_view),
-    velt_common::std_hook!(tuple_elements_class),
-    velt_common::std_hooks::ADDED_PROPS_ENTRY,
-    velt_common::std_hooks::FN_PROP_DEFINE,
-    velt_common::std_hook!(extra_keys),
-    velt_common::std_hooks::ANY_WALK,
-    velt_common::std_hooks::ISOLATE_MAKING,
-];
-
-/// Those of [`NEVER_DYNAMIC`] whose modules are loaded.
-pub(crate) fn never_dynamic(cx: &crate::ctx::Ctx) -> Vec<DefId> {
-    let mut out = vec![];
-    for name in NEVER_DYNAMIC {
-        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(name) {
-            out.push(d);
-        }
-    }
-    out
 }

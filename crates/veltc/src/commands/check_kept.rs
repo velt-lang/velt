@@ -193,7 +193,10 @@ impl Asked {
     pub fn kept(&self) -> Option<Answer> {
         let own = || self.kept_here();
         let cache = crate::build_cache::cache()?;
-        own().or_else(|| self.elsewhere.as_ref()?.kept(cache, &self.key))
+        let kept = own().or_else(|| self.elsewhere.as_ref()?.kept(cache, &self.key));
+        // Before anything is started in the background.
+        crate::small_pages::end();
+        kept
     }
 
     fn kept_here(&self) -> Option<Answer> {

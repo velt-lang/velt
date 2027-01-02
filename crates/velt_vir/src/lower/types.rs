@@ -716,6 +716,11 @@ impl AnonShapes {
     pub(super) fn stands_for(&self, key: &Vec<ShapeField>) -> bool {
         self.reps.contains_key(key)
     }
+
+    /// What the types of sema's that wait for their arguments reduce to is read again: a reload's program has more.
+    pub(super) fn forget_ops(&mut self) {
+        self.ops = None;
+    }
 }
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).

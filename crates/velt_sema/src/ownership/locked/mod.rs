@@ -19,6 +19,7 @@
 mod asked;
 mod callbacks;
 mod candidates;
+mod changed;
 mod dispatch;
 pub(in crate::ownership) use dispatch::never_runs;
 mod facts;
@@ -392,9 +393,9 @@ fn check_callback(
     weak: &mut WeakCrossings,
 ) {
     // A callback written at a `Mutex`'s `with` takes along what only it uses (`moves`).
-    let moved = match direct && at_mutex {
-        true => moves::into_lock(cx, s, res, c),
-        false => FxHashSet::default(),
+    let (moved, missed) = match direct && (at_mutex || at_write) {
+        true => moves::into_lock(cx, s, res, c, at_write),
+        false => Default::default(),
     };
     let (mut bodies, resolved, named) = take_bodies(cx, res, c);
     crate::body::lazy_std::bodies_taken(cx);
@@ -441,6 +442,7 @@ fn check_callback(
     let inward = (found.inward.into_iter())
         .filter(|(l, ..)| !refused.contains(l))
         .collect();
+    changed::warn(cx, res, c, missed, reported);
     later_uses(cx, res, c, inward, reported);
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);

@@ -68,35 +68,73 @@ pub(crate) fn static_refs(program: &Program) -> impl Iterator<Item = FuncId> + '
 /// whose symbol `skip` accepts are not followed (#1855: a test harness is also the test runner,
 /// and what the runner reaches says nothing about the tests).
 pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<ExternId> {
+    let exported = (program.funcs.iter().enumerate())
+        .filter(|(_, f)| f.linkage == Linkage::Export)
+        .map(|(i, _)| FuncId(i as u32));
+    let follow = |symbol: &str, _| match skip(symbol) {
+        true => Follow::No,
+        false => Follow::Whole,
+    };
+    used_from(program, exported, follow).0
+}
+
+/// How [`used_from`] takes a function it comes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    /// Not at all: neither what it uses nor what it calls.
+    No,
+    /// What it calls, but what it uses itself is not reported.
+    Through,
+    /// What it calls and what it uses.
+    Whole,
+}
+
+/// What `program` can reach from the functions `from`, by the calls, addresses and statics
+/// [`used_externs`] follows: the externs, and the functions it only declares (another object's,
+/// `Linkage::Import`). `follow` says how to take the function of a symbol, and is told whether the one
+/// that leads to it is taken [`Follow::Through`]. A function reached both ways is taken whole.
+pub fn used_from(
+    program: &Program,
+    from: impl IntoIterator<Item = FuncId>,
+    follow: impl Fn(&str, bool) -> Follow,
+) -> (BTreeSet<ExternId>, BTreeSet<FuncId>) {
     let mut externs = BTreeSet::new();
-    let mut seen = vec![false; program.funcs.len()];
-    let mut seen_statics = vec![false; program.statics.len()];
-    let mut todo: Vec<FuncId> = Vec::new();
-    let visit_func = |id: FuncId, seen: &mut Vec<bool>, todo: &mut Vec<FuncId>| {
+    let mut declared = BTreeSet::new();
+    // By whether they were reached through a function that is not reported.
+    let mut seen = [(); 2].map(|()| vec![false; program.funcs.len()]);
+    let mut seen_statics = [(); 2].map(|()| vec![false; program.statics.len()]);
+    let mut todo: Vec<(FuncId, bool)> = Vec::new();
+    let mut visit = |id: FuncId, through: bool, todo: &mut Vec<(FuncId, bool)>| {
         let at = id.0 as usize;
-        if !seen[at] && !skip(&program.funcs[at].symbol) {
-            seen[at] = true;
-            todo.push(id);
+        let through = match follow(&program.funcs[at].symbol, through) {
+            Follow::No => return,
+            Follow::Through => true,
+            Follow::Whole => false,
+        };
+        if !std::mem::replace(&mut seen[usize::from(through)][at], true) {
+            todo.push((id, through));
         }
     };
-    for (i, f) in program.funcs.iter().enumerate() {
-        if f.linkage == Linkage::Export {
-            visit_func(FuncId(i as u32), &mut seen, &mut todo);
-        }
+    for id in from {
+        visit(id, false, &mut todo);
     }
-    while let Some(id) = todo.pop() {
+    while let Some((id, through)) = todo.pop() {
+        if !through && program.funcs[id.0 as usize].linkage == Linkage::Import {
+            declared.insert(id);
+        }
         let mut consts: Vec<Const> = program.funcs[..].notes(id).constants().collect();
         // Statics reached, then the functions and externs they hold (and statics they point to).
         while let Some(c) = consts.pop() {
             match c {
-                Const::Func(f) => visit_func(f, &mut seen, &mut todo),
-                Const::Extern(e) => {
+                Const::Func(f) => visit(f, through, &mut todo),
+                Const::Extern(e) if !through => {
                     externs.insert(e);
                 }
                 Const::Static(st) => {
+                    let seen = &mut seen_statics[usize::from(through)];
                     let at = st.0 as usize;
-                    if let Some(data) = program.statics.get(at).filter(|_| !seen_statics[at]) {
-                        seen_statics[at] = true;
+                    if let Some(data) = program.statics.get(at).filter(|_| !seen[at]) {
+                        seen[at] = true;
                         consts.extend(data.relocs.iter().map(|(_, target)| target.clone()));
                     }
                 }
@@ -104,7 +142,7 @@ pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<
             }
         }
     }
-    externs
+    (externs, declared)
 }
 
 /// Call graph facts for the whole program.

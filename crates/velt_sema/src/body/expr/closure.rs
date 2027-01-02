@@ -421,8 +421,10 @@ impl FnCx<'_, '_> {
             (self.cx.widening_values).insert(span, frame.widening_result.saturating_add(1));
         }
         self.finish_trap(&frame);
-        // Reads outside the body's statements (an expression body) check at its start.
-        let late = self.late_check_stmts(frame.late.checks.clone(), span);
+        // Reads outside the body's statements (an expression body) check at its start, or that of the arm.
+        let code = (&mut block.stmts[..], block.value.as_deref_mut());
+        let late = (frame.late.checks.clone(), &frame.late.caps);
+        let late = self.place_late_checks(late.0, late.1, code, span);
         block.stmts.splice(0..0, late);
         let peers = self.group_peer_lets(&frame, span);
         block.stmts.splice(0..0, peers);

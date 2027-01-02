@@ -25,10 +25,10 @@ use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticI
 pub(in crate::lower) const HIDDEN: i128 = 10;
 
 /// The class id of the concrete type, at byte 0 (an integer, so not a relocation).
-const SLOT_CLASS_ID: i128 = -10;
+pub(super) const SLOT_CLASS_ID: i128 = -10;
 
 /// The display of the concrete type's class (`Cx::display_of`, class_test.rs `display_test`).
-const SLOT_DISPLAY: i128 = -9;
+pub(super) const SLOT_DISPLAY: i128 = -9;
 
 /// The byte offset of `SLOT_DISPLAY`.
 pub(in crate::lower) const DISPLAY_OFFSET: i128 = 8 * (SLOT_DISPLAY + HIDDEN);
@@ -318,10 +318,10 @@ impl Cx<'_> {
         };
         // Every table has a display, which an `instanceof` test reads (class_test.rs).
         let display = match key {
-            VtableKey::Class(t)
-            | VtableKey::Disposed(t)
-            | VtableKey::Impl(_, t)
-            | VtableKey::Nothing(t) => self.display_of(t),
+            VtableKey::Class(t) | VtableKey::Disposed(t) | VtableKey::Nothing(t) => {
+                self.display_of(t, false)
+            }
+            VtableKey::Impl(index, t) => self.display_of(t, self.is_any_impl(index)),
             _ => self.empty_display(),
         };
         entries.push((SLOT_DISPLAY, Const::Static(display)));

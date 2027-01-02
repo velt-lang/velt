@@ -1,0 +1,18 @@
+// A generic object seen as an interface goes into an any: the class of what it holds has its static members.
+class Parcel {
+  static label = "parcel";
+}
+interface Holder {
+  size(): number;
+}
+class Box<T> implements Holder {
+  constructor(public inner: T) {}
+  size(): number {
+    return 1;
+  }
+}
+function show(b: Holder): void {
+  const x: any = b;
+  console.log(x.inner.constructor.label);
+}
+show(new Box<Parcel>(new Parcel()));
