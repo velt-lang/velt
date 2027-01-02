@@ -1,0 +1,101 @@
+// Random appends against a model, an array of code units: texts of every size, also such as hold half a
+// pair, a text onto itself, parts of it, and texts that others hold. The hash is Node's, also of the bytes.
+let seed = 12345;
+
+function rnd(n: number): number {
+  seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+  return (seed >>> 8) % n;
+}
+
+const HI = String.fromCharCode(0xd83d);
+const LO = String.fromCharCode(0xde00);
+const PIECES = [
+  "",
+  "a",
+  "abc",
+  "0123456789abcdef",
+  "0123456789abcdefg",
+  "the quick brown fox jumps over it all and on",
+  "é",
+  "éö",
+  "日本語",
+  "\ud83d\ude00",
+  "x" + HI,
+  HI,
+  LO,
+  LO + "y",
+  "aé",
+  "ééééééééééé",
+  "a long text with é in the middle of it, past the value",
+  HI + "middle of a long text that ends so " + HI,
+];
+
+function piece(s: string): string {
+  const k = rnd(24);
+  if (k < 18) {
+    return PIECES[k];
+  }
+  if (k === 18) {
+    return s;
+  }
+  if (k === 19) {
+    return s.slice(rnd(5));
+  }
+  if (k === 20) {
+    return s.slice(0, rnd(30));
+  }
+  if (k === 21) {
+    return PIECES[rnd(18)] + PIECES[rnd(18)];
+  }
+  if (k === 22) {
+    return String.fromCharCode(0xd800 + rnd(0x800));
+  }
+  return "n" + rnd(1000);
+}
+
+let h = 7;
+let bad = 0;
+for (let round = 0; round < 6000; round++) {
+  let s = rnd(3) === 0 ? "" : PIECES[rnd(18)];
+  const model: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    model.push(s.charCodeAt(i));
+  }
+  const held: string[] = [];
+  const steps = rnd(14);
+  for (let j = 0; j < steps; j++) {
+    const p = piece(s);
+    if (rnd(4) === 0) {
+      held.push(s);
+    }
+    const was = s.length > 2000 ? "" : p;
+    for (let i = 0; i < was.length; i++) {
+      model.push(was.charCodeAt(i));
+    }
+    s += was;
+  }
+  if (s.length !== model.length) {
+    bad++;
+  }
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c !== model[i]) {
+      bad++;
+      break;
+    }
+    h = (Math.imul(h, 31) + c) | 0;
+  }
+  const u = encodeURIComponent(s.replaceAll(/[\ud800-\udfff]/g, "?"));
+  h = (Math.imul(h, 31) + u.length) | 0;
+  const bytes = new TextEncoder().encode(s);
+  for (let i = 0; i < bytes.length; i += 1) {
+    h = (Math.imul(h, 33) + bytes[i]) | 0;
+  }
+  for (const x of held) {
+    h = (Math.imul(h, 31) + x.length) | 0;
+    if (x !== s.slice(0, x.length)) {
+      bad++;
+    }
+  }
+}
+console.log(h, bad);
