@@ -525,8 +525,7 @@ impl FnCx<'_, '_> {
                             let two = (there.clone(), h.clone());
                             filled.over_arrow.push(((i, optional), seq, two));
                         }
-                        let has = there.clone().filter(|_| optional);
-                        let present = self.present_after(filled, i, has);
+                        let present = self.present_after(filled, i, there.clone());
                         let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
                         filled.present[i] = present;

@@ -82,3 +82,39 @@ const first: { first?: number; name?: string } = {};
 show(<Of items={[1]} {...first} />);
 first.first = 1;
 show(<Of items={[1]} {...first} />);
+
+// A prop that may be `null` too, and keys a proxy lacks.
+interface N {
+  n?: string | null;
+  m?: number | null;
+  c?: number;
+}
+
+function Nulls(p: N): JSX.Element {
+  return (
+    <u>
+      {Object.keys(p).sort().join()} {String("n" in p)} {String(p.n)} {String(p.m)}
+    </u>
+  );
+}
+
+const noN: { n?: string | null; m?: number | null } = {};
+const nullN: { n?: string | null; m?: number | null } = { n: null };
+const unsetN: { n?: string | null; m?: number | null } = { n: undefined, m: 1 };
+const someN: { n?: string | null; m?: number | null } = { n: "text, long enough for the heap" };
+show(<Nulls {...noN} />);
+show(<Nulls c={1} {...nullN} />);
+show(<Nulls {...unsetN} c={2} />);
+show(<Nulls {...noN} {...someN} />);
+show(<Nulls {...someN} {...noN} />);
+show(<Nulls {...someN} {...nullN} {...noN} />);
+show(<Nulls {...someN} {...unsetN} />);
+show(<Nulls n="own" {...noN} />);
+show(<Nulls n="own" {...nullN} />);
+show(<Nulls {...noN} n={null} />);
+const behind: { n?: string | null; m?: number | null } = new Proxy<{
+  n?: string | null;
+  m?: number | null;
+}>({ m: null }, {});
+show(<Nulls {...behind} />);
+show(<Nulls n="own" {...behind} />);

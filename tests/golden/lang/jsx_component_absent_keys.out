@@ -19,3 +19,15 @@
 <i>a,b,c,f true - undefined -</i>
 <b>items</b>
 <b>first,items</b>
+<u> false undefined undefined</u>
+<u>c,n true null undefined</u>
+<u>c,m,n true undefined 1</u>
+<u>n true text, long enough for the heap undefined</u>
+<u>n true text, long enough for the heap undefined</u>
+<u>n true null undefined</u>
+<u>m,n true undefined 1</u>
+<u>n true own undefined</u>
+<u>n true null undefined</u>
+<u>n true null undefined</u>
+<u>m false undefined null</u>
+<u>m,n true own null</u>
