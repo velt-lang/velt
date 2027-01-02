@@ -604,7 +604,7 @@ impl Body<'_, '_> {
             I::ClosureSibling(_) => return false,
             I::Attempt | I::KeyRead | I::KeyWrite | I::AnyAccessor => return false,
             I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete => return false,
-            I::GeneratorEmbed | I::YieldDelegate => return false,
+            I::GeneratorEmbed | I::YieldDelegate | I::WholeSource => return false,
             I::AnyLooseEq | I::LooseEq if !args.iter().any(nothing_lit) => return false,
             _ => {}
         }

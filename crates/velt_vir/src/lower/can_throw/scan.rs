@@ -66,8 +66,7 @@ pub(super) struct Scan<'p, 'v> {
     pub views: Option<&'v Views>,
     /// The types no proxy and no view stands in for (standing.rs).
     pub never_proxies: Option<&'v FxHashSet<DefId>>,
-    /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
-    /// place to say so?
+    /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the place to say so?
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
@@ -186,8 +185,7 @@ impl<'p> Scan<'p, '_> {
         }
     }
 
-    /// What an `await` of a value of type `t` throws: with one error type for all, what promises of
-    /// its value's type do.
+    /// What an `await` of a value of type `t` throws: with one error type for all, what promises of its value's type do.
     fn held(&self, t: TyId) -> Source {
         match self.p.types.kind(t) {
             TyKind::Promise(v, _)
@@ -653,6 +651,14 @@ impl<'p> Scan<'p, '_> {
                 for a in args {
                     if let E::FnRef(d, _) = &a.kind {
                         self.addresses.push(*d);
+                    }
+                }
+            }
+            // Lowered with a call of the class's copying method (whole_copies.rs).
+            Callee::Intrinsic(I::WholeSource) => {
+                if let TyKind::Adt(d, targs) = self.p.types.kind(args[0].ty) {
+                    if let Some((copy, ..)) = self.p.whole_copies.get(d) {
+                        self.source(Source::Fn(*copy, targs.clone()));
                     }
                 }
             }
