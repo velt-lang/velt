@@ -193,7 +193,7 @@ holds no file of the SDK or the NDK:
   data to 64 bytes: that leaves room for bionic's own slots behind the thread pointer, and the loader
   refuses a program without it.
 - **`crt_shared.o`**, the same source without an entry: the startup object of a shared library, which
-  an app loads. Its link (`elf_bionic_library_args`) exports the names of a version script alone and
+  an app loads. Its link exports the names the program gives its host alone and
   binds the library's own calls inside (`-Bsymbolic`).
 - **The runtime** (`libvelt_support.a`) is built for the target with the headers of bionic, and has
   LLVM's unwinder in it, from the sources in Rust's `rust-src` component: bionic exports one from API
@@ -203,6 +203,16 @@ holds no file of the SDK or the NDK:
   16 KB (`-z max-page-size=16384 -z common-page-size=16384`), the page size of newer devices; such a
   program runs with pages of 4 KB too
   ([page sizes](https://developer.android.com/guide/practices/page-sizes)).
+
+- **`liblog.so`**: a stub with the one function std calls of Android's log
+  ([logging](https://developer.android.com/ndk/reference/group/logging)). Where stdout or stderr leads
+  to `/dev/null`, as in an app's process, each line is an entry of the log
+  (`std/lang/hooks/log_lines.velt`, `log_android.velt`); a program started from `adb shell` prints as on Linux.
+
+The kit is enough for a program in Velt alone. What a package brings of C needs Android's NDK, the one
+`ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` names or the newest in `$ANDROID_HOME/ndk` (`velt_common::ndk`):
+its clang reads the headers for `declare c const` and compiles C sources and crates, and its stubs of the
+system's other libraries (`links: ["android"]`) are linked with. Only a build for Android looks for one.
 
 No system linker can stand in for the kit: without one the link is an error. std's files for Android
 are Linux's, with a variant where bionic differs (`android` in `std/imports.velt`, before `linux`).
@@ -249,6 +259,9 @@ copied.
   of Rust's triple for a device.
 - **std** uses its macOS files (`darwin`) but where `std/imports.velt` names an `ios` one: no child
   process starts (`ENOTSUP`), and `platform()` is `"ios"`.
+- **The log:** where stdout or stderr leads to `/dev/null`, as in an app nobody started from a console
+  or a debugger, each line is an entry of the system's log, by `syslog`
+  (`std/lang/hooks/log_ios.velt`): a notice from stdout, an error from stderr, where a panic's text goes.
 - **The processor:** code for the simulator is for a Mac's, M1 and later; for a device it uses what
   every iPhone and iPad has (clang's default, ARMv8.0), or what `--cpu` names (`apple-a12`).
 - **A device** runs only signed code, and signing is not velt's: the program goes into an app, which

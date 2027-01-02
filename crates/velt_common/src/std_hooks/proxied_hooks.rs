@@ -31,7 +31,7 @@ macro_rules! with_proxied_hooks {
             /// `o[KEY] = v` of an `any` with a symbol constant `KEY` (`velt_sema` `dynamic_write.rs`).
             any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void);
             /// `Object.values(o)` of an `any` that may be a proxy.
-            any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any]);
+            any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any] throws TypeError);
             /// `o.key` of a class getter on an instance brand holding a typed proxy (`proxy_getters.rs`).
             brand_getter_read => lang_hooks_proxy, "brandGetterRead", sig((move any, move string) -> any);
             /// `has_own_property` where proxies exist (`velt_sema` `proxy.rs`, `velt_vir` `any_proxy.rs`).
@@ -43,13 +43,13 @@ macro_rules! with_proxied_hooks {
             /// `Object.hasOwn(x, k)` of a typed proxy: its `getOwnPropertyDescriptor` trap.
             proxy_has_own_of => lang_hooks_proxy, "proxyHasOwnOf", sig((move any, move string) -> bool);
             /// `Object.keys(x)` of a typed proxy: the keys its traps list (`velt_sema` `proxy.rs`).
-            proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string]);
+            proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string] throws TypeError);
             /// `new Proxy(target, handler)` with a handler typed `any` (`velt_sema` `proxy.rs`).
             proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
             /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
             proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
             /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries, a record's with its symbol keys.
-            spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), &any) -> void);
+            spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), &any) -> void throws TypeError);
             /// The member a symbol constant names, of `{ ...o }` (`record_literal.rs`).
             spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
             /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
@@ -59,7 +59,7 @@ macro_rules! with_proxied_hooks {
             /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
             rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
             /// `rest_any` in a program that loads `Proxy`.
-            rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
+            rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any throws TypeError);
         }
     };
 }
