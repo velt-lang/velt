@@ -66,14 +66,15 @@ use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 /// The build cache's kind for prebuilt hook modules' objects.
 pub(super) const KIND: &str = "stdhook";
 /// The first line of a manifest; a manifest of another form finds nothing.
-const MANIFEST_HEADER: &str = "velt prebuilt hook module 3";
+const MANIFEST_HEADER: &str = "velt prebuilt hook module 4";
 
 /// A module's object as a build found it.
 #[derive(Clone, Debug)]
 pub(crate) struct Found {
     /// The object: pinned for a build that links ([`pin`]), else the cache's file.
     pub object: PathBuf,
-    /// Per entry point: its symbol and its VIR signature (`entry` lines of the manifest).
+    /// Per entry point: its symbol and its VIR signature (`entry` lines of the manifest), and what it
+    /// reaches outside the program (`outside::entry_lines`).
     pub entries: Vec<String>,
     /// The manifest's `file` entries, for the program's build stamp.
     pub files: Vec<String>,
