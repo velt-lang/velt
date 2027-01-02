@@ -1,4 +1,4 @@
-//! The `any` of `x || a` with `x: T` and `a: any` (#5458). The value is `a`'s as it is, as in
+//! The `any` of `x || a` with `x: T` and `a: any` (#5458), and of `a && x`. The value is `a`'s as it is, as in
 //! TypeScript, where converting it to `T` would stop a program whose `a` holds something else.
 //! Its type is an `any` that remembers `T` ([`crate::types::Types::any_or`]), so inference spreads
 //! it: to a variable, a result type, an element. Most uses take an `any`. One that doesn't yet
@@ -407,14 +407,37 @@ impl FnCx<'_, '_> {
         (self.coerce(v, any), self.coerce(d, any), Some(any))
     }
 
-    /// [`Self::any_default_join`] of the operands of `left || r` or `left && r` (`is_and`).
+    /// [`Self::any_default_join`] of the operands of `left || r` or `left && r` (`is_and`), where `exp` is
+    /// expected.
     pub(super) fn any_logical_join(
         &mut self,
         is_and: bool,
         left: hir::Expr,
         r: hir::Expr,
+        exp: Option<TyId>,
     ) -> (hir::Expr, hir::Expr, Option<TyId>) {
         if self.is_any(left.ty) {
+            // `o.n && f()` is `o.n` where that is falsy, a `0` or `null` too: what is expected takes it,
+            // not `f()`'s type.
+            let wanted = exp;
+            let exp = exp.filter(|&e| is_and && e != r.ty && !self.cx.ty.has_error(e));
+            if let Some(e) = exp.filter(|_| !self.cx.ty.is_bottom(r.ty)) {
+                let both = (
+                    self.try_coerce(left.clone(), e),
+                    self.try_coerce(r.clone(), e),
+                );
+                if let (Ok(left), Ok(r)) = both {
+                    return (left, r, Some(e));
+                }
+            }
+            // Where nothing is expected the value is an `any`, as in TypeScript, that remembers `r`'s type
+            // for what asks for it, as that of `left || r` with an `any` on the right does. A call that gives
+            // nothing is `undefined` there.
+            let typed = self.cx.dynamic(r.ty).is_none() && !self.cx.ty.is_bottom(r.ty);
+            if is_and && wanted.is_none() && typed && self.keeps_any(r.ty) {
+                let any = self.any_or(left.ty, r.ty);
+                return (self.coerce(left, any), self.coerce(r, any), Some(any));
+            }
             return (left, r, None);
         }
         if !is_and {

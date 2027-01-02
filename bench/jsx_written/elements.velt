@@ -1,0 +1,12 @@
+import { renderToStringSync } from "velt/jsx";
+import { products } from "./_data";
+import { Page } from "./_page_elements";
+
+function main() {
+  const list = products(100);
+  let length = 0;
+  for (let i = 0; i < 1000; i++) {
+    length += renderToStringSync(<Page products={list} />).length;
+  }
+  console.log(length);
+}

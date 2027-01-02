@@ -690,7 +690,7 @@ fn zig_is_selected_for_the_tests_that_build_c_sources() {
         "packages/gui/native/glfw/src/init.c",
         "examples/apps/counter-window/src/main.velt",
         // Every package's tests run, gui's among them.
-        "packages/web/src/lib.velt",
+        "packages/http-router/src/lib.velt",
         // The tests whose C helpers call into Velt.
         "crates/veltc/tests/c_callbacks.rs",
         "crates/veltc/tests/c_export_async.rs",
