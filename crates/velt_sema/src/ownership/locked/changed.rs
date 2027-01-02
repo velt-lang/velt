@@ -93,7 +93,7 @@ fn entries(
     (c, cb): (DefId, &FnDef),
     inner: LocalId,
 ) -> FxHashSet<(DefId, Span)> {
-    let (bodies, resolved, named) = super::take_bodies(cx, res, c);
+    let (bodies, resolved, (named, closures)) = super::take_bodies(cx, res, c);
     let mut copy = bodies.clone();
     crate::body::lazy_std::put_bodies_back(cx, bodies);
     let mut r = Regions::new(c, &mut copy, &FxHashSet::default());
@@ -103,7 +103,11 @@ fn entries(
         r.forget(c, k.inner);
     }
     r.sums = s.sums.clone();
-    (r.resolved, r.named) = (resolved, named);
+    r.resolved = resolved;
+    (r.named, r.closures) = (named, closures);
+    r.note_results(&mut copy);
+    r.find_own_new(cx, &copy);
+    r.find_only_called(&copy);
     stores::grow(cx, &mut r, s, &mut copy);
     r.entered
 }
