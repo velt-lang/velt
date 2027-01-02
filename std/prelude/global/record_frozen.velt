@@ -1,0 +1,4 @@
+// Global, conditional (crates/velt_loader/src/globals): the frozen mark of a record, which a program
+// that names `freeze` may give one through a view of it.
+// load when std/prelude/record uses: freeze
+import "velt/lang/record/frozen";

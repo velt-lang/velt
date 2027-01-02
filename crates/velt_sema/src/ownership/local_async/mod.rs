@@ -54,6 +54,7 @@
 //! (`Program::closure_changes`, record.rs) is reported where it crosses, when the task that made it
 //! still holds it or the variable (glue/closure_left.rs).
 
+mod all_calls;
 mod as_error;
 mod body_parts;
 mod call_sites;
@@ -67,7 +68,7 @@ mod converts;
 mod deep_copies;
 mod dyn_fields;
 mod dynamic_classes;
-pub(crate) use dynamic_classes::dynamic_classes;
+pub(crate) use dynamic_classes::{dynamic_classes, made_with, MadeWith};
 mod elements;
 mod events;
 mod fed;
@@ -145,7 +146,7 @@ use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use memo::WholeProgram;
-pub(crate) use record::record_changed_captures;
+pub(crate) use record::{captures_left, record_changed_captures, KeptCaptures};
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes, literals_tell};
 pub(crate) use worker_roots::app_props;
 
@@ -206,7 +207,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     graph::finish_fn_fields(cx, &mut g, &below);
 
     if cx.objects.static_tables.asks() {
-        cx.find_static_tables(|cx| dynamic_classes::in_dynamic_values(cx, &g, &below));
+        cx.find_static_tables(|cx| dynamic_classes::classes(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
@@ -219,7 +220,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     p.settlers = settles::literals(&openers);
-    let mut settled = vec![false; g.settles.len()];
+    let mut settled = vec![settles::Opened::No; g.settles.len()];
     let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
@@ -293,7 +294,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
                 p.by_type = true;
-                p.set(n, CROSSES, Some(w));
+                p.set(n, CROSSES, Some(w.kept()));
                 p.by_type = false;
                 changed = true;
             }
@@ -500,6 +501,9 @@ struct Propagation {
     /// function, the type and why, to resolve through the function's instantiations
     /// ([`resolve_hits`]).
     hits: Vec<(DefId, TyId, Why)>,
+    /// The type of each crossing local of a generic type, by its function ([`hits`]).
+    generic: Vec<(DefId, TyId, Why)>,
+    all_calls: all_calls::AllCalls,
     /// The class `Error`, in a program that has it (`as_error`).
     error_ty: Option<TyId>,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
@@ -566,6 +570,8 @@ impl Propagation {
             roots: g.roots.clone(),
             wild: vec![],
             hits: g.generic_roots.clone(),
+            generic: vec![],
+            all_calls: Default::default(),
             error_ty: None,
             dynamic,
             thrown,
@@ -607,10 +613,7 @@ impl Propagation {
         if f == CROSSES && !self.carries[n] {
             return;
         }
-        let why = why.map(|w| Why {
-            std: w.std && !self.packages[n],
-            ..w
-        });
+        let why = why.map(|w| w.on_node(self.packages[n]));
         if let (CROSSES, false, Some(at)) = (f, self.by_type, self.settlers.get_mut(&n)) {
             // Along the graph, which has one node for all promises.
             if *at != settles::As::Any {
@@ -643,10 +646,12 @@ impl Propagation {
                 // And so does one with a package's part in it: it reaches packages' closures by
                 // their types too (`heap_reaches`).
                 let package = old.std && !new.std;
-                if whole || handed || shallower || package {
+                // And one that may leave std one that is kept there (`Why::kept`).
+                let free = old.kept && !new.kept;
+                if whole || handed || shallower || package || free {
                     self.why[n] = Some(Why {
                         std: old.std && new.std,
-                        ..if whole || handed || shallower {
+                        ..if whole || handed || shallower || free {
                             new
                         } else {
                             old
@@ -738,19 +743,8 @@ impl Propagation {
                 }
             }
         }
-        // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):
-        // one the program's own flow feeds, such as a parameter of a function it calls, crosses
-        // where its values come from instead.
-        if let (true, Node::Local(d, _) | Node::Ret(d)) = (
-            rooted
-                && (g.unknown[n] || g.std_fed.binary_search(&n).is_ok())
-                && g.wild.binary_search(&n).is_ok(),
-            g.nodes[n],
-        ) {
-            self.hits.push((d, ty, w));
-        }
-        if rooted && !matches!(g.nodes[n], Node::Lit(_)) {
-            self.roots.push((ty, w));
+        if rooted {
+            self.cross_type(cx, g, n, w);
         }
         if let (CROSSES, Node::Dyn(k)) = (f, g.nodes[n]) {
             let d = g.dynamic[k as usize];

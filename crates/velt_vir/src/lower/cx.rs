@@ -9,6 +9,8 @@ pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// How often that was solved.
+    pub(super) throws_solved: usize,
     /// The functions that throw nothing whatever else the program has (can_throw/calm.rs), once asked
     /// (`None` in it: none are known), and in a debug compiler what they are checked by.
     pub(super) calm: Option<Option<Box<super::can_throw::Calm>>>,
@@ -109,6 +111,10 @@ pub(super) struct Cx<'h> {
     pub(super) c_globals: FxHashMap<String, StaticId>,
     /// `LowerOptions::jit`: C variables by their own symbols (c_global.rs).
     pub(super) jit: bool,
+    /// Of each lowered function that has some, the params it keeps and is lent (param_attrs/lent.rs).
+    pub(super) lent_params: FxHashMap<DefId, u64>,
+    /// The arguments of the call being lowered that the callee keeps and is lent.
+    pub(super) lent_args: u64,
     /// The C declarations whose signature clash is reported (once each).
     pub(super) c_clashes_reported: rustc_hash::FxHashSet<DefId>,
     /// velt/ffi's hooks found so far (c_call.rs): each is looked up once per program.
@@ -169,6 +175,8 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The arrows module state's initializers make once (module_state/fixed.rs), once asked.
     pub(super) once_made: Option<rustc_hash::FxHashSet<hir::DefId>>,
+    /// The module state slots that may hold a function that lasts (module_state/lasting.rs), once asked.
+    pub(super) may_last: Option<module_state::MayLast>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).
@@ -227,6 +235,7 @@ pub(super) struct Cx<'h> {
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
     pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_cell_descs: FxHashMap<TyId, StaticId>, // and of the tracked cells, by value
     pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
@@ -250,6 +259,9 @@ pub(super) struct Cx<'h> {
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
     /// (boxing/module_reach.rs); those of the function being declared until it is built.
     pub(super) unique_params: Vec<(FuncId, u32, TyId)>,
+    /// Those, and whether module state reached values of the type, for a save after which it has other slots
+    /// (`Cx::reached_otherwise`).
+    pub(super) was_unique: Vec<(FuncId, u32, TyId, bool)>,
     pub(super) declared_unique: Vec<(u32, TyId)>,
     /// Functions currently being built (eager builds of poll functions detect recursion).
     pub(super) building: FxHashSet<FuncId>,
@@ -366,6 +378,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// What of it was kept while something is asked (types/asking.rs).
+    pub(super) asked: types::asking::Asked,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
     /// What things are called when functions ask about them, once asked for (names.rs).

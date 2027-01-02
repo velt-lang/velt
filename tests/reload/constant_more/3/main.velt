@@ -1,0 +1,20 @@
+// A module constant more, one fewer and one renamed: the block of module state has room for a new one, so the
+// program goes on with the values it has (`n`).
+import { serve } from "velt/net/http/server";
+
+let n = 0;
+const tripled = [1, 2, 3].slice();
+const doubled = [1, 2].slice();
+
+function next(): string {
+  n += 1;
+  return `n=${n} ${doubled.length} ${tripled.length}`;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(new URL(req.url).pathname === "/add" ? next() : "ready");
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

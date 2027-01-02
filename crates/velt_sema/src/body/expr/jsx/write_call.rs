@@ -15,8 +15,9 @@ use super::component::{callee_ast, synthetic, Component, ComponentFn, TypeParams
 use super::key::is_key;
 use super::props::ElementProps;
 use super::provider::Provider;
-use super::write::{ident, only_reads, Writer, Writing};
+use super::write::{ident, Writer, Writing};
 use super::write_fn::OUT_PARAM;
+use super::write_later::Later;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::collect::jsx_written;
 use crate::hir::{self, Callee, DefId, ExprKind as H, StmtKind as S, TyId};
@@ -78,7 +79,7 @@ impl FnCx<'_, '_> {
             unreachable!("ICE: a tag that writes is named")
         };
         let mut props = made.props;
-        if !only_reads(&made.key) {
+        if !self.only_reads(&made.key) {
             // After the props, as in `jsx(C, props, key)`.
             props = self.moved_temp(props, &mut t.stmts);
             t.run(made.key);
@@ -115,7 +116,15 @@ impl FnCx<'_, '_> {
             }
             WrittenBy::Second(_) => return None,
         };
-        let written = w.written;
+        // The `key` a runtime is told of is written before the component, and evaluated after the props.
+        let mut el = std::borrow::Cow::Borrowed(el);
+        let told = w
+            .key
+            .and_then(|d| Some((d, el.attrs.iter().find(|a| is_key(a))?.clone())));
+        if told.is_some() {
+            el.to_mut().attrs.retain(|a| !is_key(a));
+        }
+        let el = &*el;
         let Some(ElementProps { props, key, .. }) =
             self.component_props(p, el, &c, &tag, &mut lets)
         else {
@@ -134,37 +143,44 @@ impl FnCx<'_, '_> {
         if takes_props {
             args.push(self.named_props(props, &mut lets, el.span));
         }
-        if !only_reads(&key) {
+        if !self.only_reads(&key) {
             let span = key.span;
             let kind = S::Expr(key);
             lets.push(hir::Stmt { kind, span });
         }
-        args.push(ident(OUT_PARAM, el.span));
-        let ty = self.cx.fn_info(written).params.first().map(|p| p.ty);
-        let arrow = ast::ExprKind::Arrow {
-            type_params: vec![].into(),
-            params: vec![].into(),
-            ret: None,
-            throws: None,
-            body: ast::ArrowBody::Expr(Box::new(call_of(callee, args, el.span))),
-            is_async: false,
-        };
-        let h = self.closure(&synthetic(arrow, el.span), ty, true);
-        if let (H::Closure(c), true) = (&h.kind, takes_props) {
-            // As the runtime's adapter (`component_call`): it may be written again.
-            self.cx.fn_info_mut(*c).soft_moves.push(el.span);
+        let mut parts = vec![];
+        if let Some((d, ast::JsxAttr::Named { value, span, .. })) = told {
+            let (h, _) = self.attr_value(p, &value, None, span);
+            let (name, args) = (
+                "jsxWriteKey".to_string(),
+                vec![self.held_part(h, &mut lets)],
+            );
+            parts.push(Later::Call {
+                d,
+                name,
+                args,
+                span,
+            });
         }
-        let call = self.jsx_call(p, written, "jsxWritten", vec![h], el.span);
+        args.push(ident(OUT_PARAM, el.span));
+        parts.push(Later::Component(call_of(
+            callee,
+            &el.type_args,
+            args,
+            el.span,
+        )));
+        let call = self.written_by_parts(&w, p, parts, el.span);
         Some(self.with_lets(lets, call))
     }
 
     /// The tag `callee` as it is before its props are evaluated, as `jsx(C, props)` reads it: one that
     /// they may change, a `let` or a field, is held in a variable, declared in `lets`.
     fn held_tag(&mut self, callee: ast::Expr, lets: &mut Vec<hir::Stmt>) -> ast::Expr {
-        let h = match self.checked_alone(&callee) {
-            Some(h) if !self.tag_stays(&h) => self.expr(&callee, None, Want::Move),
-            _ => return callee,
-        };
+        let stays = self.checked_alone_as(&callee, |cx, h| cx.tag_stays(&h));
+        if stays != Some(false) {
+            return callee;
+        }
+        let h = self.expr(&callee, None, Want::Move);
         let name = ast::Ident {
             name: self.made_up_name("tag"),
             span: callee.span,
@@ -182,11 +198,10 @@ impl FnCx<'_, '_> {
         held
     }
 
-    /// Is `h` a variable that nothing assigns? One from around the function (no local of it when this is
-    /// asked) counts as such: a function that is captured can't be kept in another variable.
+    /// Is `h` a variable that nothing assigns, here or in the function it is captured from?
     fn tag_stays(&self, h: &hir::Expr) -> bool {
         match &h.kind {
-            H::Local(l, _) => (self.f.locals.get(l.0 as usize)).is_none_or(|l| !l.mutable),
+            H::Local(l, _) => !self.captured_from(*l, |f, l| f.locals[l.0 as usize].mutable),
             H::Global(d) => self.cx.global(*d).is_some_and(|g| !g.mutable),
             _ => false,
         }
@@ -288,7 +303,7 @@ impl FnCx<'_, '_> {
             args.push(self.named_props(props, lets, span));
         }
         args.push(ident(OUT_PARAM, span));
-        self.expr_stmt(&call_of(callee.clone(), args, span))
+        self.expr_stmt(&call_of(callee.clone(), &[], args, span))
     }
 
     /// `props` in a variable, declared in `lets`, that no source can name; and its name.
@@ -311,10 +326,16 @@ impl FnCx<'_, '_> {
     }
 }
 
-fn call_of(callee: ast::Expr, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+/// `callee<type_args>(args)`; the type arguments are those written at a tag, `<C<T> … />`.
+fn call_of(
+    callee: ast::Expr,
+    type_args: &[ast::TypeExpr],
+    args: Vec<ast::Expr>,
+    span: Span,
+) -> ast::Expr {
     let call = ast::ExprKind::Call {
         callee: Box::new(callee),
-        type_args: vec![],
+        type_args: type_args.to_vec(),
         args,
         optional: false,
     };
