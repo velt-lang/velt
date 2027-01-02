@@ -320,7 +320,7 @@ pub(crate) fn build_module_cached<M: Module>(
         code_bytes += size as usize;
         match info {
             // A function C calls stops a Velt panic's search on Windows x64 (eh_seh.rs).
-            Some(info) if seh && func.stops_unwind => {
+            Some(info) if seh && target.stops_unwind(func) => {
                 unwind.push(crate::eh_seh::stop_unwind(module, &mut stopper, info)?);
             }
             // With cleanup pads on Windows x64, their handler (eh_pads.rs).

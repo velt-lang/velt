@@ -163,7 +163,8 @@ fn near<M: Module>(
     Ok(jump)
 }
 
-/// The language handler of a function C calls (`Function::stops_unwind`) on Windows x64: a Velt panic must not unwind through the C frames above it (#2649 decision (b)),
+/// The language handler of a function C calls (`Target::stops_unwind`) on Windows x64: a Velt
+/// panic must not unwind through the C frames above it (#2649 decision (b)),
 /// as on Linux and macOS, where such a function has no unwind entry and the search ends there.
 /// It keeps its unwind entry here (the unwinder would take it for a leaf and misread the stack),
 /// with this handler, which ends the process with 101 when the search phase reaches the frame

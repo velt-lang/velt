@@ -1,6 +1,7 @@
 //! Calls with cleanup pads on Windows x64 (crate::eh_pads): a plain call tagged with `PAD_TAG`, then
 //! a check of the function's slot for the exception object. It holds one only when the frame's
-//! language handler unwound to this call; then the call goes to the pad with the object (kept for `velt_eh_resume`, which raises it again).
+//! language handler unwound to this call; then the call goes to the pad with the object (kept for
+//! `velt_eh_resume`, which raises it again).
 
 use cranelift_codegen::ir::{self, types, DebugTag, InstBuilder};
 use cranelift_codegen::ir::{StackSlotData, StackSlotKey, StackSlotKind};
@@ -18,7 +19,7 @@ impl Translator<'_, '_> {
     /// The pad of a call with the unwind edge `unwind`, if the call
     /// is a plain call and a check: one of a Velt function or a function value, on Windows x64, not in a function C calls (an unwind stops before it).
     pub(super) fn checked_pad(&self, callee: &Callee, unwind: Option<BlockId>) -> Option<BlockId> {
-        let pads = self.module.seh_pads && !self.function.stops_unwind;
+        let pads = self.module.seh_pads && !self.module.stops_unwind(self.function);
         unwind.filter(|_| pads && velt_vir::eh::may_unwind(callee))
     }
 

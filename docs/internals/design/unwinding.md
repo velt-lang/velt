@@ -450,7 +450,9 @@ matches only its own type descriptor, so foreign exceptions pass Rust frames. Wi
 - **The JIT** (`unwind/jit_windows.rs`): the same code and handlers as an object. The records are data
   of the module, in the arena its code is in, and the addresses in them (from the table's base) are
   written once everything has its own. `__C_specific_handler` and `ExitProcess` may be more than
-  32 bits away, so the module has a jump to each (`near`, `eh_seh.rs`).
+  32 bits away, so the module has a jump to each (`near`, `eh_seh.rs`). The entry of a version has the handler
+  of a function C calls: a raise nobody claims ends there with 101, as Windows didn't call the
+  filter below where it is JIT code.
 - **A function C calls** stops a Velt panic: with LLVM its abort pad is a `cleanuppad` under
   `__C_specific_handler`; with Cranelift its `.xdata` names a language handler (`velt_eh_stop`)
   that ends the process with 101 when the search phase reaches it.
