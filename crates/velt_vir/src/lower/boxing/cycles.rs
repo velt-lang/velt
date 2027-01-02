@@ -192,7 +192,7 @@ impl Cx<'_> {
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
-            TyKind::Adt(..) => self.boxed(ty) && self.cycle_object(ty),
+            TyKind::Adt(..) | TyKind::Array(_) => self.boxed(ty) && self.cycle_object(ty),
             _ => false,
         }
     }

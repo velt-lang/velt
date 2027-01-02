@@ -19,6 +19,8 @@ enum Node {
     Class(DefId),
     /// An object type: the type, where its type arguments are known.
     Object(DefId, Option<TyId>),
+    /// An array, or a class at its type arguments (a `Map<string, F>`): what holds its elements.
+    Of(TyId),
     /// The environments of the closures a value of this function type may be ([`Shape::fits`]): the
     /// type does not say which.
     Fn(TyId),
@@ -265,7 +267,7 @@ impl Implementers {
     }
 }
 
-/// Is a live class, or an object type that isn't std's own, on a cycle of what objects and closures hold
+/// Is a live class, an array or an object type that isn't std's own, on a cycle of what objects and closures hold
 /// ([`held_by_node`])? A cycle of closures alone is none that a collection starts from.
 fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
     let live = &cx.lazy.live;
@@ -299,6 +301,7 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
         let starts = match n {
             Node::Class(_) => true,
             Node::Object(d, _) => own_object(cx, *d),
+            Node::Of(_) => true,
             Node::Fn(_) | Node::Closure(_) => false,
         };
         starts && (size[of[i as usize] as usize] > 1 || to.contains(&i))
@@ -358,6 +361,16 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
     let captured = &cx.lazy.live.captured;
     match n {
         Node::Class(d) => held_classes(cx, held_by, d),
+        Node::Of(t) => {
+            let kind = cx.ty.kind(t);
+            let mut held = classes_in(cx, held_by, crate::types::contents(kind));
+            if let TyKind::Adt(d, _) = kind {
+                held.nodes.push(Node::Class(*d));
+            }
+            // What a dynamic element leads to is asked of the class that holds the array, as before.
+            held.dynamic = false;
+            held
+        }
         Node::Object(d, t) => {
             let fields = cx.adt(d).into_iter().flat_map(|a| &a.fields);
             let fields = fields.filter(|f| !f.weak).map(|f| f.ty);
@@ -474,9 +487,17 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, todo: Vec<TyId>) -> Held {
                 }
                 todo.extend(more.drain(..).map(|t| (t, of_class)));
                 of_class |= class;
+                if class && !crate::types::contents(kind).is_empty() {
+                    out.nodes.push(Node::Of(t));
+                }
                 more.extend(crate::types::contents(kind));
             }
-            _ => more.extend(crate::types::contents(kind)),
+            _ => {
+                if matches!(kind, TyKind::Array(_)) {
+                    out.nodes.push(Node::Of(t));
+                }
+                more.extend(crate::types::contents(kind));
+            }
         }
         out.dynamic |= dynamic;
         out.of_class |= dynamic && of_class;
