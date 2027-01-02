@@ -33,6 +33,7 @@ import {
   exportedAddress,
   fnAddress,
   noInline,
+  share,
   slotPut,
   slotTake,
   stdUsed,
@@ -51,7 +52,8 @@ import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
-import { withoutColumn } from "./source_site";
+import { writeWithoutColumn } from "./source_site";
+import { writeStrCold } from "./stdout";
 
 /** How long a due `unref()`'d timer waits for the worker to park, in nanoseconds. */
 const PATIENCE: u64 = 1000000000;
@@ -112,8 +114,9 @@ export function tlaAt(e: usize, site: string): void {
   // SAFETY: the slot has room for a string, in the executor block (`lastingZeroed`, calloc:
   // 16-aligned), and holds none now.
   unsafe {
-    // A copy: the caller lends `site` (the hook borrows it).
-    slotPut<string>(e + t.E_TLA, site.slice(0));
+    // A copy: the caller lends `site` (the hook borrows it). Not `slice(0)`, which brings the
+    // cutting of text by positions into every program that awaits at its top level.
+    slotPut<string>(e + t.E_TLA, share(site));
   }
   m.st(e + t.E_TLA_SET, 1);
 }
@@ -335,7 +338,10 @@ function unfinished(e: usize): never {
   }
   // SAFETY: the slot holds a string (the flag says so); the process ends after this.
   const site = unsafe { slotTake<string>(e + t.E_TLA) };
-  console.error(`Warning: Detected unsettled top-level await at ${withoutColumn(site)}`);
+  // In parts: joined, every program that awaits has std's string building for it.
+  writeStrCold(2, "Warning: Detected unsettled top-level await at ");
+  writeWithoutColumn(2, site);
+  writeStrCold(2, "\n");
   process.exit(13);
 }
 
