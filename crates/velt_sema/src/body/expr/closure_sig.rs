@@ -380,7 +380,13 @@ impl FnCx<'_, '_> {
             return r;
         }
         match self.cx.ty.promise_payload(r) {
-            Some(p) => p,
+            // `Promise<Promise<T>>` is `Promise<T>` (`collect::sigs`, #6288).
+            Some(mut p) => {
+                while let Some(inner) = self.cx.ty.promise_payload(p) {
+                    p = inner;
+                }
+                p
+            }
             None => {
                 let found = self.cx.display(r);
                 self.cx.error(
