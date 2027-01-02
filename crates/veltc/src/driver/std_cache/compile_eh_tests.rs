@@ -79,6 +79,7 @@ fn a_release_builds_std_object_declares_the_personality_a_debug_builds_has_a_cop
             target: target.into(),
             optimize: true,
             cpu: None,
+            library: false,
         };
         let release = alone(padded(), &cg, true).expect("compiles");
         assert_eq!(personality(&release), Some(false), "{target}: release");

@@ -59,6 +59,8 @@ fields! {
     any_number
     contexts
     any_applies
+    any_calls
+    any_indexes
     set_fns
     any_promise_types
     any_never_calls
@@ -80,6 +82,7 @@ fields! {
     iface_traced
     gen_types
     weak_envs
+    weak_cells
     closures_traced
     dyn_to_any
     class_instances

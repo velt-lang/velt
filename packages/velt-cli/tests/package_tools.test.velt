@@ -1,0 +1,278 @@
+// The tools of packages: `velt <name>` and `velt tool`, what they are given, what is said of a mistake, and
+// that one runs only when somebody types its name.
+
+import { readDirSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { COMMAND_NAMES } from "../src/help/commands";
+import { Env, Sandbox } from "./support/sandbox";
+
+const HEAD = `import type { Package } from "velt/package";\n\nexport const pkg: Package = {\n`;
+
+function manifest(
+  s: Sandbox,
+  dir: string,
+  name: string,
+  fields: string,
+  version: string = "1.0.0",
+): void {
+  s.write(
+    `${dir}/package.velt`,
+    `${HEAD}  name: "${name}",\n  version: "${version}",\n${fields}};\n`,
+  );
+}
+
+/** Says what it was given, and ends with the code 3. */
+const SHOW = `import { args, cwd, exit } from "velt/process";
+import { said } from "kit";
+
+function main() {
+  console.log(said(), cwd().replaceAll("\\\\", "/"), args().join("|"), process.env.VELT_TOOL_CWD ?? "");
+  exit(3);
+}
+`;
+
+/** What a tool is told of its project. */
+type Info = {
+  format: number;
+  velt: string;
+  project: string;
+  packages: {
+    name: string;
+    version: string;
+    dir: string;
+    direct: bool;
+    dev: bool;
+    through: string[];
+  }[];
+};
+
+/** Leaves a file where it is run: nothing but its name on a command line may do that. */
+const MARK = `import { writeFileSync } from "velt/fs";
+
+function main() {
+  writeFileSync("ran.txt", "");
+}
+`;
+
+/** An app with the package `ship`, whose tools use its dependency `kit`; `extra`: of ship's tools. */
+async function project(extra: string = ""): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  manifest(s, "kit", "kit", `  tools: { inner: "src/inner.velt" },\n`);
+  s.write("kit/src/lib.velt", `export function said(): string {\n  return "kit";\n}\n`);
+  s.write("kit/src/inner.velt", MARK);
+  manifest(
+    s,
+    "ship",
+    "acme/ship",
+    `  dependencies: { kit: { path: "../kit" } },\n  tools: { show: { entry: "src/tools/show.velt", description: "Shows it" }, mark: "src/tools/mark.velt", ${extra} },\n`,
+  );
+  s.write("ship/src/lib.velt", "export const n = 1;\n");
+  s.write("ship/src/tools/show.velt", SHOW);
+  s.write("ship/src/tools/mark.velt", MARK);
+  manifest(s, "app", "app", `  dependencies: { "acme/ship": { path: "../ship" } },\n`);
+  s.write("app/src/main.velt", "function main() {\n  console.log(1);\n}\n");
+  await s.ok("app", ["install"]);
+  return s;
+}
+
+/** Whether any tool was built. */
+function built(s: Sandbox): bool {
+  return s.has("home/tools");
+}
+
+describe("a package's tool", () => {
+  it("runs by its name with what follows it, in the project's root", async () => {
+    const s = await project();
+    s.write("app/src/deep/x.txt", "");
+    const first = await s.run("app/src/deep", ["show", "a", "--help", "b c", "--", "-v"]);
+    expect(first.code).toBe(3);
+    expect(first.err).toContain("Building show (acme/ship 1.0.0)");
+    expect(first.out).toBe(`kit ${s.path("app")} a|--help|b c|--|-v ${s.path("app/src/deep")}\n`);
+    const again = await s.run("app", ["show"]);
+    expect(again.code).toBe(3);
+    expect(again.err).toBe("");
+    const long = await s.run("app", ["tool", "acme/ship", "show", "--help", "x"]);
+    expect(long.out).toBe(`kit ${s.path("app")} --help|x ${s.path("app")}\n`);
+    // Nothing is written beside the package, nor into the project.
+    expect(s.has("ship/target")).toBe(false);
+    expect(s.has("ship/velt.lock.json")).toBe(false);
+    expect(readDirSync(s.path("app/target/velt")).every((n) => n.startsWith("install-"))).toBe(
+      true,
+    );
+  });
+
+  it("is built again when its source changes", async () => {
+    const s = await project();
+    expect((await s.run("app", ["show"])).out).toContain("kit ");
+    s.edit("kit/src/lib.velt", `"kit"`, `"other"`);
+    expect((await s.run("app", ["show"])).out).toContain("other ");
+  });
+
+  it("is taken away with what was built of the project", async () => {
+    const s = await project();
+    await s.ok("app", ["mark"]);
+    expect(readDirSync(s.path("home/tools")).length).toBe(1);
+    await s.ok("app", ["clean"]);
+    expect(readDirSync(s.path("home/tools")).length).toBe(0);
+  });
+
+  it("is told of the project in a file", async () => {
+    const s = await project(`info: "src/tools/info.velt"`);
+    s.write(
+      "ship/src/tools/info.velt",
+      `import { readFileSync } from "velt/fs";\n\nfunction main() {\n  console.log(readFileSync(process.env.VELT_TOOL_INFO ?? ""));\n}\n`,
+    );
+    const info = JSON.parse<Info>(await s.out("app", ["info"]));
+    expect(info.format).toBe(1);
+    expect(info.project).toBe(s.path("app"));
+    expect(info.velt.replaceAll("\\", "/")).toBe(s.velt.replaceAll("\\", "/"));
+    const [ship, kit] = info.packages;
+    expect([ship.name, ship.version, ship.dir]).toEqual(["acme/ship", "1.0.0", s.path("ship")]);
+    expect([ship.direct, ship.dev]).toEqual([true, false]);
+    expect([kit.name, kit.dir]).toEqual(["kit", s.path("kit")]);
+    expect(kit.direct).toBe(false);
+    expect(kit.through).toEqual(["acme/ship"]);
+  });
+
+  it("may be of a package with the name of any file", async () => {
+    const s = await project();
+    // Its tools are built in `project.json`, beside what a tool is told of the project.
+    manifest(s, "json", "project/json", `  tools: { shape: "src/shape.velt" },\n`);
+    s.write("json/src/lib.velt", "export const n = 1;\n");
+    s.write("json/src/shape.velt", `function main() {\n  console.log("shaped");\n}\n`);
+    s.edit(
+      "app/package.velt",
+      "dependencies: {",
+      `dependencies: { "project/json": { path: "../json" },`,
+    );
+    await s.ok("app", ["install"]);
+    expect(await s.out("app", ["shape"])).toBe("shaped\n");
+    expect((await s.run("app", ["show"])).code).toBe(3);
+    expect(await s.out("app", ["shape"])).toBe("shaped\n");
+  });
+
+  it("may be of a dev dependency", async () => {
+    const s = await project();
+    s.edit("app/package.velt", "dependencies:", "devDependencies:");
+    await s.ok("app", ["install"]);
+    expect((await s.run("app", ["show"])).code).toBe(3);
+  });
+
+  it("is listed for the project that has it", async () => {
+    const s = await project(`build: "src/tools/mark.velt"`);
+    const list = await s.out("app", ["tool"]);
+    expect(list).toContain("acme/ship 1.0.0");
+    expect(list).toContain("show   Shows it");
+    expect(list).toContain("`velt tool acme/ship build`: `velt build` is Velt's own");
+    expect(await s.out("app", ["tool", "acme/ship"])).toBe(list);
+    expect(await s.out("app", ["--help"])).toContain("tools of this project's packages:");
+    expect(await s.out("app", ["help", "show"])).toContain("is a tool of acme/ship 1.0.0");
+    expect(await s.out("", ["--help"])).not.toContain("tools of this project's packages:");
+    expect(built(s)).toBe(false);
+  });
+
+  it("that doesn't build is an error that names it", async () => {
+    const s = await project();
+    s.write("ship/src/tools/mark.velt", "function main() {\n  const n: number = \"x\";\n}\n");
+    const ran = await s.run("app", ["mark"]);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("mark.velt:2:21");
+    expect(ran.err).toContain("the tool `mark` of acme/ship 1.0.0 does not build with velt ");
+  });
+});
+
+describe("a mistake about a tool", () => {
+  it("runs nothing and says what was meant", async () => {
+    const s = await project();
+    const typo = await s.run("app", ["mrak"]);
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain("did you mean `velt mark` (a tool of acme/ship)?");
+    expect(await s.fails("app", ["inner"])).toContain(
+      "`inner` is a tool of kit, which this project has only through acme/ship: `velt add kit` to use its tools",
+    );
+    expect(await s.fails("app", ["tool", "kit", "inner"])).toContain("only through acme/ship");
+    expect(await s.fails("app", ["tool", "acme/shp", "mark"])).toContain(
+      "did you mean `acme/ship`?",
+    );
+    expect(await s.fails("app", ["tool", "acme/ship", "mar"])).toContain("did you mean `mark`?");
+    expect(await s.fails("app", ["zzz"])).toContain("unknown command `zzz`");
+    expect(built(s) || s.has("app/ran.txt")).toBe(false);
+  });
+
+  it("two packages with one name are never chosen between", async () => {
+    const s = await project();
+    s.edit(
+      "app/package.velt",
+      `"acme/ship": { path: "../ship" }`,
+      `"acme/ship": { path: "../ship" }, kit: { path: "../kit" }`,
+    );
+    s.edit("kit/package.velt", "inner:", "mark:");
+    await s.ok("app", ["install"]);
+    expect(await s.fails("app", ["mark"])).toContain(
+      "`mark` is a tool of two packages: `velt tool acme/ship mark` or `velt tool kit mark`",
+    );
+    expect(s.has("app/ran.txt")).toBe(false);
+    await s.ok("app", ["tool", "kit", "mark"]);
+    expect(s.has("app/ran.txt")).toBe(true);
+  });
+
+  it("fetches nothing where the packages aren't installed", async () => {
+    const s = await project();
+    // Any question to this registry would be an error of its own.
+    const env: Env = { VELT_REGISTRY: "http://127.0.0.1:1" };
+    s.edit("app/package.velt", "dependencies: {", `dependencies: { gone: "1.0",`);
+    for (const args of [["mark"], ["zzz"], ["tool"], ["tool", "gone", "x"]]) {
+      const ran = await s.run("app", args, env);
+      expect(ran.code).toBe(1);
+      expect(ran.err).toContain("run `velt install`");
+      expect(ran.err).not.toContain("127.0.0.1");
+    }
+    expect(await s.fails("app", ["biuld"], env)).toContain("did you mean `velt build`?");
+  });
+});
+
+describe("a tool never runs by itself", () => {
+  it("whatever other command there is", async () => {
+    const s = await project();
+    const commands = [
+      ["install"],
+      ["check"],
+      ["build"],
+      ["run"],
+      ["test", "--pass-with-no-tests"],
+      ["fmt"],
+      ["doc"],
+      ["update"],
+      ["manifest"],
+      ["--help"],
+      ["help", "mark"],
+      ["tool"],
+      ["completions", "bash"],
+      ["clean"],
+      ["add", "kit", "--path", "../kit"],
+      ["remove", "kit"],
+    ];
+    for (const args of commands) {
+      const ran = await s.run("app", args);
+      expect(`${args.join(" ")}: ${ran.code == 0 ? "" : ran.text}`).toBe(`${args.join(" ")}: `);
+      expect(`${args.join(" ")}: ${built(s) || s.has("app/ran.txt")}`).toBe(
+        `${args.join(" ")}: false`,
+      );
+    }
+    await s.ok("app", ["install"]);
+    await s.ok("app", ["mark"]);
+    expect(s.has("app/ran.txt")).toBe(true);
+  });
+
+  it("nor by the name of a command of Velt's", async () => {
+    const names = COMMAND_NAMES.filter((n) => n != "mark");
+    const s = await project(names.map((n) => `${n}: "src/tools/mark.velt"`).join(", "));
+    for (const name of [...names, "version"]) {
+      // With its help, or an option it doesn't have: what it does is no matter here.
+      await s.run("app", [name, "--help"]);
+      expect(`${name}: ${built(s) || s.has("app/ran.txt")}`).toBe(`${name}: false`);
+    }
+    await s.ok("app", ["tool", "acme/ship", "build"]);
+    expect(s.has("app/ran.txt")).toBe(true);
+  });
+});

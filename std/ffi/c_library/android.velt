@@ -1,0 +1,57 @@
+// velt/ffi (internal): what differs between the C libraries of one kernel, Linux's
+// (`#c-library`, std/imports.velt): here Android's, bionic.
+
+import { ARCH } from "#os-arch";
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { Ptr } from "velt/ffi/ptr";
+import { inline } from "velt/lang/intrinsics/decorators";
+
+// The signature the compiler calls it with for `{ errno: true }` (velt_vir c_abi.rs): one C
+// symbol has one signature in a program.
+declare c("c") function __errno(): Ptr<i32>;
+declare c("c") function android_get_device_api_level(): i32;
+
+/** Where the calling thread's `errno` is. */
+@inline("always")
+export function errnoAddress(): Ptr<i32> {
+  // SAFETY: it takes nothing and returns the address of this thread's `errno`.
+  return unsafe { __errno() };
+}
+
+// bionic numbers `sysconf`'s names (bits/sysconf.h) as no other C library does.
+
+/** `sysconf`'s name of the clock ticks a second (`_SC_CLK_TCK`). */
+export const SC_CLK_TCK: i32 = 6;
+/** `sysconf`'s name of the most descriptors a process has open (`_SC_OPEN_MAX`). */
+export const SC_OPEN_MAX: i32 = 11;
+/** `sysconf`'s name of the size of a page (`_SC_PAGESIZE`). */
+export const SC_PAGESIZE: i32 = 39;
+/** `sysconf`'s name of the online cores (`_SC_NPROCESSORS_ONLN`). */
+export const SC_NPROCESSORS_ONLN: i32 = 97;
+
+/**
+ * May a process ask for a pidfd? From Android 12 (API level 31) on. An app runs under a filter of
+ * system calls (seccomp) that ends it at one its Android doesn't know, instead of `ENOSYS`.
+ */
+export function mayOpenPidfd(): bool {
+  // SAFETY: takes nothing and returns the device's API level.
+  return unsafe { android_get_device_api_level() } >= 31;
+}
+
+declare c("c", { errno: true }) function syscall$copy(n: i64, ...args: CVarArgs): i64;
+
+/** `copy_file_range`'s number: bionic has the function from Android 14 on, the kernel's call is there before. */
+const COPY_FILE_RANGE: i64 = ARCH === "arm64" ? 285 : 326;
+
+/**
+ * Copies up to `n` bytes from `src` to `dst`, two open descriptors, from both files' positions, which
+ * it moves: how many, or -1 with the errno for `lastOsError`.
+ */
+export function copyRange(src: i32, dst: i32, n: usize): isize {
+  const none: i64 = 0;
+  // SAFETY: the six arguments the call reads, with no offsets (NULL) and no flags.
+  const got = unsafe {
+    syscall$copy(COPY_FILE_RANGE, src as i64, none, dst as i64, none, n as i64, none)
+  };
+  return got as isize;
+}

@@ -1093,10 +1093,11 @@ The supervisor kills a program that has not exited 1.5 s after the stop request.
 
 ### 13.3 Build report (JIT host)
 One more request on the same dev channel, sent by `velt dev --host` (not by programs): `built ok\n`
-or `built failed\n`, then one line per source file the build read (the hash of the text it read, or `-`
+or `built failed <the host's process id>\n`, then one line per source file the build read (the hash of the text it read, or `-`
 where it isn't known, a tab, the path), then an empty line. After `ok`
 the host blocks until the supervisor answers `go\n` (sent once the previous version has stopped),
-then runs the program.
+then runs the program. After `failed` it ends at once; the supervisor takes the process id from the
+report where the system doesn't tell it any more, as macOS of a connection that is closed.
 
 **Reload channel** (hot swap, [hot-reload.md](../design/hot-reload.md)): after `go` the host keeps
 that connection open. For each later version the supervisor writes `reload\n`, one line
