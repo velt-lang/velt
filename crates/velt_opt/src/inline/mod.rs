@@ -32,16 +32,16 @@
 //!   A caller inherits what came into the loops of a callee it inlines (`main`, called once, into
 //!   `velt_main`).
 //!
-//! In a program up to `BUDGET_KNEE`, every function outside the root module (std's, a package's,
-//! another module's, glue: `budget::local`) has an allowance of its own: it may grow by its size
-//! plus `LOCAL_SLACK`, and its calls in loops by `LOCAL_LOOPS` more (a reader std generates for the
+//! Every function outside the root module (std's, a package's, another module's, glue:
+//! `budget::local`) has an allowance of its own (`Allowance`): it may grow by a share of its size plus some
+//! slack, and its calls in loops by more (a reader std generates for the
 //! program's types by `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`, wherever its calls
 //! are), so what is inlined into it depends on it and its callees only, and it compiles the same in
 //! every build: an edit of the entry file leaves the library's code and its codegen units as they
 //! were (#2943; with one allowance for all, the first code visited spent it, and a few more live
-//! std functions changed 36 library functions of todo-api). Past the knee, every function shares
-//! the program's budget (`Budget::spends_own`), so an edit of the entry file changes library
-//! functions too. The functions that share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
+//! std functions changed 36 library functions of todo-api). In a program past the knee the allowance is
+//! smaller (`IN_LARGE`). The root module's functions share one budget.
+//! They share it: a program up to `BUDGET_KNEE` may at most double in size, plus `BUDGET_SLACK`;
 //! past it, by `BUDGET_PAST_KNEE` of the rest. Callers are visited bottom-up, so spent first come,
 //! first served, the first ones (deep library code, glue) could spend it all before a program's own
 //! code, nearer the top, got a turn (#2753). So a round whose calls could want more than is left
@@ -162,26 +162,6 @@ const RECURSIVE_COST: u64 = 200;
 pub const CALLER_LIMIT: u64 = 10_000;
 /// Growth allowed on top of the program's size: the program may at most double, plus this.
 const BUDGET_SLACK: u64 = 2_000;
-/// Growth allowed a library function (`budget::local`): its size plus `LOCAL_SLACK` for any
-/// call, and `LOCAL_LOOPS` more for its calls in loops. Each function's code then grows about as
-/// much as it did when the library shared the program's budget, which a large program spends
-/// before most of its library is visited: velt_opt's passes after inlining work on that code in
-/// every build, warm ones too: with a flat allowance of `LOOP_COST`, examples/apps/todo-api's
-/// warm release build retired 7.7% more instructions than with the shared budget. Held to its
-/// size plus 120 with nothing more for loops, bench/set_algebra ran 10% more instructions; with
-/// 40 for any call (not its size) and `LOOP_COST` in loops, bench/stdport/bigint_keys 5% more;
-/// with its size plus 40, bench/async/timers_due_join 3.2% more; with 80, the warm build 3.1%.
-/// With `LOOP_COST / 2` in loops, the scheduler's `drain` spent it on its first callees and kept
-/// `node.run` a call: bench/async/race_small ran 5.2% more instructions than with `LOOP_COST`.
-const LOCAL_SLACK: u64 = 50;
-const LOCAL_LOOPS: u64 = LOOP_COST;
-/// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
-/// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
-/// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
-/// of bench/json/parse_object grows to three times its size); held to `LOOP_COST`, that row
-/// ran 3% more instructions and bench/json/parse_typed 3.3%.
-const GENERATED_GROWTH: u64 = 2;
-const GENERATED_SLACK: u64 = 2 * LOOP_COST;
 /// Programs up to this size (the sum of their functions' `cost`) may double ([`Budget`]).
 const BUDGET_KNEE: u64 = 64_000;
 /// ...and past it they grow by this share of the rest (numerator, denominator): `bench/fetch`'s
@@ -352,7 +332,8 @@ fn round(program: &Program, dropped: &budget::Dropped) -> (State, Vec<Vec<FuncId
         recursive,
         calls_itself,
         scc_of,
-        call_sites: graph.call_sites.clone(),
+        starting_sites: graph.call_sites.clone(),
+        call_sites: graph.call_sites,
         address_taken: graph.address_taken,
         made_direct: FxHashMap::default(),
         facts: facts::Noted::default(),
@@ -372,11 +353,14 @@ struct State {
     calls_itself: Vec<bool>,
     /// Per function, its SCC (this round's numbering).
     scc_of: Vec<usize>,
-    /// Count of direct call sites per function at the round's start, below the knee not updated
-    /// as bodies are copied (`Budget::count_copy`): a live count depends on which callers the
+    /// Count of direct call sites per function at the round's start, which is what library code goes by: a
+    /// live count depends on which callers the
     /// round visited first (a callee's second caller found it called once after the first inlined
     /// it), and the visit order moves with code anywhere in the program, so an edit of the entry
     /// file changed what library functions inlined (#2943) and their code missed the cache.
+    starting_sites: Vec<u32>,
+    /// The same for the program's own code, in a large program updated as bodies are copied
+    /// (`Budget::count_copy`).
     call_sites: Vec<u32>,
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].
@@ -478,9 +462,13 @@ fn decide(
     if made_direct && !recursive && size <= LOOP_COST {
         return Some(Decision::Free);
     }
+    let called_once = match budget::local(&program.funcs[site.caller.0 as usize]) {
+        true => state.starting_sites[ci] == 1,
+        false => state.call_sites[ci] == 1,
+    };
     let once = target.linkage == velt_vir::vir::Linkage::Internal
         && !recursive
-        && state.call_sites[ci] == 1
+        && called_once
         && !state.address_taken[ci];
     // Its cleanup pads (a program that catches) don't count here: the copy replaces the callee,
     // and what it adds to the caller's hot code is the rest (`hot_cost`).
@@ -535,7 +523,7 @@ fn inline_into(
 ) -> bool {
     let fi = caller.0 as usize;
     let mut caller_cost = cost(&program.funcs[fi]);
-    let local = budget.spends_own(&program.funcs[fi]);
+    let local = budget::local(&program.funcs[fi]);
     if local {
         let generated = program.funcs[fi].symbol.starts_with(GENERATED_STD);
         budget.enter(caller, caller_cost, generated);
@@ -675,8 +663,7 @@ fn inline_into(
     changed
 }
 
-/// Per function that shares the budget (the root module's; past the knee every function's,
-/// `Budget::spends_own`), what this round would charge it with the budget unlimited: the sizes of
+/// Per function that shares the budget (the root module's, not [`budget::local`]), what this round would charge it with the budget unlimited: the sizes of
 /// the calls in its body that [`decide`] charges for, of the program's own callees and of the
 /// library's up to `SHARE_COST`. Callers are visited bottom-up, so a callee has changed by then,
 /// and is taken as it will be: at its size plus what its own visit inlines (`Map.get` with its
@@ -690,7 +677,7 @@ fn inline_into(
 fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<FuncId>]) -> Vec<u64> {
     let n = program.funcs.len();
     let most: u64 = (program.funcs.iter())
-        .filter(|f| !budget.spends_own(f))
+        .filter(|f| !budget::local(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
         .map(|f| cost_without_errors(program, f))
@@ -777,7 +764,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         }
         grown[fi] += growth;
         leaf[fi] = leaf_unless(program, func, &ends, |bi| goes[bi]);
-        if !budget.spends_own(func) {
+        if !budget::local(func) {
             wants[fi] = want;
         }
     }
