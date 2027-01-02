@@ -243,6 +243,7 @@ pub(in crate::ownership::local_async) fn inspects_only(i: crate::hir::Intrinsic)
             | Intrinsic::AnyLooseEq
             | Intrinsic::AnyHas
             | Intrinsic::AnyReflectInfo
+            | Intrinsic::AnyClassText
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
             | Intrinsic::AnyReflectOptional
