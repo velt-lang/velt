@@ -6,7 +6,9 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir;
-use velt_sema::interface::{Change, Summary, KEY_ORDERS, MARKS, SHAPES};
+use velt_sema::interface::{
+    Change, Summary, IMPLEMENTATIONS, KEY_ORDERS, MARKS, MODULE_STATE, SHAPES,
+};
 
 /// The first type of `old`'s whose number stands for another type in `new`, or for none, if there is one.
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
@@ -46,16 +48,19 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 
 /// What lowering is asked for again, or notes that it asked (not_there.rs, kept_answers.rs), where it is of new
 /// definitions.
-const ASKED: [&str; 6] = [
+const ASKED: [&str; 8] = [
     "declarations",
     "decorators",
     "flags",
     MARKS,
     SHAPES,
     KEY_ORDERS,
+    IMPLEMENTATIONS,
+    MODULE_STATE,
 ];
 
-/// Did a closure's interface change? Refuse the splice for any other interface change.
+/// The closures whose interface changed, and the functions of `files` that only one of the versions has. Refuses
+/// the splice for any other interface change.
 pub(super) fn changed_closures(
     (old, was): (&hir::Program, &Arc<Summary>),
     (new, is): (&hir::Program, &Arc<Summary>),
@@ -73,8 +78,9 @@ pub(super) fn changed_closures(
         return Err("the edit has fewer definitions".into());
     }
     // A closure of a function in an edited file is lowered again with it, whatever its
-    // interface; any other interface is everyone's.
-    let own: FxHashSet<&str> = (new.defs.iter())
+    // interface. So is a function that wasn't there: only code that was edited can name it, or could name one
+    // that is gone. Any other interface is everyone's.
+    let own: FxHashSet<&str> = (new.defs.iter().chain(&old.defs))
         .filter_map(|d| match d {
             hir::Def::Fn(f) if files.contains(&f.span.file) => Some(f.name.as_str()),
             hir::Def::Global(g) if files.contains(&g.span.file) => Some(g.name.as_str()),
@@ -83,10 +89,13 @@ pub(super) fn changed_closures(
         .collect();
     let closure_of_own =
         |name: &str| (name.find("::{closure#")).is_some_and(|at| own.contains(&name[..at]));
+    let came_or_went = |name: &str| {
+        own.contains(name) && was.has(name) != is.has(name) && !name.contains(['#', '{'])
+    };
     let mut closures = FxHashSet::default();
     for change in was.changes(is) {
         match change {
-            Change::Fn(name) if closure_of_own(&name) => {
+            Change::Fn(name) if closure_of_own(&name) || came_or_went(&name) => {
                 closures.insert(name);
             }
             // What of std is new to the program is told apart (not_there.rs), and lowering asks for no more of

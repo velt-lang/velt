@@ -27,6 +27,7 @@ import {
   MAX_KEYWORDS,
 } from "./checks";
 import { isDefineLiteral } from "./fields";
+import { decodeTools } from "./tools";
 import { TsCompatFolders } from "./ts_compat";
 import { decodeWorkers } from "./workers";
 import { decodeNativeThreads } from "./whole_number";
@@ -104,6 +105,8 @@ class Decoder {
         m.hostModules = decodeHostModules(this.p, v);
       } else if (key == "host") {
         m.host = decodeHost(this.p, v);
+      } else if (key == "tools") {
+        m.tools = decodeTools(this.p, v);
       } else if (key == "jsx") {
         this.jsx(v, m);
       } else if (key == "define") {

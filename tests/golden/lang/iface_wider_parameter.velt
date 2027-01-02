@@ -1,0 +1,39 @@
+// A generic interface value where the same interface of a wider parameter is expected: the parameter is
+// only read (#8405).
+abstract class Node0 { constructor(readonly name: string) {} hello(): string { return "I am " + this.name; } }
+class Leaf extends Node0 { constructor(name: string, readonly size: number) { super(name); } override hello(): string { return "leaf " + this.name; } }
+interface Src<T> { readonly now: T; next(): T; maybe(): T | null; each(f: (v: T) => void): void; }
+class Leaves implements Src<Leaf> {
+  private n = 0;
+  constructor(readonly now: Leaf) {}
+  next(): Leaf { this.n++; return new Leaf("n" + this.n, this.n); }
+  maybe(): Leaf | null { return this.n > 1 ? this.now : null; }
+  each(f: (v: Leaf) => void): void { f(this.now); f(this.next()); }
+}
+function show(s: Src<Node0>): void {
+  console.log(s.now.hello(), s.next().hello(), s.maybe()?.hello() ?? "none");
+  s.each((v) => console.log("each", v.hello()));
+}
+const l: Src<Leaf> = new Leaves(new Leaf("first", 7));
+show(l);
+show(l);
+show(new Leaves(new Leaf("other", 1)));
+const wide: Src<Node0> = l;
+console.log(wide.now === l.now, wide.next().name, l.next().name);
+const many: Src<Node0>[] = [l, new Leaves(new Leaf("z", 2))];
+for (const m of many) console.log(m.now.name);
+const handlers: ((s: Src<Leaf>) => void)[] = [show, (s) => console.log(s.now.size)];
+for (const h of handlers) h(l);
+interface Named { name(): string; }
+class A implements Named { name(): string { return "A"; } other(): number { return 1; } }
+interface Box<T> { readonly held: T; get(): T; }
+class ABox implements Box<A> { constructor(readonly held: A) {} get(): A { return this.held; } }
+function nameOf(b: Box<Named>): string { return b.get().name() + b.held.name(); }
+console.log(nameOf(new ABox(new A())));
+const b: Box<A> = new ABox(new A());
+const f: (b: Box<A>) => string = nameOf;
+console.log(f(b));
+interface Nest<T> { inner(): Box<T>; }
+const nest: Nest<A> = { inner: () => b };
+function deep(n: Nest<Named>): string { return n.inner().get().name(); }
+console.log(deep(nest));

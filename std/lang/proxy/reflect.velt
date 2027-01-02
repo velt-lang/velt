@@ -326,7 +326,8 @@ export class Reflect {
 
   /**
    * Defines the property `key` of `target` with `attributes`: a proxy's `defineProperty` trap,
-   * or on a plain value a write of `attributes.value` (other attributes are not supported yet).
+   * or on a plain value a write of `attributes.value` (other attributes are not supported yet). A
+   * record gets an entry `__proto__` so, which a write adds none for (`anyRec_symSet`).
    */
   static defineProperty(target: any, key: any, attributes: PropertyDescriptor): boolean {
     reflectTarget("defineProperty", target);
@@ -364,7 +365,9 @@ export class Reflect {
       );
     }
     if (attributes.value !== undefined) {
-      return Reflect.set(target, key, attributes.value);
+      return key === "__proto__" && target instanceof Record
+        ? target[RECORD_SYM_SET](share(key), attributes.value)
+        : Reflect.set(target, key, attributes.value);
     }
     return true;
   }

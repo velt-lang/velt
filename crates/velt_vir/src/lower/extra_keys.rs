@@ -534,7 +534,7 @@ impl FnLower<'_, '_> {
         if self.cx.boxing.any_has.get() {
             self.refused_source(out, refuse);
         }
-        self.ret_status(super::any_member::ST_OK);
+        self.ret_found();
         self.switch_to(absent);
         self.refused_source(out, refuse);
     }

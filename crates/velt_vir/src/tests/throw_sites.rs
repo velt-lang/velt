@@ -302,7 +302,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "bigint_eq.rs",
-        "bigint_hash",
+        "bigint_hash_by",
         ".call_def(",
         Scan("const NO_PROXY"),
     ),

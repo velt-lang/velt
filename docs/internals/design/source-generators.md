@@ -340,8 +340,9 @@ mapping `(function, type arguments)` to the generated definition (`bind.rs`).
 **Rounds** (`crates/veltc/src/generate/mod.rs`). A program is normally checked once, cold or
 warm. The driver checks again only when generated code needs a check of its own
 (`phase::needs_rewrite`: a closure, a nested declaration, `globalThis`, `Object.defineProperty`,
-which the rewrites before a check would change; `Checked::Again`), or when sema runs without a
-generator callback (`Checked::Demand`). Rounds are bounded (8), with an error naming the
+which the rewrites before a check would change, or what the scan of the program's modules tells the
+whole check, as `Object.create(null)` or a key tested with `in`; `Checked::Again`), or when sema runs
+without a generator callback (`Checked::Demand`). Rounds are bounded (8), with an error naming the
 instance that still needs code. Termination follows from the model being finite: every
 instance's type arguments are model types, and sema rejects instantiation cycles that would
 grow types without bound.
