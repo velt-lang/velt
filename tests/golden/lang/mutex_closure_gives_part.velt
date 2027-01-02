@@ -1,0 +1,110 @@
+// What a function made in a `with` or `write` callback gives of the locked value is the value's own object, also
+// where the function uses something from outside (`k`): put into a container, a field or the value, a change of it
+// is one of the value. So is what `find` gives with such a condition, and what goes through a function that stores
+// it. What goes over the lock is a copy, lang/mutex_closure_gives_copy.
+class Node {
+  kids: Node[] = [];
+  constructor(public id: number) {}
+}
+class Store {
+  nodes = [new Node(1), new Node(2)];
+  more: Node[] = [];
+  at(i: number): Node {
+    return this.nodes[i];
+  }
+}
+class Box {
+  it: Node | null = null;
+}
+class Options {
+  off = 0;
+  first = 1;
+}
+function pick<T>(xs: T[], i: number): T {
+  return xs[i];
+}
+
+function main(): void {
+  const k = 0;
+  const options = new Options();
+  const m = new Mutex<Store>(new Store());
+  const ids = (what: string): void => {
+    console.log(what, m.with((s) => s.nodes.map((n) => n.id).join()));
+  };
+  m.with((s) => {
+    const get = (i: number): Node => s.nodes[i + k];
+    const by = new Map<number, Node>();
+    by.set(1, get(0));
+    by.get(1)!.id += 10;
+    const list: Node[] = [];
+    list.push(get(1));
+    list[0].id += 10;
+  });
+  ids("map, push");
+  m.with((s) => {
+    const get = (i: number): Node => pick(s.nodes, i + options.off);
+    const again = (i: number): Node => get(i);
+    const box = new Box();
+    box.it = again(0);
+    box.it.id += 10;
+    s.more.push(again(1));
+    s.more[0].id += 10;
+  });
+  ids("field, the value's own list");
+  m.with((s) => {
+    const list = new Set<Node>();
+    list.add(s.nodes.find((n) => n.id > options.first)!);
+    for (const n of list) {
+      n.id += 10;
+    }
+  });
+  ids("find");
+  m.with((s) => {
+    const put = (box: Box, n: Node): Box => {
+      box.it = n;
+      return box;
+    };
+    put(new Box(), s.at(0)).it!.id += 10;
+    const box = new Box();
+    put(box, s.at(1));
+    box.it!.id += 10;
+  });
+  ids("by a function that stores it");
+  // By a map of both the value's nodes and new ones from outside.
+  const fresh = [new Node(41), new Node(7)];
+  m.with((s) => {
+    const by = new Map<number, Node>();
+    for (const n of s.nodes) {
+      by.set(n.id, n);
+    }
+    for (const n of fresh) {
+      const old = by.get(n.id);
+      if (old === undefined) {
+        by.set(n.id, n);
+      } else {
+        old.id = 100;
+      }
+    }
+    by.get(7)!.kids.push(new Node(8));
+  });
+  ids("merged by a map");
+  console.log(fresh[1].kids.length);
+
+  const rw = new RwLock<Store>(new Store());
+  rw.write((s) => {
+    const get = (i: number): Node => s.nodes[i + k];
+    const list: Node[] = [];
+    list.push(get(0));
+    list[0].id = 9;
+  });
+  console.log("write", rw.read((s) => s.nodes[0].id));
+  const same = rw.read((s) => {
+    const get = (i: number): Node => s.nodes[i + k];
+    const list: Node[] = [];
+    list.push(get(1));
+    return list[0] === s.nodes[1];
+  });
+  console.log("read", same);
+}
+
+main();

@@ -1,11 +1,13 @@
 //! What a store reaches beyond the variable it names (`super::super::links`), and the walks that
 //! find it.
 
-use super::super::links::{sources, Link};
+use velt_common::Span;
+
+use super::super::links::{link_of, sources, Link};
 use super::super::regions::{pat_locals, Regions};
 use super::super::summary::Summaries;
-use super::Stores;
-use crate::body::places::place_root;
+use super::{unshared, Stores};
+use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat};
 
@@ -32,6 +34,26 @@ pub(in super::super) fn grow(
 }
 
 impl Stores<'_, '_, '_, '_> {
+    /// The closures that are called at `at` get `args`, which reach `bits`, where that is all their
+    /// parameters get ([`Regions::only_called`]).
+    pub(super) fn given_to(&mut self, at: Span, args: &[Expr], bits: &[u8]) {
+        for n in self.r.closures.get(&at).cloned().unwrap_or_default() {
+            if !self.r.only_called.contains(&n) {
+                continue;
+            }
+            let params = self.r.params.get(&n).cloned().unwrap_or_default();
+            for (p, (a, b)) in params.into_iter().zip(args.iter().zip(bits)) {
+                let x = unshared(a);
+                self.r.add(n, p, *b);
+                if let (true, Some(root)) = (is_place(x), place_root(x)) {
+                    self.r.link(n, p, (self.def, root));
+                }
+                let to = self.sources(x);
+                self.r.relate(n, p, link_of(x), self.def, &to);
+            }
+        }
+    }
+
     /// Bind the locals of `p` to parts of `of`, which reaches `b`.
     pub(super) fn bind(&mut self, p: &Pat, b: u8, of: &Expr) {
         let mut ls = vec![];

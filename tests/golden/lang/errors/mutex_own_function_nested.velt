@@ -1,0 +1,39 @@
+// A function put into an object within one that the callback made, where it uses both the locked value and a
+// variable from outside: what is stored there may be a copy, so a call of it is refused. Put into the object
+// itself it can be called (`lang/mutex_own_functions`).
+class Nd {
+  id = 1;
+}
+
+class Graph {
+  nodes: Nd[] = [new Nd()];
+}
+
+interface Slot {
+  run: (() => number) | null;
+}
+
+function main() {
+  const m = shared(new Mutex(new Graph()));
+  let count = 0;
+  m.with((g) => {
+    const first = g.nodes[0];
+    const o: { slot: Slot } = { slot: { run: null } };
+    o.slot.run = () => {
+      count++;
+      return first.id;
+    };
+    console.log(o.slot.run());
+  });
+  const named = m.with((g) => {
+    const first = g.nodes[0];
+    const o: { slot: Slot } = { slot: { run: null } };
+    const next = (): number => {
+      count++;
+      return first.id;
+    };
+    o.slot.run = next;
+    return o.slot.run();
+  });
+  console.log(count, named);
+}
