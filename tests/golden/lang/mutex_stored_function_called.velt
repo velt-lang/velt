@@ -1,0 +1,38 @@
+// A function of the locked value that gives nothing back and starts nothing that runs on is called as it is, also
+// through a list, a `Map` or a variable of the callback that holds another one too.
+class Job {
+  constructor(public id: number) {}
+}
+function more(job: Job): void {
+  job.id += 1;
+}
+class Store {
+  job = new Job(1);
+  add: () => void;
+  constructor() {
+    const job = this.job;
+    this.add = () => more(job);
+  }
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  m.with((s) => {
+    const all: (() => void)[] = [() => {}];
+    all.push(s.add);
+    all[1]!();
+  });
+  m.with((s) => {
+    const all = new Map<number, () => void>();
+    all.set(0, () => {});
+    all.set(1, s.add);
+    all.get(1)!();
+  });
+  m.with((s) => {
+    let f = (): void => {};
+    f = s.add;
+    f();
+  });
+  console.log(m.with((s) => s.job.id));
+}
+main();

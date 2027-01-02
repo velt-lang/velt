@@ -1,0 +1,52 @@
+// A function that puts one object into the locked value and into something outside shares it without the lock, and
+// no copy of an argument helps: the call is an error. Where it may not do so, `lang/mutex_made_on_both`.
+class Job {
+  done = false;
+  constructor(public id: number) {}
+}
+class Holder {
+  it: Job | null = null;
+}
+class Store {
+  jobs: Job[] = [];
+  last: Job | null = null;
+  add(log: Job[], id: number): void {
+    const job = new Job(id);
+    this.jobs.push(job);
+    log.push(job);
+  }
+  through(log: Job[]): void {
+    for (let i = 0; i < 2; i++) {
+      this.add(log, i);
+    }
+  }
+  hold(h: Holder): Job {
+    const job = new Job(3);
+    this.last = job;
+    h.it = job;
+    return job;
+  }
+}
+function both(a: Job[], b: Job[], job: Job): void {
+  a.push(job);
+  b.push(job);
+}
+
+function main(): void {
+  const log: Job[] = [];
+  const holder = new Holder();
+  const m = new Mutex<Store>(new Store());
+  m.with((s) => {
+    s.add(log, 1);
+    s.through(log);
+    s.hold(holder).done = true;
+    both(s.jobs, log, new Job(4));
+  });
+  const rw = new RwLock<Store>(new Store());
+  rw.write((s) => {
+    both(log, s.jobs, new Job(5));
+  });
+  console.log(log.length, holder.it?.id);
+}
+
+main();

@@ -1,0 +1,3 @@
+:49:15: warning: `tags` is still used after `with` may have stored it in the locked value, which got a copy
+:49:28: warning: `more` is still used after `with` may have stored it in the locked value, which got a copy
+:49:41: warning: `friend` is still used after `with` may have stored it in the locked value, which got a copy

@@ -1,0 +1,125 @@
+// A promise that a lock's callback starts with an object it made, which the locked value has too, uses a copy of
+// its own: it runs when the lock is released. What one of the two changes the other doesn't get, which is warned
+// about. `mutex_async_closure_own_copy` has an async closure that uses the locked value itself. (Node has the one
+// object in both places.)
+class D {
+  l: number[] = [1, 2, 3];
+
+  async go(): Promise<number> {
+    await yieldNow();
+    return this.l.length;
+  }
+}
+
+class G {
+  d: D = new D();
+  all: D[] = [];
+}
+
+class Holder {
+  d: D | null = null;
+  f: (() => Promise<number>) | null = null;
+}
+
+async function late(d: D): Promise<number> {
+  await yieldNow();
+  return d.l.length;
+}
+
+async function within(o: { d: D }): Promise<number> {
+  await yieldNow();
+  return o.d.l.length;
+}
+
+async function grow(d: D): Promise<number> {
+  await yieldNow();
+  d.l.push(4);
+  return d.l.length;
+}
+
+async function show(name: string, m: shared<Mutex<G>>, ps: Promise<number>[]): Promise<void> {
+  m.with((g) => {
+    g.d.l = [1, 2, 3, 4, 5];
+  });
+  for (const p of ps) {
+    console.log(name, await p, m.with((g) => g.d.l.length));
+  }
+}
+
+async function main(): Promise<void> {
+  const m = shared(new Mutex<G>(new G()));
+  let ps: Promise<number>[] = [];
+  m.with((g) => {
+    const e = new D();
+    g.d = e;
+    ps.push(late(e), e.go(), within({ d: e }));
+  });
+  await show("argument", m, ps);
+  ps = [];
+  m.with((g) => {
+    const e = new D();
+    ps.push(late(e));
+    g.all.push(e);
+    g.d = e;
+  });
+  await show("stored after", m, ps);
+  ps = [];
+  const outside = { n: 0 };
+  m.with((g) => {
+    const e = new D();
+    g.d = e;
+    const f = async (): Promise<number> => {
+      await yieldNow();
+      return e.l.length + outside.n;
+    };
+    ps.push(f(), yieldNow().then(() => e.l.length));
+  });
+  outside.n = 10;
+  await show("closure", m, ps);
+  ps = [];
+  m.with((g) => {
+    const h = new Holder();
+    h.d = new D();
+    g.d = h.d;
+    h.f = () => late(h.d!);
+    ps.push(h.f!());
+  });
+  await show("holder", m, ps);
+  ps = [];
+  m.with((g) => {
+    const e = new D();
+    g.d = e;
+    ps.push(grow(e));
+    const q = new D();
+    g.all.push(q);
+    ps.push(late(q));
+    q.l = [1];
+  });
+  await show("changed", m, ps);
+  // A function that is run at once only borrows the object; what it starts has the copy.
+  ps = [];
+  m.with((g) => {
+    const e = new D();
+    g.d = e;
+    ps.push(
+      new Promise<number>((done) => {
+        setTimeout(() => done(e.l.length), 1);
+      }),
+    );
+    ps.push(
+      new Promise<number>((done) => {
+        late(e).then((n) => done(n));
+      }),
+    );
+  });
+  await show("executor", m, ps);
+  // One that the value doesn't have stays the one object.
+  ps = [];
+  m.with(() => {
+    const e = new D();
+    ps.push(late(e));
+    e.l = [1, 2];
+  });
+  await show("alone", m, ps);
+}
+await main();

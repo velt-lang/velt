@@ -1,0 +1,72 @@
+// A lock's callback gives a function by its name to a method of a list, or calls one made outside the lock.
+// The first may change the locked value (#8641); the second puts the caller's own object into the caller's own
+// list, which stays that object.
+class Nd {
+  constructor(public id: number) {}
+}
+
+class Store {
+  more: Nd[] = [];
+  sum = 0;
+}
+
+function main(): void {
+  const fresh = [new Nd(1), new Nd(2)];
+  const m = new Mutex<Store>(new Store());
+  m.with((g) => {
+    // Takes fewer parameters than `forEach` gives.
+    const put = (n: Nd): void => {
+      g.more.push(new Nd(n.id));
+    };
+    fresh.forEach(put);
+    put(new Nd(3));
+    g.more.slice().forEach(put);
+    // Takes them all.
+    const add = (n: Nd, i: i64): void => {
+      g.sum += n.id * ((i as number) + 1);
+    };
+    fresh.forEach(add);
+    console.log("forEach", g.more.length, g.sum);
+  });
+  m.with((g) => {
+    const count = (n: Nd): number => {
+      g.sum++;
+      return n.id + g.more.length;
+    };
+    const big = (n: Nd): boolean => n.id * 2 > g.more.length - 3;
+    const down = (a: Nd, b: Nd): number => {
+      g.sum++;
+      return b.id - a.id;
+    };
+    console.log("map", fresh.map(count).join(), fresh.filter(big).length, fresh.find(big)?.id);
+    fresh.sort(down);
+    console.log("sort", fresh.map((n) => n.id).join(), g.sum > 7);
+    let pick = count;
+    if (g.sum > 100) {
+      pick = (n) => n.id;
+    }
+    console.log("either", fresh.map(pick).join());
+  });
+  const kept: Nd[] = [];
+  const mine = new Nd(7);
+  const keep = (x: Nd): void => {
+    kept.push(x);
+  };
+  const through = (x: Nd): void => keep(x);
+  m.with((g) => {
+    keep(mine);
+    through(mine);
+    g.sum = kept.length;
+  });
+  kept[0].id = 70;
+  console.log("own", kept[0] === mine, kept[1] === mine, mine.id);
+  // A part of the locked value goes out as a copy.
+  const out: Nd[] = [];
+  const give = (x: Nd): void => {
+    out.push(x);
+  };
+  m.with((g) => give(g.more[0]));
+  out[0].id = 50;
+  console.log("copy", out.length, m.with((g) => g.more[0].id));
+}
+main();

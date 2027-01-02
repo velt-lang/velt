@@ -1,0 +1,1 @@
+mutex_made_on_both.velt:91:5: warning: `note` may put one object into the locked value and into what is outside it, where it is used without the lock

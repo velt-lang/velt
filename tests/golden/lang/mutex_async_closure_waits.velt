@@ -1,0 +1,145 @@
+// An async closure that a lock's callback calls uses the locked value itself up to the first statement that waits, and
+// one copy of all it has of it from there on, whatever the statement is. The value is changed after the callback: each
+// closure counts three, and not five. (Node has the one value.)
+class D {
+  l: number[] = [1, 2, 3];
+  n = 0;
+}
+
+class G {
+  d: D = new D();
+  all: D[] = [new D()];
+  n = 0;
+
+  bump(): void {
+    this.n++;
+  }
+
+  async go(): Promise<number> {
+    await yieldNow();
+    return this.d.l.length;
+  }
+}
+
+async function tick(): Promise<number> {
+  await yieldNow();
+  return 0;
+}
+
+async function help(g: G): Promise<number> {
+  await yieldNow();
+  return g.d.l.length;
+}
+
+async function* steps(g: G): AsyncGenerator<number> {
+  yield g.d.l.length;
+  await yieldNow();
+  yield g.d.l.length;
+}
+
+function first(d: D, n: number): number {
+  return d.l.length + n;
+}
+
+async function main(): Promise<void> {
+  const m = shared(new Mutex<G>(new G()));
+  const names: string[] = [];
+  const ps: Promise<number>[] = [];
+  m.with((g) => {
+    const before = async (): Promise<number> => {
+      g.n++;
+      g.bump();
+      await tick();
+      return g.d.l.length;
+    };
+    const parts = async (): Promise<number> => {
+      const d = g.d;
+      d.n++;
+      await tick();
+      return d === g.d ? d.l.length : 0;
+    };
+    const argument = async (): Promise<number> => {
+      g.n++;
+      return first(g.d, await tick());
+    };
+    const helper = async (): Promise<number> => {
+      g.n++;
+      return await help(g);
+    };
+    const method = async (): Promise<number> => {
+      g.n++;
+      return await g.go();
+    };
+    names.push("before", "parts", "argument", "helper", "method");
+    ps.push(before(), parts(), argument(), helper(), method());
+  });
+  m.with((g) => {
+    const loop = async (): Promise<number> => {
+      let most = 0;
+      for (const x of g.all) {
+        await tick();
+        most = Math.max(most, x.l.length);
+      }
+      return most;
+    };
+    const forAwait = async (): Promise<number> => {
+      let last = 0;
+      for await (const x of steps(g)) {
+        last = x;
+      }
+      return last;
+    };
+    const condition = async (): Promise<number> => {
+      if (g.n > 100) {
+        await tick();
+      } else {
+        g.n++;
+      }
+      await tick();
+      return g.d.l.length;
+    };
+    const branch = async (): Promise<number> => {
+      if (g.n > 0) {
+        g.n++;
+        await tick();
+      }
+      return g.d.l.length;
+    };
+    const caught = async (): Promise<number> => {
+      try {
+        g.n++;
+        await tick();
+        throw new Error("x");
+      } catch {
+        return g.d.l.length;
+      }
+    };
+    const last = async (): Promise<number> => {
+      let k = 0;
+      try {
+        g.n++;
+      } finally {
+        await tick();
+        k = g.d.l.length;
+      }
+      return k;
+    };
+    const then = async (): Promise<number> => {
+      g.n++;
+      return tick().then(() => g.d.l.length);
+    };
+    names.push("loop", "for await", "condition", "branch", "catch", "finally", "then");
+    ps.push(loop(), forAwait(), condition(), branch(), caught(), last(), then());
+    console.log("under the lock", g.n, g.d.n);
+  });
+  m.with((g) => {
+    g.d.l = [1, 2, 3, 4, 5];
+    for (const x of g.all) {
+      x.l = [1, 2, 3, 4, 5];
+    }
+  });
+  for (let i = 0; i < ps.length; i++) {
+    console.log(names[i], await ps[i]);
+  }
+}
+await main();

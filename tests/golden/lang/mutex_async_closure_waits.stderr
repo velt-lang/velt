@@ -1,0 +1,1 @@
+:128:7: warning: this changes a copy of `g` once the promise has waited in this loop: `with` has released the lock then, and `g` is in the locked value, which doesn't get the change

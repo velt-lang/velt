@@ -1,0 +1,2 @@
+:31:7: warning: this changes a copy of `a`: the promise runs after `with` releases the lock, and `a` is in the locked value, which doesn't get the change
+:39:20: warning: this changes a copy of `c`: the promise runs after `with` releases the lock, and `c` is in the locked value, which doesn't get the change

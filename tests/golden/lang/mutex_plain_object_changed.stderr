@@ -1,0 +1,2 @@
+:11:3: warning: `a` may be changed here after it was stored in the locked value, which got an object of its own: the change reaches only one of the two
+:20:1: warning: `b` is changed after `with` stored it in the locked value, which got a copy
