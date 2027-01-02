@@ -300,7 +300,9 @@ pub struct LowerOptions<'a> {
     pub std_root: Option<&'a Path>,
     /// A panic in std's own code is ` at std`, with neither the file nor the line: a program on
     /// WebAssembly is downloaded, and those places, of checks std's code passes by itself, were a good
-    /// part of the texts in it. A place in the program's code is as in any other build.
+    /// part of the texts in it. A place in the program's code is as in any other build. (Std's ready objects
+    /// for WebAssembly are made so whichever build links them: there a debug build has it too, of a hook
+    /// or the executor.)
     pub std_places_short: bool,
     /// What the program calls a file that isn't std's ([`FileName`]); `None`, also of a file: its
     /// path as loaded.
