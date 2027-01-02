@@ -32,8 +32,10 @@ impl FnLower<'_, '_> {
         consume: bool,
         (share_elems, elems_stay): (bool, bool),
     ) {
-        // `for (const x of boom())`: the loop is never reached (never_operand.rs).
-        if self.diverges(iter) {
+        // `for (const x of boom())`: the loop is never reached (never_operand.rs). Nor has a value of
+        // type `never` elements where its code goes on (`await Promise.reject(e)`, which may throw).
+        let never = self.sub(iter.ty);
+        if self.diverges(iter) || self.cx.is_never(never) {
             self.expr_stmt(iter);
             return;
         }

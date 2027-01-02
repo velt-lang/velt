@@ -438,8 +438,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
     /// The `for…in` loops over an `any` being checked inside their test for a nothing
-    /// (`for_in_nullable`), each by the span of what it goes over.
-    pub for_in_tested: rustc_hash::FxHashSet<velt_common::Span>,
+    /// (`for_in_nullable`), each by the span of what it goes over, with the hidden constant that says
+    /// whether the `any` holds a text.
+    pub for_in_tested: FxHashMap<velt_common::Span, String>,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.

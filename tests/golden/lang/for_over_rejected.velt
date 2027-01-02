@@ -1,0 +1,24 @@
+// A loop over what a rejected promise never gives runs no turn: the error goes to the `catch`.
+async function main(): Promise<void> {
+  try {
+    for (const k in (await Promise.reject(new Error("in")))) console.log(k);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    for (const x of (await Promise.reject(new Error("of")))) console.log(x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  for (const n of [1, 2]) {
+    try {
+      for (const [a, b] of (await Promise.reject(new Error("pairs " + String(n))))) console.log(a, b);
+    } catch (e) {
+      console.log((e as Error).message);
+      continue;
+    } finally {
+      console.log("finally");
+    }
+  }
+}
+main();
