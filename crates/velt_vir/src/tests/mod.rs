@@ -109,6 +109,7 @@ mod transfer_sites;
 mod trimmed_lists;
 mod unbox_glues;
 mod unknown_call_shares;
+mod unmade_classes;
 mod unreduced_types;
 mod verifier;
 mod view_reads;
