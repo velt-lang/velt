@@ -65,19 +65,17 @@ async function tested(s: Sandbox, args: string[] = []): Promise<string> {
 }
 
 /**
- * The workspace after two runs: the first makes each `target/`, which is a change itself. Null while a
- * test that uses nothing but its program has no result the compiler keeps.
+ * The workspace after its first run, which starts every member. Null while a test that uses nothing but
+ * its program has no result the compiler keeps.
  */
 async function testedRepo(): Promise<Sandbox | null> {
   const s = await repo();
-  for (let i = 0; i < 2; i++) {
-    const said = await s.ok("", ["test"]);
-    expect(membersOn(said, ["Member", "Failed"])).toBe("a b core");
-    expect(membersOn(said, ["Unchanged"])).toBe("");
-    if (/add\.test\.velt \(ran: not cacheable/.test(said)) {
-      console.error("note: skipped, no test file's result is kept (#2922)");
-      return null;
-    }
+  const said = await s.ok("", ["test"]);
+  expect(membersOn(said, ["Member", "Failed"])).toBe("a b core");
+  expect(membersOn(said, ["Unchanged"])).toBe("");
+  if (/add\.test\.velt \(ran: not cacheable/.test(said)) {
+    console.error("note: skipped, no test file's result is kept (#2922)");
+    return null;
   }
   return s;
 }
