@@ -1,0 +1,30 @@
+// `infer` on an optional field whose type has `null`: the placeholder takes the `null` with it.
+type D<T> = { model?: T };
+type In<P> = P extends { model?: infer T } ? T : never;
+
+const s: In<D<string>> = "x";
+const a: In<D<string | null>> = null;
+const b: In<D<string | null>> = "y";
+const n: In<D<null>> = null;
+console.log(s, a, b, n);
+
+type Alias<T> = In<D<T | null>>;
+const c: Alias<number> = null;
+const d: Alias<number> = 3;
+console.log(c, d);
+
+// On a type parameter that is set later, and with `null` and `undefined` both.
+function first<T>(v: In<D<T>>, other: In<D<T>>): In<D<T>>[] {
+  return [v, other];
+}
+
+console.log(first<string | null>(null, "z"));
+type Both = { model?: number | null | undefined };
+const e: In<Both> = null;
+console.log(e);
+
+// A field that isn't optional gives its whole type, and a pattern without the field nothing.
+type Must<P> = P extends { model: infer T } ? T : "none";
+const f: Must<{ model: string | null }> = null;
+const g: Must<{ other: string }> = "none";
+console.log(f, g);

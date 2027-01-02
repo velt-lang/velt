@@ -118,14 +118,20 @@ impl Ctx<'_> {
     /// `e[]`, with parentheses around an element type that needs them (`(A | B)[]`).
     fn array_text(&self, e: TyId, names: &[String]) -> String {
         match self.ty.kind(e) {
-            TyKind::Option(..) | TyKind::FnPtr { .. } => {
-                format!("({})[]", self.display_in(e, names))
-            }
+            TyKind::Option(..) => format!("({})[]", self.display_in(e, names)),
+            _ if self.written_as_fn(e) => format!("({})[]", self.display_in(e, names)),
             _ if self.union_def(e).is_some() || self.ty.is_readonly_array(e) => {
                 format!("({})[]", self.display_in(e, names))
             }
             _ => format!("{}[]", self.display_in(e, names)),
         }
+    }
+
+    /// Is `t` written with an arrow: a function type, generic ones included? What follows one would be
+    /// read as part of its result, so it goes into parentheses (`(<T>(T) => T)[]`).
+    fn written_as_fn(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+            || self.is_generic_fn(t)
     }
 
     /// Display `t` with `Param(i)` named `names[i]`.
@@ -200,7 +206,7 @@ impl Ctx<'_> {
             // `undefined` alone is an option of `never` (`Types::undefined`).
             TyKind::Option(t, n) if *t == self.ty.never => n.suffix()[3..].to_string(),
             // `(() => T) | undefined`, not the function type `() => T | undefined`.
-            TyKind::Option(t, n) if matches!(self.ty.kind(*t), TyKind::FnPtr { .. }) => {
+            TyKind::Option(t, n) if self.written_as_fn(*t) => {
                 format!("({}){}", self.display_in(*t, names), n.suffix())
             }
             TyKind::Option(t, n) => format!("{}{}", self.display_in(*t, names), n.suffix()),

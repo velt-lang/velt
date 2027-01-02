@@ -1,0 +1,53 @@
+// A number that an `unknown` field of a `struct` holds compares as the struct's own numbers do: a `NaN` is
+// itself, so the struct is found as a key. A tuple held in an `unknown` is itself, with a `NaN` in it too.
+struct P {
+  v: unknown;
+}
+
+struct Q {
+  p: P;
+  n: number;
+}
+
+const p: P = { v: NaN };
+const typed = new Map<P, string>();
+typed.set(p, "a");
+console.log("typed", typed.has(p), typed.has({ v: NaN }), typed.has({ v: 1 }), p === p);
+
+const held: unknown = p;
+const other: unknown = { v: NaN } as P;
+const one: unknown = { v: 1 } as P;
+const keys = new Map<unknown, number>();
+keys.set(held, 1);
+keys.set(one, 2);
+console.log("unknown", keys.has(held), keys.has(other), keys.get(one), keys.size);
+console.log("same", held === held, held === other, held === one, Object.is(held, other));
+
+const q: Q = { p, n: NaN };
+const nested = new Set<unknown>([q, q]);
+nested.add({ p: { v: NaN }, n: NaN } as Q);
+console.log("nested", nested.size);
+
+// The struct's numbers compare by their bits, so `0` and `-0` are two values.
+const zero: P = { v: 0 };
+const minus: P = { v: -0 };
+const same: P = { v: 0 };
+console.log("zero", zero === minus, zero === same);
+
+const t: [number, number] = [NaN, 1];
+const tuple: unknown = t;
+const m = new Map<unknown, number>();
+m.set(tuple, 1);
+const s = new Set<unknown>([tuple]);
+s.add(tuple);
+console.log(
+  "tuple",
+  m.has(tuple),
+  s.size,
+  tuple === tuple,
+  [tuple].includes(tuple),
+  [tuple].indexOf(tuple),
+);
+const parts: unknown = [NaN, "a", 1] as [unknown, string, number | null];
+m.set(parts, 5);
+console.log("parts", m.get(parts), parts === parts, Object.is(parts, parts));
