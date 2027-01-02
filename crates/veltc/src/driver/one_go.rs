@@ -76,6 +76,7 @@ fn run_with(
         target: target.clone(),
         optimize: opts.release,
         cpu: opts.cpu.clone(),
+        library: false,
     };
     let mut passes = velt_opt::PassTimings::new();
     let mut plan = velt_opt::DebugPlan::new(program, &mut passes);
@@ -260,6 +261,7 @@ mod tests {
             target: target.clone(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let mut whole = program.clone();
         optimize_stage(&mut sess, &opts, &mut whole).unwrap_or_else(|e| panic!("{e:?}"));
@@ -299,6 +301,7 @@ mod tests {
                 target: opts.target(),
                 optimize: false,
                 cpu: None,
+                library: false,
             };
             let ready = sess.ready.take().expect("compiled");
             velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![])

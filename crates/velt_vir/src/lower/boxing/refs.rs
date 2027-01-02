@@ -98,6 +98,9 @@ pub(in crate::lower) struct RefsWalk {
     /// Those links are for the collector's table ([`Cx::ways_to_tracked`]): what the glue of this pass
     /// visits, not what it would once the analysis says so.
     as_built: bool,
+    /// The types of the captured variables whose cells the walk came to, where it lists them
+    /// (`Boxing::weak_cells`).
+    pub(in crate::lower) cells: Option<Vec<TyId>>,
 }
 
 #[derive(Default)]
@@ -107,6 +110,14 @@ struct Reached {
 }
 
 impl RefsWalk {
+    /// A walk that lists the captured variables whose cells it comes to (`cells`).
+    pub(in crate::lower) fn listing_cells() -> Self {
+        RefsWalk {
+            cells: Some(vec![]),
+            ..Default::default()
+        }
+    }
+
     fn found(&mut self, t: TyId) {
         if self.listed.insert(t) {
             self.found.push(t);
@@ -247,6 +258,15 @@ impl Cx<'_> {
                         m.refer.push(at);
                     }
                     for (ct, cell) in self.env_owned(def, &targs) {
+                        // A tracked cell is visited itself.
+                        if cell && b.is_none() && self.cycle_cell(ct) {
+                            if let (Some(m), Some(at)) = (&mut w.memo, w.at) {
+                                m.refer.push(at);
+                            }
+                        }
+                        if let (true, Some(cells)) = (cell, &mut w.cells) {
+                            cells.push(ct);
+                        }
                         w.later = cell;
                         self.walk_refs(b, ct, w);
                     }
@@ -457,10 +477,11 @@ impl Cx<'_> {
     /// What the objects of the counted types `roots` lead to, and what those lead to in turn: a
     /// link per reference, from a type to a counted type or to a type stored inline, whose own
     /// links follow, so that each type is walked once however many objects hold it. `enters`:
-    /// the counted types whose objects are walked. `as_built`: `RefsWalk::as_built`.
+    /// the counted types whose objects are walked. `as_built`: `RefsWalk::as_built`. And from the values of
+    /// the types `variables`, that captured variables' cells hold.
     pub(super) fn ref_links(
         &mut self,
-        roots: Vec<TyId>,
+        (roots, variables): (Vec<TyId>, &[TyId]),
         enters: impl Fn(&mut Self, TyId) -> bool,
         as_built: bool,
     ) -> Vec<Link> {
@@ -479,6 +500,12 @@ impl Cx<'_> {
         };
         let mut seen: FxHashSet<TyId> = roots.iter().copied().collect();
         let (mut work, mut taken) = (roots, 0);
+        for &v in variables {
+            w.at = None;
+            self.walk_refs(None, v, &mut w);
+        }
+        work.extend(w.found.iter().copied().filter(|&c| seen.insert(c)));
+        taken += w.found.len();
         while let Some(t) = work.pop() {
             if !enters(self, t) {
                 continue;
@@ -499,16 +526,17 @@ impl Cx<'_> {
 
     /// The blocks a collection looks through, by type: the counted types of no class, whose objects
     /// have descriptors, nor lock-set, whose objects another task may reach, that the trace glue of
-    /// the tracked classes `of` leads to and that lead to one again. And everything the walk met
+    /// the tracked classes `of`, and the tracked `cells` of variables, lead to and that lead to one again. And everything the walk met
     /// that leads to a tracked class. Asked of the types, not noted as the glue is lowered: a function
     /// kept from an earlier pass isn't. Each type is walked once, however many refer to it, then the
     /// links are followed back.
     pub(in crate::lower) fn ways_to_tracked(
         &mut self,
         of: Vec<TyId>,
+        cells: &[TyId],
     ) -> (Vec<TyId>, FxHashSet<Node>) {
         let mut holders: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
-        for Link { from, to, .. } in self.ref_links(of, |_, _| true, true) {
+        for Link { from, to, .. } in self.ref_links((of, cells), |_, _| true, true) {
             holders.entry(to).or_default().push(from);
         }
         let mut met: Vec<TyId> = (holders.keys())
@@ -525,6 +553,8 @@ impl Cx<'_> {
                 back.push(Node::Ty(t));
             }
         }
+        // A variable of such a type is held in a tracked cell, or as one is.
+        back.extend(cells.iter().map(|&t| Node::Ty(t)));
         let mut leads = FxHashSet::default();
         while let Some(n) = back.pop() {
             if leads.insert(n) {

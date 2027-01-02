@@ -9,8 +9,9 @@
 import { Ptr } from "velt/ffi/ptr";
 import { setSlot, slot } from "./thrown_at";
 import { waitForever } from "#uncaught-wait";
-import { throwLoc } from "velt/lang/intrinsics";
+import { stdUsed, throwLoc } from "velt/lang/intrinsics";
 import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
+import { tell } from "./library_fault";
 import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 
 /**
@@ -108,6 +109,9 @@ export function uncaughtReport(): void {
 export function uncaughtWrite(text: string): void {
   flushBounded();
   writeStrCold(STDERR_NOW, text);
+  if (stdUsed("library")) {
+    tell(text + "\0");
+  }
 }
 
 /**

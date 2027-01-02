@@ -223,13 +223,9 @@ impl Solver<'_, '_> {
     /// Is `s`, in one of those functions, what an operation on the view's original may run? They are
     /// functions of their own too, for every view (std/lang/hooks/array_view_original.velt).
     pub(super) fn of_original(&self, s: &Source) -> bool {
-        const OF: &str = concat!(
-            velt_common::std_module!(lang_hooks_array_view_original),
-            "::"
-        );
         match s {
             Source::Getter | Source::View => true,
-            Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(OF)),
+            Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if of_originals(&f.name)),
             _ => false,
         }
     }
@@ -252,4 +248,12 @@ fn element<'h>(types: &TyTable, def: impl Fn(DefId) -> &'h Def, f: &hir::FnDef) 
     let view = velt_common::std_hook!(array_view);
     let of = is_std(&f.name) && matches!(def(*d), Def::Adt(a) if a.name == view);
     args.first().copied().filter(|_| of)
+}
+
+/// Is the function `name` one of std's that write what a view holds to its original?
+pub(super) fn of_originals(name: &str) -> bool {
+    name.starts_with(concat!(
+        velt_common::std_module!(lang_hooks_array_view_original),
+        "::"
+    ))
 }

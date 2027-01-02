@@ -11,7 +11,7 @@ static MISSED_PACKAGES: Mutex<Option<MissedUnit>> = Mutex::new(None);
 static HAVE: AtomicBool = AtomicBool::new(false);
 static HAVE_PACKAGES: AtomicBool = AtomicBool::new(false);
 static ONLY_PACKAGES: AtomicBool = AtomicBool::new(false);
-static REFUSED: Mutex<Option<String>> = Mutex::new(None);
+static REFUSED: Mutex<Option<Refused>> = Mutex::new(None);
 
 /// The file of a unit that a check found missing, or that didn't load.
 pub struct MissedUnit {
@@ -42,6 +42,23 @@ impl MissedUnit {
         let name = self.path.file_stem().unwrap_or_default();
         name.to_string_lossy().into_owned()
     }
+}
+
+/// The unit with a program's packages that a maker's check is to make, by its name ([`MissedUnit::name`]).
+static MAKES: Mutex<Option<String>> = Mutex::new(None);
+
+/// A check that makes units is to have the one at `path`, with the program's packages as it read them. The first
+/// such check of the process says so.
+pub(crate) fn makes_packages(path: &Path) {
+    let mut makes = MAKES.lock().unwrap_or_else(|e| e.into_inner());
+    makes.get_or_insert_with(|| MissedUnit::at(path).name());
+}
+
+/// Did this process go for another unit with packages than the one named `name`: has the program other packages, or
+/// others' contents, than when that was asked for? `false` too where its check didn't get that far.
+pub fn makes_another(name: &str) -> bool {
+    let makes = MAKES.lock().unwrap_or_else(|e| e.into_inner());
+    makes.as_ref().is_some_and(|m| m != name)
 }
 
 /// Is the unit at `path` one with packages in it (`super::disk::path`)?
@@ -142,14 +159,23 @@ pub(crate) fn keeps(packages: bool) -> bool {
     packages || !makes_only_packages()
 }
 
-/// The packages of the program can't be in a unit, for what one of them or the program is.
-pub(crate) fn refuse(why: String) {
+/// Why the packages of a program are in no unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// For what one of them is: no program with them has one.
+    ForThem(String),
+    /// For what this program is.
+    ForTheProgram(String),
+}
+
+/// The packages of the program can't be in a unit.
+pub(crate) fn refuse(why: Refused) {
     *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
 }
 
 /// Why the packages of the program can't be in a unit, if a check of this process found that
 /// ([`refuse`]).
-pub fn refused_packages() -> Option<String> {
+pub fn refused_packages() -> Option<Refused> {
     REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 

@@ -345,7 +345,7 @@ pub(crate) struct FnInfo<'m> {
     /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its
     /// calls, and a closure passed there does not escape (`ownership::kept_fns`).
     pub lent_fn_params: u64,
-    /// Async closures: the captured variables the body modifies (name, first place). Allowed
+    /// Closures and generator function expressions: the captured variables the body modifies (name, first place). Allowed
     /// when the closure stays on its task, an error when it may reach a thread boundary
     /// (`crate::ownership::local_async`).
     pub mutated_captures: Vec<(String, Span)>,

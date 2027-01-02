@@ -448,7 +448,7 @@ impl FnCx<'_, '_> {
         if exp == Some(b) {
             self.array_used_in_place(&l);
             let l = self.truthy(l);
-            let r = self.scoped(&facts, |s| s.cond(rhs));
+            let r = self.after_and(is_and, &l, |s| s.scoped(&facts, |s| s.cond(rhs)));
             return self.logic_op(is_and, l, r, span);
         }
         let l = match left {
@@ -507,7 +507,9 @@ impl FnCx<'_, '_> {
                 false => e,
             };
         }
-        let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
+        let r = self.after_and(is_and, &l, |s| {
+            s.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move))
+        });
         if test == Test::Object {
             // `a && b` on an object is `b`, after `a`, which is only tested.
             self.array_used_in_place(&l);
@@ -520,6 +522,23 @@ impl FnCx<'_, '_> {
             return self.logic_op(is_and, l, r, span);
         }
         self.operand_value(is_and, (lhs, l), (rhs, r), exp, span)
+    }
+
+    /// `check`, for what follows `l` in `l && …` (`is_and`) or `l || …`: after std's
+    /// `stdUsed(name) &&` as in its block (`lazy_std::enter_unnoted`).
+    fn after_and<T>(
+        &mut self,
+        is_and: bool,
+        l: &hir::Expr,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if !is_and {
+            return check(self);
+        }
+        let before = crate::body::lazy_std::enter_unnoted(self.cx, l);
+        let r = check(self);
+        crate::body::lazy_std::leave_unnoted(self.cx, before);
+        r
     }
 
     pub(super) fn logic_op(

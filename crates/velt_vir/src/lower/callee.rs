@@ -135,6 +135,13 @@ impl super::Cx<'_> {
     /// Indexes into `Program::impls` of the impls of `iface`, in program order (indexed once,
     /// since programs may hold thousands of impls of one interface).
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+        self.note_reader(super::kept::About::Impls(iface));
+        self.impls_for(iface)
+    }
+
+    /// [`Self::impls_of`] for what an implementation of a type the program hadn't before doesn't change
+    /// (kept_impls.rs): the lookup of a type's own, and what a save asks again by itself.
+    pub(super) fn impls_for(&mut self, iface: DefId) -> Rc<[u32]> {
         crate::lower::record::answer_as(
             "impls_of",
             iface,
