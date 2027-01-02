@@ -1,0 +1,11 @@
+// A function under such a name would be what JavaScript calls where it makes the object a text: a stop.
+function key(): string {
+  return "toString";
+}
+function main(): void {
+  const o: any = { a: 1 };
+  o.b = 2;
+  o[key()] = () => "mine";
+  console.log(`${o}`);
+}
+main();

@@ -1,0 +1,64 @@
+// An object made as an `any` takes a key that is known only when the program runs, as it takes one
+// written by name (#8399): `const o: any = {}; o[k] = 1`.
+// check: no leaks
+function key(s: string): string {
+  return s.slice(process.argv.length * 0);
+}
+
+const top: any = {};
+const k = ["a"][0];
+top[k] = 1;
+console.log(top.a, Object.keys(top).join(), JSON.stringify(top));
+
+function local(n: number): string {
+  const o: any = {};
+  o[key("n")] = n;
+  const any: any = key("any");
+  o[any] = [n];
+  const index = n + 7;
+  o[index] = "seven";
+  o[key("n")] += 1;
+  const put = (): void => {
+    o[key("in closure")] = null;
+  };
+  put();
+  return JSON.stringify(o) + " " + o[7] + " " + (key("n") in o) + " " + Object.keys(o).join();
+}
+console.log(local(0));
+console.log(local(1));
+
+// One made with properties.
+const some: any = { b: 1, c: "two" };
+some[key("z")] = 2;
+some[key("b")] = 3;
+some[key("gone")] = 4;
+delete some[key("gone")];
+const seen: string[] = [];
+for (const name in some) seen.push(name);
+console.log(JSON.stringify(some), seen.join(), some.z + some.b);
+
+// Through a type of its own, and as `unknown`.
+type Empty = {};
+const typed: Empty = {};
+const held: any = typed;
+held[key("t")] = true;
+const hidden: unknown = {};
+(hidden as any)[key("u")] = 1;
+console.log(JSON.stringify(typed), JSON.stringify(hidden));
+
+// In generic and in async code.
+function made<T>(v: T, name: string): any {
+  const o: any = {};
+  o[name] = v;
+  return o;
+}
+console.log(JSON.stringify(made(1, "n")), JSON.stringify(made("s", "t")), JSON.stringify(made([null], "list")));
+
+async function later(): Promise<any> {
+  const o: any = {};
+  await null;
+  o[key("late")] = 1;
+  return o;
+}
+
+later().then((o) => console.log(JSON.stringify(o)));

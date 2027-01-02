@@ -8,7 +8,7 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
-use super::array_views::ArrayTraps;
+use super::array_views::{of_originals, ArrayTraps};
 use super::promises::Walked;
 use super::read::{says_throws, Had};
 use super::renamed::LAST;
@@ -91,7 +91,7 @@ pub(super) struct Solver<'p, 't> {
     pub(super) calm: Vec<bool>,
     /// Does the program have std's `Proxy`?
     pub(super) proxies: bool,
-    /// And a handler that may have a trap (`has_trap`)?
+    /// And does it make one, or a view, which std's code reads for it?
     pub(super) trapped: bool,
     /// The proxies the program makes itself. (A module whose bodies aren't read here has to say so for
     /// them.)
@@ -285,7 +285,8 @@ impl<'p, 't> Solver<'p, 't> {
                         // view refuses. (Not of one an earlier pass found to throw.)
                         if sure {
                             let asked = match f.generics {
-                                0 => Source::Getter,
+                                // (What an original refuses of a view's write is an error.)
+                                0 if !of_originals(&f.name) => Source::Getter,
                                 _ => Source::View,
                             };
                             for s in &mut found {

@@ -267,7 +267,7 @@ export class Reflect {
     if (typeof key === "symbol" && target instanceof Record) {
       return target[RECORD_SYM_DELETE](key) as boolean;
     }
-    return anyDeletePlain(target, proxyKey(key));
+    return anyDeletePlain(target, key);
   }
 
   /**

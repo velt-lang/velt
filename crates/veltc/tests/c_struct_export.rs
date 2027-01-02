@@ -259,7 +259,7 @@ fn aapcs64_stack(ps: &[Vec<String>], apple: bool) -> Vec<String> {
     out
 }
 
-/// An export taking a struct has no WebAssembly form, as any export: an error, not a crash.
+/// An export taking a struct has no WebAssembly form: an error, not a crash.
 #[test]
 fn an_export_with_a_struct_is_an_error_on_webassembly() {
     let dir = test_dir::TestDir::new();

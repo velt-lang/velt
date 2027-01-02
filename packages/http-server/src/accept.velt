@@ -10,7 +10,7 @@ import { drained } from "velt/dev";
 import { delay } from "velt/time";
 import { H2Options, Http2 } from "./h2/options";
 import { admitted, LEAVES, TAKEN, tell } from "./connection_limit";
-import { connection, Limits } from "./http1/connection";
+import { connection, Limits, withSpares } from "./http1/connection";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 
@@ -227,6 +227,11 @@ export async function acceptOn<H extends Http2>(
     async (scope: TaskScope): Promise<void> => {
       let backoff: i64 = 0;
       let next: i64 = 0;
+      // What the connections started on each worker are given: each worker has buffers of its own.
+      const given: Limits[] = [];
+      for (let n: i64 = 0; n < (worker >= 0 && traffic == null ? 1 : workers); n++) {
+        given.push(withSpares(limits));
+      }
       while (!stopped.aborted) {
         try {
           const conn = await listener.accept();
@@ -248,22 +253,12 @@ export async function acceptOn<H extends Http2>(
             }
           }
           // Its task, which the scope waits for: nothing else awaits it.
+          const own = given[given.length > 1 ? (to as usize) : 0];
           const served =
             to == worker || workers == 1
-              ? startHere(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, http2, secure)
+              ? startHere(conn, handler, maxHead, maxBody, idle, own, stopped, h2, http2, secure)
               : spawn(
-                startThere(
-                  conn,
-                  handler,
-                  maxHead,
-                  maxBody,
-                  idle,
-                  limits,
-                  stopped,
-                  h2,
-                  http2,
-                  secure,
-                ),
+                startThere(conn, handler, maxHead, maxBody, idle, own, stopped, h2, http2, secure),
                 { worker: to },
               );
           next = next + 1 == workers ? 0 : next + 1;

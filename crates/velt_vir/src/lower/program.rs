@@ -3,7 +3,6 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Diagnostic;
-
 use velt_sema::hir::{self, DefId};
 
 use super::kept::grown::Grown;
@@ -60,6 +59,7 @@ impl<'h> Cx<'h> {
             entries: false,
             heap_hooks: false,
             heap_checks: false,
+            library: false,
             target: String::new(),
             cpu_checks: Default::default(),
             not_there: Default::default(),
@@ -127,6 +127,9 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             once_made: None,
+            used_in_place: None,
+            lists_asked: None,
+            list_writes_of: Default::default(),
             may_last: None,
             assigned_fields: None,
             fields_named: None,
@@ -164,6 +167,12 @@ impl<'h> Cx<'h> {
             debug_std: false,
             untracked: Default::default(),
             tracked_size: FxHashMap::default(),
+            clean_classes: FxHashMap::default(),
+            constant_classes: None,
+            constant_values: FxHashSet::default(),
+            values_asked: vec![],
+            deep_met: false,
+            lasting_words: FxHashMap::default(),
             kept_params: FxHashMap::default(),
             quiet: Default::default(),
             started_returns: Default::default(),

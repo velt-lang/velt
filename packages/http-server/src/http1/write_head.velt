@@ -60,7 +60,10 @@ export function writeHead(
     }
   }
   out.bytes(r.date.bytes);
-  if (!r.hasType && !noContent) {
+  const sized = !r.hasType && !noContent && custom == null && length >= 0;
+  if (sized) {
+    out.bytes(r.parts.sized[type]);
+  } else if (!r.hasType && !noContent) {
     out.bytes(r.parts.typeHead);
     if (custom != null) {
       out.text(custom);
@@ -73,7 +76,9 @@ export function writeHead(
     r.streaming = length < 0 || streamed;
     r.chunked = false;
   } else if (length >= 0) {
-    out.bytes(r.parts.lengthHead);
+    if (!sized) {
+      out.bytes(r.parts.lengthHead);
+    }
     out.number(r.headOnly && r.headLength >= 0 ? r.headLength : length);
     r.streaming = streamed;
     r.chunked = false;
