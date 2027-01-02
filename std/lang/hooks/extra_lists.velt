@@ -1,6 +1,10 @@
 // velt/lang/hooks (internal): the lists of an object's keys that its type lacks (extra_keys.velt's
 // `ExtraKeys`): where a key is in one, which is asked of an index once the list is long
 // (extra_index.velt), and the changes of a list that the index follows.
+//
+// What a program that only reads and writes such keys uses holds no list in a variable over a change:
+// each is given on as it is in `e`. A variable would own a share of it, so that lists of its type are
+// counted, which the program's lowering finds in the pass that reaches this code, and takes one more for.
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
@@ -9,10 +13,12 @@ import {
   forgotten,
   gapsOf,
   indexKept,
+  indexed,
   isGap,
-  keepIndex,
+  isShort,
   makeGap,
   nameIndexes,
+  putName,
   walked,
 } from "velt/lang/hooks/extra_index";
 import { ExtraKeys } from "velt/lang/hooks/extra_keys";
@@ -45,8 +51,14 @@ export function among(e: ExtraKeys, which: usize, key: string): i64 {
 /** `among` of an object that had a long list. */
 @cold
 function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
-  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
-  return list === null ? -1 : indexKept(e.at, which, list, key);
+  if (which === NAMES) {
+    return indexKept(e.at, which, e.names, key);
+  }
+  if (which === GONE) {
+    return indexKept(e.at, which, e.gone, key);
+  }
+  const order = e.order;
+  return order === null ? -1 : indexKept(e.at, which, order, key);
 }
 
 /**
@@ -55,19 +67,8 @@ function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
  */
 @inline("always")
 export function follows(e: ExtraKeys, which: usize) {
-  if (which === NAMES) {
-    if (!walked(e.names)) {
-      followsLong(e, which);
-    }
-  } else if (which === GONE) {
-    if (!walked(e.gone)) {
-      followsLong(e, which);
-    }
-  } else {
-    const order = e.order;
-    if (order !== null && !walked(order)) {
-      followsLong(e, which);
-    }
+  if (!isShort(listed(e, which))) {
+    followsLong(e, which);
   }
 }
 
@@ -80,16 +81,43 @@ export function forgets(e: ExtraKeys, which: usize) {
 /** `follows` of a long list. */
 @cold
 function followsLong(e: ExtraKeys, which: usize) {
-  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
-  if (list === null || walked(list)) {
+  const n = listed(e, which);
+  if (isShort(n)) {
     return;
   }
-  let at = e.at;
-  if (at === null) {
-    at = nameIndexes();
-    e.at = at;
+  if (e.at === null) {
+    e.at = nameIndexes();
   }
-  keepIndex(at, which, list);
+  for (let i = indexed(e.at, which, n); i < n; i++) {
+    const name = nameAt(e, which, i);
+    putName(e.at, which, name, i);
+  }
+}
+
+/** How long the list `which` of `e` is. */
+@inline("always")
+function listed(e: ExtraKeys, which: usize): usize {
+  if (which === NAMES) {
+    return e.names.length;
+  }
+  if (which === GONE) {
+    return e.gone.length;
+  }
+  const order = e.order;
+  return order === null ? 0 : order.length;
+}
+
+/** The name at place `i` of the list `which` of `e`, which has one there. */
+@inline("always")
+function nameAt(e: ExtraKeys, which: usize, i: usize): string {
+  if (which === NAMES) {
+    return e.names[i];
+  }
+  if (which === GONE) {
+    return e.gone[i];
+  }
+  const order = e.order;
+  return order === null ? "" : order[i];
 }
 
 /** The key `key` is none of `e`'s any more, nor one the source tells of. */

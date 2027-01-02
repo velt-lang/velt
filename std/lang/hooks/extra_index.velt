@@ -73,7 +73,13 @@ export function indexFor(many: bool): i64[][] | null {
 /** Is `names` short enough to walk? Then it needs no index. */
 @inline("always")
 export function walked(names: string[]): bool {
-  return names.length <= WALKED;
+  return isShort(names.length);
+}
+
+/** `walked` of a list of `n` names. */
+@inline("always")
+export function isShort(n: usize): bool {
+  return n <= WALKED;
 }
 
 /**
@@ -81,11 +87,8 @@ export function walked(names: string[]): bool {
  * the names of the long list (`keepIndex`), else by a walk.
  */
 export function indexKept(all: i64[][] | null, which: usize, names: string[], key: string): i64 {
-  if (all !== null && !walked(names)) {
-    const ix = all[which];
-    if (ix[COUNT] == (names.length as i64)) {
-      return found(all, which, names, key);
-    }
+  if (all !== null && !walked(names) && all[which][COUNT] == (names.length as i64)) {
+    return found(all[which], all[LISTS + which], names, key);
   }
   return indexIn(names, key);
 }
@@ -102,17 +105,16 @@ export function indexWith(ix: i64[][] | null, names: string[], key: string): i64
 /** `indexWith` of a long list. */
 function indexMade(ix: i64[][], names: string[], key: string): i64 {
   keepIndex(ix, 0, names);
-  return found(ix, 0, names, key);
+  return found(ix[0], ix[LISTS], names, key);
 }
 
-/** The index of `key` in `names`, the list `which`, all of which `all` has, or -1. */
-function found(all: i64[][], which: usize, names: string[], key: string): i64 {
-  const ix = all[which];
+/** The index of `key` in `names`, all of which the index `ix` has, or -1. `gaps`: the list's. */
+function found(ix: i64[], gaps: i64[], names: string[], key: string): i64 {
   const mask = (ix.length as i64) - SLOTS - 1;
   let h = (strHashBySecret(key, ix[SECRET] as u64) & (mask as u64)) as i64;
   while (ix[SLOTS + h] != 0) {
     const at = ix[SLOTS + h] - 1;
-    if (names[at] === key && !isGap(all, which, at as usize)) {
+    if (names[at] === key && !gapAt(gaps, at as usize)) {
       return at;
     }
     h = (h + 1) & mask;
@@ -120,17 +122,27 @@ function found(all: i64[][], which: usize, names: string[], key: string): i64 {
   return -1;
 }
 
-/**
- * The index of the list `which`, which is `names`, has those added at its end since, in slots at most
- * half full.
- */
-export function keepIndex(all: i64[][], which: usize, names: string[]) {
-  const ix = all[which];
-  const n = names.length as i64;
-  if (ix[COUNT] == n) {
-    return;
+/** The index of the list `which`, which is `names`, has those added at its end since. */
+function keepIndex(all: i64[][], which: usize, names: string[]) {
+  const n = names.length;
+  for (let i = indexed(all, which, n); i < n; i++) {
+    putName(all, which, names[i], i);
   }
-  if ((ix.length as i64) - SLOTS < 2 * n || ix[COUNT] > n) {
+}
+
+/**
+ * The index of the list `which`, which has `n` names now, is to have all of them: the first place it has
+ * not, whose name and those of the places after it the caller gives it with `putName`. Its slots are at
+ * most half full then.
+ */
+export function indexed(all: i64[][], which: usize, n: usize): usize {
+  return counted(all[which], n as i64);
+}
+
+/** `indexed` of the index `ix`. */
+function counted(ix: i64[], n: i64): usize {
+  let from = ix[COUNT];
+  if (from != n && ((ix.length as i64) - SLOTS < 2 * n || from > n)) {
     let size: i64 = 128;
     while (size < 4 * n) {
       size *= 2;
@@ -145,20 +157,28 @@ export function keepIndex(all: i64[][], which: usize, names: string[]) {
     for (let k: i64 = 0; k < size; k++) {
       ix.push(0);
     }
-  }
-  const mask = (ix.length as i64) - SLOTS - 1;
-  for (let i = ix[COUNT]; i < n; i++) {
-    if (isGap(all, which, i as usize)) {
-      continue;
-    }
-    let h = (strHashBySecret(names[i], ix[SECRET] as u64) & (mask as u64)) as i64;
-    // A name that is there twice is found where it is first, as a walk finds it.
-    while (ix[SLOTS + h] != 0) {
-      h = (h + 1) & mask;
-    }
-    ix[SLOTS + h] = i + 1;
+    from = 0;
   }
   ix[COUNT] = n;
+  return from as usize;
+}
+
+/** The name `name`, at place `i` of the list `which`, is in its index, unless the place is a gap. */
+export function putName(all: i64[][], which: usize, name: string, i: usize) {
+  if (!gapAt(all[LISTS + which], i)) {
+    placed(all[which], name, i as i64);
+  }
+}
+
+/** The name `name`, at place `i` of its list, takes a slot of the index `ix`. */
+function placed(ix: i64[], name: string, i: i64) {
+  const mask = (ix.length as i64) - SLOTS - 1;
+  let h = (strHashBySecret(name, ix[SECRET] as u64) & (mask as u64)) as i64;
+  // A name that is there twice is found where it is first, as a walk finds it.
+  while (ix[SLOTS + h] != 0) {
+    h = (h + 1) & mask;
+  }
+  ix[SLOTS + h] = i + 1;
 }
 
 /** The list `which` was changed otherwise than at its end: its index starts anew, and it has no gaps. */
