@@ -256,7 +256,11 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return;
         };
-        if self.cx.adt_def(d).fields[index as usize].name == CALL_FIELD {
+        // An element of a union of tuples is read so too: such a union is an enum, and holds no function's.
+        let hir::Def::Adt(def) = self.cx.hir.def(d) else {
+            return;
+        };
+        if def.fields[index as usize].name == CALL_FIELD {
             self.cx.facts.bared_fns.insert(t);
         }
     }
