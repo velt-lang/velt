@@ -9,7 +9,7 @@ use super::any_text::text_site_arg;
 use crate::body::FnCx;
 use crate::body::Want;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId};
-use crate::hook_calls::{self as hooks, ty};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The call as it is written: its callee, as a `TypeError` names it, and where.
 struct Join<'a> {
