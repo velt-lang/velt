@@ -1,0 +1,11 @@
+// A library whose generated code calls `Object.create(null)`, tests a key with `in` and reads a
+// `constructor` (gen.velt).
+
+/** A new `T`, a record, without a prototype. */
+export declare generated("./gen") function make<T>(): T;
+
+/** Does function `f` have the property `onlyHere`? */
+export declare generated("./gen") function marked<T>(f: T): boolean;
+
+/** The name of the constructor of `v`. */
+export declare generated("./gen") function named<T>(v: T): string;
