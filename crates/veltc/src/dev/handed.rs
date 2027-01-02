@@ -50,7 +50,7 @@ pub struct Handed {
     pub files: Vec<ReadFile>,
     /// The program's own files among them, by which an edit is told from another.
     pub own: Vec<PathBuf>,
-    /// What its generators and the constants of C headers read (`driver::Session::generator_inputs`).
+    /// What its generators and the constants of C headers read (`driver::Session::read_by_generators`).
     pub generators: Vec<String>,
     /// The C libraries its functions name (`driver::Session::c_libs`), which its process loads itself.
     pub c_libs: Vec<String>,

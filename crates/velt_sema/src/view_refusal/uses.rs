@@ -61,7 +61,39 @@ impl Uses {
     }
 }
 
+/// What an expression does that a view could tell from a copy ([`Ctx::note_does`]).
+pub(super) enum Does {
+    /// It makes a value of the type an `any` that stays one.
+    Place(TyId),
+    Write(Write),
+    /// It fills the new object of a spread (`spread_posts.rs`): no view is it.
+    Fill(Write),
+}
+
 impl Ctx<'_> {
+    /// Tells `note` what `e`, met before its parts, does, in a function with `locals`. `spent`: what was made
+    /// an `any` for one use alone, of those met so far.
+    pub(super) fn note_does(
+        &self,
+        e: &Expr,
+        locals: &[LocalDef],
+        spent: &mut FxHashSet<*const Expr>,
+        note: &mut impl FnMut(Does),
+    ) {
+        // The outermost comes first.
+        spent.extend(writes::spent_dynamics(e).map(|x| x as *const Expr));
+        if let E::ToDyn { expr, .. } = &e.kind {
+            if !spent.contains(&(e as *const Expr)) {
+                note(Does::Place(expr.ty));
+            }
+        }
+        match self.field_write(e, locals) {
+            Some(Ok(w)) => note(Does::Write(w)),
+            Some(Err(w)) => note(Does::Fill(w)),
+            None => {}
+        }
+    }
+
     /// What the program's own code does (module docs).
     pub(super) fn view_uses(&mut self) -> Uses {
         let mut out = Uses::default();
@@ -70,29 +102,23 @@ impl Ctx<'_> {
             let setters = self.object_impls.assign_setters.clone();
             out.to_any = crate::any_iface_sites::held_types_but(self, &setters);
         }
-        // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
         let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
         let mut spent: FxHashSet<*const Expr> = FxHashSet::default();
         let mut scan = |e: &Expr, locals: &[LocalDef]| {
-            // The outermost comes first.
-            spent.extend(writes::spent_dynamics(e).map(|x| x as *const Expr));
-            if let E::ToDyn { expr, .. } = &e.kind {
-                if !spent.contains(&(e as *const Expr)) && !out.placed.contains(&expr.ty) {
-                    out.placed.push(expr.ty);
+            self.note_does(e, locals, &mut spent, &mut |does| match does {
+                Does::Place(t) => {
+                    if !out.placed.contains(&t) {
+                        out.placed.push(t);
+                    }
                 }
-            }
-            match self.field_write(e, locals) {
-                Some(Ok(w)) => {
+                Does::Write(w) => {
                     out.names.insert(w.name.clone());
                     if w.at.is_none_or(|t| self.is_object_type(t)) {
                         out.writes.push(w);
                     }
                 }
-                Some(Err(w)) => {
-                    fresh.insert((w.at, w.name));
-                }
-                None => {}
-            }
+                Does::Fill(w) => _ = fresh.insert((w.at, w.name)),
+            });
         };
         // None of std's unit: reading a definition of it decodes it.
         for d in self.defs_past_std_unit(Question::Pass) {
