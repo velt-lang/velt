@@ -1,15 +1,13 @@
-// velt/ffi (internal): where the calling thread's `errno` is with glibc and musl:
-// `__errno_location()` (`#errno-location`, errno.velt).
+// velt/ffi (internal): where the calling thread's `errno` is on Linux and Android
+// (`#errno-location`, errno.velt): each C library's function is `#c-library`'s.
 
+import { errnoAddress } from "#c-library";
 import { Ptr } from "velt/ffi/ptr";
 import { inline } from "velt/lang/intrinsics";
 
-declare c("c") function __errno_location(): Ptr<i32>;
-
 /** The address of the calling thread's `errno`. */
 export function errnoLocation(): Ptr<i32> | null {
-  // SAFETY: `__errno_location` takes nothing and returns the address of this thread's `errno`.
-  return unsafe { __errno_location() };
+  return errnoAddress();
 }
 
 /** The value of `errno` as std reads it: this C library's own number, unchanged. */

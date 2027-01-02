@@ -5,7 +5,7 @@
 import { CommandSpec } from "velt/process/child/spec";
 import { envPairs } from "#env-sys";
 
-import { DEFAULT_PATH, errno, exists, LONG_ENTRY_TRIES_CWD, PATH_MAX } from "#spawn-open";
+import { DEFAULT_PATH, errno, exists, LONG_ENTRY_TRIES_CWD, PATH_MAX, unfit } from "#spawn-open";
 import { strByteLen } from "velt/lang/intrinsics";
 
 const ENOENT: i32 = 2;
@@ -83,11 +83,12 @@ export function candidates(program: string, path: string): string[] {
  * about as much as a started one on macOS (the kernel makes the process first), and a program
  * found late in `PATH` fails at every entry before. The check uses the effective ids, as the
  * kernel's exec does (a setuid program). Relative candidates resolve in the child's working
- * directory, after its chdir: always tried.
+ * directory (`cwd`, an address too, 0 for this process's), after its chdir: always tried. Where the OS
+ * doesn't say why a program could not be started, that is asked here too (`unfit`).
  */
-export function absent(path: string, file: usize): i32 {
+export function absent(path: string, file: usize, cwd: usize): i32 {
   if (!path.startsWith("/") || exists(file) === 0) {
-    return 0;
+    return unfit(file, cwd);
   }
   const e = errno();
   return e === ENOENT || e === ENOTDIR ? e : 0;
