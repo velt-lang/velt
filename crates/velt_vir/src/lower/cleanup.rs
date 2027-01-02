@@ -43,8 +43,9 @@ pub(super) struct Pads {
     /// The block calling `velt_eh_resume`, once built.
     resume: Option<BlockId>,
     /// In a poll or resume function: the block marking the state machine finished before the
-    /// resume, once built.
-    machine_resume: Option<BlockId>,
+    /// resume, once built, and the one of the release of its context frame (`context_release`),
+    /// which doesn't release the frame again.
+    machine_resume: [Option<BlockId>; 2],
     /// While a pad is lowered: its calls get no unwind edge.
     inside: bool,
     /// What the frame owns outside the scopes while a drop is emitted, innermost: the entries
@@ -231,7 +232,8 @@ impl FnLower<'_, '_> {
     /// the state drops it as a finished one, which does nothing; a later `next()` of a
     /// generator is done.
     fn machine_resume_block(&mut self) -> BlockId {
-        if let Some(b) = self.pads.machine_resume {
+        let releasing = usize::from(self.context_releasing());
+        if let Some(b) = self.pads.machine_resume[releasing] {
             return b;
         }
         let resume = self.resume_block();
@@ -241,7 +243,7 @@ impl FnLower<'_, '_> {
         self.context_unwound();
         self.mark_unwound();
         self.goto(resume);
-        self.pads.machine_resume = Some(b);
+        self.pads.machine_resume[releasing] = Some(b);
         b
     }
 

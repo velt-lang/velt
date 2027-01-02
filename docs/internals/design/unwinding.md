@@ -329,7 +329,9 @@ spill pass chooses what goes into the state, so a pad drops what the open scopes
 lives: the frame's temporaries and the values the state holds across suspensions alike. Every
 call that may unwind gets a pad, also where the frame owns nothing, and the pads set the state's
 tag to finished (`DONE`) before the resume. The frame holding the state then drops it as a
-finished one, which does nothing.
+finished one, which does nothing. The release of the state's async context, where the machine ends,
+comes after all other drops on a block that several exits share: its pad drops nothing and only
+marks the tag (`context_release`, async_fn/context.rs).
 
 A poll that unwinds through a call without a pad (an extern's) runs none of this, and the tag of
 its last suspension would name values the poll may have moved since. So in a program that
