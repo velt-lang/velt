@@ -8,9 +8,6 @@
 import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
 import { anySort } from "./any_array_sort";
 import { arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
-import { IteratorCursor } from "velt/lang/map/cursor";
-import { MapPlace } from "velt/lang/map/place";
-import { MapWalk } from "velt/lang/map/walk";
 
 /** The elements of `a` as `any`, in a list of their own. */
 function copied<T>(a: T[]): any[] {
@@ -105,71 +102,27 @@ export function anyArr_with<T>(a: T[], args: any[]): any throws RangeError {
   return out;
 }
 
-/**
- * What an iterator of an array held as `any` reads it through, as it goes: the place's `pos` is the
- * next index to look at, `at` the one it is at. The iterator is a `MapIterator`, which a loop, a
- * spread and `Array.from` through `any` know; only its printed name differs from Node's.
- */
-class AnyArrayWalk<T> implements MapWalk<any> {
-  private items: T[];
-  private keys: bool;
-  private elements: bool;
-
-  constructor(items: T[], keys: bool, elements: bool) {
-    this.items = items;
-    this.keys = keys;
-    this.elements = elements;
-  }
-
-  advance(c: IteratorCursor): bool {
-    const i = c.place.pos;
-    if (i >= this.items.length) {
-      return false;
-    }
-    c.place = { ...c.place, at: i, pos: i + 1 };
-    return true;
-  }
-
-  read(c: IteratorCursor): any {
-    const i = c.place.at;
-    if (!this.elements) {
-      return i as number;
-    }
-    const e: any = i < this.items.length ? this.items[i] : undefined;
-    if (!this.keys) {
-      return e;
-    }
-    const pair: any[] = [i as number, e];
-    return pair;
-  }
-
-  rest(c: IteratorCursor): any[] {
-    const out: any[] = [];
-    while (this.advance(c)) {
-      out.push(this.read(c));
-    }
-    return out;
-  }
-
-  pairs(): bool {
-    return this.keys && this.elements;
-  }
-}
-
-/** The iterator over `a`: its indexes (`keys`), its elements, or both as pairs. */
-function walking<T>(a: T[], keys: bool, elements: bool): any {
-  const place: MapPlace = { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false };
-  return new MapIterator<any>(new AnyArrayWalk<T>(a, keys, elements), { place: place });
-}
+// The iterators are the array of what is there at the call, as those of a typed array kept as a
+// value are: an object that reads the array as it goes would hold an `any[]`, so the program would
+// have to look for cycles through it, a tenth more code for a small one that only walks a `Map`.
 
 export function anyArr_keys<T>(a: T[], args: any[]): any {
-  return walking(a, true, false);
+  const out: any[] = [];
+  for (let i: usize = 0; i < a.length; i++) {
+    out.push(i as number);
+  }
+  return out;
 }
 
 export function anyArr_values<T>(a: T[], args: any[]): any {
-  return walking(a, false, true);
+  return copied(a);
 }
 
 export function anyArr_entries<T>(a: T[], args: any[]): any {
-  return walking(a, true, true);
+  const out: any[] = [];
+  for (let i: usize = 0; i < a.length; i++) {
+    const pair: any[] = [i as number, a[i]];
+    out.push(pair);
+  }
+  return out;
 }

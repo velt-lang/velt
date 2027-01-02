@@ -238,9 +238,9 @@ macro_rules! with_any_method_hooks {
             any_arr_to_sorted => lang_hooks_any_array_more, "anyArr_toSorted", sig(<A>(&[A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_to_spliced => lang_hooks_any_array_more, "anyArr_toSpliced", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_with => lang_hooks_any_array_more, "anyArr_with", sig(<A>(&[A], &[any]) -> any throws RangeError), lowered, method(Arr);
-            any_arr_keys => lang_hooks_any_array_more, "anyArr_keys", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_values => lang_hooks_any_array_more, "anyArr_values", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_entries => lang_hooks_any_array_more, "anyArr_entries", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_keys => lang_hooks_any_array_more, "anyArr_keys", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_values => lang_hooks_any_array_more, "anyArr_values", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_entries => lang_hooks_any_array_more, "anyArr_entries", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_bytes_to_string => lang_hooks_any_array_methods, "anyBytes_toString", sig((move [u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             any_bytes_write => lang_hooks_any_array_methods, "anyBytes_write", sig((&mut [u8], &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Bytes);
             any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);

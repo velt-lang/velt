@@ -41,16 +41,11 @@ for (const [i, x] of ns.entries()) {
   console.log(i, x);
 }
 console.log([...ns.keys()], [...ns.values()].length);
-const it = ns.values();
-console.log(it.next(), it.next().value, [...it], it.next());
-// An iterator reads the list as it goes.
-const grown: any = ["a"];
-const walk = grown.entries();
-console.log(walk.next().value);
-grown.push("b");
-console.log(walk.next().value, walk.next().done);
-grown.push("c");
-console.log(walk.next().done);
+// A `Map`'s go on reading it as they go.
+const ages: any = new Map<string, number>([["a", 1]]);
+const names = ages.keys();
+ages.set("b", 2);
+console.log([...names], [...ages.entries()].length, ages.values().next().value);
 
 class Point {
   constructor(public x: number) {}
