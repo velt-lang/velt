@@ -1,18 +1,24 @@
 // velt/lang/hooks (internal): a place in the source as the compiler writes it, `path:line:col`.
 
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+import {
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+} from "velt/lang/intrinsics";
+import { writeStrCold } from "./stdout";
 
 const COLON: u8 = 58;
 const ZERO: u8 = 48;
 const NINE: u8 = 57;
 
 /**
- * `site` without its last `:` and the digits after it: `path:line`, what Node names. As it is when
- * it doesn't end so. By its bytes, all of these being ASCII: every program that awaits holds this,
- * and `lastIndexOf` would bring the whole text search into it (#7066).
+ * How much of `site` its column is: the last `:` and the digits after it, as many units as bytes, all
+ * of them ASCII; 0 when it doesn't end so, or has nothing before. By its bytes: every program that
+ * awaits holds this, and `lastIndexOf` would bring the whole text search into it (#7066).
  */
-export function withoutColumn(site: string): string {
+export function columnLength(site: string): u64 {
   const end = strByteLen(site) as u64;
   let at = end;
   while (at > 0) {
@@ -22,9 +28,18 @@ export function withoutColumn(site: string): string {
     }
     at--;
   }
-  // A digit, the colon, and something before it.
-  if (at === end || at < 2 || strByteAt(site, at - 1) !== COLON) {
-    return site;
-  }
-  return byteSlice(site, 0, at - 1, UNCOUNTED);
+  return at === end || at < 2 || strByteAt(site, at - 1) !== COLON ? 0 : end - (at - 1);
+}
+
+/**
+ * Writes `site` to `stream` without its column: `path:line`, what Node names. Not a copy of that
+ * part, which would bring std's string building.
+ */
+export function writeWithoutColumn(stream: u32, site: string): void {
+  const left = columnLength(site);
+  const units = (strLen(site) as u64) - left;
+  const bytes = (strByteLen(site) as u64) - left;
+  // A view of bytes that are `site`'s, which is here until the write is done (a short one's are in
+  // the value itself).
+  writeStrCold(stream, strBorrowedWords(strDataAddress(site) as u64, (units << 32) | bytes));
 }

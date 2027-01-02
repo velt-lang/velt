@@ -17,7 +17,8 @@
 // - MARK marks what still has references, and what that reaches, as live;
 // - PICK makes a list of the rest, the candidates;
 // - LINK joins the candidates that refer to each other into groups;
-// - GROUPS checks and frees one group per step.
+// - GROUPS checks and frees one group per step;
+// - CELLS, over the program's set of captured variables alone (cycles_kept.velt), lets go of what is none.
 //
 // While a search is under way a slot's count (`slotRefs`) holds a note: `NEW` in the slot of an
 // object that joined since (it takes no part), `ONE` plus the references left, `GROUPED` plus the
@@ -30,7 +31,7 @@
 
 import { addressCall3, fnAddress } from "velt/lang/intrinsics";
 import { alloc, ld, ld64, st, vat, vecPop, vlen, vpush, vset } from "./weak_mem";
-import { BLOCK, D_TRACE, descOf, sortTable } from "./cycles_table";
+import { BLOCK, D_TRACE, descOf, isCell, sortTable } from "./cycles_table";
 import { blockGroup, blockHeld, blockLess, dropBlocks, traceBlocks } from "./cycles_blocks";
 import { group, visitMark } from "./cycles_group";
 import { noteCollection } from "./cycles_stats";
@@ -65,6 +66,7 @@ const MARK: usize = 2;
 const PICK: usize = 3;
 const LINK: usize = 4;
 const GROUPS: usize = 5;
+const CELLS: usize = 6;
 
 /** The objects one step looks at. */
 const BATCH: usize = 64;
@@ -124,7 +126,12 @@ function advance(set: usize, r: usize): bool {
     return true;
   }
   if (phase === GROUPS) {
-    return groups(set, r);
+    const more = groups(set, r);
+    if (more || ld(set + ts.TS_CELLS) === 0) {
+      return more;
+    }
+    rewind(set, r, CELLS);
+    return true;
   }
   for (let k: usize = 0; k < BATCH; k++) {
     if (phase === MARK && vlen(ld(r + R_STACK)) !== 0) {
@@ -133,6 +140,9 @@ function advance(set: usize, r: usize): bool {
     }
     const s = next(set, r);
     if (s === 0) {
+      if (phase === CELLS) {
+        return false;
+      }
       endPass(set, r, phase);
       return true;
     }
@@ -163,6 +173,14 @@ function next(set: usize, r: usize): usize {
 function look(r: usize, s: usize, phase: usize): void {
   if (phase === COMPACT) {
     moveDown(r, s);
+    return;
+  }
+  if (phase === CELLS) {
+    // The search made it join; it joins a task's set at its next release, as ever.
+    if (!isCell(ts.slotDesc(s))) {
+      ts.leave(ts.slotObject(s));
+      st(r + R_HELD, ld(r + R_HELD) - 1);
+    }
     return;
   }
   const v = ts.slotRefs(s);

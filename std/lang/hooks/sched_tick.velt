@@ -9,7 +9,7 @@ import * as end from "./sched_end";
 import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
-import { modeOf } from "./sched_mode";
+import { modeOf, SEVERAL } from "./sched_mode";
 import * as hr from "./sched_node_handed";
 import * as out from "#sched-output";
 import * as pk from "./sched_park";
@@ -128,10 +128,10 @@ function ioTick(e: usize, b: usize, round: bool): void {
   if (stdUsed("handedRejections")) {
     hr.boundary();
   }
-  if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+  if (SEVERAL && m.load(e + t.E_SLEEP_ASKS) !== 0) {
     mv.serve(e);
   }
-  const offered = m.load(e + t.E_OFFER);
+  const offered = SEVERAL ? m.load(e + t.E_OFFER) : 0;
   if (offered !== 0) {
     // Untaken while this worker is busy (sched_spread.velt `reclaim`).
     sp.reclaim(e, offered);

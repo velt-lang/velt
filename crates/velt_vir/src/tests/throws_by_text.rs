@@ -36,10 +36,11 @@ fn a_text_throws_by_the_parts_of_its_type() {
         found.sort();
         found
     };
-    for name in ["maybe", "either", "list", "nested", "joined", "date"] {
+    for name in ["maybe", "either", "list", "nested", "joined"] {
         assert!(throws(name).iter().all(|f| !f.1), "{:?}", throws(name));
     }
-    for name in ["one", "some", "anything", "joinedLoud", "show"] {
+    // (`date`: the `RangeError` of an invalid date leaves the function.)
+    for name in ["one", "some", "anything", "joinedLoud", "show", "date"] {
         assert!(throws(name).iter().all(|f| f.1), "{:?}", throws(name));
     }
 }

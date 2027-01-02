@@ -228,6 +228,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         OF_ANY,
     ),
     (
+        "array_view/past.rs",
+        "view_call",
+        ".route_error(",
+        Scan("fn viewed_array"),
+    ),
+    (
         "array_view_ops.rs",
         "view_sort_branch",
         ".emit_thrown(",

@@ -14,6 +14,7 @@ import {
   hookCall,
   inline,
   noInline,
+  noteStdUse,
 } from "velt/lang/intrinsics";
 import { writeStr } from "./stdout";
 // The end of a panic (`panicExit`), which every program may reach: loaded with this module.
@@ -155,6 +156,16 @@ export function processWrite(stream: u32, s: string): bool {
  */
 export function processEnv(name: string): string | undefined {
   return hookCall("process_env_read", name);
+}
+
+/**
+ * `process.env[name]` of the program (velt_sema `process.rs`), whose answer is `envAll()`'s: a page
+ * may give a module variables of its own, which std's own settings don't ask for
+ * (std/process/env_js.velt).
+ */
+export function programEnv(name: string): string | undefined {
+  noteStdUse("environment");
+  return processEnv(name);
 }
 
 /**

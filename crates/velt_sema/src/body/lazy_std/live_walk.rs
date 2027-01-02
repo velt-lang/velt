@@ -426,10 +426,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.texts.extend([ty.f64, ty.i64, ty.u64]);
         }
         E::Call {
-            callee: Callee::Intrinsic(I::Print | I::PrintErr),
+            callee: Callee::Intrinsic(i @ (I::Print | I::PrintErr)),
             args,
         } => {
-            let (float, glued) = super::super::number_text::printed(ty, args);
+            let err = matches!(i, I::PrintErr);
+            let (float, glued) = super::super::number_text::printed(ty, args, err);
             w.prints_float |= float;
             w.hidden |= literal_has_o(args);
             w.prints.extend(glued.iter().map(|&t| (t, false)));
