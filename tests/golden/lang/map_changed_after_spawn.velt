@@ -1,0 +1,313 @@
+// A `Map` or a `Set` changed after a `spawn` that gave a task a copy of it: the task goes on with what was in it. The
+// compiler warns where the task is certain to read it after it waited: it may still miss nothing, where
+// the entry was there before or the task looks at another one. Without a word: a change before the `spawn`
+// or after the task is done, one taken back, a part the task doesn't read, an entry that isn't known to be
+// the one it asks for, and a `shared` one.
+function nap(ms: number): Promise<void> {
+  return new Promise<void>((r) => {
+    setTimeout(r, ms);
+  });
+}
+
+function total(m: Map<string, number>): number {
+  let n = 0;
+  for (const [_, v] of m) {
+    n += v;
+  }
+  return n;
+}
+
+async function size(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return m.size;
+  });
+  m.set("a", 1);
+  console.log("size", await t, m.size);
+}
+
+async function get(): Promise<void> {
+  const m = new Map<string, number>([["a", 0]]);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.get("a");
+  });
+  m.set("a", 1);
+  console.log("get", await t, m.get("a"));
+}
+
+async function two(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return [...m.keys()].join();
+  });
+  m.set("a", 1);
+  m.set("b", 2);
+  console.log("two", await t, [...m.keys()].join());
+}
+
+async function inALoop(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return m.size;
+  });
+  for (let i = 0; i < 3; i++) {
+    m.set(`k${i}`, i);
+  }
+  console.log("inALoop", await t, m.size);
+}
+
+async function removed(): Promise<void> {
+  const m = new Map<string, number>([["a", 1]]);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.has("a");
+  });
+  m.delete("a");
+  console.log("removed", await t, m.has("a"));
+}
+
+async function cleared(): Promise<void> {
+  const m = new Map<string, number>([["a", 1]]);
+  const t = spawn(async () => {
+    await nap(1);
+    return total(m);
+  });
+  m.clear();
+  console.log("cleared", await t, total(m));
+}
+
+async function added(): Promise<void> {
+  const m = new Set<number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return [...m].join();
+  });
+  m.add(4);
+  console.log("added", await t, [...m].join());
+}
+
+async function ofAnObject(): Promise<void> {
+  const o = { m: new Map<string, number>(), n: 1 };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.m.size;
+  });
+  o.m.set("a", 1);
+  console.log("ofAnObject", await t, o.m.size);
+}
+
+async function throughAFunction(): Promise<void> {
+  const m = new Map<string, number>();
+  const count = () => m.size;
+  const t = spawn(async () => {
+    await nap(1);
+    return count();
+  });
+  m.set("a", 1);
+  console.log("throughAFunction", await t, count());
+}
+
+async function walked(): Promise<void> {
+  const m = new Map<string, number>([["a", 1]]);
+  const t = spawn(async () => {
+    await nap(1);
+    let n = 0;
+    m.forEach((v) => {
+      n += v;
+    });
+    return n;
+  });
+  m.set("b", 2);
+  console.log("walked", await t, total(m));
+}
+
+async function given(m: Map<string, number>): Promise<number> {
+  await nap(1);
+  return m.size;
+}
+
+async function toACall(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(given(m));
+  m.set("a", 1);
+  console.log("toACall", await t, m.size);
+}
+
+function first(m: Map<string, number>): number {
+  return m.get("a") ?? 0;
+}
+
+async function oneConst(): Promise<void> {
+  const m = new Map<string, number>();
+  const key = `k${m.size}`;
+  const t = spawn(async () => {
+    await nap(1);
+    return m.has(key);
+  });
+  m.set(key, 1);
+  console.log("oneConst", await t, m.has(key));
+}
+
+async function oneOfTwo(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return m.get("a");
+  });
+  m.set("b", 1);
+  m.set("a", 2);
+  console.log("oneOfTwo", await t, m.get("a"));
+}
+
+async function throughACall(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return first(m);
+  });
+  m.set("a", 1);
+  console.log("throughACall", await t, first(m));
+}
+
+// Nothing is lost in these.
+async function before(): Promise<void> {
+  const m = new Map<string, number>();
+  m.set("a", 1);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.size;
+  });
+  console.log("before", await t, m.size);
+}
+
+async function otherPart(): Promise<void> {
+  const o = { m: new Map<string, number>(), n: 1 };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.n;
+  });
+  o.m.set("a", 1);
+  console.log("otherPart", await t, o.n);
+}
+
+async function takenBack(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return m.size;
+  });
+  m.set("a", 1);
+  m.delete("a");
+  console.log("takenBack", await t, m.size);
+}
+
+async function oneForAll(): Promise<void> {
+  const m = shared(new Mutex(new Map<string, number>()));
+  const t = spawn(async () => {
+    await nap(1);
+    return m.with((v) => v.size);
+  });
+  m.with((v) => {
+    v.set("a", 1);
+  });
+  console.log("oneForAll", await t, m.with((v) => v.size));
+}
+
+async function afterIt(): Promise<void> {
+  const m = new Map<string, number>();
+  const t = spawn(async () => {
+    await nap(1);
+    return m.size;
+  });
+  console.log("afterIt", await t, m.size);
+  m.set("a", 1);
+  console.log("afterIt", m.size);
+}
+
+async function another(): Promise<void> {
+  const m = new Map<string, number>([["a", 1]]);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.get("a");
+  });
+  m.set("b", 2);
+  console.log("another", await t, m.get("a"));
+}
+
+async function anotherOne(): Promise<void> {
+  const m = new Map<string, number>([["a", 1]]);
+  const t = spawn(async () => {
+    await nap(1);
+    return first(m);
+  });
+  m.set("b", 2);
+  console.log("anotherOne", await t, first(m));
+}
+
+async function anotherOfASet(): Promise<void> {
+  const s = new Set<string>(["a"]);
+  const t = spawn(async () => {
+    await nap(1);
+    return s.has("a");
+  });
+  s.add("b");
+  console.log("anotherOfASet", await t, s.has("a"));
+}
+
+async function anotherGone(): Promise<void> {
+  const m = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.has("a");
+  });
+  m.delete("b");
+  console.log("anotherGone", await t, m.has("a"));
+}
+
+async function otherConst(): Promise<void> {
+  const m = new Map<string, number>([["k2", 1]]);
+  const one = `k${m.size}`;
+  const two = `k${m.size + 1}`;
+  const t = spawn(async () => {
+    await nap(1);
+    return m.get(two);
+  });
+  m.set(one, 2);
+  console.log("otherConst", await t, m.get(two));
+}
+
+async function main() {
+  await size();
+  await get();
+  await two();
+  await inALoop();
+  await removed();
+  await cleared();
+  await added();
+  await ofAnObject();
+  await throughAFunction();
+  await walked();
+  await toACall();
+  await oneConst();
+  await oneOfTwo();
+  await throughACall();
+  await before();
+  await otherPart();
+  await takenBack();
+  await oneForAll();
+  await afterIt();
+  await another();
+  await anotherOne();
+  await anotherOfASet();
+  await anotherGone();
+  await otherConst();
+}
+
+await main();

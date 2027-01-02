@@ -12,12 +12,14 @@ use crate::hir::{
 };
 
 use super::super::changes::in_library;
-use super::flow::{meet, Flow, Part};
+use super::flow::{meet, At, Flow, Part};
+use super::keys::Key;
+use super::Whose;
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
 /// How many there are.
-const LENGTH: &str = "length";
+pub(super) const LENGTH: &str = "length";
 
 /// A function's parameter, or a closure's capture, a value goes into.
 pub(super) type Into = (DefId, LocalId);
@@ -159,6 +161,9 @@ pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
     changes: FxHashMap<Into, Vec<Part>>,
+    entries: FxHashMap<(Into, Vec<String>, Key), bool>,
+    /// The values asked about in [`calls`](Self::calls), one in another.
+    calling: Vec<Into>,
 }
 
 impl Touched {
@@ -210,6 +215,50 @@ impl Touched {
         let c = c.unwrap_or_default();
         self.changes.insert(into, c.clone());
         c
+    }
+
+    /// Is `into` certain to read what the `Map` or `Set` at `path` of the value it is given has: all of it,
+    /// or the entry `of`, a key as it has it?
+    pub fn reads_entries(&mut self, cx: &Ctx, into: Into, path: &[String], of: &Key) -> bool {
+        let key = (into, path.to_vec(), of.clone());
+        if let Some(r) = self.entries.get(&key) {
+            return *r;
+        }
+        // Of a call of itself: nothing more.
+        self.entries.insert(key.clone(), false);
+        let v = Whose::Local(into.1);
+        let r = self.flow(cx, into.0).is_some_and(|f| {
+            f.reads_entries(v, (path, of), false, &mut |i, rest| {
+                self.reads_entries(cx, i, rest, &of.within(cx, i.0, &f))
+            })
+        });
+        self.entries.insert(key, r);
+        r
+    }
+
+    /// Is `into`, a value of type `ty` that has a function at `place`, certain to have that called (`late`: once
+    /// the body has waited)?
+    pub fn calls(&mut self, cx: &Ctx, (into, ty): (Into, TyId), place: &At, late: bool) -> bool {
+        // (Of a call of itself: nothing more.)
+        if self.calling.contains(&into) || self.calling.len() > 4 {
+            return false;
+        }
+        let Some(flow) = self.flow(cx, into.0) else {
+            return false;
+        };
+        self.calling.push(into);
+        // Taken out of a list, a `Map` or an `any`, it is what is taken that is called.
+        let any = cx.dynamic(ty) == Some(crate::any::Dynamic::Any);
+        let whole = any || container(cx, ty);
+        let r = flow.calls_in((into.1, place), (late, whole, any), &mut |i, rest| {
+            let Some(Def::Fn(f)) = &cx.defs[i.0 .0 as usize] else {
+                return false;
+            };
+            let ty = f.body.locals[i.1 .0 as usize].ty;
+            self.calls(cx, (i, ty), rest, false)
+        });
+        self.calling.pop();
+        r
     }
 
     /// May what `d` changes change after the call returned?

@@ -14,6 +14,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
+use super::keys::{Entries, Key};
 use super::touched::{Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
@@ -76,6 +77,13 @@ pub(super) struct Part {
     levels: usize,
     /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
     held: bool,
+}
+
+/// Where in a value a function is: the fields up to it, in an object literal; the key it has in a `Map`.
+#[derive(Clone, Default)]
+pub(super) struct At {
+    pub path: Option<Vec<String>>,
+    pub key: Option<Key>,
 }
 
 /// The call that starts a task, and the change the task makes.
@@ -146,6 +154,12 @@ pub(super) struct Flow {
     /// The calls that don't name the function they run (an object literal's own method, one of an
     /// interface).
     unnamed: FxHashSet<Span>,
+    /// The calls that may change what a `Map` or a `Set` has.
+    entries: FxHashMap<Span, (Entries, Key)>,
+    /// The calls that ask for one entry of a `Map` or a `Set`.
+    asked: FxHashMap<Span, Key>,
+    /// The containers whose elements a closure is given (`m.forEach((v) => …)`).
+    walked: Vec<(Whose, Access)>,
     /// The expressions that are statements: nothing takes their value.
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
@@ -336,6 +350,19 @@ impl Flow {
             }
         }
         out
+    }
+
+    /// A closure is given the elements of the container at `fields` of `v`.
+    fn walk_through(&mut self, v: Whose, at: Node, fields: Vec<String>, span: Span) {
+        let (into, method) = (None, true);
+        let a = Access {
+            at,
+            fields,
+            into,
+            method,
+            span,
+        };
+        self.walked.push((v, a));
     }
 
     /// Is node `n` on every way through the body?
