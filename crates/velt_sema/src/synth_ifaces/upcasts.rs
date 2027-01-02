@@ -320,13 +320,11 @@ impl Ctx<'_> {
                 // A bound's optional field the type lacks (`T extends { n?: number }` for
                 // `{ name: string }`): it reads `undefined`, and a write stops with Node's
                 // `TypeError`, as for an object type converted to an interface.
-                let absent = field.is_none() && bound && self.may_lack(own_ty, &name, want);
+                let absent = field.is_none() && bound && self.ty.opt_payload(want).is_some();
                 let (g, set) = match slots {
                     Some(s) => s,
                     None if absent => {
-                        methods.push(crate::collect::getters::absent_getter(
-                            self, d, own_ty, &name, want,
-                        ));
+                        methods.push(self.nullable_getter(d, own_ty, &name, want));
                         let def = crate::collect::getters::fixed_shape_setter(
                             self, d, own_ty, &name, want,
                         );

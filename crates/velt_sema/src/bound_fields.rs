@@ -76,10 +76,28 @@ impl Ctx<'_> {
         Some(self.subst(ret, &found.owner_args()))
     }
 
-    /// May a bound's field `name` of type `want` be missing in `ty`, which has no such field: one that
-    /// no getter of another type gives either ([`Self::converting_bound`])?
-    pub(crate) fn may_lack(&mut self, ty: TyId, name: &str, want: TyId) -> bool {
-        self.ty.opt_payload(want).is_some() && self.own_getter_ty(ty, name).is_none()
+    /// The method giving the bound's field `name` of type `want`, which holds `null` or `undefined`, of
+    /// class or object type `ty` without such a field: what its getter of another type gives,
+    /// converted at each read, else `undefined`.
+    pub(crate) fn nullable_getter(&mut self, d: DefId, ty: TyId, name: &str, want: TyId) -> DefId {
+        let mark = self.impl_fns_mark();
+        let made = match self.own_getter_ty(ty, name) {
+            Some(_) => self.narrower_getter(ty, name, want),
+            None => None,
+        };
+        let Some(made) = made else {
+            return absent_getter(self, d, ty, name, want);
+        };
+        // A generic class's is one for each instance, as its own methods are.
+        let generics = self.adt(d).map(|a| a.generics.clone()).unwrap_or_default();
+        if let Some(hir::Def::Fn(f)) = &mut self.defs[made.0 as usize] {
+            f.generics = generics.names.len() as u32;
+        }
+        if let crate::defs::DefInfo::Fn(f) = &mut self.info[made.0 as usize] {
+            f.generics = generics;
+        }
+        self.keep_impl_fns_since(mark);
+        made
     }
 
     /// The method giving what getter `name` of class instance `ty` gives, as a `want`.

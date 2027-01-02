@@ -39,13 +39,35 @@ class Square {
   }
 }
 class Tile extends Square {}
+// Of a generic class, and one that gives an object made at each read; the third function reads none.
+class Cell<V> {
+  constructor(private v: V) {}
+  get area(): V {
+    return this.v;
+  }
+}
+class Spot {
+  constructor(public a: number) {}
+}
+class Map1 {
+  get at(): Spot {
+    return new Spot(5);
+  }
+}
+function at<T extends { at: { a: number } | null }>(t: T): string {
+  return JSON.stringify(t.at);
+}
+function unread<T extends { at: { a: number } | null }>(t: T): boolean {
+  return t instanceof Map1;
+}
+console.log(at(new Map1()), unread(new Map1()));
 function nullable<T extends { area: number | null }>(t: T): string {
   return String(t.area);
 }
 function optional<T extends { area?: number }>(t: T): string {
   return String(t.area);
 }
-console.log(nullable(new Square(4)), nullable(new Tile(3)), nullable({ area: null }));
+console.log(nullable(new Square(4)), nullable(new Tile(3)), nullable(new Cell(7)), nullable({ area: null }));
 console.log(optional(new Square(4)), optional(new Tile(3)), optional({}));
 
 function sum<A extends { v: number }, B extends A>(a: A, b: B): number {
