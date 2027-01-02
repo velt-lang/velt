@@ -22,6 +22,7 @@ const ENTRIES: &[&str] = &[
     ".route_error(",
     ".text_threw(",
     ".throw_cast_error(",
+    ".throw_made_type_error(",
     ".throw_text_by(",
     ".throw_type_error(",
     ".throw_type_error_key(",
@@ -119,6 +120,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "not_fn_error",
         ".throw_type_error(",
         OF_ANY,
+    ),
+    (
+        "any_not_fn.rs",
+        "throw_made_type_error",
+        ".call_type_error(",
+        Helper,
     ),
     ("any_not_fn.rs", "throw_text_by", ".finish_call(", Helper),
     (
@@ -433,8 +440,14 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "intrinsics.rs",
         "intrinsic",
+        ".throw_made_type_error(",
+        Scan("panic_throws"),
+    ),
+    (
+        "intrinsics.rs",
+        "intrinsic",
         ".throw_type_error(",
-        Scan("failed_assertion"),
+        Scan("panic_throws"),
     ),
     ("js_string.rs", "push_any_text", ".emit_fault(", TEXT),
     (
