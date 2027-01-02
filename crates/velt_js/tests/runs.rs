@@ -21,15 +21,16 @@ struct Program {
     prints: String,
 }
 
-fn node_ready() -> bool {
+/// The major version of the Node on PATH, where that is 22 or newer.
+fn node_ready() -> Option<u32> {
     let out = Command::new("node").arg("--version").output();
     let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let major = version.ok().and_then(|v| {
         let number = v.trim().trim_start_matches('v').split('.').next()?;
         number.parse::<u32>().ok()
     });
-    let ready = major.is_some_and(|m| m >= 22);
-    if !ready {
+    let ready = major.filter(|&m| m >= 22);
+    if ready.is_none() {
         let why = format!("no Node 22 or newer on PATH (found {major:?})");
         assert!(std::env::var_os("VELT_TSC_ORACLE").is_none(), "{why}");
         eprintln!("skipped: {why}");
@@ -94,26 +95,31 @@ fn check_form(folder: &str, programs: &[Program], small: bool) {
 
 #[test]
 fn small_programs_print_what_typescripts_print() {
-    if !node_ready() {
+    let Some(node) = node_ready() else {
         return;
-    }
+    };
     let text = include_str!("node/programs.txt").replace("\r\n", "\n");
-    let programs = text.split("=== ").skip(1).map(|part| {
+    let programs = text.split("=== ").skip(1).filter_map(|part| {
         let (kind, rest) = part.split_once('\n').expect("a kind");
+        // `ts from 24`: what it is written in is JavaScript since that Node.
+        let (kind, from) = kind.split_once(" from ").unwrap_or((kind, "22"));
+        if node < from.parse().expect("a version of Node") {
+            return None;
+        }
         let (source, prints) = rest.split_once("\n--- prints\n").expect("what it prints");
-        Program {
+        Some(Program {
             name: source.to_string(),
             source: source.to_string(),
             plain_ts: kind == "ts",
             prints: prints.to_string(),
-        }
+        })
     });
     check("programs", &programs.collect::<Vec<_>>());
 }
 
 #[test]
 fn goldens_print_what_velt_prints() {
-    if !node_ready() {
+    if node_ready().is_none() {
         return;
     }
     let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");

@@ -1,0 +1,85 @@
+// velt/lang/hooks (internal): a panic's message in parts (`velt_vir` `lower/panic_parts.rs`), in a
+// module for WebAssembly, whose size counts: joined where it is raised, the message brings std's
+// string building into a program that builds no string itself. Each part goes to stderr as it comes
+// (`#panic-line`: where threads run, all at the end at once). Not in a program that catches panics:
+// a catch takes the whole message (unwind.velt).
+
+import { noInline, trunc } from "velt/lang/intrinsics";
+import { f64Text } from "velt/lang/number/format";
+import { digits } from "./digits";
+import { endProcess } from "./exit";
+import { exiting } from "./panic";
+import { partsEnd, partsStart, writePart } from "#panic-line";
+
+/** A panic's message begins: what stdout holds goes out first (`flush`), as in `panicExit`. */
+@noInline
+export function panicStarts(flush: bool): void {
+  exiting(flush);
+  partsStart();
+  writePart("panic: ");
+}
+
+/** The next part of the message, a text. */
+@noInline
+export function panicText(text: string): void {
+  writePart(text);
+}
+
+/** The next part, a whole number; `signed`: `n` is the bits of an `i64`. */
+@noInline
+export function panicWhole(n: u64, signed: bool): void {
+  const below = signed && (n as i64) < 0;
+  writePart(digits(below ? ~n + 1 : n, below));
+}
+
+/** The next part, a float as `String(x)` writes it. */
+@noInline
+export function panicFloat(x: f64): void {
+  if (!whole(x)) {
+    writePart(f64Text(x));
+  }
+}
+
+/**
+ * The next part, an index of a typed array: one that is no whole number in words, as an array's
+ * (number.velt `badIndex`), so that the writing of floats isn't in every program with a typed array.
+ */
+@noInline
+export function panicIndex(x: f64): void {
+  if (whole(x)) {
+    return;
+  }
+  if (x != x) {
+    writePart("NaN");
+  } else if (x == Infinity || x == -Infinity) {
+    writePart(x > 0 ? "Infinity" : "-Infinity");
+  } else {
+    writePart(trunc(x) == x ? "past 2^53" : "not a whole number");
+  }
+}
+
+/** Writes `x` if it is a whole number below 2^53; whether it was. */
+function whole(x: f64): bool {
+  if (!(trunc(x) == x && x < 9007199254740992.0 && x > -9007199254740992.0)) {
+    return false;
+  }
+  panicWhole((x as i64) as u64, true);
+  return true;
+}
+
+/** The message ends with the place `at` it was raised at, and the process with code 101. */
+@noInline
+export function panicEnds(at: string): never {
+  writePart(at);
+  writePart("\n");
+  partsEnd();
+  endProcess(101);
+}
+
+/** A panic of two parts, the most common: the message `msg` and the place `at`. */
+@noInline
+export function panicExitAt(msg: string, at: string, flush: bool): never {
+  panicStarts(flush);
+  writePart(msg);
+  panicEnds(at);
+}

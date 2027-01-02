@@ -2,7 +2,7 @@
 // ends with (find.velt `suffixed`), of a call's search off a regex's kept tables (quick.velt),
 // and of how kept tables tell that they grew (dfa_tables.velt), run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { strByteLen } from "velt/lang/intrinsics";
+import { noteStdUse, strByteLen } from "velt/lang/intrinsics";
 import { findByte } from "velt/lang/string/byte_scan";
 import { assemble } from "velt/text/regex/assemble";
 import { FAILED, MATCHED } from "velt/text/regex/backtrack";
@@ -18,6 +18,8 @@ import { readMatches } from "velt/text/regex/straight";
 import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
 
 function program(source: string, flags: string = ""): Program {
+  // These patterns never pass the check, which says what programs have the tables.
+  noteStdUse("regexTables");
   const names: string[] = [];
   return assemble(source, flags, names);
 }

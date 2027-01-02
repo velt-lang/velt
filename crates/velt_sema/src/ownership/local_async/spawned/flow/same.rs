@@ -8,11 +8,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, Def, DefId, Expr, ExprKind as E, Lit, LocalId, TyKind, UnOp};
+use crate::hir::{
+    Block, Def, DefId, Expr, ExprKind as E, Lit, LocalId, Pat, PatKind, TyKind, UnOp,
+};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::{unshared, Whose};
 use super::place;
+
+/// Does `pat` take the fields of an object by their names?
+pub(super) fn by_name(pat: &Pat) -> bool {
+    matches!(pat.kind, PatKind::Adt { .. })
+}
 
 /// A literal assigned to a field.
 struct Set {

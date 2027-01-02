@@ -256,8 +256,13 @@ impl Find<'_, '_, '_, '_> {
             }
             _ => None,
         };
-        if let (Some("at"), [_, n]) = (name.as_deref(), args) {
+        if let (Some("at" | "get"), [_, n]) = (name.as_deref(), args) {
             self.out.at.extend(literal(n).map(|n| (e.span, n)));
+        }
+        // (Another value by the same key.)
+        if name.as_deref() == Some("set") {
+            let place = self.keyed(recv);
+            self.out.writes.push(((self.body, place), true));
         }
         let adds = matches!(callee, Callee::Intrinsic(Intrinsic::ArrayPush))
             || matches!(name.as_deref(), Some("push" | "set" | "add"));

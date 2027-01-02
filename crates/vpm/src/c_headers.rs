@@ -24,6 +24,10 @@ pub struct CHeaders {
     /// zig target → the C constants read there.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub constants: BTreeMap<String, ConstantsRecord>,
+    /// A phone's target → a digest of what its entries were read with (`velt native headers`): another
+    /// machine keeps them only while that is the same. Builds don't look at it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub phones: BTreeMap<String, String>,
 }
 
 /// The C constants of a package on one target.

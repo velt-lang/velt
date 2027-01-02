@@ -75,7 +75,7 @@ pub(in super::super) struct Origins {
     thrown: FxHashMap<Key, At>,
     /// The calls that give one object only, under two names.
     ones: FxHashSet<Span>,
-    /// The calls `xs.at(0)`, with the index.
+    /// The calls `xs.at(0)` and `by.get(1)`, with the index or the key.
     at: FxHashMap<Span, u128>,
     /// The arguments that what each `new` makes holds.
     held: FxHashMap<Span, Vec<usize>>,
