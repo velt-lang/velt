@@ -270,7 +270,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   files that only those import or that are another package's. A file that only the server imports, but
   that takes nothing of std and that no `#name` gives to a build, is like any other: a page that names it gets
   it. The TSX runtime (`jsx.importSource`)
-  needs a form for a page; one that exports `template`, `block`, `child` and `spread` gets shapes, any other
+  needs a form for a page; one that exports `template`, `block`, `child`, `spread`, `model`, `style` and
+  `attributes` gets shapes (`velt_js::Tsx`), any other
   calls. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
   `--emit`, `-g` and `--report`; and no file.
 - `playground`: serves a page where programs are edited, compiled
