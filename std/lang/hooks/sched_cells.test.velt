@@ -4,6 +4,7 @@
 import { describe, expect, it } from "velt/test";
 import {
   cellLetGo,
+  cellLocked,
   cellName,
   cellNew,
   cellOwner,
@@ -118,6 +119,24 @@ describe("cell owners", () => {
       })(),
     );
     expect(claimed).toBe(true);
+  });
+
+  it("gives a cell used in a lock's callback to the task that holds the lock", () => {
+    const c = cell();
+    cellNew(c, "n", 7);
+    expect(cellLocked(c, 8)).toBe(true);
+    expect(cellOwner(c)).toBe(8);
+    // What kept a closure outside the lock uses the cell beside it.
+    expect(cellUse(c, 7, false)).toBe(8);
+    expect(cellLocked(c, 7)).toBe(true);
+    expect(cellUse(c, 7, false)).toBe(0);
+    // One that a collection let go of, and one of module state.
+    cellLetGo(c, 8);
+    expect(cellLocked(c, 7)).toBe(true);
+    expect(cellUse(c, 7, false)).toBe(0);
+    expect(cellUse(c, 8, true)).toBe(0);
+    expect(cellLocked(c, 7)).toBe(false);
+    expect(cellOwner(c)).toBe(GUARDED);
   });
 
   it("forgets a freed cell", () => {
