@@ -46,6 +46,16 @@ pub(crate) struct Ended {
 }
 
 impl Ended {
+    /// Makes what it has of its own anew, on the thread that keeps it. The passes left it here and there
+    /// between all they made and dropped, and held those pages: some 20 MB of a large program.
+    pub(crate) fn settle(&mut self) {
+        let defs = self.cx.defs.written_out();
+        self.cx = self.cx.clone();
+        self.cx.defs = defs;
+        self.said.common = self.said.common.clone();
+        self.said.calm = self.said.calm.clone();
+    }
+
     pub(crate) fn copy(&self) -> Ctx<'static> {
         self.cx.clone()
     }
@@ -417,9 +427,11 @@ impl<'a> Within<'a> {
         if cfg!(debug_assertions) {
             let all = |cx: &Ctx| crate::units::codec::contents_of_all(cx);
             let others = (all(kept).into_iter().zip(all(now))).filter(|(a, b)| a != b);
-            for ((name, _), _) in
-                others.filter(|(a, _)| a.0 != "objects" || objects(kept) != objects(now))
-            {
+            for ((name, _), _) in others.filter(|(a, _)| match a.0 {
+                "objects" => objects(kept) != objects(now),
+                "union_views" => kept.union_views.contents() != now.union_views.contents(),
+                _ => true,
+            }) {
                 assert!(
                     NOTED.contains(&name),
                     "ICE: an edit that says nothing new changes `{name}`: say so in `says.rs`, or name it in \

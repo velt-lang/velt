@@ -174,7 +174,13 @@ impl Finding {
             }
         };
         *stage = match work.go_on() {
-            Some(answers) => Stage::Found(answers, work.took),
+            Some(mut answers) => {
+                // (Nobody else has them yet.)
+                if let Some(rules) = answers.as_mut().and_then(Rc::get_mut) {
+                    rules.settle();
+                }
+                Stage::Found(answers, work.took)
+            }
             None => Stage::On(work),
         };
     }

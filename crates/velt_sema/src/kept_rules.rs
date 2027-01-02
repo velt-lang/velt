@@ -544,6 +544,13 @@ impl<'m> Rules<'m> {
         self.checks.get().map(|c| c.reached(cx, other))
     }
 
+    /// They stay: see [`crate::kept_within::Ended::settle`].
+    pub(crate) fn settle(&mut self) {
+        if let Some(Some(ended)) = self.ended.get_mut() {
+            ended.settle();
+        }
+    }
+
     /// The kept check at its end, where an edit may go by that.
     pub(crate) fn ended(&self) -> Option<&crate::kept_within::Ended> {
         self.ended.get()?.as_ref()

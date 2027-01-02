@@ -30,6 +30,7 @@ use crate::anon::ShapeField;
 use crate::ctx::Ctx;
 use crate::hir::{self, Def, DefId, PatKind, TyId, TyKind};
 use crate::synth_ifaces::Member;
+use crate::units::codec::content_of;
 use crate::visit::{self, VisitMut};
 
 /// The view of one union definition.
@@ -90,6 +91,33 @@ pub(crate) struct UnionViews {
     /// Narrowed reads of one member (`UnwrapVariant`) of a local that holds that member because
     /// it was assigned to it.
     safe: FxHashSet<Span>,
+}
+
+impl UnionViews {
+    /// What it holds, but for the families it only remembers (`keys`): a union's is the same whenever it is asked for.
+    pub(crate) fn contents(&self) -> Vec<u64> {
+        let UnionViews {
+            by_def,
+            keys: _,
+            assumed,
+            made,
+            needs,
+            from_any,
+            walked,
+            unsupported,
+            safe,
+        } = self;
+        vec![
+            content_of(by_def),
+            content_of(assumed),
+            content_of(made),
+            content_of(needs),
+            content_of(from_any),
+            content_of(walked),
+            content_of(unsupported),
+            content_of(safe),
+        ]
+    }
 }
 
 /// The name of the `<view>` variant, which lowering recognizes.

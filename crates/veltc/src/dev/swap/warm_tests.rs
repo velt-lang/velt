@@ -59,6 +59,7 @@ mod throws;
 mod two_in_one;
 mod views_kept;
 mod within;
+mod within_by_hand;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
