@@ -349,6 +349,11 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
             ..
         } if memo.exact => None,
+        E::Call { callee, args }
+            if memo.exact && super::map_spawns::maps_to_results(cx, callee, args, taint, memo) =>
+        {
+            None
+        }
         E::Block(b) => b.value.as_deref().and_then(|v| reaches(cx, v, taint, memo)),
         // A conversion keeps the value: a new value converted to an `any` or an interface
         // (`f(ctx)` through `any`) is still the request's own.

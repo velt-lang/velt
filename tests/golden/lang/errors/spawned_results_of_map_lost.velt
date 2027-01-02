@@ -1,0 +1,123 @@
+// A `map` that starts tasks and gives the array's own elements back, or keeps them elsewhere, and one whose array is
+// read afterwards: the change a task made is missing there, which is an error as before (#8559).
+type Job = { id: number; out: string };
+
+async function run(j: Job): Promise<Job> {
+  j.out = `done ${j.id}`;
+  return j;
+}
+
+function make(): Job[] {
+  return [{ id: 1, out: "" }, { id: 2, out: "" }];
+}
+
+async function itself(): Promise<void> {
+  const own = make();
+  const done = await Promise.all(own.map(async (j) => {
+    await spawn(run(j));
+    return j;
+  }));
+  console.log(done.map((d) => d.out));
+}
+
+async function half(): Promise<void> {
+  const some = make();
+  const done = await Promise.all(some.map(async (j) => {
+    const d = await spawn(run(j));
+    return j.id > 1 ? d : j;
+  }));
+  console.log(done.map((d) => d.out));
+}
+
+async function beside(): Promise<void> {
+  const pairs = make();
+  const done = await Promise.all(pairs.map(async (j) => {
+    const d = await spawn(run(j));
+    return { d, j };
+  }));
+  console.log(done.map((p) => p.j.out));
+}
+
+async function keeps(): Promise<void> {
+  const kept = make();
+  const keep: Job[] = [];
+  const done = await Promise.all(kept.map((j) => {
+    keep.push(j);
+    return spawn(run(j));
+  }));
+  console.log([...done, ...keep].map((d) => d.out));
+}
+
+const all: Job[] = [];
+const byId = new Map<number, Job>();
+let last: Job | null = null;
+
+async function inModuleList(): Promise<void> {
+  const listed = make();
+  const done = await Promise.all(listed.map((j) => {
+    all.push(j);
+    return spawn(run(j));
+  }));
+  console.log(done[0]!.out, all[0]!.out);
+}
+
+async function inModuleMap(): Promise<void> {
+  const mapped = make();
+  const done = await Promise.all(mapped.map((j) => {
+    byId.set(j.id, j);
+    return spawn(run(j));
+  }));
+  console.log(done[0]!.out, byId.get(1)!.out);
+}
+
+async function inModuleVariable(): Promise<void> {
+  const seen = make();
+  const done = await Promise.all(seen.map((j) => {
+    last = j;
+    return spawn(run(j));
+  }));
+  console.log(done[0]!.out, last!.out);
+}
+
+function note(j: Job): void {
+  all.push(j);
+}
+
+async function byFunction(): Promise<void> {
+  const noted = make();
+  const done = await Promise.all(noted.map((j) => {
+    note(j);
+    return spawn(run(j));
+  }));
+  console.log(done[0]!.out, all[0]!.out);
+}
+
+async function inClosure(): Promise<void> {
+  const read = make();
+  const outs: (() => string)[] = [];
+  const done = await Promise.all(read.map((j) => {
+    outs.push(() => j.out);
+    return spawn(run(j));
+  }));
+  console.log(done[0]!.out, outs[0]!());
+}
+
+async function after(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map((j) => spawn(run(j))));
+  console.log(done.map((d) => d.out), jobs.map((j) => j.out));
+}
+
+async function main(): Promise<void> {
+  await itself();
+  await half();
+  await beside();
+  await keeps();
+  await inModuleList();
+  await inModuleMap();
+  await inModuleVariable();
+  await byFunction();
+  await inClosure();
+  await after();
+}
+await main();
