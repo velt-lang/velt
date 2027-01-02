@@ -1,4 +1,4 @@
-import { f32x4, f64x2, u8x16, i32x4 } from "velt/simd";
+import { f32x4, f32x8, f16x8, f64x2, u8x16, i32x4 } from "velt/simd";
 // Vectors read and written in a loop, of arrays that may be views (#7696): the loop of a plain array has no
 // call for a view, and a view met in it, an array replaced in it, the last elements and a place outside
 // the array are what they are outside a loop.
@@ -74,3 +74,29 @@ function ints(a: i32[], n: usize): i32 {
 const many: any = Array.from({ length: 20 }, (_, i) => i);
 console.log(bytes(many as u8[], 20), bytes([1, 2, 3], 3), ints(many as i32[], 17), ints([1, 2, 3, 4, 5], 2));
 console.log(said(() => { console.log(sum(raw[3] as f32[], 1, 0)); }));
+
+// Eight numbers at a time, and halves.
+function eights(from: f32[], to: f32[], n: usize): f32 {
+  let s = f32x8.splat(0.0);
+  for (let i: usize = 0; i < n; i++) {
+    const v = f32x8.load(from, i);
+    s = s.add(v);
+    v.add(v).store(to, i);
+  }
+  return s.sum();
+}
+const nine: any[] = [[1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 0, 0, 0, 0, 0, 0, 0, 0]];
+const own: f32[] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+console.log(eights(nine[0] as f32[], own, 2), own, eights(own, nine[1] as f32[], 2), nine[1]);
+function halves(from: f16[], to: f16[]): void {
+  for (let i: usize = 0; i < from.length; i += 8) f16x8.loadPartial(from, i).storePartial(to, i);
+}
+const small: f16[] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+halves(nine[0] as f16[], small);
+console.log(small);
+function past(from: f32[], n: usize): f32 {
+  let s = f32x8.splat(0.0);
+  for (let i: usize = 0; i < n; i++) s = s.add(f32x8.load(from, i));
+  return s.sum();
+}
+console.log(said(() => { console.log(past(["x", 1, 2, 3, 4, 5, 6, 7] as any as f32[], 1)); }));

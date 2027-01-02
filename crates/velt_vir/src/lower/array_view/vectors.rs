@@ -9,7 +9,7 @@
 use velt_sema::hir::{self, TyId};
 
 use crate::lower::operand::proj;
-use crate::lower::{unit, FnLower, ScopeKind};
+use crate::lower::{cint, unit, FnLower, ScopeKind};
 use crate::simd::SimdCall;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -19,6 +19,8 @@ pub(in crate::lower) struct VectorAccess {
     lanes: String,
     store: bool,
     partial: bool,
+    /// The lanes of a wide vector.
+    wide: Option<i128>,
     array: TyId,
 }
 
@@ -43,10 +45,19 @@ impl FnLower<'_, '_> {
         };
         let lanes = format!("velt_simd_{class}");
         let whole = if store { "store" } else { "load" };
-        let known = |op: String| matches!(SimdCall::of_symbol(&op), Some(SimdCall::Vector(..)));
-        let known = known(format!("{lanes}_fits"))
-            && known(format!("{lanes}_{whole}"))
-            && (!partial || known(format!("{lanes}_{whole}_partial")));
+        let of = |op: &str| SimdCall::of_symbol(&format!("{lanes}_{op}"));
+        // A wide vector (`f32x8`) is taken by address, and std asks itself whether one fits.
+        let wide = match of(whole) {
+            Some(SimdCall::Wide(half, _)) => Some(2 * half.count() as i128),
+            _ => None,
+        };
+        let partly = format!("{whole}_partial");
+        let known = match wide {
+            Some(_) => !partial,
+            None => ["fits", whole, if partial { &partly } else { whole }]
+                .iter()
+                .all(|op| matches!(of(op), Some(SimdCall::Vector(..)))),
+        };
         let in_loop = |s: &crate::lower::state::Scope| matches!(s.kind, ScopeKind::Loop { .. });
         if !self.user_body || self.dead() || !known || !self.scopes.iter().any(in_loop) {
             return None;
@@ -56,6 +67,7 @@ impl FnLower<'_, '_> {
             lanes,
             store,
             partial,
+            wide,
             array,
         })
     }
@@ -65,6 +77,7 @@ impl FnLower<'_, '_> {
         &mut self,
         a: &VectorAccess,
         argv: &[Operand],
+        ret: TyId,
         mut call: impl FnMut(&mut Self) -> Operand,
     ) -> Operand {
         let n = usize::from(a.store);
@@ -73,42 +86,58 @@ impl FnLower<'_, '_> {
         let hdr = proj(&bx, Proj::Deref(payload));
         let own = self.addr(hdr.clone());
         let at = self.rvalue_temp(Ty::U64, Rvalue::Use(argv[n + 1].clone()));
-        let out = (!a.store).then(|| Place::local(self.temp(Ty::V128)));
+        let vector = self.cx.ty(ret);
+        let out = (!a.store).then(|| Place::local(self.temp(vector)));
         let join = self.new_block();
         let access = |lw: &mut Self, op: &str, count: Option<Operand>| {
             let mut params = vec![Ty::Ptr, Ty::U64];
             let mut args = vec![own.clone(), at.clone()];
             if a.store {
-                params.insert(0, Ty::V128);
+                params.insert(0, if a.wide.is_some() { Ty::Ptr } else { Ty::V128 });
                 args.insert(0, argv[0].clone());
             }
             if let Some(c) = count {
                 params.push(Ty::U64);
                 args.push(c);
             }
-            let ret = if a.store { Ty::Unit } else { Ty::V128 };
+            let mut to = out.clone();
+            if let Some(at) = to.take_if(|_| a.wide.is_some()) {
+                params.push(Ty::Ptr);
+                args.push(lw.addr(at));
+            }
+            let ret = if to.is_some() { Ty::V128 } else { Ty::Unit };
             let id = (lw.cx).extern_sym(&format!("{}_{op}", a.lanes), params, ret, false);
-            lw.call(vir::Callee::Extern(id), args, out.clone(), false);
+            lw.call(vir::Callee::Extern(id), args, to, false);
             lw.goto(join);
         };
         let whole = if a.store { "store" } else { "load" };
         // A view's own header is empty: an array the vector fits in is plain.
-        let fits = self.temp(Ty::Bool);
-        let id = (self.cx).extern_sym(
-            &format!("{}_fits", a.lanes),
-            vec![Ty::Ptr, Ty::U64],
-            Ty::Bool,
-            false,
-        );
-        let args = vec![own.clone(), at.clone()];
-        self.call(
-            vir::Callee::Extern(id),
-            args,
-            Some(Place::local(fits)),
-            false,
-        );
         let (inside, outside) = (self.new_block(), self.new_block());
-        self.branch(Operand::Copy(Place::local(fits)), inside, outside);
+        let fits = match a.wide {
+            Some(n) => {
+                // `n <= length && at <= length - n`
+                let len = Operand::Copy(proj(&hdr, Proj::Field(1)));
+                let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));
+                let n = cint(n, Ty::U64);
+                let some = Rvalue::Binary(BinOp::Ge, len.clone(), n.clone());
+                let some = self.rvalue_temp(Ty::Bool, some);
+                let last = self.new_block();
+                self.branch(some, last, outside);
+                self.switch_to(last);
+                let last = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, len, n));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, at.clone(), last))
+            }
+            None => {
+                let fits = Place::local(self.temp(Ty::Bool));
+                let params = vec![Ty::Ptr, Ty::U64];
+                let id =
+                    (self.cx).extern_sym(&format!("{}_fits", a.lanes), params, Ty::Bool, false);
+                let args = vec![own.clone(), at.clone()];
+                self.call(vir::Callee::Extern(id), args, Some(fits.clone()), false);
+                Operand::Copy(fits)
+            }
+        };
+        self.branch(fits, inside, outside);
         self.switch_to(inside);
         access(self, whole, None);
 
