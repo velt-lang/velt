@@ -641,7 +641,7 @@ fn other_edits_reload_cold() {
     };
     let sig = WARM_MAIN.replace("score(xs: number[])", "score(xs: Array<number>)");
     assert!(refused(&[("main.velt", &sig)]).contains("`score` changed"));
-    let added = format!("{WARM_MAIN}function extra() {{}}\n");
+    let added = format!("{WARM_MAIN}class Extra {{}}\n");
     assert!(refused(&[("main.velt", &added)]).contains("outside the functions"));
     let util = "export function label(n: number) { return n; }\n";
     let why = refused(&[("util.velt", util)]);

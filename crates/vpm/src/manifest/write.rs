@@ -85,6 +85,22 @@ pub(super) fn to_velt(m: &Manifest) -> String {
         }
         fields.push(format!("host: {}", inline_object(parts.into_iter())));
     }
+    if !m.tools.is_empty() {
+        let tools = m.tools.iter().map(|(name, tool)| {
+            let entry = string_lit(&tool.entry);
+            match &tool.description {
+                None => format!("{}: {entry}", key(name)),
+                Some(text) => {
+                    let parts = [
+                        format!("entry: {entry}"),
+                        format!("description: {}", string_lit(text)),
+                    ];
+                    format!("{}: {}", key(name), inline_object(parts.into_iter()))
+                }
+            }
+        });
+        fields.push(format!("tools: {}", multiline_object(tools)));
+    }
     if let Some(jsx) = &m.jsx {
         let source = jsx
             .import_source
@@ -249,6 +265,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                 "scaffold": host.scaffold,
             }),
         );
+    }
+    if !m.tools.is_empty() {
+        out.insert("tools".into(), json!(m.tools));
     }
     if let Some(jsx) = &m.jsx {
         let mut o = Map::new();

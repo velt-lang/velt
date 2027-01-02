@@ -121,6 +121,13 @@ impl Asked<'_> {
         }
     }
 
+    /// What was found of the lock checks goes by more than is kept of them: no reload goes by it.
+    pub(crate) fn forget_locks(&self) {
+        if let Asked::On(rules, ..) = self {
+            rules.draft.take();
+        }
+    }
+
     /// Notes whether the program converts an `any` to a type parameter somewhere.
     pub(crate) fn note_generic_conversions(&self, has: bool) {
         if let Asked::On(rules, ..) = self {
@@ -142,6 +149,8 @@ pub(crate) struct Rules<'m> {
     block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
     locks: OnceCell<Locks>,
+    /// Of `ownership::record_changed_captures`.
+    captures: OnceCell<crate::ownership::KeptCaptures>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
     below_locks: RefCell<FxHashSet<DefId>>,
     /// Of the checks that go down the calls (`crate::kept_calls`), and how many types the kept context has.
@@ -235,6 +244,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
+                        captures: OnceCell::new(),
                         below_locks: RefCell::default(),
                         calls: OnceCell::new(),
                         views: OnceCell::new(),
@@ -431,21 +441,24 @@ pub(crate) fn checks() -> bool {
 
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
-/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
+/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`, and
+/// `aliases` and `type_defaults`, where a new one comes last), or
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
 /// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`), or by lowering
-/// (`super_calls`, `refusals_caught`). Of `scopes`, which an import's names change (`crate::kept_imports`), it asks
-/// whether a module is std's.
-const UNREAD: [&str; 35] = [
+/// (`super_calls`, `refusals_caught`), or as the program is given out (`delegate_closes`). Of `scopes`, which an
+/// import's names change (`crate::kept_imports`), it asks whether a module is std's.
+const UNREAD: [&str; 38] = [
     "adapter_uses",
+    "aliases",
     "any",
     "any_thread_callbacks",
     "c_thunks",
     "closure_changes",
     "closure_counts",
     "def_spans",
+    "delegate_closes",
     "diags",
     "fn_defs",
     "fn_shapes",
@@ -470,6 +483,7 @@ const UNREAD: [&str; 35] = [
     "super_calls",
     "tested_reads",
     "throwing_ops",
+    "type_defaults",
     "union_views",
     "union_written",
     "whole",
@@ -505,6 +519,19 @@ impl<'m> Rules<'m> {
     pub(crate) fn views_kept(&self) -> Result<&crate::view_refusal::kept::Kept, &'static str> {
         let kept = self.views.get().map(|v| v.as_ref().map_err(|why| *why));
         kept.unwrap_or(Err(crate::view_refusal::kept::NONE_KEPT))
+    }
+
+    pub(crate) fn keep_captures(&self, kept: crate::ownership::KeptCaptures) {
+        _ = self.captures.set(kept);
+    }
+
+    pub(crate) fn captures(&self) -> Option<&crate::ownership::KeptCaptures> {
+        self.captures.get()
+    }
+
+    /// The functions outside every other that reach one of `other`, those that are other.
+    pub(crate) fn reached(&self, cx: &Ctx, other: &[DefId]) -> Option<FxHashSet<DefId>> {
+        self.checks.get().map(|c| c.reached(cx, other))
     }
 
     /// How many types the kept context has.

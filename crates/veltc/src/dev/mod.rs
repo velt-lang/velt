@@ -41,7 +41,7 @@ mod local_files;
 mod native;
 #[cfg(unix)]
 mod orphan;
-mod packages;
+pub(crate) mod packages;
 pub(crate) mod process_statics;
 mod restart_behind;
 mod script;

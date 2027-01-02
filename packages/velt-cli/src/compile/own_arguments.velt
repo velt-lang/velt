@@ -68,11 +68,15 @@ function scan<T>(
 }
 
 /**
- * The arguments of `command` that are velt's: those before `--`, and for `velt run` those before the
- * file, whose own arguments follow it.
+ * The arguments of `command` that are velt's: those before `--`, for `velt run` those before the
+ * file, whose own arguments follow it, and for `velt tool` those before the package and the tool.
  */
 export function ownArguments(command: string, args: string[]): string[] {
-  const end = scan(command, args, (_, kind, at) => command == "run" && kind == "other" ? at : null);
+  const end = scan(
+    command,
+    args,
+    (_, kind, at) => (command == "run" || command == "tool") && kind == "other" ? at : null,
+  );
   const dashes = args.indexOf("--");
   const last = end ?? (dashes < 0 ? args.length : (dashes as usize));
   return args.slice(0, last as i64);
