@@ -133,6 +133,33 @@ fn check_rejects_a_target_it_does_not_build_for() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
+/// Android's triples have `linux` in their name, and a build took them for a Linux machine's: std's
+/// Linux files, glibc and its loader, without a word.
+#[test]
+fn a_build_for_android_is_refused() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    write(
+        dir,
+        "main.velt",
+        "function main() {\n  console.log(\"hi\");\n}\n",
+    );
+    for target in ["aarch64-linux-android", "x86_64-linux-android"] {
+        for args in [
+            &["build", "main.velt", "--target", target][..],
+            &["build", "main.velt", "--release", "--target", target],
+            &["build", "main.velt", "--emit=vir", "--target", target],
+            &["run", "--target", target, "main.velt"],
+        ] {
+            let o = velt(dir, args);
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success(), "{args:?}: {err}");
+            let said = format!("unsupported target `{target}`: velt does not build for Android");
+            assert!(err.contains(&said), "{args:?}: {err}");
+        }
+    }
+}
+
 /// std's own `#name`s pass the comparison: a program that reads and writes a file reaches
 /// `#fs-file-calls`, whose default variant takes `#fd-system`'s calls and whose WASI one is
 /// wasi-libc's, and checks on every target (a re-export from `#fd-system` against WASI's

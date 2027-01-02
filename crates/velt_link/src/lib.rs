@@ -85,9 +85,12 @@ pub enum TargetOs {
 }
 
 impl TargetOs {
-    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...).
+    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...). Android's
+    /// (`aarch64-linux-android`) is none of them: its C library and its loader are not glibc's.
     pub fn from_triple(target: &str) -> Option<TargetOs> {
-        if target.contains("windows") {
+        if target.contains("android") {
+            None
+        } else if target.contains("windows") {
             Some(TargetOs::Windows)
         } else if target.contains("apple") || target.contains("darwin") || target.contains("macos")
         {
@@ -518,6 +521,8 @@ mod tests {
             Some(TargetOs::Linux)
         );
         assert_eq!(TargetOs::from_triple("wasm32-unknown-unknown"), None);
+        assert_eq!(TargetOs::from_triple("aarch64-linux-android"), None);
+        assert_eq!(TargetOs::from_triple("x86_64-unknown-linux-android"), None);
         assert_eq!(
             runtime_lib_name("x86_64-pc-windows-msvc"),
             "velt_support.lib"
