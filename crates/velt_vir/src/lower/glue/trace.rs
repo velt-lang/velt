@@ -129,7 +129,7 @@ impl FnLower<'_, '_> {
 
     /// The parts of the inline (uncounted) `ty` value at `place`, for an object's payload or
     /// `TraceIn`.
-    fn trace_value(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
+    pub(super) fn trace_value(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
         match self.cx.kind(ty) {
             TyKind::FnPtr { .. } => self.trace_fn_value(&place, ty, tv),
             TyKind::Array(e) => {

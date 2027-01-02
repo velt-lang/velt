@@ -187,14 +187,39 @@ impl Cx<'_> {
         })
     }
 
-    /// The concrete types of interface `i`'s implementation tables whose data is a counted class
-    /// instance, with the tables' implementation indexes (a boxed value's table is left out:
-    /// glue/trace_dyn.rs).
+    /// The concrete types of interface `i`'s implementation tables whose data is a counted object, with
+    /// the tables' implementation indexes.
     pub(in crate::lower) fn iface_counted(
         &mut self,
         b: Option<&Boxing>,
         i: DefId,
     ) -> Vec<(u32, TyId)> {
+        self.iface_holds(b, i, true)
+    }
+
+    /// The same whose data is none: an object of an uncounted class, or a value in the interface value's own
+    /// box. What one refers to is the interface value's (glue/trace_dyn.rs).
+    pub(in crate::lower) fn iface_boxed(
+        &mut self,
+        b: Option<&Boxing>,
+        i: DefId,
+    ) -> Vec<(u32, TyId)> {
+        self.iface_holds(b, i, false)
+    }
+
+    /// The types of [`Self::iface_boxed`] of every interface whose boxes interface values share, in the order
+    /// of their names.
+    pub(in crate::lower) fn iface_boxes(&mut self) -> Vec<TyId> {
+        let all: FxHashSet<TyId> = (self.facts.iface_impls.iter())
+            .map(|&(_, _, t)| t)
+            .collect();
+        let mut out: Vec<TyId> = all.into_iter().collect();
+        out.retain(|&t| !self.counted(t) && !self.is_class(t) && self.shared_dyn_box(t));
+        out.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        out
+    }
+
+    fn iface_holds(&mut self, b: Option<&Boxing>, i: DefId, is: bool) -> Vec<(u32, TyId)> {
         let all = (b.unwrap_or(&self.boxing).iface_traced.of(&i).cloned()).unwrap_or_default();
         (all.into_iter())
             .filter(|&(_, t)| {
@@ -202,7 +227,7 @@ impl Cx<'_> {
                     Some(b) => self.counted_in(b, t),
                     None => self.counted(t),
                 };
-                counted && self.is_class(t)
+                counted == is
             })
             .collect()
     }
