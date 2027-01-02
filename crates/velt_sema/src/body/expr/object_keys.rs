@@ -94,12 +94,25 @@ impl FnCx<'_, '_> {
             }),
             // An `any`, whose properties a `delete` through it may remove (a function's, an
             // object's optional field): `if (!(k in o)) continue;`.
+            // Of a text, whose keys are its indices, `in` is an error: known before the loop
+            // (`for_in_nullable`).
             None if self.cx.dynamic(ty) == Some(crate::any::Dynamic::Any) => {
-                e(ast::ExprKind::Binary {
+                let held = e(ast::ExprKind::Binary {
                     op: ast::BinaryOp::In,
                     lhs: Box::new(e(ast::ExprKind::Ident(k.clone()))),
                     rhs: Box::new(obj.clone()),
-                })
+                });
+                match self.for_in_tested.get(&iter.span) {
+                    Some(text) => e(ast::ExprKind::Binary {
+                        op: ast::BinaryOp::Or,
+                        lhs: Box::new(e(ast::ExprKind::Ident(ast::Ident {
+                            name: text.clone(),
+                            span: empty,
+                        }))),
+                        rhs: Box::new(held),
+                    }),
+                    None => held,
+                }
             }
             None => return None,
         };

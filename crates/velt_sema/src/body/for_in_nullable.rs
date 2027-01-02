@@ -42,7 +42,7 @@ impl FnCx<'_, '_> {
         let nullable = self.cx.ty.nothing_of(t).is_some() && self.cx.ty.core(t).is_some();
         let any = !nullable && self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
         // The loop inside the test, which comes here again.
-        if !nullable && (!any || self.for_in_tested.contains(&iter.span)) {
+        if !nullable && (!any || self.for_in_tested.contains_key(&iter.span)) {
             return false;
         }
         // Held once: each key's presence is then tested in the object the loop started on
@@ -88,15 +88,34 @@ impl FnCx<'_, '_> {
                 syn.name(&held)
             }
         };
-        let lp = of(operand.clone());
+        // `const <text> = typeof o === "string";`, for the test of each key.
+        let text = format!("<forint#{n}>");
+        let mut inner = vec![];
+        if any {
+            let kind = syn.expr(E::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr: Box::new(operand.clone()),
+            });
+            let string = syn.expr(E::Lit(ast::Lit::Str("string".to_string())));
+            inner.push(syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
+                kind: ast::VarKind::Const,
+                pattern: syn.ident_pat(&text),
+                ty: None,
+                init: Some(syn.binary(ast::BinaryOp::StrictEq, kind, string)),
+                span,
+                c_const: false,
+                c_global: None,
+            }))));
+            self.for_in_tested.insert(iter.span, text);
+        }
+        inner.push(of(operand.clone()));
         let test = syn.stmt(ast::StmtKind::If {
             cond: Box::new(tested(operand)),
-            then: syn.block(vec![lp]),
+            then: syn.block(inner),
             els: None,
         });
-        let first = any && self.for_in_tested.insert(iter.span);
         self.stmt(&test, &mut stmts);
-        if first {
+        if any {
             self.for_in_tested.remove(&iter.span);
         }
         self.pop_scope();
