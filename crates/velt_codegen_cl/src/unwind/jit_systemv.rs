@@ -9,15 +9,20 @@
 //! session). Registration differs by unwinder: libgcc (glibc Linux) takes the whole section,
 //! terminated by a zero length; LLVM's libunwind (macOS, and the musl targets) takes one FDE
 //! per call.
+//!
+//! The functions with landing pads (crate::eh) have a CIE of their own, as in an object: it names the
+//! module's personality routine, and their FDEs their LSDAs, which stay in memory as the table does.
+//! So a panic is caught in JIT code, and what its frames own dropped.
 
 use cranelift_codegen::gimli::write::{Address, EhFrame, EndianVec, FrameTable};
-use cranelift_codegen::gimli::RunTimeEndian;
+use cranelift_codegen::gimli::{self, RunTimeEndian};
 use cranelift_codegen::ir::Endianness;
 use cranelift_codegen::isa::unwind::UnwindInfo;
 use cranelift_jit::JITModule;
-use cranelift_module::Module;
+use cranelift_module::{FuncId, Module};
 
 use super::{FunctionUnwind, Unwind};
+use crate::eh::EhSymbols;
 use crate::CodegenResult;
 
 extern "C" {
@@ -26,9 +31,14 @@ extern "C" {
 }
 
 /// After `finalize_definitions`: describe every function of `infos` and register the table,
-/// which stays: its size.
-pub(crate) fn register(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenResult<usize> {
-    let Some(section) = eh_frame(module, infos)? else {
+/// which stays, with the LSDAs of `eh`: their size.
+pub(crate) fn register(
+    module: &JITModule,
+    infos: &[FunctionUnwind],
+    eh: Option<&EhSymbols>,
+) -> CodegenResult<usize> {
+    let lsdas = Lsdas::of(eh);
+    let Some(section) = eh_frame(module, infos, eh.map(|e| (e, &lsdas)))? else {
         return Ok(0);
     };
     let section: &'static [u8] = Box::leak(section.into_boxed_slice());
@@ -36,23 +46,61 @@ pub(crate) fn register(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenR
         // SAFETY: `section` is a complete, zero-terminated eh_frame section that lives forever,
         // and every FDE in it covers finalized code that is never freed while the process runs.
         unsafe { __register_frame(section.as_ptr()) };
-        return Ok(section.len());
+        return Ok(section.len() + lsdas.bytes.len());
     }
     for offset in fde_offsets(section)? {
         // SAFETY: as above; `offset` is the start of an FDE whose CIE precedes it in `section`.
         unsafe { __register_frame(section[offset..].as_ptr()) };
     }
-    Ok(section.len())
+    Ok(section.len() + lsdas.bytes.len())
 }
 
-/// The eh_frame section (one CIE, one FDE per function, zero terminator); `None` without
-/// SystemV unwind info.
-fn eh_frame(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenResult<Option<Vec<u8>>> {
+/// The LSDAs of a module's functions one after another, in memory for the life of the process.
+struct Lsdas {
+    bytes: &'static [u8],
+    /// Where each function's starts.
+    at: rustc_hash::FxHashMap<FuncId, usize>,
+}
+
+impl Lsdas {
+    fn of(eh: Option<&EhSymbols>) -> Lsdas {
+        let (mut bytes, mut at) = (vec![], rustc_hash::FxHashMap::default());
+        for (id, lsda) in eh.into_iter().flat_map(|e| &e.lsdas) {
+            // Aligned as in an object.
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+            at.insert(*id, bytes.len());
+            bytes.extend_from_slice(lsda);
+        }
+        let bytes = Box::leak(bytes.into_boxed_slice());
+        Lsdas { bytes, at }
+    }
+
+    /// The address of `id`'s, if it has one.
+    fn address(&self, id: FuncId) -> Option<u64> {
+        let at = *self.at.get(&id)?;
+        Some(self.bytes[at..].as_ptr() as u64)
+    }
+}
+
+/// The eh_frame section (a CIE, one more for the functions with landing pads `eh` has, one FDE per
+/// function, zero terminator); `None` without SystemV unwind info.
+fn eh_frame(
+    module: &JITModule,
+    infos: &[FunctionUnwind],
+    eh: Option<(&EhSymbols, &Lsdas)>,
+) -> CodegenResult<Option<Vec<u8>>> {
     let isa = module.isa();
     let Some(cie) = isa.create_systemv_cie() else {
         return Ok(None);
     };
     let mut table = FrameTable::default();
+    let catching = eh.map(|(e, lsdas)| {
+        let mut c = cie.clone();
+        let personality = module.get_finalized_function(e.personality) as u64;
+        c.personality = Some((gimli::DW_EH_PE_absptr, Address::Constant(personality)));
+        c.lsda_encoding = Some(gimli::DW_EH_PE_absptr);
+        (table.add_cie(c), lsdas)
+    });
     let cie_id = table.add_cie(cie);
     let mut any = false;
     for (id, _, info) in infos {
@@ -60,7 +108,16 @@ fn eh_frame(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenResult<Optio
             continue;
         };
         let code = module.get_finalized_function(*id) as u64;
-        table.add_fde(cie_id, info.to_fde(Address::Constant(code)));
+        let mut fde = info.to_fde(Address::Constant(code));
+        let pads = catching.and_then(|(cie, lsdas)| Some((cie, lsdas.address(*id)?)));
+        let cie = match pads {
+            Some((cie, lsda)) => {
+                fde.lsda = Some(Address::Constant(lsda));
+                cie
+            }
+            None => cie_id,
+        };
+        table.add_fde(cie, fde);
         any = true;
     }
     if !any {
