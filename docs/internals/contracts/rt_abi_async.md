@@ -1223,7 +1223,9 @@ The runtime has no TLS (#2392). The TLS 1.3 and 1.2 client and server are Velt c
 (`std/net/tls/`), over the reactor's sockets (a listener `velt dev` hands over is adopted onto the
 reactor; an OS without a reactor gets `ENOTSUP`): `connectTls`, `listenTls`, `startTls`, the HTTP server, the
 `fetch` client and WebSockets. Clients trust Mozilla's root certificates (a std table generated
-from Mozilla's list) plus optional extra PEM CAs; no system trust store is read.
+from Mozilla's list) plus optional extra PEM CAs; no system trust store is read. An extra CA is judged
+as in Node (its validity, basic constraints, key usage and extended key usage), but an intermediate one
+ends a chain by itself, where Node asks for its root.
 
 ### 14.9 WebSockets (`velt/net/websocket`)
 

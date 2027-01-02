@@ -1,5 +1,6 @@
 // velt/net (tests): certificate path validation (path.velt) on real chains, each with the
-// answer of rustls's webpki for the same certificates at the same time (path_cases.test.velt).
+// answer of rustls's webpki for the same certificates at the same time (path_cases.test.velt). Where the
+// server's own is a CA certificate path_self_signed.test.velt has more.
 import { describe, expect, it } from "velt/test";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { TlsFailure } from "velt/net/tls/alert";
@@ -42,7 +43,7 @@ function word(code: i32): string {
     [e.CERT_EXPIRED, "CERT_EXPIRED"],
     [e.CERT_NOT_VALID_YET, "CERT_NOT_VALID_YET"],
     [e.INVALID_VALIDITY, "INVALID_VALIDITY"],
-    [e.CA_USED_AS_END_ENTITY, "CA_USED_AS_END_ENTITY"],
+    [e.NO_SERVER_KEY_USAGE, "NO_SERVER_KEY_USAGE"],
     [e.END_ENTITY_USED_AS_CA, "END_ENTITY_USED_AS_CA"],
     [e.PATH_LEN_VIOLATED, "PATH_LEN_VIOLATED"],
     [e.EKU_NOT_FOUND, "EKU_NOT_FOUND"],
@@ -86,7 +87,7 @@ function answer(all: Map<string, u8[]>, f: string[]): string {
 }
 
 describe("PathBuilder", () => {
-  it("answers every chain as webpki does", () => {
+  it("answers every chain as webpki does, but a server's CA certificate as OpenSSL does", () => {
     const all = certificates();
     let n = 0;
     for (const line of chainCases()) {

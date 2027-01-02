@@ -16,7 +16,8 @@ export const CERT_EXPIRED: i32 = 2;
 export const CERT_NOT_VALID_YET: i32 = 3;
 /** notBefore is after notAfter. */
 export const INVALID_VALIDITY: i32 = 4;
-export const CA_USED_AS_END_ENTITY: i32 = 5;
+/** The server's certificate has a keyUsage, without what a server uses its key for. */
+export const NO_SERVER_KEY_USAGE: i32 = 5;
 export const END_ENTITY_USED_AS_CA: i32 = 6;
 export const PATH_LEN_VIOLATED: i32 = 7;
 /** extKeyUsage is there without serverAuth. */
@@ -50,6 +51,10 @@ export const SIGNATURE_ALGORITHM_MISMATCH: i32 = 24;
 export const EMPTY_EKU: i32 = 25;
 /** A certificate sent has bytes after it, or after the fields of one of its parts. */
 export const TRAILING_DATA: i32 = 26;
+/** An issuer's keyUsage is there without keyCertSign. */
+export const NO_CERT_SIGN: i32 = 27;
+/** A trusted certificate that is no CA signed another. */
+export const ANCHOR_NOT_CA: i32 = 28;
 
 /** Whether `e` ends the search for a path at once. */
 export function isFatal(e: i32): bool {
@@ -82,7 +87,12 @@ function rank(e: i32): i32 {
   if (e == PATH_LEN_VIOLATED) {
     return 220;
   }
-  if (e == CA_USED_AS_END_ENTITY || e == END_ENTITY_USED_AS_CA) {
+  if (
+    e == NO_SERVER_KEY_USAGE ||
+    e == NO_CERT_SIGN ||
+    e == END_ENTITY_USED_AS_CA ||
+    e == ANCHOR_NOT_CA
+  ) {
     return 210;
   }
   if (e == INVALID_VALIDITY) {
@@ -151,8 +161,8 @@ export function describeError(e: i32): string {
   if (e == INVALID_VALIDITY) {
     return "a certificate's validity ends before it starts";
   }
-  if (e == CA_USED_AS_END_ENTITY) {
-    return "the server's certificate is a CA certificate";
+  if (e == NO_SERVER_KEY_USAGE || e == ANCHOR_NOT_CA) {
+    return "unsuitable certificate purpose (INVALID_PURPOSE)";
   }
   if (e == END_ENTITY_USED_AS_CA) {
     return "a certificate was issued by one that is not a CA";
@@ -162,6 +172,9 @@ export function describeError(e: i32): string {
   }
   if (e == EKU_NOT_FOUND || e == EMPTY_EKU) {
     return "unsuitable certificate purpose (INVALID_PURPOSE)";
+  }
+  if (e == NO_CERT_SIGN) {
+    return "key usage does not include certificate signing (UNSPECIFIED)";
   }
   if (e == UNSUPPORTED_VERSION) {
     return "a certificate in the chain is not an X.509 v3 certificate";

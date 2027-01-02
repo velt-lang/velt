@@ -28,6 +28,7 @@ import {
   CE_NAME_CONSTRAINTS,
   CE_SUBJECT_ALT_NAME,
   CE_SUBJECT_KEY_ID,
+  OID_NETSCAPE_TYPE,
 } from "velt/net/tls/x509/oids";
 
 /**
@@ -45,6 +46,10 @@ export function readExtension(
   const b = r.b;
   // id-ce (2.5.29) extensions are 0x55 0x1d n.
   if (id.end - id.start != 3 || b[id.start] != 0x55 || b[id.start + 1] != 0x1d) {
+    // A BIT STRING of one byte, whose bit 5 is a CA for TLS.
+    if (r.equals(id, OID_NETSCAPE_TYPE) && value.end - value.start == 4) {
+      c.netscapeCa = b[value.start] == BIT_STRING && (b[value.start + 3] & 4) != 0;
+    }
     if (critical) {
       r.fail("an unsupported critical extension", REFUSED_CRITICAL_EXTENSION);
     }
@@ -85,6 +90,7 @@ export function readExtension(
   } else if (n == CE_SUBJECT_ALT_NAME) {
     c.subjectAltName = generalNames(r, end);
   } else if (n == CE_BASIC_CONSTRAINTS) {
+    c.constrained = true;
     const s = r.enter(SEQUENCE, end);
     if (r.peek(s.end) == (BOOLEAN as i32)) {
       const ca = r.next(BOOLEAN, s.end);

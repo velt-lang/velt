@@ -11,6 +11,7 @@
 
 import { daysFromCivil, daysInMonth } from "velt/time/civil";
 import { keyAlgorithm, signatureAlgorithm } from "velt/net/tls/x509/algorithms";
+import { takenCritical } from "velt/net/tls/x509/critical";
 import {
   BIT_STRING,
   BOOLEAN,
@@ -68,6 +69,11 @@ export class Certificate {
   /** basicConstraints: whether this is a CA, and its pathLenConstraint (-1 for none). */
   isCa: bool;
   pathLen: i64;
+  /** Whether basicConstraints is there, and whether the old Netscape type names a CA for TLS. */
+  constrained: bool;
+  netscapeCa: bool;
+  /** Whether a critical extension is there that OpenSSL doesn't take (critical.velt). */
+  unhandled: bool;
   /** keyUsage's bits (bit 0 is digitalSignature, 5 keyCertSign), or -1 without the extension. */
   keyUsage: i64;
   /** extKeyUsage's contents (a SEQUENCE of OIDs); `tag` 0 without the extension. */
@@ -100,6 +106,9 @@ export class Certificate {
     this.publicKey = none();
     this.isCa = false;
     this.pathLen = -1;
+    this.constrained = false;
+    this.netscapeCa = false;
+    this.unhandled = false;
     this.keyUsage = -1;
     this.extKeyUsage = none();
     this.subjectAltName = none();
@@ -175,6 +184,9 @@ export class Certificate {
         }
         const value = r.next(OCTET_STRING, ext.end);
         r.done(ext.end, REFUSED_TRAILING_DATA);
+        if (critical && !takenCritical(r, id)) {
+          this.unhandled = true;
+        }
         seen = readExtension(this, r, id, critical && !anchor, value, seen);
         r.pos = ext.end;
       }
@@ -208,7 +220,7 @@ function twoDigits(b: u8[], p: usize): i64 {
 
 // A UTCTime ("YYMMDDHHMMSSZ", 1950-2049) or GeneralizedTime ("YYYYMMDDHHMMSSZ") below `end`,
 // as Unix seconds (RFC 5280 §4.1.2.5: UTC, with seconds, no fractions).
-function readTime(r: DerReader, end: usize): i64 {
+export function readTime(r: DerReader, end: usize): i64 {
   const t = r.any(end);
   const b = r.b;
   let p = t.start;

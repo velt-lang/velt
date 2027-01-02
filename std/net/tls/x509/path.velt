@@ -6,14 +6,20 @@
 // as the issuer; an issuer is one whose subject is the issuer field, byte for byte. A
 // certificate already on the path (same subject and key) is not taken again.
 //
-// Before a certificate's issuer is looked for: it is within its validity; the server's is not
-// a CA, an issuer is one, and a CA's pathLenConstraint covers the CAs under it; and an
-// extKeyUsage, when there, has serverAuth (on every certificate of the path). keyUsage is not
-// checked, as webpki does not.
+// Before a certificate's issuer is looked for: it is within its validity; an issuer is a CA, whose
+// pathLenConstraint covers the CAs under it; and an extKeyUsage, when there, has serverAuth (on
+// every certificate of the path).
+//
+// Two rules are OpenSSL's, and so Node's, in place of webpki's. A server's certificate may be a CA,
+// as the self-signed one of `openssl req -x509` is. And keyUsage counts where it is there: a
+// server's has one of what a server uses its key for, and an issuer's keyCertSign.
 //
 // When a path reaches an anchor, its signatures are checked from the anchor down, then the
-// name constraints of the anchor and of each CA over the certificates under it. An anchor is a
-// name and a key: its own validity and extensions do not count.
+// name constraints of the anchor and of each CA over the certificates under it. What is known of an
+// anchor that was given counts, as in OpenSSL: it is within its validity, and but where it is the
+// server's certificate itself, byte for byte, it may sign others, with its pathLenConstraint. A
+// self-signed certificate of a server is trusted in no other way. Unlike in Node, an intermediate CA
+// given as an anchor ends the path: its own root isn't asked for.
 //
 // At most six intermediate certificates; 100 signature checks, 200,000 steps and 250,000
 // name-constraint comparisons for one validation, after which the search ends. When no path
@@ -21,9 +27,8 @@
 
 import { TlsFailure } from "velt/net/tls/alert";
 import { Certificate } from "velt/net/tls/x509/certificate";
-import { DerReader, OID } from "velt/net/tls/x509/der";
 import { checkNameConstraints } from "velt/net/tls/x509/name_constraints";
-import { OID_KP_SERVER_AUTH } from "velt/net/tls/x509/oids";
+import { serverPurpose } from "velt/net/tls/x509/purpose";
 import { CertificateRefused } from "velt/net/tls/x509/refused";
 import { builtinAnchorsNamed } from "velt/net/tls/x509/roots";
 import { verifySignature } from "velt/net/tls/x509/signed";
@@ -31,11 +36,8 @@ import { Tlv } from "velt/net/tls/x509/tlv";
 import { TrustAnchor } from "velt/net/tls/x509/trust_anchor";
 import {
   BAD_ENCODING,
-  CA_USED_AS_END_ENTITY,
   CERT_EXPIRED,
   CERT_NOT_VALID_YET,
-  EKU_NOT_FOUND,
-  EMPTY_EKU,
   END_ENTITY_USED_AS_CA,
   INVALID_NETWORK_MASK,
   INVALID_VALIDITY,
@@ -44,6 +46,8 @@ import {
   MALFORMED_NAME_CONSTRAINT,
   mostSpecific,
   NAME_CONSTRAINT_VIOLATED,
+  NO_CERT_SIGN,
+  NO_SERVER_KEY_USAGE,
   PATH_LEN_VIOLATED,
   PATH_TOO_DEEP,
   refusedError,
@@ -56,6 +60,10 @@ import {
 
 const MAX_INTERMEDIATES: usize = 6;
 
+// keyUsage's digitalSignature, keyEncipherment and keyAgreement: a server uses its key for one.
+const KU_SERVER: i64 = 1 | 4 | 16;
+const KU_CERT_SIGN: i64 = 32;
+
 // Whether `a[as..ae]` and `b[bs..be]` are the same bytes.
 function sameBytes(a: u8[], as_: usize, ae: usize, b: u8[], bs: usize, be: usize): bool {
   if (ae - as_ != be - bs) {
@@ -67,6 +75,11 @@ function sameBytes(a: u8[], as_: usize, ae: usize, b: u8[], bs: usize, be: usize
     }
   }
   return true;
+}
+
+// Whether `c`'s issuer is its own name.
+function selfIssued(c: Certificate): bool {
+  return sameBytes(c.der, c.issuer.start, c.issuer.end, c.der, c.subject.start, c.subject.end);
 }
 
 /** One validation: the anchors, the certificates the server sent, the time and the budgets. */
@@ -134,7 +147,10 @@ export class PathBuilder {
       }
     }
     for (const anchor of named) {
-      let result = this.checkSignatures(anchor);
+      let result = this.checkAnchor(cert, anchor, endEntity);
+      if (result == VALID) {
+        result = this.checkSignatures(anchor);
+      }
       if (result == VALID) {
         result = this.checkConstraints(anchor);
       }
@@ -186,6 +202,35 @@ export class PathBuilder {
     return error;
   }
 
+  // Whether `anchor`, whose name is `cert`'s issuer, may end the path at `cert`.
+  private checkAnchor(cert: Certificate, anchor: TrustAnchor, endEntity: bool): i32 {
+    const whole = anchor.der;
+    if (!(endEntity && sameBytes(cert.der, 0, cert.der.length, whole, 0, whole.length))) {
+      const key = anchor.spki;
+      const twin = sameBytes(cert.der, cert.spki.start, cert.spki.end, key, 0, key.length);
+      if (endEntity && whole.length > 0 && twin && selfIssued(cert)) {
+        return UNKNOWN_ISSUER;
+      }
+      if (anchor.signing != VALID) {
+        return anchor.signing;
+      }
+      if (anchor.pathLen >= 0) {
+        // The CAs under it, without those that its own name signed for itself.
+        let under: i64 = 0;
+        for (let i: usize = 1; i < this.path.length; i++) {
+          under += selfIssued(this.path[i]) ? 0 : 1;
+        }
+        if (under > anchor.pathLen) {
+          return PATH_LEN_VIOLATED;
+        }
+      }
+    }
+    if (this.now < anchor.notBefore) {
+      return CERT_NOT_VALID_YET;
+    }
+    return this.now > anchor.notAfter ? CERT_EXPIRED : VALID;
+  }
+
   // Whether a certificate with `c`'s subject and key is on the path already (RFC 4158 §5.2).
   private onPath(c: Certificate): bool {
     for (const p of this.path) {
@@ -211,36 +256,21 @@ export class PathBuilder {
       return CERT_EXPIRED;
     }
     if (endEntity) {
-      if (cert.isCa) {
-        return CA_USED_AS_END_ENTITY;
+      if (cert.keyUsage >= 0 && (cert.keyUsage & KU_SERVER) == 0) {
+        return NO_SERVER_KEY_USAGE;
       }
     } else {
       if (!cert.isCa) {
         return END_ENTITY_USED_AS_CA;
       }
+      if (cert.keyUsage >= 0 && (cert.keyUsage & KU_CERT_SIGN) == 0) {
+        return NO_CERT_SIGN;
+      }
       if (cert.pathLen >= 0 && (subCas as i64) > cert.pathLen) {
         return PATH_LEN_VIOLATED;
       }
     }
-    const eku = cert.extKeyUsage;
-    if (eku.tag != 0) {
-      if (eku.start == eku.end) {
-        return EMPTY_EKU;
-      }
-      const r = new DerReader(cert.der);
-      r.pos = eku.start;
-      let found = false;
-      while (r.pos < eku.end) {
-        const id: Tlv = r.next(OID, eku.end);
-        if (r.equals(id, OID_KP_SERVER_AUTH)) {
-          found = true;
-        }
-      }
-      if (!found) {
-        return EKU_NOT_FOUND;
-      }
-    }
-    return VALID;
+    return serverPurpose(cert);
   }
 
   // The path's signatures, from `anchor`'s over the last certificate down to the first's.
