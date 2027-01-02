@@ -76,6 +76,7 @@ mod alike;
 pub(crate) use alike::Answers;
 mod derived;
 mod dynamic;
+pub(crate) mod filled;
 use dynamic::{dynamic_holds, dynamic_reaches, made_dynamic, Dynamic};
 mod held_by;
 pub(crate) mod holders;
@@ -180,6 +181,10 @@ pub(crate) struct Copies {
     /// The looks at a dynamic value itself (`k in x`, `Object.keys(x)`, `x.k` of an `any` `x`) by
     /// span, with the `dyn_sources` index of where it may come from: it shows only such copies.
     pub dyn_looks: Vec<(Span, u32)>,
+    /// The key types of the `Set`s and `Map`s the program makes with values, and where (`filled`).
+    pub filled: Vec<(TyId, Span)>,
+    /// The array literals some of them are made with: where the `new` is, the literal and its length.
+    pub fill_literals: Vec<(Span, Span, usize)>,
     /// Whether the program's own code has a `new Proxy(...)` (`FnCx::constructs_proxies`),
     /// once asked.
     pub makes_proxies: Option<bool>,
@@ -320,6 +325,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         dynamic_records,
         mut record_views,
         mut left_out,
+        filled,
+        fill_literals,
         ..
     } = {
         let mut c = taken(cx);
@@ -539,6 +546,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             flagged[ci] = true;
         }
     }
+    let fills = (&filled[..], &fill_literals[..]);
+    filled::check(cx, (&copies, &flagged), fills, (&in_keys, &looks));
     passed_on::check(cx, &copies, (&views_made, &mut flagged), (&seen, &writes));
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);

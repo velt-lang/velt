@@ -63,6 +63,9 @@ enum Need {
     /// by name: where the type is concrete, every method of the classes and structs in it is
     /// reachable, and what they need is the converting function's.
     ToAny,
+    /// The keys a `Set` or `Map` is filled with as it is made (`new Set(values)`): copies of one object are
+    /// different ones (`crate::object_copies::filled`).
+    Filled,
 }
 
 /// How generic code uses a type parameter that must not be a C pointer ([`Need::NoPtr`]).
@@ -87,6 +90,9 @@ pub(crate) enum PtrUse {
 /// What a body constructs: the type, its arguments, the span and the guard bits, resolved by
 /// [`constructed`] once all bodies are visited.
 type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
+
+/// The `Set`s and `Map`s a body makes with values: the class, its type arguments and where.
+type Fills = Vec<(DefId, Vec<TyId>, Span)>;
 
 /// JSON-relevant facts of one function body, or of one type's field initializers.
 #[derive(Default)]
@@ -232,6 +238,10 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                 if !std_fns.contains(f) && checked.insert((t, span, parse)) {
                     cx.object_copies.observe(t, span, how);
                 }
+            } else if parse == Need::Filled {
+                if !std_fns.contains(f) && checked.insert((t, span, parse)) {
+                    cx.object_copies.filled.push((t, span));
+                }
             } else if parse == Need::NoLock {
                 // As a conversion to `any` written with the type itself (`body::expr::dynamic`).
                 if checked.insert((t, span, parse)) && cx.holds_visible_lock(t) {
@@ -373,7 +383,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
         record,
         converted: Converted::default(),
         asked: FxHashSet::default(),
+        fills: vec![],
+        fill_literals: vec![],
     };
+    // Those of each body, and of each type's or constant's initializers.
+    let mut fills: FxHashMap<DefId, Fills> = FxHashMap::default();
     let mut bodies: Vec<(DefId, Uses, News)> = vec![];
     // The closures that pass their arguments on in a rest array (`body/expr/rest_wrappers.rs`),
     // which run only for a function that a check refuses at an instance where the array can't
@@ -409,6 +423,9 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
                 });
             }
         });
+        if !walk.fills.is_empty() {
+            fills.insert(DefId(i as u32), std::mem::take(&mut walk.fills));
+        }
         bodies.push((DefId(i as u32), u, news));
     }
     for (d, u, _) in &mut bodies {
@@ -425,7 +442,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     crate::inst_sites::for_each_init_of(tys, &cx.info, true, &keep, &mut |_, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         walk.expr(u, news, seen, e, 0);
+        if !walk.fills.is_empty() {
+            fills.entry(d).or_default().append(&mut walk.fills);
+        }
     });
+    let literals = std::mem::take(&mut walk.fill_literals);
     let sources = std::mem::take(&mut walk.ids.sources);
     let converted = std::mem::take(&mut walk.converted);
     let in_keys = std::mem::take(&mut walk.ids.in_keys);
@@ -433,12 +454,18 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let dyn_looks = std::mem::take(&mut walk.ids.dyn_looks);
     cx.object_copies.dyn_looks.extend(dyn_looks);
     cx.object_copies.in_keys = in_keys;
+    cx.object_copies.fill_literals.extend(literals);
     let mut inits: Vec<_> = inits.into_iter().collect();
     inits.sort_by_key(|(d, _)| *d);
     bodies.extend(inits.into_iter().map(|(d, (u, news, _))| (d, u, news)));
     let mut done: FxHashSet<(DefId, Vec<TyId>, u64)> = FxHashSet::default();
     for (d, mut u, news) in bodies {
         done.clear();
+        for (c, targs, span) in fills.remove(&d).unwrap_or_default() {
+            if let Some(key) = crate::object_copies::filled::key(cx, c, targs) {
+                u.direct.push((key, span, Need::Filled));
+            }
+        }
         for (c, targs, span, guard) in news {
             if done.insert((c, targs.clone(), guard)) {
                 for (callee, args) in constructed(cx, c, targs) {
@@ -486,9 +513,36 @@ struct Walk<'a> {
     /// The conversions to `any` that are only asked what they hold ([`uses::asked`]), by address:
     /// noted at the expression that asks, which is visited before them.
     asked: FxHashSet<*const Expr>,
+    /// Those of the body, or of the initializers, visited now.
+    fills: Fills,
+    /// The array literals some of them are made with, by where the `new` is (`object_copies::filled`).
+    fill_literals: Vec<(Span, Span, usize)>,
 }
 
 impl Walk<'_> {
+    /// Notes `e`, if it makes an object of a class with a first argument that may hold more than one value.
+    /// (`super(values)` is a call of the constructor, and followed as any other.)
+    fn fill(&mut self, e: &Expr) {
+        let E::New {
+            def,
+            type_args,
+            args,
+        } = &e.kind
+        else {
+            return;
+        };
+        let Some(values) = args.first() else {
+            return;
+        };
+        if let E::ArrayLit(xs) = &identity::unshared(values).kind {
+            self.fill_literals.push((e.span, values.span, xs.len()));
+            if xs.len() < 2 {
+                return;
+            }
+        }
+        self.fills.push((*def, type_args.to_vec(), e.span));
+    }
+
     /// Records what `e`, with guard bits `guard`, uses in `u`, and what it constructs in `news`.
     fn expr(
         &mut self,
@@ -532,6 +586,9 @@ impl Walk<'_> {
         }
         if let E::New { def, type_args, .. } = &e.kind {
             news.push((*def, type_args.to_vec(), e.span, guard));
+        }
+        if self.looks {
+            self.fill(e);
         }
         match &e.kind {
             E::ToDyn { expr, impl_index } => match Some(*impl_index) == self.ids.any_impl {
@@ -620,6 +677,7 @@ crate::units::codec::enums! {
         3 => NoPtr(how),
         4 => Bound(iface, slot),
         5 => ToAny,
+        6 => Filled,
     }
     PtrUse {
         0 => ToDyn,

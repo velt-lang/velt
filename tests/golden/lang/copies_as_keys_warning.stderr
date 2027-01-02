@@ -1,0 +1,2 @@
+:23:25: warning: a value of type `Wide` converts to `Narrow` by copying its fields, and this program makes a `Set` or `Map` with such values as keys (`Narrow`), compared by identity: one object given twice is one key in Node, and two copies of it are two
+:24:21: warning: a value of type `Wide` converts to `Narrow` by copying its fields, and this program makes a `Set` or `Map` with such values as keys (`Narrow`), compared by identity: one object given twice is one key in Node, and two copies of it are two

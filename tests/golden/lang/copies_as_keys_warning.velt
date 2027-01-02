@@ -1,0 +1,37 @@
+// A `Set` or `Map` made with values that a conversion to a narrower object type copied: one object given
+// twice is one key in Node and two here, so that is a warning (#2542). No object is given twice in this
+// program, so it prints what Node does.
+interface Wide {
+  a: number;
+  b: number;
+}
+
+interface Narrow {
+  a: number;
+}
+
+const w: Wide = { a: 1, b: 2 };
+const v: Wide = { a: 3, b: 4 };
+
+function distinct<T>(xs: T[]): number {
+  return new Set(xs).size;
+}
+
+class Group extends Set<Narrow> {}
+
+function list(more: boolean): Narrow[] {
+  const ns: Narrow[] = [w];
+  if (more) ns.push(v);
+  return ns;
+}
+console.log(new Set<Narrow>(list(true)).size);
+console.log(distinct(list(true)), new Group(list(false)).size);
+console.log(new Map<Narrow, string>(list(true).map((n): [Narrow, string] => [n, "x"])).size);
+
+// No warning: each of a variable of its own, one alone, objects that are no copies, or none at all.
+function apart(x: Wide, y: Wide): void {
+  console.log(new Set<Narrow>([x, y]).size, new Set<Narrow>([x]).size);
+  console.log(new Map<Narrow, number>([[x, 1], [y, 2]]).size);
+  console.log(new Set<Wide>([x, x]).size, new Set<Narrow>().size);
+}
+apart(w, v);

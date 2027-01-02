@@ -340,7 +340,7 @@ pub(super) fn generated_look(
 }
 
 /// `e` without the `Share` around it.
-fn unshared(e: &Expr) -> &Expr {
+pub(super) fn unshared(e: &Expr) -> &Expr {
     match &e.kind {
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::Share),

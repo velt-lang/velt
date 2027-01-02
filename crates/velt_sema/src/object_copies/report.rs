@@ -73,6 +73,18 @@ pub(super) fn report_seen(
         return report_literal(cx, c, what, span);
     }
     cx.object_copies.left_out.note_refused(c);
+    let d = seen_text(cx, c, (what, why), span, made);
+    cx.error(d);
+}
+
+/// That the program does `what` at `span`, which shows `c` by `why`.
+pub(super) fn seen_text(
+    cx: &mut Ctx,
+    c: &Copy,
+    (what, why): (String, &str),
+    span: Span,
+    made: Option<Span>,
+) -> Diagnostic {
     let (from, to) = (cx.display(c.from), cx.display(c.to));
     let d = Diagnostic::error(
         format!("a value of type `{from}` converts to `{to}` by copying its fields, and this program {what}: {why}"),
@@ -85,8 +97,7 @@ pub(super) fn report_seen(
         None => d,
     };
     let d = with_notes(cx, d, c);
-    let d = cx.with_layout_note(d, c.to);
-    cx.error(d);
+    cx.with_layout_note(d, c.to)
 }
 
 /// An object literal that spreads fields its type has no place for (`Copy::literal`), where the
