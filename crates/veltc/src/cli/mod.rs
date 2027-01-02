@@ -214,6 +214,9 @@ pub enum Command {
     /// `velt cache std-unit --out <dir>`: write std checked as a unit of its own into `<dir>`, as a
     /// toolchain carries it in `lib/std-unit` (for packaging a release).
     CacheStdUnit { out: PathBuf },
+    /// `velt cache std-functions --out <dir>`: write std's functions, compiled, into
+    /// `<dir>/<target>.bin`, as a toolchain carries them in `lib/std-functions` (for packaging a release).
+    CacheStdFunctions { out: PathBuf },
     /// `velt cache make-std-unit --mark <file>` (internal, not in the help): make std's unit in the
     /// directory of the mark, started detached by a build that found none
     /// (`driver::units_background`).
@@ -376,6 +379,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 out: PathBuf::from(out),
             }),
             _ => Err("usage: `velt cache std-unit --out <dir>`".into()),
+        },
+        Some((action, rest)) if action == "std-functions" => match rest {
+            [o, out] if o == "--out" => Ok(Command::CacheStdFunctions {
+                out: PathBuf::from(out),
+            }),
+            _ => Err("usage: `velt cache std-functions --out <dir>`".into()),
         },
         // Internal: started by a build with arguments it made (`MakeStdUnit`).
         Some((action, rest)) if action == "make-std-unit" => match rest {

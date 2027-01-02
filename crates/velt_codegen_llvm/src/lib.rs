@@ -49,6 +49,7 @@ mod field_portable;
 mod function;
 mod half;
 mod inlining;
+mod kept;
 mod llc;
 mod module;
 mod rounding;
@@ -79,6 +80,20 @@ pub use tls_library::thread_locals_object;
 /// pass one value to either backend.
 pub use velt_codegen_cl::CodegenOptions;
 use velt_codegen_cl::{CacheStats, CodeCache};
+
+/// std's functions compiled before (`units::ready`), each under a key of everything clang was given to
+/// make it.
+pub trait ReadyFunctions: Sync {
+    /// What [`ReadyFunctions::put`] was given for `key`, whole.
+    fn get(&self, key: &[u8; 32]) -> Option<Vec<u8>>;
+    /// Whether a function it lacks is made and given to it.
+    fn makes(&self) -> bool {
+        false
+    }
+    fn put(&self, _key: &[u8; 32], _value: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 /// Internal result type: errors are human-readable messages.
 pub(crate) type CodegenResult<T> = Result<T, String>;
@@ -215,22 +230,24 @@ pub fn emit_objects_cached(
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
-    emit_objects_from(Program::Whole(program), opts, units, timings, cache)
+    emit_objects_from(Program::Whole(program), opts, units, timings, cache, None)
 }
 
 /// [`emit_objects_cached`] for a caller that is done with `program`: once a program of several units
 /// is split, its functions are put away (`vir::Function::pack`), so that it isn't kept beside the clang
-/// processes, and `give_back` is called: the time to give what they took back to the system.
+/// processes, and `give_back` is called: the time to give what they took back to the system. Of std's
+/// functions, those `ready` has are linked from there (`units::ready`).
 pub fn emit_objects_packing(
     program: &mut vir::Program,
     opts: &CodegenOptions,
     units: Option<usize>,
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
+    ready: Option<&dyn ReadyFunctions>,
     give_back: &dyn Fn(),
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let program = Program::Packing(program, give_back);
-    emit_objects_from(program, opts, units, timings, cache)
+    emit_objects_from(program, opts, units, timings, cache, ready)
 }
 
 /// The program of a build.
@@ -282,6 +299,7 @@ fn emit_objects_from(
     units: Option<usize>,
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
+    ready: Option<&dyn ReadyFunctions>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let program = whole.get();
     let mut triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
@@ -325,7 +343,20 @@ fn emit_objects_from(
         timings.push(("opt + llc", start.elapsed()));
         return Ok((objects?, CacheStats::of(&[false])));
     }
-    if count == 1 {
+    // (A program built for a debugger says where its code is from: no other's objects do.)
+    let store = ready
+        .filter(|_| program.files.is_empty())
+        .filter(|_| units.is_none() && opts.optimize && !opts.library && !triple.is_wasm());
+    let start = Instant::now();
+    let ready = match store {
+        Some(store) => {
+            types::validate_aggregates(program)?;
+            units::ready::plan(program, &triple, store)?
+        }
+        None => None,
+    };
+    timings.push(("ready", start.elapsed()));
+    if count == 1 && ready.is_none() {
         let (obj, hit) = emit_object_cached(program, opts, timings, cache, false)?;
         return Ok((vec![obj], CacheStats::of(&[hit])));
     }
@@ -334,13 +365,25 @@ fn emit_objects_from(
     }
     types::validate_aggregates(program)?;
     let start = Instant::now();
-    let plan = match (units, groups) {
-        (_, Some(g)) => units::plan_groups(program, g),
-        (Some(_), None) => units::plan(program, count),
-        (None, None) if units::executor_apart(program) => units::plan_executor(program),
-        (None, None) => units::plan_apart(program, count),
+    let mut linked = vec![];
+    let (plan, caps) = match ready {
+        Some(ready) => {
+            // What the objects turn out not to name, the linker drops.
+            triple.data_sections = triple.function_sections();
+            linked = ready.objects;
+            (ready.plan, ready.caps)
+        }
+        None => {
+            let plan = match (units, groups) {
+                (_, Some(g)) => units::plan_groups(program, g),
+                (Some(_), None) => units::plan(program, count),
+                (None, None) if units::executor_apart(program) => units::plan_executor(program),
+                (None, None) => units::plan_apart(program, count),
+            };
+            let caps = inlining::Caps::of_units(program, &plan.shared.funcs);
+            (plan, caps)
+        }
     };
-    let caps = inlining::Caps::of_units(program, &plan.shared.funcs);
     timings.push(("units", start.elapsed()));
     let start = Instant::now();
     let program = whole.pack();
@@ -376,6 +419,7 @@ fn emit_objects_from(
     }
     timings.push(("ir + clang (parallel)", start.elapsed()));
     timings.push(("slowest clang", slowest));
+    objects.extend(linked);
     Ok((objects, CacheStats::of(&hits)))
 }
 

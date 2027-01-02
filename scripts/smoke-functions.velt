@@ -1,0 +1,9 @@
+// A program that is std's code for the most part: it reads the file it is given. scripts/smoke-clean.sh and
+// smoke-clean.ps1 build it with `--release` and check that the build links the functions of std that the
+// toolchain carries (lib/std-functions/). Prints `read`.
+import { readFile } from "velt/fs";
+
+async function main() {
+  const text = await readFile(process.argv[2]);
+  console.log(text.includes("readFile") ? "read" : "another text");
+}

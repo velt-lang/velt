@@ -17,6 +17,8 @@ pub(crate) enum StaticDefinition {
     Own,
     /// Defined here, used by other codegen units too.
     Shared,
+    /// Defined by every module that uses it, of which the linker keeps one (`units::ready`).
+    Common,
     /// Another unit's definition, copied for its contents (`available_externally`).
     Import,
 }
@@ -95,6 +97,7 @@ impl Fnv {
 
 /// The global definition of static `index`, a constant except a static atomic's word.
 /// Zero-sized data is padded to one byte, like the Cranelift backend does.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn static_data(
     program: &vir::Program,
     names: &StaticNames,
@@ -103,6 +106,7 @@ pub(crate) fn static_data(
     how: StaticDefinition,
     wide_pointer_slots: bool,
     coff: bool,
+    comdat: bool,
 ) -> CodegenResult<String> {
     // A C variable: a C library defines it, with default visibility, and nothing is known of
     // its contents. Every unit that uses it declares it.
@@ -140,6 +144,7 @@ pub(crate) fn static_data(
     let linkage = match how {
         StaticDefinition::Own => "private",
         StaticDefinition::Shared => "hidden",
+        StaticDefinition::Common => "linkonce_odr hidden",
         StaticDefinition::Import => "available_externally hidden",
     };
     let align = data.align.max(1);
@@ -163,6 +168,11 @@ pub(crate) fn static_data(
         true => " unnamed_addr",
         false => "",
     };
+    // ELF and COFF tell one copy from another by its group.
+    let (group, grouped) = match how == StaticDefinition::Common && comdat {
+        true => (format!("${} = comdat any\n", &name[1..]), ", comdat"),
+        false => (String::new(), ""),
+    };
     if data.relocs.is_empty() {
         let bytes: &[u8] = if data.bytes.is_empty() {
             &[0]
@@ -170,7 +180,7 @@ pub(crate) fn static_data(
             &data.bytes
         };
         return Ok(format!(
-            "{name} = {linkage}{unnamed} constant {}, align {align}\n",
+            "{group}{name} = {linkage}{unnamed} constant {}{grouped}, align {align}\n",
             byte_run(bytes)
         ));
     }

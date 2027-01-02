@@ -42,6 +42,30 @@ replaces.
 for A/B measurements. `VELT_STD_OBJECT_STATS=1` prints what the cache did and why std code stayed
 in the program.
 
+### std's functions in the toolchain
+
+After the optimizer, most of a small `--release` program is std's code, and the same code in every
+program: of one that reads a file, nearly all, whose compiling took clang 2 s. A toolchain
+carries them compiled (`lib/std-functions/<target>.bin`, `crates/veltc/src/driver/std_functions.rs`), and
+clang is given the rest (`crates/velt_codegen_llvm/src/units/ready.rs`).
+
+- **Found by its text.** Each function of std (and glue that names no other module's code) is printed as a
+  module of its own. The key is a hash of that text, of the bodies beside it, and of the target and CPU. So
+  nothing is assumed of a program: one with other facts, or whose optimizer made another function of it,
+  doesn't find it, and the function is compiled with the program.
+- **As fast as in one module.** Bodies up to a weight of 400 stand beside the function and beside the program's
+  code, for LLVM to inline (`available_externally`), and what a function alone calls is compiled with it. Not
+  linked but compiled with the program are the small functions its code calls, and all functions of std
+  that read or write a static which the program's own code does: of a static that another object names LLVM
+  doesn't know every use, and code that reads it in a loop gets slower.
+- **For size** is what runs once or beside the program: the start-up checks, the monitor, reports.
+- **Linked from one archive**, of which the linker takes what is called.
+- **Made when a toolchain is packaged**, by `velt cache std-functions`, from the programs in
+  `share/velt/warm/functions`, small ones: what two of them have is kept.
+
+`VELT_STD_FUNCTIONS=<file>` takes another file (`off`: none), `VELT_STD_FUNCTIONS_SAY=1` says which functions a build
+compiled itself. A debug build, `-g`, `--cpu` and WebAssembly take none.
+
 ### The std cache
 
 #### Keys

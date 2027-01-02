@@ -247,11 +247,12 @@ if (-not $NoBundledLinker) {
 $Programs = Join-Path $Dist "programs"
 New-Item -ItemType Directory -Force $Programs | Out-Null
 $Saved = @{}
-foreach ($v in @("VELT_STD", "VELT_CLI")) {
+foreach ($v in @("VELT_STD", "VELT_CLI", "VELT_STD_FUNCTIONS")) {
     $Saved[$v] = [Environment]::GetEnvironmentVariable($v)
     Remove-Item "Env:$v" -ErrorAction SilentlyContinue
 }
 try {
+    $env:VELT_STD_FUNCTIONS = "off" # Made below.
     foreach ($p in @(@("velt-launcher", "velt-launcher.exe"), @("velt-cli", "velt.exe"))) {
         Write-Host "building $($p[0])..."
         Push-Location (Join-Path $Repo "packages\$($p[0])")
@@ -262,7 +263,27 @@ try {
         Copy-Item (Join-Path $Programs $p[1]) (Join-Path $Out "bin")
     }
 } finally {
+    Remove-Item Env:VELT_STD_FUNCTIONS -ErrorAction SilentlyContinue
     foreach ($v in $Saved.Keys) { if ($null -ne $Saved[$v]) { Set-Item "Env:$v" $Saved[$v] } }
+}
+
+# std's functions compiled for release builds (veltc driver/std_functions.rs), with the programs of the
+# repository's share\velt\warm\functions, which no toolchain needs. After velt.exe, which fetches the
+# pinned zig: its clang compiles them, as it does a user's program, whichever clang the steps before used.
+$Saved = @{}
+foreach ($v in @("VELT_STD", "VELT_CLANG", "VELT_BUILD_CACHE", "VELT_SHARE")) {
+    $Saved[$v] = [Environment]::GetEnvironmentVariable($v)
+    Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+}
+try {
+    $env:VELT_BUILD_CACHE = "off"
+    $env:VELT_SHARE = Join-Path $Repo "share\velt"
+    & (Join-Path $Out "bin\veltc.exe") cache std-functions --out (Join-Path $Out "lib\std-functions")
+    if ($LASTEXITCODE -ne 0) { throw "velt cache std-functions failed" }
+} finally {
+    foreach ($v in $Saved.Keys) {
+        if ($null -ne $Saved[$v]) { Set-Item "Env:$v" $Saved[$v] } else { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+    }
 }
 
 if (-not $NoArchive) {

@@ -1,0 +1,18 @@
+async function may(n: number): Promise<string> {
+  await Promise.resolve();
+  if (n % 2 === 1) {
+    throw new Error(`odd ${n}`);
+  }
+  return `even ${n}`;
+}
+
+const all = await Promise.allSettled([may(1), may(2), may(3)]);
+for (const r of all) {
+  console.log(r.status);
+}
+try {
+  await Promise.any([may(1), may(3)]);
+} catch (e) {
+  console.log(String(e));
+}
+console.log(await may(4).finally(() => console.log("done")));
