@@ -43,6 +43,8 @@ const ONE_MORE: &str = "// one round more by the unit\n";
 /// does goes whole.
 const PROXY: &str = "console.log(new Proxy({ a: 1 }, {}).a);\n";
 
+const ASKS: &str = "console.log(Reflect.ownKeys({ a: 1 }).length);\n";
+
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
                       const c = new AbortController();\nc.abort();\n\
@@ -628,7 +630,7 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
 }
 
 /// What tells that the unit pays may be in a file the root file imports: the first build, large or not, and
-/// the next one load the program once, for the unit. A large one that makes a `Proxy` there goes whole, and
+/// the next one load the program once, for the unit. A large one that makes a `Proxy` or calls `Reflect` there goes whole, and
 /// is loaded once too.
 #[test]
 fn a_program_of_several_files_is_loaded_once() {
@@ -642,6 +644,7 @@ fn a_program_of_several_files_is_loaded_once() {
         ("small", rows.to_string(), true),
         ("large", format!("{rows}{large}"), true),
         ("held", format!("{rows}{PROXY}{large}"), false),
+        ("asks", format!("{rows}{ASKS}{large}"), false),
     ] {
         std::fs::create_dir_all(dir.join(name).join("inner")).unwrap();
         std::fs::write(dir.join(name).join("main.velt"), main).unwrap();

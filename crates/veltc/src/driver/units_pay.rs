@@ -52,7 +52,7 @@ mod texts;
 use bodies::Used;
 use checks::Checks;
 use packages::own_size;
-use texts::Texts;
+pub(super) use texts::Texts;
 
 /// A first build that discovers async code in an import has only the load to go by.
 /// Keep a plain async function (192 std modules on Linux) below the limit and a file
@@ -206,7 +206,9 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
         return None;
     }
     if !scope.check_only && !runs_tasks(loaded) {
-        return (!much()).then(|| "it has no async code, regular expression or JSON".to_string());
+        return (!much()).then(|| {
+            format!("it has no async code, regular expression or JSON, and {std} modules of std")
+        });
     }
     let few = match scope.check_only {
         true => MANY_STD_MODULES.1,
@@ -216,26 +218,32 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
 }
 
 /// Is the program to be loaded for std's unit first, or for a whole build (module docs)?
-pub(super) fn loads_for_unit(opts: &BuildOptions, scope: &CheckScope, note: &Note) -> bool {
+/// (The texts it read are `sess`'s, for [`Rounds::count`].)
+pub(super) fn loads_for_unit(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+    note: &Note,
+) -> bool {
     // How large the program is only its load tells, so another place's note may not be for it.
     let none = Note::default();
     let note = if note.elsewhere { &none } else { note };
     if all_std::always() || note.many_rounds(scope.check_only).is_some() {
         return all_std::always();
     }
-    let texts = Texts::read(opts);
+    let texts = sess.texts.insert(Texts::read(opts));
     let much = |u: &Used| u.much.1 == texts.name_much(scope.check_only);
     match note.first {
         Some(first) if note.used.as_ref().is_none_or(much) => first,
-        _ => guess(scope, note, &texts),
+        _ => guess(scope, note, texts),
     }
 }
 
-/// The load a program wants by its `texts`. Where nothing is known of a large one, a `Proxy` in them tells
-/// that it goes whole ([`pays`]).
+/// The load a program wants by its `texts`. Where nothing is known of a large one, a `Proxy` or
+/// `Reflect` in them tells that it goes whole ([`pays`]).
 fn guess(scope: &CheckScope, note: &Note, texts: &Texts) -> bool {
     let much = names_much(scope, &texts.root) || texts.name_much(scope.check_only);
-    much && !(note.untried() && texts.size() > LARGE_PROGRAM && texts.have("Proxy"))
+    much && !(note.untried() && texts.size() > LARGE_PROGRAM && texts.reflect())
 }
 
 /// Does the text of the program's root file have what brings much of std ([`bodies::names_much`]), or
@@ -575,18 +583,21 @@ pub(super) struct Rounds {
 impl Rounds {
     /// Before the check of `loaded` in `scope`: `None` where nothing asked whether the unit pays.
     pub(super) fn count(
-        sess: &Session,
+        sess: &mut Session,
         opts: &BuildOptions,
         scope: &CheckScope,
         loaded: &Loaded,
     ) -> Option<Rounds> {
+        let read = sess.texts.take();
+        let sess = &*sess;
         let asked = all_std::auto(opts.release) && super::units_key::kept_any();
         let note = || match scope.check_only {
             true => Note::of(opts, scope).of_std(sess.units_key),
             false => Note::of(opts, scope),
         };
         (asked && !sess.generator_build).then(|| {
-            let (note, texts) = (note(), Texts::read(opts));
+            let texts = read.unwrap_or_else(|| Texts::read(opts));
+            let note = note();
             let large = is_large(sess, opts, loaded);
             let note = note.for_size(large);
             let note = match large && !scope.check_only {

@@ -15,7 +15,8 @@ const MOST_BYTES: usize = 400_000;
 /// How a file an import names may end, where it says no ending.
 const ENDINGS: [&str; 6] = [".velt", ".ts", ".tsx", ".vlt", "/index.velt", "/index.ts"];
 
-pub(super) struct Texts {
+#[derive(Debug)]
+pub(in crate::driver) struct Texts {
     pub(super) root: String,
     imported: Vec<String>,
 }
@@ -38,8 +39,14 @@ impl Texts {
         self.all().any(|t| bodies::names_much(check_only, t))
     }
 
-    pub(super) fn have(&self, word: &str) -> bool {
-        self.all().any(|t| t.contains(word))
+    /// Does one of them ask objects of any type what they have (`OwnUses::reflects`)?
+    pub(super) fn reflect(&self) -> bool {
+        let has = |t: &String| {
+            ["new Proxy", "Proxy.", "Reflect."]
+                .iter()
+                .any(|w| t.contains(w))
+        };
+        self.all().any(has)
     }
 
     pub(super) fn size(&self) -> usize {
