@@ -15,6 +15,8 @@ use crate::defs::{DefInfo, FnKind, ThrowSrc};
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, LocalId, PassMode, TyId, TyKind};
 use crate::throws::ThrowCheck;
 
+mod spawn_any;
+
 impl FnCx<'_, '_> {
     /// `await h`, `h` the checked operand (`async_defaults.rs` `await_expr`).
     pub(super) fn await_checked(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
@@ -520,6 +522,7 @@ impl FnCx<'_, '_> {
             self.spawned_promises(&e);
             if let H::Call { args, .. } = &mut e.kind {
                 if let [p] = args.as_mut_slice() {
+                    self.warn_spawned_any(arg, p);
                     self.hand_on_spawned_callee(p);
                 }
             }
