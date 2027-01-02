@@ -43,9 +43,12 @@ job with it, when
 - the profile was made from other sources or by another rustc: `<file>.source` beside it has their
   hash (`crates/`, `Cargo.lock`, the toolchain);
 - LLVM says that the counts of a function don't fit its code;
-- the guided compiler overflows its stack on a chain of 10,000 method calls: with more inlined into
-  them, the frames of the checker's recursive passes are twice a plain build's (measured with a stack
-  of 64 MB: 3,007 calls against 6,015). `SEMA_STACK_BYTES` (`crates/velt_sema/src/sema_stack.rs`) is sized for that.
+- the guided compiler overflows its stack on a chain of 10,000 method calls. A chain is checked link by
+  link, each inside the check of the next, and what the profile inlines into a function on that way is in
+  its frame for every link. So such a function asks the rare questions in functions that are never
+  inlined (`body/expr/call.rs` `told_call`, `by_kind.rs` `special_call`): before, two frames had
+  grown from 2.5 KB to 9 KB each, and a link took 22 KB. `SEMA_STACK_BYTES`
+  (`crates/velt_sema/src/sema_stack.rs`) is the stack's size, twice as much on Windows.
 
 ## Which targets
 
