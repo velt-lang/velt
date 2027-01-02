@@ -185,6 +185,25 @@ fn method_args_in(cx: &Ctx, d: DefId) -> Vec<MethodArgs> {
     out
 }
 
+/// In the app's stage of a check by units: the instances the program reaches, with those of the calls of std's
+/// that only code not reached so far makes ([`super::record_unreached`]). Some of it is reached after the generated
+/// phase: the program's module state is told then, and with it a constant no code reads, whose value is made
+/// all the same (`lazy_std`'s `slots_told`). What it needs is asked for as the check ends, and the next check
+/// is given the code in this phase, where nothing asks for it yet.
+pub(crate) fn late(cx: &mut Ctx) -> Vec<super::Instance> {
+    if cx.units_stage != Stage::App {
+        return vec![];
+    }
+    let mut walked = super::Walked {
+        late: true,
+        ..super::Walked::default()
+    };
+    let mut found = super::compute_with(cx, &mut walked);
+    let mut clean = FxHashSet::default();
+    found.retain(|(_, targs, _)| !super::reaches_error(cx, targs, &mut clean));
+    found
+}
+
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Kept { adding, method_args, }
