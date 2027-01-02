@@ -231,6 +231,7 @@ impl<'h> Cx<'h> {
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
             as_caller: Default::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -612,8 +613,7 @@ impl<'h> Cx<'h> {
 
     /// [`Self::extern_sym`] of a C function, `variadic` (`params` its fixed parameters) or not.
     /// c_call.rs checked its declaration against the symbol's extern so far; the compiler's
-    /// own variadic extern of a symbol the program declared otherwise is an error at that
-    /// declaration.
+    /// own variadic extern of a symbol the program declared otherwise is an error there.
     pub(super) fn extern_sym_c(
         &mut self,
         symbol: &str,

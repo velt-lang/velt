@@ -11,8 +11,9 @@
 //! the caller's counts is called (`LkMode::Deferred`).
 //!
 //! Code that runs so must not meet an object of the store, whose counts no reader may write. So
-//! in a program with a call that is given one too, or whose result can't be handed to the reader,
-//! readers take turns (`Boxing::reads_mixed`, boxing/locks.rs): then nothing counts as a reader.
+//! in a program with a call that is given one too, whose result can't be handed to the reader, or
+//! whose receiver may be the caller's or not (whose.rs), readers take turns
+//! (`Boxing::reads_mixed`, boxing/locks.rs): then nothing counts as a reader.
 
 use std::rc::Rc;
 
@@ -226,7 +227,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is closure `def` given to a call (`gives_callers`) that hands it what it changes?
+    /// Is closure `def` given to a call (`gives`) that hands it what it changes?
     pub(in crate::lower) fn given_callers(&mut self, def: DefId) -> bool {
         let gives = self.read_info.gives;
         let changed = gives.is_some() && self.changes_params(def);
