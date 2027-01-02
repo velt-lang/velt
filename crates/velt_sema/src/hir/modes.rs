@@ -66,7 +66,8 @@ pub fn failed_assertion(message: &str) -> Option<&str> {
 
 /// What the message of a `Panic` says failed when it is the one of a check that a value is where its
 /// type says it is (`FnCx::checked_present`): the missing value of a record's key, a variable a closure
-/// cleared. An error the function throws, as an assertion's is.
+/// cleared; or that of a write to an optional field the object behind an interface has no room for
+/// (`fixed_shape_setter`). An error the function throws, as an assertion's is.
 pub fn failed_presence(message: &str) -> Option<&str> {
     let text = message.strip_prefix("TypeError: ")?;
     let known = [
@@ -76,6 +77,7 @@ pub fn failed_presence(message: &str) -> Option<&str> {
         "Cannot convert undefined or null",
         "undefined is not iterable",
         "the record has no value",
+        "Cannot add property ",
     ];
     let named = [
         " is not a function",

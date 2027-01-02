@@ -1,5 +1,5 @@
-// A bigint held as `any` (#1088) in an operator TypeScript types `number` stops the program, as
-// a symbol does (a panic, printed here with "(panic)" through `catchPanic`): beside another type
+// A bigint held as `any` (#1088) in an operator TypeScript types `number` is a `TypeError`, as
+// a symbol is (a panic would be printed here with "(panic)", through `catchPanic`): beside another type
 // with Node's "Cannot mix BigInt and other types", and between bigints, where Node's result is a
 // bigint, which the operator's `number` can't hold; `+a` (`ToNumber`) with Node's "Cannot convert
 // a BigInt value to a number". `JSON.stringify` of one throws Node's TypeError, as of a circular

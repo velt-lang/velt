@@ -34,6 +34,7 @@ pub const TEXT_FAULTS: &[&str] = &[
     "std/lang/hooks/any_ops::anyPrimKeep",
     "std/lang/hooks/any_ops::anyObjectNumber",
     "std/lang/hooks/any_ops::anyOperandNumber",
+    "std/lang/hooks/any_ops::anyBigOperand",
     "std/lang/hooks/any_ops::anyNumberOf",
     "std/lang/hooks/any_ops::anyNumberOfBig",
     "std/lang/hooks/any_ops::anyAdd",

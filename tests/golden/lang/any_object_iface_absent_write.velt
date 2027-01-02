@@ -1,5 +1,5 @@
 // An optional interface field the object lacks reads `undefined`; writing it through the
-// interface stops with a `TypeError` (#1886): an object of a fixed shape gets no new
+// interface is a `TypeError` (#1886): an object of a fixed shape gets no new
 // properties (#924), where Node adds the property.
 interface Ctx {
   n: number;

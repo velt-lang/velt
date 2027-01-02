@@ -234,7 +234,7 @@ macro_rules! with_any_hooks {
             /// `Number(v)` of an object or a bigint an `any` holds: `anyObjectNumber`, a bigint converted (`conversions.rs`).
             any_number_of => lang_hooks_any_ops, "anyNumberOf", sig((&any, &string) -> f64 throws TypeError);
             /// The `any` operand of an arithmetic operator whose other operand is a bigint, checked to hold one (`ops.rs`).
-            any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any);
+            any_big_operand => lang_hooks_any_ops, "anyBigOperand", sig((move any) -> any throws TypeError);
             /// `a + b` of dynamic values one of which holds a string or an object (`dynamic_arith.rs`).
             any_add => lang_hooks_any_ops, "anyAdd", sig((move any, move any, &string) -> any throws TypeError);
             /// `<`, `>`, `<=`, `>=` of dynamic values one of which holds an object (`dynamic_relational.rs`).

@@ -1,1 +1,1 @@
-panic: TypeError: reading 'length' through `any` is not supported for this value yet (#924)
+TypeError: reading 'length' through `any` is not supported for this value yet (#924)
