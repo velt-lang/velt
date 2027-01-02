@@ -1,0 +1,129 @@
+// A store whose products hold records, read by many tasks at once while one writes.
+type Product = { id: number; name: string; attributes: Record<string, string>; counts: Record<string, number> };
+
+class Store {
+  items: Product[] = [];
+  byKey: Record<string, Product> = {};
+  nested: Record<string, Record<string, string>> = {};
+
+  add(id: number) {
+    const attributes: Record<string, string> = {};
+    attributes["material"] = `oak ${id}`;
+    attributes["origin"] = ["SE", "NO", "DE"][id % 3];
+    const counts: Record<string, number> = {};
+    for (const k of ["b", "10", "a", "2"]) {
+      counts[k] = id;
+    }
+    const p: Product = { id, name: `p${id}`, attributes, counts };
+    this.items.push(p);
+    this.byKey[`k${id}`] = p;
+    const n: Record<string, string> = {};
+    n[`in${id}`] = "x".repeat(40 + id);
+    this.nested[`n${id}`] = n;
+  }
+}
+
+function describe(r: Record<string, string>): string {
+  const parts: string[] = [];
+  for (const k in r) {
+    parts.push(`${k}=${r[k]}`);
+  }
+  return parts.join("&");
+}
+
+function everything(st: shared<RwLock<Store>>, i: number): string {
+  const a = st.read((s) => JSON.stringify(s.items[i]));
+  const b = st.read((s) => describe(s.items[i].attributes));
+  const c = st.read((s) => structuredClone(s.items[i].attributes));
+  c["material"] = "changed outside";
+  c["new"] = "1";
+  const d = st.read((s) => {
+    const all: Record<string, string> = { ...s.items[i].attributes };
+    all["extra"] = "e";
+    return structuredClone(all);
+  });
+  const e = st.read((s) => Object.keys(s.items[i].counts).join());
+  const f = st.read((s) => Object.entries(s.items[i].attributes).map(([k, v]) => k + v).join());
+  const g = st.read((s) => s.byKey[`k${i}`]?.attributes["origin"] ?? "none");
+  const h = st.read((s) => {
+    const mine: Record<string, string> = {};
+    for (const p of s.items.slice(0, 5)) {
+      mine[p.name] = p.attributes["material"]!;
+    }
+    mine["p1"] = "over";
+    delete mine["p2"];
+    return mine;
+  });
+  const j = st.read((s) => {
+    const groups: Record<string, Product[]> = {};
+    for (const p of s.items.slice(0, 7)) {
+      const o = p.attributes["origin"]!;
+      if (!(o in groups)) {
+        groups[o] = [];
+      }
+      groups[o]!.push(p);
+    }
+    return Object.entries(groups).map(([k, v]) => `${k}:${v.map((p) => p.id).join("+")}`).join(";");
+  });
+  const kept: Record<string, string>[] = [];
+  const byName: Record<string, Product> = {};
+  st.read((s) => {
+    kept.push(structuredClone(s.items[i].attributes));
+    kept.push(structuredClone(s.nested[`n${i}`]!));
+    byName["x"] = structuredClone(s.items[i]);
+    byName["y"] = structuredClone(s.byKey[`k${i}`]!);
+  });
+  kept[0]["material"] = "mine";
+  byName["x"]!.attributes["material"] = "mine too";
+  const l = st.read((s) => structuredClone(s.nested));
+  l["gone"] = {};
+  const m = st.read((s) => Object.values(s.nested[`n${i}`]!).join().length);
+  return [a, b, JSON.stringify(c), JSON.stringify(d), e, f, g, JSON.stringify(h), j, JSON.stringify(kept), JSON.stringify(byName),
+    `${Object.keys(l).length > 10}`, `${m}`].join("\n");
+}
+
+async function reader(st: shared<RwLock<Store>>, rounds: number, first: string): Promise<number> {
+  let same = 0;
+  for (let r = 0; r < rounds; r++) {
+    if (everything(st, 3) == first) {
+      same++;
+    }
+    await Promise.resolve(0);
+  }
+  return same;
+}
+
+async function writer(st: shared<RwLock<Store>>) {
+  for (let i = 20; i < 60; i++) {
+    st.write((s) => s.add(i));
+    st.write((s) => {
+      s.items[10].attributes["material"] = `w${i}`;
+      delete s.items[11].attributes["origin"];
+      s.items[11].attributes["origin"] = "again";
+    });
+    await Promise.resolve(0);
+  }
+}
+
+async function main() {
+  const st = shared(new RwLock<Store>(new Store()));
+  st.write((s) => {
+    for (let i = 0; i < 20; i++) {
+      s.add(i);
+    }
+  });
+  const first = everything(st, 3);
+  console.log(first);
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, 60, first)));
+  }
+  const w = spawn(writer(st));
+  let same = 0;
+  for (const t of all) {
+    same += await t;
+  }
+  await w;
+  console.log(same, st.read((s) => s.items.length), st.read((s) => s.items[10].attributes["material"]));
+  console.log(everything(st, 3) == first);
+}

@@ -1,0 +1,20 @@
+type P = { id: number; name: string; stock: Record<string, number> };
+class Store { items: P[] = []; }
+async function reader(st: shared<RwLock<Store>>, rounds: number): Promise<number> {
+  let t = 0;
+  for (let r = 0; r < rounds; r++) {
+    t += st.read((s) => { let n = 0; for (const p of s.items) { if ((p.stock["oslo"] ?? 0) > 3) { n++; } } return n; });
+    if (r % 16 == 0) { await Promise.resolve(0); }
+  }
+  return t;
+}
+async function main() {
+  const st = shared(new RwLock<Store>(new Store()));
+  st.write((s) => { for (let i = 0; i < 5000; i++) { const r: Record<string, number> = {}; r["oslo"] = i % 9; r["bergen"] = i; s.items.push({ id: i, name: `p${i}`, stock: r }); } });
+  const b = performance.now();
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) { all.push(spawn(reader(st, 500))); }
+  let n = 0;
+  for (const p of all) { n += await p; }
+  console.log(n, `${Math.round(performance.now() - b)} ms`);
+}

@@ -1,0 +1,111 @@
+// The routes of the rows: text, JSON, a page of 10 KB (from a list of the module, and from a list made
+// for the request), a POST with JSON, a file, a WebSocket echo; over TLS when a second argument is given.
+import { escapeHtml } from "velt/text";
+import { serve, serveFile } from "http-server";
+import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { WebSocket, WsMessage } from "velt/net/websocket";
+import { TlsListenOptions } from "velt/net";
+import { args } from "velt/process";
+import { readFile } from "velt/fs";
+
+type Item = { id: number; name: string; price: number; tags: string[] };
+type Order = { customer: string; lines: { sku: string; count: number; price: number }[] };
+
+function makeItems(): Item[] {
+  const out: Item[] = [];
+  for (let i = 0; i < 60; i++) {
+    out.push({ id: i, name: `Product <${i}> & "friends"`, price: 10 + i * 3, tags: ["new", "sale"] });
+  }
+  return out;
+}
+
+const ITEMS: Item[] = makeItems();
+
+function page(items: readonly Item[]): Response {
+  const parts: string[] = ["<!DOCTYPE html><html><head><title>Shop</title></head><body><ul>"];
+  for (const it of items) {
+    parts.push(
+      `<li class="product" id="p${it.id}"><a href="/products/${it.id}">${escapeHtml(it.name)}</a><span class="price">${it.price} kr</span><em>${it.tags.join(", ")}</em></li>`,
+    );
+  }
+  parts.push("</ul></body></html>");
+  return new Response(parts.join(""), { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+async function receive(ws: WebSocket): Promise<WsMessage | null> {
+  try {
+    return await ws.receive();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function echo(ws: WebSocket) {
+  let m = await receive(ws);
+  while (m != null) {
+    try {
+      await ws.send(m.text);
+    } catch (e) {
+      break;
+    }
+    m = await receive(ws);
+  }
+}
+
+function pathOf(url: string): string {
+  const start = url.indexOf("/", 8);
+  const end = url.indexOf("?", start);
+  return end < 0 ? url.slice(start) : url.slice(start, end);
+}
+
+async function handle(req: Request, file: string): Promise<Response> {
+  const path = pathOf(req.url);
+  if (path == "/plaintext") {
+    return new Response("Hello, World!");
+  }
+  if (path == "/json") {
+    return Response.json({ message: "Hello, World!", ok: true, n: 42, list: [1, 2, 3] });
+  }
+  if (path == "/page") {
+    return page(makeItems());
+  }
+  if (path == "/page-const") {
+    return page(ITEMS);
+  }
+  if (path == "/order") {
+    const order = JSON.parse<Order>(await req.text());
+    let total = 0;
+    for (const l of order.lines) {
+      total += l.count * l.price;
+    }
+    return Response.json({ customer: order.customer, lines: order.lines.length, total });
+  }
+  if (path == "/file") {
+    return await serveFile(req, file);
+  }
+  if (path == "/ws" && isWebSocketRequest(req)) {
+    const up = upgradeWebSocket(req);
+    spawn(echo(up.socket));
+    return up.response;
+  }
+  return new Response("not found", { status: 404 });
+}
+
+async function main() {
+  const argv = args();
+  const port = parseInt(argv[0], 10);
+  const file = argv[1];
+  if (argv.length > 2) {
+    const tls: TlsListenOptions = {
+      cert: await readFile(argv[2]),
+      key: await readFile(argv[3]),
+      alpn: ["http/1.1"],
+    };
+    const s = await serve({ port: port, tls: tls }, async (req) => await handle(req, file));
+    console.log(`listening on ${s.port}`);
+  } else {
+    const s = await serve({ port: port }, async (req) => await handle(req, file));
+    console.log(`listening on ${s.port}`);
+  }
+  await sleep(1000000000);
+}
