@@ -195,18 +195,17 @@ needs, with those they re-export, are first copied without such targets (`macos_
 A native package's library that needs another system library or framework fails to link with
 the bundled linker; `VELT_LINKER=system` links it with Xcode's tools.
 
-## iOS (`aarch64-apple-ios-sim`)
+## iOS (`aarch64-apple-ios`, `aarch64-apple-ios-sim`)
 
-Programs for the iOS simulator of a Mac with Apple silicon; the device (`aarch64-apple-ios`) is not
-built for yet. A Mac with Xcode links them, and no other machine (`velt_link::refuse_link_here`;
+Programs for iPhones and iPads, and for the iOS simulator of a Mac with Apple silicon. A Mac with Xcode links them, and no other machine (`velt_link::refuse_link_here`;
 `--emit obj` works everywhere): a program for a phone calls UIKit, and its stubs, the simulator and
 the signing are Xcode's. There is no link kit that stands in for the SDK, and nothing of it is
 copied.
 
 - **The linker** is Xcode's clang, `xcrun --sdk iphonesimulator clang -target
-  arm64-apple-ios17.4-simulator` (`ios.rs`), or `$VELT_LINKER` with the same arguments after the
+  arm64-apple-ios17.4-simulator` (`ios.rs`; for a device `iphoneos` and `arm64-apple-ios17.4`), or `$VELT_LINKER` with the same arguments after the
   SDK's.
-- **The target pack** (`lib/targets/aarch64-apple-ios-sim/`) is the runtime library and the stamp
+- **The target pack** (`lib/targets/aarch64-apple-ios-sim/`, and the device's in the same way) is the runtime library and the stamp
   (`KitKind::Ios`). From a checkout, on a Mac: `rustup target add aarch64-apple-ios-sim`, `cargo build
   -p velt_support --target aarch64-apple-ios-sim`, then `velt-kit build --target
   aarch64-apple-ios-sim --runtime target/aarch64-apple-ios-sim/debug/libvelt_support.a --out
@@ -218,6 +217,11 @@ copied.
   of Rust's triple for a device.
 - **std** uses its macOS files (`darwin`) but where `std/imports.velt` names an `ios` one: no child
   process starts (`ENOTSUP`), and `platform()` is `"ios"`.
+- **The processor:** code for the simulator is for a Mac's, M1 and later; for a device it uses what
+  every iPhone and iPad has (clang's default, ARMv8.0), or what `--cpu` names (`apple-a12`).
+- **A device** runs only signed code, and signing is not velt's: the program goes into an app, which
+  Xcode or `codesign` signs with a certificate and a provisioning profile of its author's. It also runs
+  no code made on the device, so `velt dev`, whose programs are compiled in memory, has no target.
 - **Running one:** `xcrun simctl spawn booted <program>` starts it in the booted simulator, without an
   app around it. `scripts/ios-sim.py` runs goldens this way.
 - **An app** is a directory with the program and an Info.plist: `scripts/ios-app.py` makes one, runs

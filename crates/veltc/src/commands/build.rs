@@ -130,7 +130,8 @@ fn runnable_here(target: &str) -> Result<(), String> {
         Some(os) if os == host => Ok(()),
         Some(velt_link::TargetOs::Ios) => Err(format!(
             "`velt run` cannot run a `{target}` program: build it with `velt build --target \
-             {target}` and start it in the simulator (`xcrun simctl spawn booted <program>`)"
+             {target}` and start it where it is for: in the simulator (`xcrun simctl spawn booted \
+             <program>`), or signed, as an app, on a device"
         )),
         Some(_) => Err(format!(
             "`velt run` cannot run a `{target}` program on this machine ({}); build it with \
