@@ -380,6 +380,10 @@ impl FnLower<'_, '_> {
                 if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
                     return unit();
                 }
+                // A message that names a key known at run time (`r[k][i]`).
+                if one && hir::panic_throws(args) && self.throw_made_type_error(a) {
+                    return unit();
+                }
                 if self.panic_template(a) {
                     return unit();
                 }

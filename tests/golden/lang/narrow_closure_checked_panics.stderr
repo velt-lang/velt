@@ -1,1 +1,1 @@
-panic: TypeError: `cleanupFn` was checked, but a closure set it to null before this use
+TypeError: `cleanupFn` was checked, but a closure set it to null before this use
