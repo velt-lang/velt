@@ -46,9 +46,6 @@ pub(in crate::lower) struct Unread {
     out: Option<Vec<bool>>,
     /// `velt_main` was built as of a program without module state.
     main_without: bool,
-    /// The types counted at the start of the pass are of this program, by a pass before it: they
-    /// tell which may be a proxy.
-    proxies_known: bool,
 }
 
 /// Is `w` a function built for every slot of the module state?
@@ -80,9 +77,7 @@ impl Unread {
 
 impl Cx<'_> {
     /// Finds the slots that may be left out: the app's whose initializers only make a value.
-    /// `known`: a pass before this one, or the version before, found what the program counts.
-    pub(in crate::lower) fn find_silent_slots(&mut self, known: bool) {
-        self.unread.proxies_known = known;
+    pub(in crate::lower) fn find_silent_slots(&mut self) {
         let Some(ms) = self.hir.module_state() else {
             return;
         };
@@ -126,7 +121,7 @@ impl Cx<'_> {
     /// After such a pass: is there a slot that one which leaves out does without?
     pub(in crate::lower) fn may_leave_out(&mut self) -> bool {
         let read = std::mem::take(&mut self.unread.needed);
-        self.find_silent_slots(true);
+        self.find_silent_slots();
         let open = std::mem::take(&mut self.unread.open);
         (open.iter().zip(&read)).any(|(open, read)| *open && !read)
     }
@@ -168,7 +163,6 @@ impl Cx<'_> {
             return;
         };
         let jit = self.jit;
-        self.unread.proxies_known = true;
         let mut silent = Silent {
             cx: self,
             memo: FxHashMap::default(),
@@ -196,7 +190,6 @@ impl Cx<'_> {
             return;
         }
         let Some(ms) = hir.module_state() else { return };
-        self.unread.proxies_known = true;
         let mut silent = Silent {
             cx: self,
             memo: FxHashMap::default(),
@@ -380,7 +373,9 @@ impl Silent<'_, '_> {
             }
             E::Binary { op, lhs, .. } if !self.plain(lhs.ty) || self.may_trap(*op, lhs.ty) => None,
             // A field of a proxy asks its handler.
-            E::Field { base: x, .. } | E::Match { scrutinee: x, .. } if self.may_be_proxy(x.ty) => {
+            E::Field { base: x, .. } if self.may_be_proxy(x.ty) => None,
+            // (Which member of a union it is, or whether it is there, asks no proxy in it.)
+            E::Match { scrutinee: x, .. } if !self.is_tagged(x.ty) && self.may_be_proxy(x.ty) => {
                 None
             }
             E::Match { arms, .. } if !arms.iter().all(|a| self.tells(&a.pat)) => None,
@@ -416,7 +411,14 @@ impl Silent<'_, '_> {
                     Callee::Def(d, _) => self.function(*d, false)?,
                     // A reference to a value, a string made of plain ones, and a field that an object
                     // literal leaves out.
-                    Callee::Intrinsic(I::Share | I::NullAs | I::StrConcat | I::FieldAbsent) => 0,
+                    // A function called where it is written, as the one a pattern of a module becomes.
+                    Callee::Indirect(f) => match &f.kind {
+                        E::Closure(d) => self.function(*d, false)?,
+                        _ => return None,
+                    },
+                    Callee::Intrinsic(
+                        I::Share | I::NullAs | I::StrConcat | I::FieldAbsent | I::MayBeUndefined,
+                    ) => 0,
                     _ => return None,
                 };
                 Some(args.max(does))
@@ -438,6 +440,9 @@ impl Silent<'_, '_> {
         for s in &b.stmts {
             most = most.max(match &s.kind {
                 S::Let { init, .. } => self.all(init, ctor)?,
+                S::LetPat { pat, init } if self.takes_apart(pat, Some(init)) => {
+                    self.expr(init, ctor)?
+                }
                 S::Expr(e) | S::Return(Some(e)) => self.expr(e, ctor)?,
                 S::Return(None) => 0,
                 S::If { cond, then, els } => {
@@ -532,13 +537,14 @@ impl Silent<'_, '_> {
     }
 
     /// May a value of `t` be a proxy, or hold one that looking at its parts asks? Only what the
-    /// passes before found tells which types may (proxy_close.rs), so the first one takes it of all.
+    /// passes before found tells which types may (proxy_close.rs). The first one takes it of none: where
+    /// it finds some, they are counted, and a pass that knows them follows.
     fn may_be_proxy(&self, t: hir::TyId) -> bool {
         if !self.cx.proxy_loaded || self.plain(t) {
             return false;
         }
         if !self.cx.has_proxies() {
-            return !self.cx.unread.proxies_known;
+            return false;
         }
         match self.cx.raw_kind(t) {
             // Functions are looked at as they are written, whatever their type arguments are.
@@ -558,6 +564,36 @@ impl Silent<'_, '_> {
             B::Eq | B::NotEq | B::Lt | B::LtEq | B::Gt | B::GtEq | B::BitAnd | B::BitOr | B::BitXor
         );
         self.whole(t) && !compares
+    }
+
+    /// A union or what may be null, which says itself what it holds?
+    fn is_tagged(&self, t: hir::TyId) -> bool {
+        match self.cx.raw_kind(t) {
+            TyKind::Adt(d, _) => matches!(self.cx.hir.def(*d), hir::Def::Enum(_)),
+            TyKind::Option(..) => true,
+            _ => false,
+        }
+    }
+
+    /// Does `p` give names to parts that the value has, which is `of` where that is written here? A list may
+    /// be shorter than its pattern, which stops the program.
+    fn takes_apart(&self, p: &hir::Pat, of: Option<&hir::Expr>) -> bool {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Wildcard | P::Binding(..) => true,
+            P::Tuple(ps) => ps.iter().all(|p| self.takes_apart(p, None)),
+            P::Adt { fields } => {
+                !self.may_be_proxy(p.ty) && fields.iter().all(|(_, p)| self.takes_apart(p, None))
+            }
+            P::Array { elems, rest: None } => {
+                let has = match of.map(|e| &e.kind) {
+                    Some(E::ArrayLit(given)) => given.len(),
+                    _ => 0,
+                };
+                elems.len() <= has && elems.iter().all(|p| self.takes_apart(p, None))
+            }
+            _ => false,
+        }
     }
 
     /// Does matching pattern `p` look at nothing but the value's own parts?
