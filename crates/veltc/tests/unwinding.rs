@@ -111,7 +111,7 @@ export function caughtAt(a: usize): string {
 "#;
 
 /// `velt/zz_cframes` (Windows): a panic in a function C calls, under C's `qsort`. Its own module:
-/// `@export` has no WebAssembly form, and the probe is built for WebAssembly too.
+/// `@export` has no form for WASI, and the probe is built for WebAssembly too.
 #[cfg(windows)]
 const C_FRAMES: &str = r#"
 import { Ptr, export as cExport } from "velt/ffi";
