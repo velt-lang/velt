@@ -148,8 +148,9 @@ function main() {}
     let r = err_src(
         "declare host(\"env\") async function twice(): Promise<Promise<i32>>;\nfunction main() {}\n",
     );
+    // (A promise of a promise is one promise, of an `i32` here: #6288. The checks here have no velt/io.)
     assert!(
-        r.contains("host function `twice` fulfills with `Promise<i32>`, which cannot cross"),
+        r.contains("needs `IoError`") && !r.contains("cannot cross"),
         "{r}"
     );
     let r = err_src(
