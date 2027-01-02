@@ -7,7 +7,6 @@ mod added_props;
 mod and_value;
 mod any_apply;
 mod any_hints;
-mod any_join;
 mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;

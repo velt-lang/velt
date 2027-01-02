@@ -49,8 +49,8 @@ macro_rules! with_any_hooks {
             any_record_concat => lang_hooks_any_text, "anyRecordConcat", sig((move any, &string) -> string throws TypeError);
             /// `xs.join(sep)` and `String(xs)` of an array of `any`, `unknown` or `object` values.
             any_join => lang_hooks_any_text, "anyJoin", sig((move any, &string, &string) -> string throws TypeError), lowered;
-            /// `xs.join(sep)` of an `any` `xs` (`velt_sema` `dynamic_member.rs`).
-            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, move any, &string) -> any throws TypeError);
+            /// `xs.join(sep)` of an array `xs` held as `any` (`velt_sema` `any_join.rs`).
+            any_join_method => lang_hooks_any_text, "anyJoinMethod", sig((move any, &any, &string) -> any throws TypeError);
             /// `xs.join()` of an `any` `xs`, with no argument written.
             any_join_none => lang_hooks_any_text, "anyJoinNone", sig((move any, &string) -> any throws TypeError);
             /// The list of `f.apply(self, list)` read at the call (`velt_sema` `dynamic_member.rs`).

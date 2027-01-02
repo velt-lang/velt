@@ -5,7 +5,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::any_text::text_site_arg;
+use super::text_site_arg;
 use crate::body::FnCx;
 use crate::body::Want;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId};
@@ -21,12 +21,12 @@ struct Join<'a> {
 
 impl FnCx<'_, '_> {
     /// Is `v.prop(args)` such a call?
-    pub(super) fn is_any_join(&self, prop: &ast::Ident, args: &[ast::Expr]) -> bool {
+    pub(in crate::body) fn is_any_join(&self, prop: &ast::Ident, args: &[ast::Expr]) -> bool {
         prop.name == "join" && args.len() <= 1 && !self.cx.scopes[self.module].is_std
     }
 
     /// The call (module docs) on `recv`, which is an `any`.
-    pub(super) fn join_of_any(
+    pub(in crate::body) fn join_of_any(
         &mut self,
         recv: hir::Expr,
         any: TyId,
