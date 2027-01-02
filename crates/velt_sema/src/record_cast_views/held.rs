@@ -250,6 +250,7 @@ impl Visit for Sites<'_, '_> {
         match &s.kind {
             S::Let { local, init: None } => self.starts_empty((self.f, *local)),
             S::Return(Some(e)) => self.returns(e),
+            S::Expr(e) => self.drops(e),
             _ => {}
         }
         if let S::Let {
@@ -299,7 +300,7 @@ impl Visit for Sites<'_, '_> {
             E::Local(l, _) => {
                 let look = self.looks.get(&e.span).cloned();
                 let look = look.unwrap_or_else(|| Look::whole(e.span));
-                self.note_use((self.f, *l), e.span, look.is_small());
+                self.note_use((self.f, *l), e.span, look.is_small(), look.is_part());
                 self.used.entry((self.f, *l)).or_default().push(look);
             }
             E::Call {
@@ -558,6 +559,12 @@ impl Ctx<'_> {
                     if let Some(e) = &g.init {
                         visit::expr(e, &mut out);
                     }
+                }
+                // (What a class gives its fields runs in no function of its own.)
+                (_, DefInfo::Adt(a)) => {
+                    let own = a.fields.iter().filter_map(|f| f.default.as_ref());
+                    let all = own.chain(a.redefined.iter().filter_map(|r| r.init.as_ref()));
+                    all.for_each(|e| visit::expr(e, &mut out));
                 }
                 _ => {}
             }

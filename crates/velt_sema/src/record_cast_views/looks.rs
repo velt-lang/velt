@@ -51,6 +51,11 @@ impl Look {
         }
     }
 
+    /// Is it of a member, or a member of one?
+    pub fn is_part(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
     /// Is it no more than a test or a conversion to an object type?
     pub fn is_small(&self) -> bool {
         self.how != How::Taken
@@ -100,7 +105,7 @@ pub(super) fn key(e: &Expr) -> Option<String> {
 }
 
 /// The object a member is read of by `e`, and the member's key.
-fn member<'e>(cx: &Ctx, e: &'e Expr) -> Option<(&'e Expr, Option<String>)> {
+pub(super) fn member<'e>(cx: &Ctx, e: &'e Expr) -> Option<(&'e Expr, Option<String>)> {
     let E::Call { callee, args } = &e.kind else {
         return None;
     };
@@ -149,6 +154,29 @@ pub(super) fn path(cx: &Ctx, e: &Expr) -> Option<(LocalId, Span, Keys)> {
     }
 }
 
+/// Does `i` only test the value it is given?
+fn tests_one(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::AnyTypeof
+            | Intrinsic::AnyTruthy
+            | Intrinsic::AnyIsPromise
+            | Intrinsic::AnyIsArray
+            | Intrinsic::AnyIsBuffer
+            | Intrinsic::AnyIsList
+    )
+}
+
+/// Does `callee` only test what it is given?
+pub(super) fn tests(callee: &Callee) -> bool {
+    let compares = [
+        Intrinsic::AnyStrictEq,
+        Intrinsic::AnyLooseEq,
+        Intrinsic::AnyHas,
+    ];
+    matches!(callee, Callee::Intrinsic(i) if tests_one(*i) || compares.contains(i))
+}
+
 /// The uses of variables that `e` makes of its operands or is itself.
 pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
     let look = |x: &Expr, how: How| {
@@ -165,14 +193,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             .collect()
     };
     match callee {
-        Callee::Intrinsic(
-            Intrinsic::AnyTypeof
-            | Intrinsic::AnyTruthy
-            | Intrinsic::AnyIsPromise
-            | Intrinsic::AnyIsArray
-            | Intrinsic::AnyIsBuffer
-            | Intrinsic::AnyIsList,
-        ) => first(How::Tested),
+        Callee::Intrinsic(i) if tests_one(*i) => first(How::Tested),
         Callee::Intrinsic(Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq) => {
             args.iter().filter_map(|x| look(x, How::Tested)).collect()
         }
