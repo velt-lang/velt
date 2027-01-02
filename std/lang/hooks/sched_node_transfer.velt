@@ -10,6 +10,7 @@
 
 import { fnAddress, inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import { isSolo } from "./sched_mode";
 import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as hr from "./sched_node_handed";
@@ -216,7 +217,7 @@ function finishedHere(n: usize, fl: u32): void {
 @inline("always")
 function published(): void {
   const w = t.here();
-  if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
+  if (w !== 0 && !isSolo(w)) {
     wk.publishPrinted(w);
   }
 }
