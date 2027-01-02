@@ -68,6 +68,12 @@ fn a_constant_nothing_reads_is_left_out_with_what_it_calls() {
         "export const unread = part(() => heavy(9));",
         "export const unread = part(() => heavy(9), { name: \"a\" });",
         "export const unread: Options[] = [{ at: -1, run: () => heavy(9) }];",
+        // A module's pattern, and a function called where it is written.
+        "export const [unread, other]: [() => number, number] = [() => heavy(9), 1];",
+        "export const [unread, other] = [() => heavy(9), () => 1];",
+        "export const { unread, other } = { unread: () => heavy(9), other: 1 };",
+        "export const { a: { unread }, other } = { a: { unread: () => heavy(9) }, other: 1 };",
+        "export const unread = (() => { const n = 1; return () => heavy(n); })();",
         // One read by one that is left out.
         "export const inner = (): number => heavy(9);\nexport const unread = (): number => inner();",
     ] {
@@ -94,6 +100,11 @@ fn a_constant_whose_making_does_something_stays() {
         "export const unread = numbered();",
         "export const unread: Options = { name: `${heavy(1)}`, run: () => 1 };",
         "export const unread: Options = { at: -lowest, run: () => heavy(9) };",
+        "export const [unread, other]: [() => number, number] = [() => 1, heavy(9)];",
+        "export const { unread, other = heavy(9) }: { unread: number; other?: number } = { unread: 1 };",
+        "export const unread = (() => heavy(9))();",
+        // A list that may be shorter than its pattern stops the program.
+        "const some = [(): number => heavy(9)];\nexport const [unread, other] = some;",
         // Its dispose runs at exit where the program drops its module state.
         "export const unread: Held[] = [new Held()];",
         "class Sub extends Held {}\nexport const unread: Sub[] = [new Sub()];",
@@ -184,6 +195,29 @@ fn beside_a_proxy_a_constant_that_reads_a_field_of_another_type_is_left_out() {
                 units,
             );
             assert!(has(&v, "heavy"), "{constant} (units: {units})");
+        }
+    }
+}
+
+/// Which member of a union a value is, is asked of no proxy, whatever the union holds: a function with an
+/// argument that may be a function or a name.
+#[test]
+fn beside_a_proxy_a_constant_that_asks_which_member_a_value_is_is_left_out() {
+    let named = "function named<T>(make: (() => T) | string): () => T {
+  const name = typeof make === \"string\" ? make : \"none\";
+  return () => { if (typeof make === \"string\") { throw new Error(name); } return make(); };
+}
+function given(of: Seen | null): () => number { const n = of === null ? 1 : 2; return () => heavy(n); }
+";
+    for constant in [
+        "named<number>(() => heavy(9))",
+        "given(null)",
+        "given(seen)",
+    ] {
+        for units in [false, true] {
+            let part = format!("{SEEN}{named}export const unread = {constant};\n");
+            let v = vir(&part, MAIN, units);
+            assert!(!has(&v, "heavy"), "{constant} (units: {units})");
         }
     }
 }

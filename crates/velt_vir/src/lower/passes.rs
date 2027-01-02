@@ -342,7 +342,7 @@ fn lower_passes<'h>(
         match leaves_out {
             _ if !leaves => {}
             true => {
-                cx.find_silent_slots(pass > 0 || known);
+                cx.find_silent_slots();
                 if let Some(seed) = opts.counted_seed {
                     cx.need_slots(&seed.slots);
                 }
