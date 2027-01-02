@@ -3,10 +3,12 @@
 //! that runs it for each (`rows.forEach((r) => { r.n = 1; })`): a copy has the same elements, so a change
 //! of one is a change of what the array holds.
 
+use velt_common::Span;
+
 use crate::ctx::Ctx;
 use crate::hir::{
-    AdtKind, Block, Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
-    StmtKind as S, TyKind,
+    AdtKind, BinOp, Block, Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
+    StmtKind as S, TyKind, UnOp,
 };
 use crate::ownership::local_async::changes::in_library;
 
@@ -20,6 +22,10 @@ use super::Build;
 
 /// std's methods of an array that give a new one of the same elements.
 const COPIES: [&str; 4] = ["slice", "filter", "toSorted", "toReversed"];
+/// Those that ask which of its elements a value is, and look into none.
+const WHICH: [&str; 3] = ["includes", "indexOf", "lastIndexOf"];
+/// Those that give a callback each, and nothing of them back.
+const ASKS: [&str; 4] = ["some", "every", "findIndex", "findLastIndex"];
 /// Those that run their callback for each element before they return.
 const EACH: [&str; 3] = ["forEach", "map", "flatMap"];
 
@@ -85,36 +91,146 @@ fn spread_alone(b: &Block) -> Option<&Expr> {
     }
 }
 
-/// The element that `xs.slice()[0]` is of `xs`, where `e` is the copy: which one isn't told.
-fn of_copy(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+/// Where the elements of the new array `e`, which [`source`] knows, begin in the old one, if it has them in
+/// their order and without a gap: `xs.slice(1)`, `[...xs]`.
+fn start(cx: &Ctx, e: &Expr) -> Option<u64> {
+    let (from, skips) = match &unshared(e).kind {
+        E::Call { callee, args } if method(cx, callee) == Some("slice") => {
+            let skips = args.get(1).map_or(Some("0".to_string()), number)?;
+            (args.first()?, skips.parse::<u64>().ok()?)
+        }
+        E::Block(b) => (spread_alone(b)?, 0),
+        _ => return None,
+    };
+    let before = match written(cx, from) {
+        Some(_) => 0,
+        None => start(cx, from)?,
+    };
+    before.checked_add(skips)
+}
+
+/// Has the new array `e` all elements of the old one in their places?
+fn is_whole(cx: &Ctx, e: &Expr) -> bool {
+    let all = match &unshared(e).kind {
+        E::Call { args, .. } => (args.get(2).and_then(number))
+            .is_some_and(|n| n == i64::MAX.to_string() && args.get(3).is_none()),
+        _ => true,
+    };
+    all && start(cx, e) == Some(0)
+}
+
+/// The element `index` of a copy whose elements begin at `start`, as one of the array it was made of.
+fn element_from(start: Option<u64>, index: Option<String>, whole: bool) -> String {
+    let Some(start) = start else {
+        return any_element(None);
+    };
+    match index.as_deref().map(str::parse::<u64>) {
+        Some(Ok(n)) => any_element(n.checked_add(start).map(|n| n.to_string())),
+        Some(Err(_)) if whole => any_element(index),
+        _ => any_element((start > 0).then(|| format!("{start}+"))),
+    }
+}
+
+/// The element that `xs.slice()[0]` is of `xs`, where `e` is the copy and `index` the number.
+fn of_copy(cx: &Ctx, e: &Expr, index: Option<String>) -> Option<(Whose, Vec<String>)> {
     let (v, mut fields) = source(cx, e)?;
-    fields.push(any_element(None));
+    fields.push(element_from(start(cx, e), index, is_whole(cx, e)));
     Some((v, fields))
+}
+
+/// `xs[xs.length - 1]`, where `index` is written so: its number from the end.
+fn from_end(cx: &Ctx, xs: &Expr, index: &Expr) -> Option<String> {
+    match &unshared(index).kind {
+        E::Cast(x) => from_end(cx, xs, x),
+        // A `number` as an index (std's `floatIndex`).
+        E::Call { callee, args } if is_index(cx, callee) => from_end(cx, xs, args.first()?),
+        E::Binary {
+            op: BinOp::Sub,
+            lhs,
+            rhs,
+        } => {
+            let of = place(cx, xs).filter(|of| length_of(cx, lhs).as_ref() == Some(of));
+            let n = of.and_then(|_| number(rhs))?;
+            (n.parse::<u64>().ok()? > 0).then(|| format!("-{n}"))
+        }
+        _ => None,
+    }
+}
+
+/// Is `callee` what makes an index of a `number`?
+fn is_index(cx: &Ctx, callee: &Callee) -> bool {
+    let Callee::Def(d, _) = callee else {
+        return false;
+    };
+    matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if in_library(cx, *d) && f.name.ends_with("floatIndex"))
+}
+
+/// The place whose length `e` is.
+fn length_of(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+    match &unshared(e).kind {
+        E::Cast(x) => length_of(cx, x),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::ArrayLen),
+            args,
+        } => place(cx, args.first()?),
+        _ => None,
+    }
+}
+
+/// The calls that [`written`] and [`source`] look through in `e`: which element, or which copy, they give.
+fn looked_through(cx: &Ctx, e: &Expr, out: &mut Vec<Span>) {
+    let e = unshared(e);
+    match &e.kind {
+        E::Field { base, .. } | E::Index { base, .. } => looked_through(cx, base, out),
+        E::UnwrapSome(x, _) | E::Downcast(x) => looked_through(cx, x, out),
+        E::Match { .. } => {
+            if let Some(x) = asserted(e) {
+                looked_through(cx, x, out);
+            }
+        }
+        E::Call { callee, args } => {
+            let gives = |m: &str| m == "at" || FINDS.contains(&m) || COPIES.contains(&m);
+            let of = args.first().filter(|a| holds_objects(cx, a));
+            if let Some(of) = of.filter(|_| method(cx, callee).is_some_and(gives)) {
+                out.push(e.span);
+                looked_through(cx, of, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The element of an array that the call `e` gives: `xs.at(0)`, `xs.find(…)`.
 fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
-    let E::Call { callee, args } = &unshared(e).kind else {
-        return None;
-    };
+    match &unshared(e).kind {
+        E::Call { callee, args } => element_of_call(cx, callee, args),
+        _ => None,
+    }
+}
+
+fn element_of_call(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<(Whose, Vec<String>)> {
     let of = args.first().filter(|a| holds_objects(cx, a))?;
     let m = method(cx, callee).filter(|m| *m == "at" || FINDS.contains(m))?;
-    let itself = written(cx, of);
-    let index = args.get(1).filter(|_| m == "at" && itself.is_some());
-    let (v, mut fields) = itself.or_else(|| source(cx, of))?;
-    fields.push(any_element(index.and_then(number)));
+    let index = args.get(1).filter(|_| m == "at").and_then(number);
+    let Some((v, mut fields)) = written(cx, of) else {
+        return match m {
+            "at" => of_copy(cx, of, index),
+            _ => of_copy(cx, of, None),
+        };
+    };
+    fields.push(any_element(index));
     Some((v, fields))
 }
 
-/// The number that index `e` is written as. Not one from the end (`xs.at(-1)`).
+/// The number that index `e` is written as; one from the end (`xs.at(-1)`) is below zero.
 fn number(e: &Expr) -> Option<String> {
-    let n = match &unshared(e).kind {
-        E::Cast(x) => return number(x),
-        E::Lit(Lit::Int(n)) => n.to_string(),
-        E::Lit(Lit::Float(n)) => n.to_string(),
-        _ => return None,
-    };
-    (!n.starts_with('-')).then_some(n)
+    match &unshared(e).kind {
+        E::Cast(x) => number(x),
+        E::Unary { op, expr } if *op == UnOp::Neg => number(expr).map(|n| format!("-{n}")),
+        E::Lit(Lit::Int(n)) => Some(n.to_string()),
+        E::Lit(Lit::Float(n)) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 /// [`place`] of `e`, also where it is in an element of a copy, or in one that a method gives; with the number of
@@ -127,10 +243,11 @@ fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::Index { base, index, .. } => {
+            let n = number(index).or_else(|| from_end(cx, base, index));
             let Some((v, mut fields)) = written(cx, base) else {
-                return of_copy(cx, base);
+                return of_copy(cx, base, n);
             };
-            fields.push(any_element(number(index)));
+            fields.push(any_element(n));
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => written(cx, x),
@@ -200,6 +317,53 @@ impl Build<'_, '_> {
         }
     }
 
+    /// Notes of argument `i` of `callee`, a place, how it is written, and where `callee` is called on it, which
+    /// element the call gives, or what it asks of them. Where it is read: what goes `into` nothing is by itself.
+    pub(super) fn called_on(
+        &mut self,
+        callee: &Callee,
+        args: &[Expr],
+        i: usize,
+        into: bool,
+    ) -> Span {
+        let (cx, a) = (self.cx, &args[i]);
+        if i > 0 {
+            let outer = self.span;
+            if !into {
+                self.span = a.span;
+                self.looks_up(a);
+                self.span = outer;
+                return a.span;
+            }
+            return outer;
+        }
+        let name = method(cx, callee).filter(|_| holds_objects(cx, a));
+        if let Some((_, of)) = written(cx, a).filter(|_| name.is_some_and(|m| WHICH.contains(&m))) {
+            self.flow.found.which.insert(self.span, of.len() + 1);
+        }
+        match element_of_call(cx, callee, args).filter(|_| name == Some("at")) {
+            Some((_, fields)) => self.flow.found.writes_path(self.span, fields),
+            None => self.looks_up(a),
+        }
+        self.span
+    }
+
+    /// [`looks_up`](Self::looks_up) of each element of `e`.
+    pub(super) fn looks_up_each(&mut self, e: &Expr) {
+        if let Some((_, mut fields)) = written(self.cx, e).filter(|x| x.1.iter().any(|f| is_any(f)))
+        {
+            fields.push(ELEMENT.to_string());
+            self.flow.found.writes_path(self.span, fields);
+        }
+    }
+
+    /// What `e` is of an array is read: not all that the calls in it are given.
+    fn looks_through(&mut self, e: &Expr) {
+        let mut calls = vec![];
+        looked_through(self.cx, e, &mut calls);
+        self.flow.found.through.extend(calls);
+    }
+
     /// [`written`] of `e` where that is no [`place`].
     fn no_place(&self, e: &Expr) -> Option<(Whose, Vec<String>)> {
         match place(self.cx, e) {
@@ -241,6 +405,7 @@ impl Build<'_, '_> {
             self.looks_up(e);
             self.found_read(of, None, false);
             self.in_found = true;
+            self.looks_through(e);
         }
         self.operands(e);
         self.in_found = outer;
@@ -258,6 +423,12 @@ impl Build<'_, '_> {
             }
         } else if let Some(of) = source(cx, e).filter(|_| self.cur.is_some()) {
             self.flow.found.copies.insert(l, of);
+            if let Some(n) = start(cx, e) {
+                self.flow.found.starts.insert(l, n);
+            }
+            let mut calls = vec![];
+            looked_through(cx, e, &mut calls);
+            (self.flow.found.made_at).extend(calls.into_iter().map(|at| (at, l)));
         }
     }
 
@@ -294,13 +465,29 @@ impl Build<'_, '_> {
         let what = given(self.cx, callee, args, i);
         if let (0, Given::Elements) = (i, &what) {
             if let Some((v, mut fields)) = of.or_else(|| source(self.cx, a)) {
-                fields.push(ELEMENT.to_string());
+                match start(self.cx, a) {
+                    Some(n) if n > 0 => {
+                        fields.push(element_from(Some(n), None, false));
+                        self.flow.found.writes_path(self.span, fields.clone());
+                    }
+                    _ => fields.push(ELEMENT.to_string()),
+                }
+                let name = method(self.cx, callee);
+                if name.is_some_and(|m| EACH.contains(&m) || ASKS.contains(&m)) {
+                    self.looks_through(a);
+                }
                 for p in element_params(self.cx, args).into_iter().flatten() {
                     self.found_read((v, fields.clone()), Some(p), false);
                     self.for_each(callee, p);
                 }
             }
             return;
+        }
+        if let (0, Given::Read(Some(of)), Some((v, mut fields))) = (i, &what, source(self.cx, a)) {
+            // Only how many there are.
+            self.looks_through(a);
+            fields.push(of.to_string());
+            self.found_read((v, fields), None, false);
         }
         let Some(of) = of else { return };
         if i == 0 {

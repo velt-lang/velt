@@ -16,7 +16,8 @@ use super::flow::{meet, Flow, Part};
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
-/// An element found by a name, a copy or a method, by the number `index`, if one is written there (`[?1]`).
+/// An element found by a name, a copy or a method, by the number `index`, if one is written there (`[?1]`):
+/// from the end (`[?-1]`), or one from that number on (`[?1+]`).
 pub(super) fn any_element(index: Option<String>) -> String {
     format!("[?{}]", index.unwrap_or_default())
 }
@@ -47,7 +48,7 @@ pub(super) fn is_any(f: &str) -> bool {
 
 /// Is `f` an element whose number isn't known?
 pub(super) fn is_unnumbered(f: &str) -> bool {
-    f == ELEMENT || f == "[?]"
+    f == ELEMENT || f == "[?]" || f.ends_with("+]")
 }
 
 /// How many there are.

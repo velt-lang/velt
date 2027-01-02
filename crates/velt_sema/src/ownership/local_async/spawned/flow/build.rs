@@ -709,6 +709,7 @@ impl Build<'_, '_> {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
             }
+            self.looks_up(a);
             self.store(v, fields.clone(), adds, true);
         }
         let what = given(self.cx, callee, args, i);
@@ -738,6 +739,7 @@ impl Build<'_, '_> {
                         self.captures(k);
                     }
                 }
+                self.looks_up_each(a);
                 for p in element_params(self.cx, args).into_iter().flatten() {
                     self.read(v, fields.clone(), Some(p));
                     self.for_each(callee, p);
@@ -757,9 +759,7 @@ impl Build<'_, '_> {
                 });
             }
         };
-        if i == 0 {
-            self.looks_up(a);
-        }
+        let read = self.called_on(callee, args, i, into.is_some());
         fields.extend(more.map(str::to_string));
         // (An object literal's own method is a function in a field, called with the object first.)
         let own = matches!(callee, Callee::Indirect(_));
@@ -767,7 +767,9 @@ impl Build<'_, '_> {
         if !matches!(callee, Callee::Def(..)) {
             self.flow.unnamed.insert(self.span);
         }
+        let outer = std::mem::replace(&mut self.span, read);
         self.read_by(v, fields, into, method);
+        self.span = outer;
         self.noted(unshared(a), more, into);
     }
 
