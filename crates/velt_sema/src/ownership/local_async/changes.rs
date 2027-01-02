@@ -43,7 +43,6 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, TyId, TyKind,
     UseMode,
 };
-use crate::ownership::local_closures::walk;
 
 use super::body_parts::reassigns;
 use super::change_messages::{report, text, written_call};
