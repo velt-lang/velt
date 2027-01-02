@@ -1,0 +1,141 @@
+// check: no leaks
+// A function that puts itself into what it captured, which nothing else holds, is freed with it, as in
+// Node: into a list, a map, a set, a field, through a function of its own, as one of two lists, in a
+// task, over and over.
+type Job = () => number;
+
+function pushed(n: number): number {
+  const kept: Job[] = [];
+  const me: Job = () => {
+    kept.push(me);
+    return kept.length + n;
+  };
+  return me() + me();
+}
+
+function first(n: number): number {
+  const kept: Job[] = [() => 1];
+  const me: Job = () => {
+    kept.unshift(me);
+    kept[1] = me;
+    return kept.length + n;
+  };
+  return me();
+}
+
+function given(n: number): number {
+  let kept: Job[] = [];
+  const me: Job = () => {
+    kept = [me, ...kept];
+    return kept.length + n;
+  };
+  return me() + me();
+}
+
+function mapped(n: number): number {
+  const byName = new Map<string, Job>();
+  const all = new Set<Job>();
+  const me: Job = () => {
+    byName.set("me", me);
+    all.add(me);
+    return byName.size + all.size + n;
+  };
+  return me() + me();
+}
+
+class Slot {
+  job: Job | null = null;
+}
+
+function inField(n: number): number {
+  const o: { job: Job | null; list: Job[] } = { job: null, list: [] };
+  const slot = new Slot();
+  const me: Job = () => {
+    o.job = me;
+    o.list.push(me);
+    slot.job = me;
+    return o.list.length + n;
+  };
+  me();
+  return me();
+}
+
+function byAnother(n: number): number {
+  const kept: Job[][] = [[]];
+  function me(): number {
+    [1, 2].forEach(() => {
+      kept[0].push(me);
+    });
+    return kept[0].length + n;
+  }
+  return me();
+}
+
+function twoLists(n: number): number {
+  const a: Job[] = [];
+  const b: Job[] = [];
+  const me: Job = () => {
+    a.push(me);
+    b.push(me);
+    return a.length + b.length + n;
+  };
+  return me();
+}
+
+// It lives on where something outside holds it, and sees what it kept.
+function returned(n: number): Job {
+  const kept: Job[] = [];
+  const me: Job = () => {
+    kept.push(me);
+    return kept.length * 10 + n;
+  };
+  me();
+  return me;
+}
+
+function outside() {
+  const again = returned(3);
+  console.log(again(), again(), returned(4)(), counted(4).join());
+}
+
+// One that only calls itself keeps nothing.
+function counted(depth: number): string[] {
+  const out: string[] = [];
+  const walk = (n: number): void => {
+    out.push(`${n}`);
+    [n - 1].filter((k) => k > 0).forEach((k) => walk(k));
+  };
+  walk(depth);
+  return out;
+}
+
+async function inTask(n: number): Promise<number> {
+  const kept: Job[] = [];
+  const me: Job = () => {
+    kept.push(me);
+    return kept.length + n;
+  };
+  me();
+  await Promise.resolve();
+  return me();
+}
+
+async function main() {
+  const makers = [pushed, first, given, mapped, inField, byAnother, twoLists];
+  console.log(makers.map((f) => f(5)).join());
+  let sum = 0;
+  for (let i = 0; i < 2000; i++) {
+    for (const f of makers) {
+      sum += f(i % 7);
+    }
+  }
+  console.log(sum);
+  outside();
+  let all = 0;
+  for (let i = 0; i < 300; i++) {
+    all += await inTask(i);
+  }
+  console.log(all);
+}
+
+main();

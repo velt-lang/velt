@@ -1,0 +1,685 @@
+// requires: unwinding
+// A closure that goes to another task hands what it captured to a function that gives a name of it another
+// value as well, or stores it in a new one: whether what is changed is the object isn't known there, so the
+// call is warned about, and the program runs. Where what is changed is a new value on every way there, it
+// isn't. The object itself changed, by names that keep their value, is reported (the first one).
+import { catchPanic } from "velt/task";
+
+class App {
+  plugins: string[] = ["a"];
+  n = 0;
+  next: App | null = null;
+  kids: App[] = [];
+  bump(): void {
+    this.n++;
+  }
+  self(): App {
+    return this;
+  }
+  raised(): number {
+    let all = this.kids;
+    all = all.map((k) => new App());
+    all.forEach((k) => {
+      k.n = 9;
+    });
+    return all.length;
+  }
+}
+
+function plain(o: App): void {
+  o.bump();
+}
+
+function walked(o: App | null): void {
+  while (o !== null) {
+    o.n++;
+    o = o.next;
+  }
+}
+
+function missing(o: App, k: number): void {
+  if (k < 0) {
+    o = new App();
+  }
+  o.bump();
+}
+
+function pushed(xs: string[]): void {
+  xs.push("q");
+  xs = xs.filter((x) => x !== "a");
+}
+
+function first(o: App): void {
+  o.n++;
+  o = new App();
+  o.n = 9;
+}
+
+function back(o: App): void {
+  const was = o;
+  o = new App();
+  o.n++;
+  o = was;
+  o.n++;
+}
+
+function f0(o: App): void {
+  f1(o);
+}
+
+function f1(o: App): void {
+  f2(o);
+}
+
+function f2(o: App): void {
+  f3(o);
+}
+
+function f3(o: App): void {
+  f4(o);
+}
+
+function f4(o: App): void {
+  f5(o);
+}
+
+function f5(o: App): void {
+  f6(o);
+}
+
+function f6(o: App): void {
+  f7(o);
+}
+
+function f7(o: App): void {
+  f8(o);
+}
+
+function f8(o: App): void {
+  f9(o);
+}
+
+function f9(o: App): void {
+  f10(o);
+}
+
+function f10(o: App): void {
+  f11(o);
+}
+
+function f11(o: App): void {
+  f12(o);
+}
+
+function f12(o: App): void {
+  f13(o);
+}
+
+function f13(o: App): void {
+  f14(o);
+}
+
+function f14(o: App): void {
+  f15(o);
+}
+
+function f15(o: App): void {
+  f16(o);
+}
+
+function f16(o: App): void {
+  f17(o);
+}
+
+function f17(o: App): void {
+  f18(o);
+}
+
+function f18(o: App): void {
+  f19(o);
+}
+
+function f19(o: App): void {
+  f20(o);
+}
+
+function f20(o: App): void {
+  f21(o);
+}
+
+function f21(o: App): void {
+  f22(o);
+}
+
+function f22(o: App): void {
+  f23(o);
+}
+
+function f23(o: App): void {
+  f24(o);
+}
+
+function f24(o: App): void {
+  f25(o);
+}
+
+function f25(o: App): void {
+  f26(o);
+}
+
+function f26(o: App): void {
+  f27(o);
+}
+
+function f27(o: App): void {
+  f28(o);
+}
+
+function f28(o: App): void {
+  f29(o);
+}
+
+function f29(o: App): void {
+  f30(o);
+}
+
+function f30(o: App): void {
+  f31(o);
+}
+
+function f31(o: App): void {
+  f32(o);
+}
+
+function f32(o: App): void {
+  f33(o);
+}
+
+function f33(o: App): void {
+  f34(o);
+}
+
+function f34(o: App): void {
+  f35(o);
+}
+
+function f35(o: App): void {
+  f36(o);
+}
+
+function f36(o: App): void {
+  f37(o);
+}
+
+function f37(o: App): void {
+  f38(o);
+}
+
+function f38(o: App): void {
+  f39(o);
+}
+
+function f39(o: App): void {
+  f40(o);
+}
+
+function f40(o: App): void {
+  f41(o);
+}
+
+function f41(o: App): void {
+  f42(o);
+}
+
+function f42(o: App): void {
+  f43(o);
+}
+
+function f43(o: App): void {
+  f44(o);
+}
+
+function f44(o: App): void {
+  f45(o);
+}
+
+function f45(o: App): void {
+  f46(o);
+}
+
+function f46(o: App): void {
+  f47(o);
+}
+
+function f47(o: App): void {
+  f48(o);
+}
+
+function f48(o: App): void {
+  f49(o);
+}
+
+function f49(o: App): void {
+  f50(o);
+}
+
+function f50(o: App): void {
+  f51(o);
+}
+
+function f51(o: App): void {
+  f52(o);
+}
+
+function f52(o: App): void {
+  f53(o);
+}
+
+function f53(o: App): void {
+  f54(o);
+}
+
+function f54(o: App): void {
+  f55(o);
+}
+
+function f55(o: App): void {
+  f56(o);
+}
+
+function f56(o: App): void {
+  f57(o);
+}
+
+function f57(o: App): void {
+  f58(o);
+}
+
+function f58(o: App): void {
+  f59(o);
+}
+
+function f59(o: App): void {
+  f60(o);
+}
+
+function f60(o: App): void {
+  f61(o);
+}
+
+function f61(o: App): void {
+  f62(o);
+}
+
+function f62(o: App): void {
+  f63(o);
+}
+
+function f63(o: App): void {
+  f64(o);
+}
+
+function f64(o: App): void {
+  f65(o);
+}
+
+function f65(o: App): void {
+  f66(o);
+}
+
+function f66(o: App): void {
+  f67(o);
+}
+
+function f67(o: App): void {
+  f68(o);
+}
+
+function f68(o: App): void {
+  f69(o);
+}
+
+function f69(o: App): void {
+  f70(o);
+}
+
+function f70(o: App): void {
+  f71(o);
+}
+
+function f71(o: App): void {
+  f72(o);
+}
+
+function f72(o: App): void {
+  f73(o);
+}
+
+function f73(o: App): void {
+  f74(o);
+}
+
+function f74(o: App): void {
+  f75(o);
+}
+
+function f75(o: App): void {
+  f76(o);
+}
+
+function f76(o: App): void {
+  f77(o);
+}
+
+function f77(o: App): void {
+  f78(o);
+}
+
+function f78(o: App): void {
+  f79(o);
+}
+
+function f79(o: App): void {
+  f80(o);
+}
+
+function f80(o: App): void {
+  f81(o);
+}
+
+function f81(o: App): void {
+  f82(o);
+}
+
+function f82(o: App): void {
+  f83(o);
+}
+
+function f83(o: App): void {
+  f84(o);
+}
+
+function f84(o: App): void {
+  f85(o);
+}
+
+function f85(o: App): void {
+  f86(o);
+}
+
+function f86(o: App): void {
+  f87(o);
+}
+
+function f87(o: App): void {
+  f88(o);
+}
+
+function f88(o: App): void {
+  f89(o);
+}
+
+function f89(o: App): void {
+  f90(o);
+}
+
+function f90(o: App): void {
+  o.n++;
+}
+
+function held(o: App): void {
+  let p = { in: o };
+  p = { ...p };
+  p.in.n++;
+}
+
+function anew(o: App): void {
+  o = new App();
+  o.n++;
+  o.bump();
+}
+
+function copied(xs: string[]): void {
+  xs = xs.slice();
+  xs.push("q");
+}
+
+function part(o: App): void {
+  let xs = o.plugins;
+  xs = [...xs];
+  xs.push("z");
+}
+
+function none(o: App | null): void {
+  if (o === null) {
+    o = new App();
+    o.n++;
+  }
+}
+
+function read(o: App | null): void {
+  let n = 0;
+  while (o !== null) {
+    n += o.n;
+    o = o.next;
+  }
+}
+
+function stored(o: App): void {
+  const old = o;
+  o = new App();
+  o.next = old;
+  o.next.n++;
+}
+
+function byName(o: App): void {
+  let v = o;
+  v = new App();
+  const w: any = v;
+  w.next = o;
+  v.next!.n++;
+}
+
+function byCall(o: App): void {
+  const v = new App();
+  v.self().next = o;
+  v.next!.n++;
+}
+
+function inNew(o: App): void {
+  let v = o;
+  v = new App();
+  v.kids = [o];
+  const k = v.kids[0];
+  k.n++;
+}
+
+function beside(o: App): void {
+  let v = o;
+  v = new App();
+  v.next = o;
+  v.kids.push(new App());
+  v.kids[0].n++;
+}
+
+function nested(o: App): void {
+  o = new App();
+  o.next = new App();
+  const z = o.next;
+  z.n++;
+  if (o.next !== null) {
+    o.next.next = new App();
+  }
+}
+
+async function tried(name: string, run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await catchPanic(run));
+  } catch (p) {
+    console.log(name, (p as Error).message.replace(/ \(at .*/, ""));
+  }
+}
+
+async function main(): Promise<void> {
+  await tried("the object itself", async () => {
+    const l = new App();
+    const work = () => plain(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a list walked", async () => {
+    const l = new App();
+    const work = () => walked(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("set where it is missing", async () => {
+    const l = new App();
+    const work = () => missing(l, 1);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("an array, then a new one", async () => {
+    const l = new App();
+    const work = () => pushed(l.plugins);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("changed, then a new one", async () => {
+    const l = new App();
+    const work = () => first(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a new one, then back", async () => {
+    const l = new App();
+    const work = () => back(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("handed on ninety times", async () => {
+    const l = new App();
+    const work = () => f0(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("what a copy holds", async () => {
+    const l = new App();
+    const work = () => held(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("stored in a new one", async () => {
+    const l = new App();
+    const work = () => stored(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("stored by another name", async () => {
+    const l = new App();
+    const work = () => byName(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("stored in what a call gives", async () => {
+    const l = new App();
+    const work = () => byCall(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("named in a new one", async () => {
+    const l = new App();
+    const work = () => inNew(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a new object", async () => {
+    const l = new App();
+    const work = () => anew(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a new array", async () => {
+    const l = new App();
+    const work = () => copied(l.plugins);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a copy of a part", async () => {
+    const l = new App();
+    const work = () => part(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a new one where there is none", async () => {
+    const l = new App();
+    const work = () => none(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("a list read", async () => {
+    const l = new App();
+    const work = () => read(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("beside what is stored", async () => {
+    const l = new App();
+    const work = () => beside(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("new ones in a new one", async () => {
+    const l = new App();
+    const work = () => nested(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  // (The closure `spawn` is given itself is judged when it is checked.)
+  await tried("in the task itself", async () => {
+    const l = new App();
+    l.kids.push(new App());
+    await spawn(async () => l.raised());
+    return 100 + l.kids[0].n;
+  });
+}
+
+await main();

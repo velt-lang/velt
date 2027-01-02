@@ -7,7 +7,7 @@ use velt_common::Span;
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId};
+use crate::hir::{Callee, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId, TyKind};
 
 /// The keys from what a variable holds to a member within it; `None`: one known only at run time.
 pub(super) type Keys = Vec<Option<String>>;
@@ -51,6 +51,16 @@ impl Look {
         }
     }
 
+    /// Is it of a member, or a member of one?
+    pub fn is_part(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Is it no more than a test or a conversion to an object type?
+    pub fn is_small(&self) -> bool {
+        self.how != How::Taken
+    }
+
     /// May it see a write to the entry at `to`? `views`: the types whose conversions are views, which
     /// have the entries the type doesn't name too.
     pub fn sees(&self, cx: &Ctx, to: &Keys, views: &dyn Fn(TyId) -> bool) -> bool {
@@ -69,8 +79,22 @@ impl Look {
     }
 }
 
+/// `t`, or what a promise of that type gives.
+pub(super) fn given(cx: &Ctx, t: TyId) -> TyId {
+    let t = cx.present(t);
+    match cx.ty.kind(t) {
+        TyKind::Promise(of, _) => cx.present(*of),
+        _ => t,
+    }
+}
+
+/// Is `t` a dynamic type, or that of a promise of one?
+pub(super) fn gives_dynamic(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(given(cx, t)).is_some()
+}
+
 /// The key `e` is, where it is known.
-fn key(e: &Expr) -> Option<String> {
+pub(super) fn key(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Lit(Lit::Str(s)) => Some(s.clone()),
         E::Lit(Lit::Float(n)) => Some(n.to_string()),
@@ -81,7 +105,7 @@ fn key(e: &Expr) -> Option<String> {
 }
 
 /// The object a member is read of by `e`, and the member's key.
-fn member<'e>(cx: &Ctx, e: &'e Expr) -> Option<(&'e Expr, Option<String>)> {
+pub(super) fn member<'e>(cx: &Ctx, e: &'e Expr) -> Option<(&'e Expr, Option<String>)> {
     let E::Call { callee, args } = &e.kind else {
         return None;
     };
@@ -116,6 +140,11 @@ pub(super) fn path(cx: &Ctx, e: &Expr) -> Option<(LocalId, Span, Keys)> {
             callee: Callee::Intrinsic(Intrinsic::Share),
             args,
         } => path(cx, args.first()?),
+        // An `unknown` as an `any`, and the other way.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            args,
+        } if cx.dynamic(e.ty).is_some() => path(cx, args.first()?),
         _ => {
             let (base, k) = member(cx, e)?;
             let (l, at, mut keys) = path(cx, base)?;
@@ -123,6 +152,29 @@ pub(super) fn path(cx: &Ctx, e: &Expr) -> Option<(LocalId, Span, Keys)> {
             Some((l, at, keys))
         }
     }
+}
+
+/// Does `i` only test the value it is given?
+fn tests_one(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::AnyTypeof
+            | Intrinsic::AnyTruthy
+            | Intrinsic::AnyIsPromise
+            | Intrinsic::AnyIsArray
+            | Intrinsic::AnyIsBuffer
+            | Intrinsic::AnyIsList
+    )
+}
+
+/// Does `callee` only test what it is given?
+pub(super) fn tests(callee: &Callee) -> bool {
+    let compares = [
+        Intrinsic::AnyStrictEq,
+        Intrinsic::AnyLooseEq,
+        Intrinsic::AnyHas,
+    ];
+    matches!(callee, Callee::Intrinsic(i) if tests_one(*i) || compares.contains(i))
 }
 
 /// The uses of variables that `e` makes of its operands or is itself.
@@ -141,14 +193,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             .collect()
     };
     match callee {
-        Callee::Intrinsic(
-            Intrinsic::AnyTypeof
-            | Intrinsic::AnyTruthy
-            | Intrinsic::AnyIsPromise
-            | Intrinsic::AnyIsArray
-            | Intrinsic::AnyIsBuffer
-            | Intrinsic::AnyIsList,
-        ) => first(How::Tested),
+        Callee::Intrinsic(i) if tests_one(*i) => first(How::Tested),
         Callee::Intrinsic(Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq) => {
             args.iter().filter_map(|x| look(x, How::Tested)).collect()
         }
@@ -159,6 +204,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             }
             out
         }
+        Callee::Intrinsic(Intrinsic::AnyTo) if gives_dynamic(cx, e.ty) => first(How::Taken),
         Callee::Intrinsic(Intrinsic::AnyTo) => first(How::To(cx.present(e.ty))),
         _ if member(cx, e).is_some() => look(e, How::Taken).into_iter().collect(),
         _ => vec![],

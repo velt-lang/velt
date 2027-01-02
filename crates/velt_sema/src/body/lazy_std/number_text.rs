@@ -35,8 +35,13 @@ pub(super) fn reach_hooks(cx: &mut Ctx, texts: Vec<TyId>, found: &mut Vec<DefId>
 /// What `console.log(args)` needs: whether it may write a float by `numberWrite` (`WriteFloat`;
 /// a type parameter's instance may be one), and the types the formatting glue writes. A line of
 /// numbers, booleans and strings alone is written piecewise (`velt_vir` `console.rs`
-/// `writes_directly`): its floats by `numberWrite`, not by the glue.
-pub(super) fn printed(ty: &crate::types::Types, args: &[hir::Expr]) -> (bool, Vec<TyId>) {
+/// `writes_directly`): its floats by `numberWrite`, not by the glue, unless it goes to stderr
+/// (`err`), which a program of several threads builds whole first.
+pub(super) fn printed(
+    ty: &crate::types::Types,
+    args: &[hir::Expr],
+    err: bool,
+) -> (bool, Vec<TyId>) {
     let float = |k: &TyKind| matches!(k, TyKind::Float(_) | TyKind::Param(_) | TyKind::Op(..));
     let direct = |k: &TyKind| {
         use hir::LitValue as L;
@@ -51,7 +56,7 @@ pub(super) fn printed(ty: &crate::types::Types, args: &[hir::Expr]) -> (bool, Ve
                 | TyKind::Literal(L::Str(_) | L::Int(..) | L::Bool(_))
         )
     };
-    let piecewise = (args.iter()).all(|a| direct(ty.kind(a.ty)));
+    let piecewise = !err && (args.iter()).all(|a| direct(ty.kind(a.ty)));
     let glued = |a: &&hir::Expr| !piecewise || !matches!(ty.kind(a.ty), TyKind::Float(_));
     let prints_float = (args.iter()).any(|a| float(ty.kind(a.ty)));
     (

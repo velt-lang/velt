@@ -6,6 +6,9 @@
 //! in every directory of the package's that the search goes through, and in those of the package's own headers,
 //! whose `#include "x.h"` look beside them first. That is some places more than clang looked at (it stops where
 //! it finds a file): a header that newly stands in one of those has the headers read once more.
+//!
+//! A header may ask for another without reading it (`#if __has_include("conf.h")`): the names the package's
+//! own headers ask for so are looked for in the same places.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -28,9 +31,14 @@ pub(super) fn places(root: &Path, cc1: &[String], files: &[PathBuf]) -> Vec<Path
             places.extend(there.filter(|p| !p.exists()));
         }
     };
+    let asked: Vec<PathBuf> = (files.iter().filter(|f| own(f)))
+        .flat_map(|f| asked_for(&std::fs::read_to_string(f).unwrap_or_default()))
+        .collect();
+    let asked = || asked.iter().map(PathBuf::as_path);
     let names = files
         .iter()
         .flat_map(|f| searched.iter().filter_map(|dir| f.strip_prefix(dir).ok()))
+        .chain(asked())
         .collect();
     let dirs = searched.iter().filter(|d| own(d)).map(PathBuf::as_path);
     ask(&mut dirs.into_iter(), &names);
@@ -40,9 +48,28 @@ pub(super) fn places(root: &Path, cc1: &[String], files: &[PathBuf]) -> Vec<Path
     let names = files
         .iter()
         .flat_map(|f| beside.iter().filter_map(|dir| f.strip_prefix(dir).ok()))
+        .chain(asked())
         .collect();
     ask(&mut beside.iter().copied(), &names);
     places.into_iter().collect()
+}
+
+/// The names in the `__has_include("…")` and `__has_include(<…>)` of a header's `text`.
+fn asked_for(text: &str) -> Vec<PathBuf> {
+    let after = text.split("__has_include").skip(1);
+    let names = after.filter_map(|rest| {
+        let rest = rest.strip_prefix("_next").unwrap_or(rest).trim_start();
+        let rest = rest.strip_prefix('(')?.trim_start();
+        let (open, rest) = (rest.chars().next()?, rest.get(1..)?);
+        let end = match open {
+            '"' => '"',
+            '<' => '>',
+            _ => return None,
+        };
+        let name = rest.split(['\n', end]).next()?;
+        rest[name.len()..].starts_with(end).then(|| name.into())
+    });
+    names.collect()
 }
 
 /// The directories `cc1` names for `#include`: `-I<dir>`, or an option with the directory after it.
@@ -122,5 +149,21 @@ mod tests {
         assert!(noted.iter().all(|(f, digest)| is_so(f, digest)));
         std::fs::write(root.join("stdio.h"), "").unwrap();
         assert!(!noted.iter().all(|(f, digest)| is_so(f, digest)));
+    }
+
+    #[test]
+    fn a_header_that_is_only_asked_for_has_places_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        let header = root.join("native/a.h");
+        let text = "#if __has_include(\"conf.h\") || __has_include( <sys/x.h> )\n#endif\n#ifdef __has_include\n#endif\n#if __has_include(NAME)\n#endif\n";
+        std::fs::write(&header, text).unwrap();
+        assert_eq!(asked_for(text), ["conf.h", "sys/x.h"].map(PathBuf::from));
+        let cc1 = [format!("-I{}", root.display())];
+        let places = places(&root, &cc1, &[header]);
+        for place in ["native/conf.h", "conf.h", "sys/x.h"] {
+            assert!(places.contains(&root.join(place)), "{place}: {places:?}");
+        }
     }
 }

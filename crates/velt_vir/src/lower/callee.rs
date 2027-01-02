@@ -426,7 +426,7 @@ impl FnLower<'_, '_> {
         // code with this closure's env (frame_envs.rs).
         if let (hir::ExprKind::Local(l, _), Some(env), false) = (&f.kind, self.self_env, transfer) {
             if let Some(&def) = self.direct_siblings.get(l) {
-                let code = self.cx.func(Work::Fn(def, self.targs.clone()));
+                let code = self.sibling_code(def);
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
                 self.spread_last = spread;
