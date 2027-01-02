@@ -10,12 +10,19 @@ use super::Arch;
 /// (bionic's docs/elf-tls.md); before it each `thread_local` is a call.
 pub use velt_common::ndk::API_LEVEL;
 
-/// The stub libraries, in link order, and the export map of each in a bionic checkout.
-pub const LIBS: [(&str, &str); 3] = [
+/// The stub libraries, in link order.
+pub const LIBS: [&str; 4] = ["libm.so", "libdl.so", "libc.so", "liblog.so"];
+
+/// The export map of each of bionic's in a checkout of it.
+const MAPS: [(&str, &str); 3] = [
     ("libm.so", "libm/libm.map.txt"),
     ("libdl.so", "libdl/libdl.map.txt"),
     ("libc.so", "libc/libc.map.txt"),
 ];
+
+/// What std calls of Android's log (std/lang/hooks/log_android.velt), by its documentation
+/// (developer.android.com/ndk/reference/group/logging).
+const LOG: &str = "liblog.so LIBLOG F 0 __android_log_write\n";
 
 /// The dynamic loader of 64-bit programs.
 pub const LOADER: &str = "/system/bin/linker64";
@@ -46,7 +53,7 @@ pub(crate) fn list(arch: Arch) -> String {
 /// `kit/android.txt`'s lines: what both processors have, and what one has with its name behind it.
 pub fn list_of(mut map: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
     let mut out = String::new();
-    for (soname, path) in LIBS {
+    for (soname, path) in MAPS {
         let map = map(path)?;
         let x64 = symbols(&map, soname, Arch::X86_64)?;
         let arm64 = symbols(&map, soname, Arch::Aarch64)?;
@@ -60,6 +67,7 @@ pub fn list_of(mut map: impl FnMut(&str) -> Result<String, String>) -> Result<St
             out.push_str(&format!("{line} aarch64\n"));
         }
     }
+    out.push_str(LOG);
     Ok(out)
 }
 
