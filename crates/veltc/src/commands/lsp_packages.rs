@@ -68,6 +68,7 @@ pub(crate) fn load_options<'a>(
         target: graph.and_then(|g| variant_target(g, root)),
         host_condition: None,
         debug_runtime: crate::driver::debug_runtime(),
+        development: true,
         check_variants: true,
         skip_std_variants: false,
         extra_roots: &[],
