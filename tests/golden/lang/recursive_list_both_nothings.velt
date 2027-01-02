@@ -1,0 +1,39 @@
+// A list written where a union is expected that holds lists of itself, with `null` and
+// `undefined` both in it.
+class El {
+  n: number = 1;
+}
+
+type Child = El | string | number | null | undefined | El[] | Child[];
+
+const count = (c: Child): number => {
+  if (Array.isArray(c)) {
+    let all = 0;
+    for (const one of c) {
+      all += count(one);
+    }
+    return all;
+  }
+  return c === null || c === undefined ? 0 : 1;
+};
+const f = (): Child => [new El(), "two", [new El(), "five"]];
+const g = (open: boolean): Child => [
+  "a",
+  open ? new El() : undefined,
+  null,
+  [],
+  [["deep", undefined], 3],
+];
+
+function main() {
+  console.log(
+    count(f()),
+    count(g(true)),
+    count(g(false)),
+    count(undefined),
+    count([null, undefined]),
+  );
+  const inner: Child[] = ["x", [new El(), null]];
+  const all: Child[] = [1, inner, ["y", ["z"]]];
+  console.log(count(all), all.length);
+}

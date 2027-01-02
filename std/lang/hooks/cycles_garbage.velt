@@ -10,20 +10,29 @@ import { underLock } from "./cycles_due";
 import { freesGarbage } from "./worker_here";
 import * as ts from "./cycles_roots";
 
+/** What `anyFree` gives: no such object, one, or only such that may run a dispose. */
+export const NONE_FREE: usize = 0;
+export const FREE: usize = 1;
+export const ONLY_KEPT: usize = 2;
+
 /** Has `set` an object without a reference from outside it, and without a dispose? */
-export function anyFree(set: usize): bool {
+export function anyFree(set: usize): usize {
+  let found = NONE_FREE;
   const end = ld(set + ts.TS_END);
   let ch = ld(set + ts.TS_FIRST);
   while (ch !== 0) {
     const lim = ts.limitOf(ch, end);
     for (let s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
-      if (ts.slotRefs(s) === 0 && !disposes(s)) {
-        return true;
+      if (ts.slotRefs(s) === 0) {
+        if (!disposes(s)) {
+          return FREE;
+        }
+        found = ONLY_KEPT;
       }
     }
     ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
   }
-  return false;
+  return found;
 }
 
 /** May the end of the object in slot `s` run a dispose, its own or one of what it holds? */

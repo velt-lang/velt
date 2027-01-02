@@ -25,7 +25,7 @@ export const RUNTIME: i64 = 4;
 /** `res.clone()` (`Response.clone`). */
 export function cloneResponse(res: Response): Response throws IoError {
   if (res.cell.read) {
-    throw new IoError("EINVAL", "Response.clone: Body has already been consumed.");
+    throw new TypeError("Response.clone: Body has already been consumed.");
   }
   const r = new Response();
   r.headCode = res.headCode;
@@ -148,7 +148,7 @@ class ResponseChunks implements AsyncIterator<u8[]> {
       // Drained by another stream (read to its end, or cancelled): nothing more, as Node's one
       // closed stream; read any other way (`text()`, a stream still reading): locked.
       if (!b.drained) {
-        throw new IoError("EINVAL", "Invalid state: ReadableStream is locked");
+        throw new TypeError("Invalid state: ReadableStream is locked");
       }
       opened = noChunks();
     } else {
@@ -237,7 +237,7 @@ export function serverParts(r: Response): ResponseParts throws IoError {
   let stream: BodyStream | null = null;
   if (source == STREAM || source == RUNTIME) {
     if (r.cell.read) {
-      throw new IoError("EINVAL", "Body is unusable: Body has already been read");
+      throw new TypeError("Body is unusable: Body has already been read");
     }
     if (source == STREAM) {
       r.cell.read = true;

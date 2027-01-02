@@ -421,12 +421,15 @@ fn library_of_file(name: &str) -> Option<&str> {
     )
 }
 
-/// A framework exists only on macOS, and another target's linker would take `-framework`'s name
-/// for an input file, so `framework:Name` is only for the `darwin` condition.
+/// The conditions of Apple's systems: the targets that have frameworks and compile Objective-C.
+const APPLE: [&str; 2] = ["darwin", "ios"];
+
+/// A framework exists only on Apple's systems, and another target's linker would take
+/// `-framework`'s name for an input file, so `framework:Name` is only for their conditions.
 pub(super) fn check_framework(condition: &str, text: &str) -> Result<(), String> {
-    if text.starts_with("framework:") && condition != "darwin" {
+    if text.starts_with("framework:") && !APPLE.contains(&condition) {
         return Err(format!(
-            "`{text}` under `{condition}`: a framework is macOS-only: put it under `darwin`"
+            "`{text}` under `{condition}`: only macOS and iOS have frameworks: put it under `darwin` or `ios`"
         ));
     }
     Ok(())
@@ -435,7 +438,9 @@ pub(super) fn check_framework(condition: &str, text: &str) -> Result<(), String>
 /// A `system` condition: one a native target's build has (a library is linked, so WebAssembly's
 /// and host packages' conditions never apply).
 pub(super) fn check_target_condition(condition: &str) -> Result<(), String> {
-    const TARGET: &[&str] = &["native", "darwin", "linux", "win32", "default"];
+    const TARGET: &[&str] = &[
+        "native", "ios", "darwin", "android", "linux", "win32", "default",
+    ];
     if TARGET.contains(&condition) {
         return Ok(());
     }
@@ -482,12 +487,12 @@ fn check_source(text: &str, condition: Option<&str>) -> Result<(), String> {
     }
     if text.ends_with(".m") {
         return match condition {
-            Some("darwin") => Ok(()),
+            Some(c) if APPLE.contains(&c) => Ok(()),
             Some(other) => Err(format!(
-                "`{text}` under `{other}`: an Objective-C file is macOS-only: put it under `darwin`"
+                "`{text}` under `{other}`: only macOS and iOS compile an Objective-C file: put it under `darwin` or `ios`"
             )),
             None => Err(format!(
-                "`{text}` is an Objective-C file, which only macOS compiles: list it in `platforms.darwin.sources`"
+                "`{text}` is an Objective-C file, which only macOS and iOS compile: list it in `platforms.darwin.sources` or `platforms.ios.sources`"
             )),
         };
     }

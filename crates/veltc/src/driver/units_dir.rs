@@ -103,7 +103,7 @@ fn gone(units: &[Unit], size: u64) -> Vec<&Path> {
 }
 
 /// Remove what makers that were killed left in the units' directory: a warm-up's program
-/// (`commands::warm`), a file being written, and marks that no longer stand
+/// (`commands::warm`), a file being written, and marks that nobody met for long
 /// (`units_background`). What one at work writes is younger.
 fn remove_left_behind(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -112,7 +112,11 @@ fn remove_left_behind(dir: &Path) {
         let after = match path.extension() {
             _ if program => LEFT_BEHIND,
             Some(x) if x == "tmp" => LEFT_BEHIND,
-            Some(x) if x == "mark" => super::units_background::REFUSED_FOR,
+            // Of a part of the packages (velt_sema `units::made`).
+            Some(x) if x == "mark" && e.file_name().to_string_lossy().ends_with(".part.mark") => {
+                super::units_background::REFUSED_FOR
+            }
+            Some(x) if x == "mark" => super::units_background::KEPT_FOR,
             _ => continue,
         };
         let age = (e.metadata().ok())
@@ -183,8 +187,9 @@ mod tests {
         let dir = tmp.path();
         file(dir, "aa.77.tmp", 1, 61);
         file(dir, "aa.78.tmp", 1, 5);
-        file(dir, "aa-1.mark", 1, 25 * 60);
-        file(dir, "aa-2.mark", 1, 60);
+        file(dir, "aa-1.mark", 1, 31 * 24 * 60);
+        file(dir, "aa-2.mark", 1, 25 * 60);
+        file(dir, "aa-2.part.mark", 1, 25 * 60);
         std::fs::create_dir(dir.join("warm-5")).unwrap();
         keep_newest_within(dir, 100);
         assert_eq!(left(dir), ["aa-2.mark", "aa.78.tmp", "warm-5"]);

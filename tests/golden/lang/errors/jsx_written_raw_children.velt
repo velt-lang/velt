@@ -1,0 +1,21 @@
+/** @jsxImportSource ../_jsx_write/raw */
+
+// A child of a tag whose children are no markup is a value of the type the runtime's `jsxWriteRaw`
+// takes: here a text, a number, a boolean or nothing, so no element and no object.
+import { Out } from "../_jsx_write/core";
+
+function draw(write: (out: Out) => void): void {
+  write(new Out());
+}
+
+function main() {
+  const point = { x: 1 };
+  draw(() => (
+    <script>
+      <b>bold</b>
+      {point}
+    </script>
+  ));
+  draw(() => <style>{[1, 2]}</style>);
+  draw(() => <p>{1}<b>fine</b></p>);
+}
