@@ -512,7 +512,8 @@ impl FnLower<'_, '_> {
         for n in of {
             let i = order[n];
             // Nothing reads it: only the last one's end counts, after which the block is whole.
-            let left_out = lw.cx.left_out(i);
+            // One that awaits is filled by the root file's `main` alone (`fill_slot`).
+            let left_out = lw.cx.left_out(i) || lw.cx.slot_awaits(i);
             if left_out && n + 1 < len && !lw.cx.jit {
                 continue;
             }

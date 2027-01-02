@@ -12,6 +12,8 @@
 //! // export const c = <destructured 120>.c;
 //! ```
 //!
+//! Where the value awaits, the function is `async` and its result awaited.
+//!
 //! Local destructuring decides everything in JavaScript's order, once: getters on the way,
 //! iteration, defaults, computed keys and rests.
 
@@ -107,6 +109,7 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
         ],
         span,
     };
+    let awaits = velt_syntax::awaits_itself(init);
     let arrow = expr(
         ast::ExprKind::Arrow {
             type_params: vec![].into(),
@@ -114,7 +117,7 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
             ret: None,
             throws: None,
             body: ast::ArrowBody::Block(Box::new(body)),
-            is_async: false,
+            is_async: awaits,
         },
         span,
     );
@@ -127,6 +130,10 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
         },
         span,
     );
+    let call = match awaits {
+        true => expr(ast::ExprKind::Await(Box::new(call)), span),
+        false => call,
+    };
     let mut out = vec![constant(&hidden, call, span, item.span)];
     for name in names {
         let read = expr(

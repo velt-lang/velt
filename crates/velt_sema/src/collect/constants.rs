@@ -63,14 +63,15 @@ pub(super) fn declare_statics<'m>(cx: &mut Ctx<'m>, m: usize, owner: DefId, t: &
 /// Is the constant `g` kept in the module state before its initializer is checked, which may add
 /// reasons to? A `let` is, and a `const` moved out of an imported module's statements, as they
 /// would keep it (`module_chunks`); so is `export default expr;` (the constant `default`),
-/// evaluated once, in module order, as in Node, whatever its initializer (#1916).
+/// evaluated once, in module order, as in Node, whatever its initializer (#1916); and one that awaits.
 pub(crate) fn stored_from_start(cx: &Ctx, g: &GlobalInfo) -> bool {
     g.mutable
         || (g.src.owner.is_none()
             && ((cx.promoted_consts.contains(&g.src.span)
                 && !g.src.c_const
                 && g.src.c_global.is_none())
-                || g.name == "default"))
+                || g.name == "default"
+                || crate::module_scripts::awaits(cx, g)))
 }
 
 pub(super) fn global_info<'m>(

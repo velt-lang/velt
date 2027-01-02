@@ -26,6 +26,20 @@ impl Cx<'_> {
         (self.hir.module_state()).map_or(i, |m| m.key(i, self.jit))
     }
 
+    /// Does the initializer of slot `i` await, so that only the root file's `main` evaluates it
+    /// ([`FnLower::fill_slot`])?
+    pub(in crate::lower) fn slot_awaits(&self, i: u32) -> bool {
+        let slot = (self.hir.module_state()).and_then(|m| m.slots.get(i as usize));
+        let Some(hir::Def::Global(g)) = slot.map(|&d| self.hir.def(d)) else {
+            return false;
+        };
+        let mut awaits = false;
+        super::walk_expr_all(&g.init, &mut |e| {
+            awaits |= matches!(e.kind, hir::ExprKind::Await(_))
+        });
+        awaits
+    }
+
     /// The slots from the `from`th to before the `to`th in initialization order; none where there is none.
     pub(super) fn root_slots(&self, from: u32, to: u32) -> Option<Slots> {
         let order = self.hir.module_state()?.in_order();
@@ -128,5 +142,34 @@ impl FnLower<'_, '_> {
             (self.cx.root_slots(from, to)).unwrap_or_else(|| ice("the initializers of no slot"));
         let f = self.cx.func(Work::ModuleInit(slots));
         self.call(vir::Callee::Func(f), vec![block], None, false);
+    }
+    /// `Intrinsic::InitSlots(n, _)` of the value `v`: the `n`th slot in initialization order, whose initializer the root file's statements
+    /// evaluate themselves, as it awaits. An error it throws is one of theirs. What reads the slot before
+    /// stops with Node's `ReferenceError`.
+    pub(in crate::lower) fn fill_slot(&mut self, n: u32, v: &hir::Expr) {
+        let ty = v.ty;
+        let v = self.consume(v);
+        let ty = self.cx.canon(ty);
+        let v = self.detach(v, ty);
+        if self.dead() {
+            return;
+        }
+        let order = (self.cx.hir.module_state()).map_or(vec![], |m| m.in_order());
+        let Some(&i) = order.get(n as usize) else {
+            ice("the value of no slot")
+        };
+        // After the value: another thread may have waited for the block meanwhile.
+        let block = self.whole_block();
+        let state = self.temp(Ty::Ptr);
+        self.assign(Place::local(state), Rvalue::Use(block));
+        let at = self.slot_in(Operand::Copy(Place::local(state)), i);
+        self.store(at.clone(), v);
+        self.make_last(i, &at, state);
+        let last = order.last() == Some(&i);
+        let ready = match last {
+            true => i128::from(u64::MAX),
+            false => i128::from(self.cx.state_key(i)) + 1,
+        };
+        self.slots_ready(state, ready);
     }
 }

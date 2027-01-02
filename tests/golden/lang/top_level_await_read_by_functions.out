@@ -1,0 +1,11 @@
+made
+side effect of one nobody reads
+4 4 18 2,3,4,11 15 a-b 12 2 5 first second third
+2
+5 4 28 2,3,4,11 15 a-b 15 3 5 first second third first,second,third
+5 28 a-b
+15
+big 4 true
+big 11 true
+a-b28 [ 'a-b28', 'a-b28' ]
+8

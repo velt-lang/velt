@@ -15,7 +15,8 @@
 //! a function the code makes keeps there (a promise, a variable a `Mutex` `with` callback uses:
 //! types the parser can't see), sema checks the program again with it in `main`, where it was
 //! before (`velt_sema` `script_locals`). Sema initializes the
-//! ones that are module state where they stand among the statements (#1438) and reports a
+//! ones that are module state where they stand among the statements (#1438), one that awaits too, so
+//! the generated `main` is `async` with one (#1450), and reports a
 //! statement that uses a declaration below it directly (`velt_sema` `script_tdz`).
 //!
 //! The generated function's name has an empty span at the first statement; sema uses that to
@@ -65,6 +66,50 @@ impl Parser<'_> {
         }
     }
 
+    /// The call of the declared `main` that a file without statements stands for, where one of its variables
+    /// awaits: `main` runs once they have their values (#1450). Not of one whose result is the exit code.
+    pub(super) fn call_of_main(&self, items: &[Item]) -> Option<Stmt> {
+        let awaits = |it: &Item| matches!(&it.kind, ItemKind::Var(v) if var_awaits(v));
+        if !items.iter().any(awaits) {
+            return None;
+        }
+        let main = items.iter().find_map(|it| match &it.kind {
+            ItemKind::Function(f) if f.sig.name.name == "main" => Some(f),
+            _ => None,
+        })?;
+        let mut results = Results(false);
+        crate::visit::walk_block(&main.body, &mut results);
+        if !main.sig.params.is_empty() || main.sig.is_generator || results.0 {
+            return None;
+        }
+        // Behind everything the file declares.
+        let end = items.iter().map(|it| it.span.hi).max()?;
+        let span = Span::new(self.file, end, end);
+        let expr = |kind| Expr {
+            id: NodeId(u32::MAX),
+            kind,
+            span,
+        };
+        let name = Ident {
+            name: "main".into(),
+            span,
+        };
+        let call = expr(ExprKind::Call {
+            callee: Box::new(expr(ExprKind::Ident(name))),
+            type_args: vec![],
+            args: vec![],
+            optional: false,
+        });
+        let run = match main.sig.is_async {
+            true => expr(ExprKind::Await(Box::new(call))),
+            false => call,
+        };
+        Some(Stmt {
+            kind: StmtKind::Expr(run),
+            span,
+        })
+    }
+
     /// Turn the root file's top-level `stmts` into a generated `main` (see the module docs).
     pub(super) fn finish_script(&mut self, items: &mut Vec<Item>, stmts: Vec<Stmt>) {
         let first = stmts[0].span;
@@ -85,7 +130,9 @@ impl Parser<'_> {
             }
         }
         body.sort_by_key(|s| s.span.lo);
-        let is_async = awaits(&body);
+        // A variable that stays at module level is initialized among the statements too.
+        let is_async = awaits(&body)
+            || (rest.iter()).any(|it| matches!(&it.kind, ItemKind::Var(v) if var_awaits(v)));
         let last = body.iter().map(|s| s.span.hi).max().unwrap_or(first.hi);
         // From the first variable that moved in, when it stands above the first statement, so
         // the body's span holds all of its code (closures find what they capture by it).
@@ -281,6 +328,15 @@ impl Parser<'_> {
     }
 }
 
+/// Does code return a value?
+struct Results(bool);
+
+impl<'a> crate::visit::Visit<'a> for Results {
+    fn stmt(&mut self, s: &'a Stmt) {
+        self.0 |= matches!(&s.kind, StmtKind::Return(Some(_)));
+    }
+}
+
 /// Does one of `stmts` await at their own level (`await`, `for await`, `await using`), not
 /// only in a function they make (an arrow, a function expression, a method, a nested
 /// declaration), which may run later (#1859)?
@@ -290,6 +346,17 @@ fn awaits(stmts: &[Stmt]) -> bool {
         crate::visit::walk_stmt(s, &mut sites);
     }
     sites.own()
+}
+
+/// Does the initializer of `v` await itself, not only in a function it makes?
+pub(crate) fn var_awaits(v: &VarDecl) -> bool {
+    v.init.as_ref().is_some_and(awaits_itself)
+}
+
+/// Does `e` await itself, not only in a function it makes?
+pub fn awaits_itself(e: &Expr) -> bool {
+    // (One written for a destructuring stands where the function it awaits does.)
+    matches!(e.kind, ExprKind::Await(_)) || await_sites(e).own()
 }
 
 /// Where `e` awaits.

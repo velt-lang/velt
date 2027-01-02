@@ -51,6 +51,14 @@ pub(crate) fn is_root_script(cx: &Ctx, m: usize) -> bool {
         })
 }
 
+/// Is the constant or `let` `g` a slot of the root file whose initializer awaits? The generated `main`
+/// evaluates it where it stands (`module_state::defer_root`), as it does the statements around it.
+pub(crate) fn awaits(cx: &Ctx, g: &GlobalInfo) -> bool {
+    g.src.owner.is_none()
+        && is_root_script(cx, g.module)
+        && g.src.init.is_some_and(velt_syntax::awaits_itself)
+}
+
 /// Give each imported module's top-level statements a module state slot (module docs); after
 /// the bodies are checked, so the generated function's result type is known. By units, those of a
 /// package in the unit have theirs from it: with a second one they would run twice.

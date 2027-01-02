@@ -1,0 +1,8 @@
+async function load(): Promise<number> {
+  await yieldNow();
+  return 1;
+}
+export const v = await load();
+export function read(): number {
+  return v;
+}
