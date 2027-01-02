@@ -109,6 +109,7 @@ mod transfer_sites;
 mod trimmed_lists;
 mod unbox_glues;
 mod unknown_call_shares;
+mod unmade_classes;
 mod unreduced_types;
 mod verifier;
 mod view_reads;
@@ -117,6 +118,7 @@ mod vtable_word;
 mod walk_answers;
 mod wasm_promises;
 mod with_pads;
+mod wrong_form;
 mod yield_cancel;
 
 use velt_sema::hir;

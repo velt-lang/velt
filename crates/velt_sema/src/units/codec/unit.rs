@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xfa";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xf6";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -138,12 +138,13 @@ unit_fields! {
         held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, tested_reads,
         hidden_throws,
         type_defaults, diags,
-        widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
+        widening_values, recursive_union_instances, glue_bodies, method_writes,
         var_union_matches,
         // What the bodies of the unit's packages noted that a check matches with the program's own
         // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.
         ctor_this_calls, param_field_writes, any_generator_casts, protected_names, method_filled,
         union_written, write_refusals, refusals_caught, refusal_and_catch, kept_lists, whole,
+        keys_given,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],
@@ -151,7 +152,7 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known, rules,
+        modules, root, units, library, wasm32, import_targets, unit_imports, loads, std_known, rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.

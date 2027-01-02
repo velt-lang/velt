@@ -10,7 +10,7 @@ import {
   dropMayDispose,
   hash,
   holdsNull,
-  holdsString,
+  ownHashBySecret,
   keyEq,
   keyOf,
   needsDrop,
@@ -225,14 +225,14 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     if (dropMayDispose(key)) {
-      p = hash(key) * (holdsString(key) ? FIB : m.secret);
+      p = hash(key) * (ownHashBySecret(key) ? FIB : m.secret);
       s = m.lookup(key, p);
       if (s >= 0) {
         // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
         m.entryValues[s as usize] = value;
         return;
       }
-    } else if (holdsString(key) && m.shift >= SPREAD) {
+    } else if (ownHashBySecret(key) && m.shift >= SPREAD) {
       // Placed by the map's secret, which `p` isn't made with.
       s = m.lookup(key, p);
     } else {
@@ -250,7 +250,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   const at = (-s - 1) as usize;
   shiftIn(m.slots, at, word);
   m._size++;
-  if (holdsString(m.entryKeys[0])) {
+  if (ownHashBySecret(m.entryKeys[0])) {
     if (m.shift >= SPREAD || (m.entryKeys.length & (LOOK_EVERY - 1)) == 0) {
       mapWatch(m, at);
     }
@@ -270,7 +270,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
  */
 @noInline
 export function mapStoreAgain<K, V>(m: Map<K, V>, key: K, next: V | null) {
-  const p = hash(key) * (holdsString(key) ? FIB : m.secret);
+  const p = hash(key) * (ownHashBySecret(key) ? FIB : m.secret);
   const e = m.lookup(key, p);
   if (e >= 0) {
     m.entryValues[e as usize] = next;
@@ -398,7 +398,7 @@ export function mapDeleteFresh<K, V>(m: Map<K, V>, key: K) {
     return;
   }
   m.edits++;
-  mapRemoveSlot(m, m.slotOf(hash(key) * (holdsString(key) ? FIB : m.secret), n - 1));
+  mapRemoveSlot(m, m.slotOf(hash(key) * (ownHashBySecret(key) ? FIB : m.secret), n - 1));
   m._size--;
   const oldKey = m.entryKeys.pop();
   const oldValue = m.entryValues.pop();

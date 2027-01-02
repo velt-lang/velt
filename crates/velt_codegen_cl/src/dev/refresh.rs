@@ -72,20 +72,30 @@ impl DevSession {
     }
 
     /// What the version `program`, which compiles `keys`, has the running one's block and other
-    /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get
+    /// initializers of the slots `changed`, and if its slots are others the ones in `more` besides, does with it: `Err` says why it must restart. `keys` get
     /// what the block is reached through when an initializer runs again.
     pub(super) fn state_over(
         &mut self,
         (program, inits): (&Program, Inits),
-        changed: &[String],
+        (changed, more): (&[String], Option<&[u32]>),
         block: Option<&ModuleState>,
         keys: &mut Vec<String>,
     ) -> Result<State, String> {
-        let was_out = std::mem::replace(&mut self.inits, inits).nothing;
+        let mut was_out = std::mem::replace(&mut self.inits, inits).nothing;
+        // (With other slots it has a descriptor of its own, which takes the block over whatever runs again.)
+        let as_it_is = || match more {
+            Some(_) => State::Over(vec![]),
+            None => State::Kept,
+        };
+        let more = more.unwrap_or_default();
+        was_out.extend(more);
         let edited = std::mem::take(&mut self.edited);
         let ran = changed.iter().filter(|k| slot_of(k).is_none());
         let ran: Vec<&str> = ran.filter(|k| edited.changes(k)).map(|k| &**k).collect();
-        let changed = changed.iter().filter_map(|k| slot_of(k));
+        let changed = changed
+            .iter()
+            .filter_map(|k| slot_of(k))
+            .chain(more.iter().copied());
         let mut changed: Vec<u32> = changed
             .filter(|s| !self.inits.nothing.contains(s))
             .collect();
@@ -99,17 +109,22 @@ impl DevSession {
         let waiting = !changed.is_empty();
         let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
         if changed.is_empty() && open.is_empty() && ran.is_empty() {
-            return Ok(State::Kept);
+            return Ok(as_it_is());
         }
         let from = [changed, open].concat();
         let notes = self.notes.as_ref().ok_or("ICE: a version without notes")?;
         let again = notes.made_of(&self.inits.slots, &from, &ran);
         if again.is_empty() {
-            return Ok(State::Kept);
+            return Ok(as_it_is());
         }
         let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
+        }
+        if let (Some(name), true) = (names.first(), block.is_some_and(ModuleState::copied)) {
+            return Err(format!(
+                "`{name}` would be made again, and workers have copies of it"
+            ));
         }
         let changed_once = |name: &&String| {
             let name = name.rsplit("::").next().unwrap_or(name);
@@ -472,20 +487,23 @@ impl Record {
 /// The names of `slots` of the block whose descriptor is `desc`. One that holds no value but stands for a
 /// module's top-level statements, which may have done anything when they ran, is in angle brackets.
 fn names(program: &Program, desc: Option<StaticId>, slots: &[u32]) -> Vec<String> {
-    // The descriptor's names, NUL-terminated, in slot order.
-    let names = desc
-        .and_then(|d| program.statics.get(d.0 as usize))
-        .and_then(|d| {
-            (d.relocs.iter()).find_map(|(at, t)| match t {
-                Const::Static(s) if *at == 32 => program.statics.get(s.0 as usize),
-                _ => None,
-            })
+    // The descriptor's names, NUL-terminated, in slot order, and the key of each.
+    let desc = desc.and_then(|d| program.statics.get(d.0 as usize));
+    let of = |offset: u32| {
+        let to = desc?.relocs.iter().find_map(|(at, t)| match t {
+            Const::Static(s) if *at == offset => program.statics.get(s.0 as usize),
+            _ => None,
         });
-    let names: Vec<&[u8]> = names.map_or(vec![], |n| n.bytes.split(|&b| b == 0).collect());
-    let name = |&s: &u32| {
-        names
-            .get(s as usize)
-            .map(|n| String::from_utf8_lossy(n).into_owned())
+        Some(&to?.bytes[..])
+    };
+    let names: Vec<&[u8]> = of(32).map_or(vec![], |n| n.split(|&b| b == 0).collect());
+    let keys = of(56).unwrap_or_default().as_chunks::<8>().0;
+    let name = |s: &u32| {
+        let at = keys
+            .iter()
+            .position(|key| u64::from_le_bytes(*key) == u64::from(*s))?;
+        let name = names.get(at)?;
+        Some(String::from_utf8_lossy(name).into_owned())
     };
     slots.iter().filter_map(name).collect()
 }

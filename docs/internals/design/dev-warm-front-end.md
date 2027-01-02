@@ -235,11 +235,31 @@ get their new lines (below), and no body is checked again. A reload checks again
 since the running version (`located_since`): a body edited and then undone is the kept check's
 text again, but the running version has the edit. `velt dev -v` reports what a save changed.
 
+*A definition more.* A function, a constant, an interface or a type alias that a file has more than before,
+wherever it is written (`edits/more.rs`), is an edited one too: the kept context, which never had it, collects it
+after the declarations it has (`kept_more.rs`, `collect::collect_more`), so no item and no definition gets
+another number, and its code is checked with the edited ones. The kept check stays the one without it, so each
+later save makes it again from its text, and one that changes its type or name, or takes it out, is no other
+edit than one of a body. Lowering lowers it with its file: only code that was edited can name it. A constant that is
+kept in the module state (a component, an array) gets its slot where a cold check has it, by its place in the text;
+that moves the slots after it, so the program is lowered whole, and it starts again, as with any slot more. The
+cold front end takes:
+
+- one whose name the file uses already or that means something there (a global, a type, a tag, a name it exports),
+  since code that isn't checked again would mean the new one;
+- an exported one in a module that is imported or exported whole (`import * as`, `export *`);
+- `main`, a default export, a `let`, a class, an enum, and any in a file with top-level statements;
+- one that is larger than the room before the next definition, and one that is taken out of the kept check;
+- in a program that views objects as other types, an interface, a type alias and a constant that a call makes
+  (`component<Props>(…)`): the program's facts tell of its views as one, so the check would be refused after
+  all its work (`More::adds_views`).
+
 *Room for edits.* The kept code names places by their byte offsets, so an edit must leave every
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like, and after an import's names), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
+is a literal or the like, and after an import's names), and 2,048 before each top-level definition and at the end of the file, for a comment or a
+definition there. The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
 blanks shrink or grow by the edit's change in length, those before a definition by that of the comments above it, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
@@ -248,7 +268,8 @@ tables and diagnostics show the text as written. Lines are resolved from the new
 edited file's functions are lowered again, so those after the edit get the lines they have now, and
 so are the functions of other files whose code has places of the edited one (a constant evaluated
 where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
-left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
+left out when definitions are compared. Each place with room is told from the others by the name of its definition, and a definition more takes its
+place from the room before the next one. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
 Each line of code in a body has 32 blanks before it as well (`velt_syntax::bodies::starts`), so an edit moves
@@ -410,6 +431,30 @@ before them.
   throws is another. The JSON types' check, which runs between them, isn't left out: it notes places that the
   check of object copies reads.
 
+- *C7, the views of objects* (`crates/velt_sema/src/view_refusal/kept.rs`). Which casts of an `any` make a view
+  is looked for by type over the whole program: what it converts to `any` and from one, which fields it writes,
+  deletes or tests. The kept check's answer is taken where the calls and types are the same (C6), the tables the
+  look reads are (`tables`), and the edited functions say nothing for the first time and nothing for the last
+  (`says.rs`, counted as in C6). A field that another function writes too is no news. Types are
+  compared by their numbers. The passes before make types too, and a reload, which runs some of them over the edited
+  functions alone, may make others: the answer is taken where the types it names, and all before them, are the
+  same (`names.rs`). Taken again in every reload: which conversions are only read,
+  the casts of records and of generic code, and who sees the object of a cast, as they follow a value from
+  function to function. No answer is kept where the look adds to what it reads. The types the look made in
+  the kept check are made again in the same order, as in C6, where those before them are the same. In a large
+  program they often aren't, and the numbers are others already. They are made before the reload's own
+  questions, which would make some in another order. A debug compiler, or `VELT_RELOAD_CHECK=1`, looks beside it over the whole program and compares.
+- *C8, which closures change what they captured* (`crates/velt_sema/src/ownership/local_async/record/again.rs`).
+  `record_changed_captures` walks what each closure's body and all it calls do with what it captured. A reload
+  asks again the closures outside every other that reach an edited function (as C5), and those whose walk looked
+  sideways: at the program's function values, or at what its literals store in a field. The others keep their
+  answers, as long as what the walks know of the whole program is what it was: that is a list of facts for each
+  definition (`record/says.rs`), by the same scans, with a count of how many say each. They are told by numbers
+  of types and definitions, good within one kept check. What a function stores by key is said by its summary,
+  in its own parameters, so a call more that stores nothing says nothing new (`keyed/said.rs`). Where the program
+  says a fact for the first time or no longer, all closures are asked, and `-v` says what the fact is about. A
+  debug compiler asks all of them each time, and compares.
+
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
 (C3), they are compared with the running version's, as that version's check left them. When they
@@ -507,6 +552,16 @@ version since. So the finished program of a reload is given the numbers of the v
 - What is new comes after the end. A function that is gone leaves its place empty (`Def::Absent`); a type, and
   what a type is made of, stays in its place, where nothing names it, so one that comes back has its number.
   With more than 1,000 such places the numbers start anew and the program is lowered whole.
+- An implementation is paired by all it is made of: one that is gone stays in its place if its type is gone too, and
+  the order of two that may fit one type is as it was. Lowering asks about them by interface
+  (velt_vir `lower/kept_impls.rs`): who asked for one that has more now is lowered again.
+- The slots of the module state are laid out before, with the closures' numbers (`closure_names/slots.rs`), by the
+  names of their variables: code reaches a slot by its place in the block and by a key that says when it is
+  initialized, and both stay. A new slot comes after the end of the block, with a key between those of its
+  neighbours; a gone one leaves its place, where nothing is made, if what it held needs no type of the program to
+  be as large (a function, a text, a number, an array). Else they start anew. A splice builds again what is of all
+  slots (the descriptor, the initializers of several, the drop, `lower/module_state/more_slots.rs`) and the
+  functions whose params module state reaches now, or no longer (`Cx::reached_otherwise`).
 - The numbers are given by the lists of fields that std's unit is saved by (`hir/numbers.rs`), so a field that
   holds one can't be forgotten. Where no number moved there is no step.
 - What was paired is then compared, number by number: the parts of types, the implementations, and the code of
@@ -533,6 +588,14 @@ an answer lowering keeps between functions changes. Each such answer has a rule
 | compared, and the functions that asked lowered again | what each function and direct callee stores, whether code assigns or writes a field, the closures trace glue looks into |
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
+
+What can throw ([errors](errors.md)) is an answer about the whole program that each function is compiled for. It
+is not solved again where the bodies that may be others leave it what it was
+(`crates/velt_vir/src/lower/can_throw/again.rs`, `renamed.rs`): their closures, whose numbers are others with each
+check, are taken for the ones that are gone; a body that threw nothing must have come to nothing that throws, by
+the answers there were, and one that throws must have kept a reason, or have another that was found before it
+(two that throw because of each other are none). Values and promises are asked alike. Anything else is solved,
+and compared for what the code that stays was compiled for. A debug compiler solves each time and compares.
 
 The delta optimizer refuses when a helper inlined into callers, or a numrep parameter fact (a package's
 functions, std's too, have none), would change. An internal error on the warm lowering builds the save

@@ -64,6 +64,8 @@ keys! {
     // `xs.reduce(f)` without an initial value (`velt_sema` `method_call.rs`).
     array_reduce_first => "ARRAY_REDUCE_FIRST", "arrayReduceFirst";
     array_reduce_right_first => "ARRAY_REDUCE_RIGHT_FIRST", "arrayReduceRightFirst";
+    // `xs.splice(i, n);` whose removed elements nothing takes (`velt_sema` `unused_splice.rs`).
+    array_cut => "ARRAY_CUT", "arrayCut";
     // JsonValue: what `console.log` prints a value with (`velt_vir` `glue/format.rs`), what
     // appends one's text (velt/encoding/json/append) and what decoders read one with
     // (velt/encoding/json/generate/read_value).
@@ -132,6 +134,7 @@ keys! {
     record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
+    record_put => "RECORD_PUT", "recordPut";
     record_set => "RECORD_SET", "recordSet";
     record_size => "RECORD_SIZE", "recordSize";
     record_spread_takes => "RECORD_SPREAD_TAKES", "recordSpreadTakes";

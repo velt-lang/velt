@@ -1,0 +1,78 @@
+// What a `splice` runs when nothing takes its result: the getter the list is read from, its
+// arguments in order, a `valueOf`, and the traps of a proxy.
+const log: string[] = [];
+const say = (s: string, n: number): number => {
+  log.push(s);
+  return n;
+};
+
+class Box {
+  private items: number[] = [1, 2, 3, 4, 5];
+  get list(): number[] {
+    log.push("get list");
+    return this.items;
+  }
+}
+
+function getters(): void {
+  const b = new Box();
+  b.list.splice(say("start", 1), say("count", 2));
+  b.list.splice(say("start", -1));
+  console.log(log.join(", "), b.list);
+  log.length = 0;
+}
+
+function values(): void {
+  const xs: any = [1, 2, 3, 4, 5];
+  const at: any = { valueOf: () => say("valueOf start", 1) };
+  const n: any = { valueOf: () => say("valueOf count", 2) };
+  xs.splice(at, n);
+  console.log(log.splice(0).join(", "), xs);
+  const ys = [1, 2, 3, 4, 5];
+  ys.splice(1.7, 1.2);
+  ys.splice(NaN, 1);
+  console.log(ys);
+}
+
+function proxies(): void {
+  const target = ["a", "b", "c", "d"];
+  const p = new Proxy(target, {
+    get(t: string[], k: string | symbol, r: any): any {
+      log.push(`get ${String(k)}`);
+      return Reflect.get(t, k, r);
+    },
+    set(t: string[], k: string | symbol, v: any, r: any): boolean {
+      log.push(`set ${String(k)} ${String(v)}`);
+      return Reflect.set(t, k, v, r);
+    },
+    deleteProperty(t: string[], k: string | symbol): boolean {
+      log.push(`delete ${String(k)}`);
+      return Reflect.deleteProperty(t, k);
+    },
+  });
+  p.splice(1, 1);
+  console.log(log.splice(0).join(", "));
+  console.log(target);
+  const q: any = p;
+  q.splice(0, 2);
+  console.log(log.splice(0).join(", "));
+  console.log(target);
+  // (Which traps a typed list runs is not Node's list of them; what they leave is.)
+  cut(p);
+  console.log(target);
+}
+
+// The list is a proxy in some calls, an array in others.
+function cut(xs: string[]): void {
+  xs.push("x", "y", "z");
+  xs.splice(1, 2);
+  xs.splice(-1);
+  xs.splice(0, 0);
+}
+
+getters();
+values();
+proxies();
+const plain = ["a", "b"];
+cut(plain);
+console.log(plain);

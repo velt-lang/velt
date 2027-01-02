@@ -26,7 +26,7 @@ impl Cx<'_> {
     }
 
     /// May reading or writing a value of type `t` run code: a proxy's trap, or a view's?
-    fn runs_traps(&self, t: TyId) -> bool {
+    pub(in crate::lower) fn runs_traps(&self, t: TyId) -> bool {
         self.proxiable(t) || self.record_view(t) || self.array_view(t) || self.tuple_view(t)
     }
 

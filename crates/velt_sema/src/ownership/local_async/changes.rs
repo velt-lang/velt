@@ -46,7 +46,7 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
-use super::events::{Event, Events};
+use super::events::Event;
 use super::fn_names::callee_name;
 use super::held_types::shares;
 pub(super) use super::memo::Memo;
@@ -216,14 +216,7 @@ pub(super) fn changes(
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     // (Of a walk that is to see everything: a name that is given a new value is followed too.)
     let mut anew = NewValues::of(f);
-    let events = match memo.certain {
-        true => super::events::always(cx, f),
-        false => {
-            let mut events = vec![];
-            walk::block(&f.body.block, &mut Events(&mut events));
-            events
-        }
-    };
+    let events = super::events::of(cx, f, memo.certain);
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
@@ -335,13 +328,9 @@ pub(super) fn changes(
                     else {
                         continue;
                     };
-                    // (A library's method changes what it is called on, an array's its elements.)
-                    let deep = match &callee {
-                        Callee::Def(d, _) => !in_library(cx, *d) || !matches!(a.kind, E::Local(..)),
-                        Callee::Intrinsic(_) => !matches!(a.kind, E::Local(..)),
-                        _ => true,
-                    };
-                    if memo.whole && anew.changed(cx, (a, span), deep) {
+                    if memo.whole
+                        && anew.changed(cx, (a, span), super::events::deep(cx, &callee, a))
+                    {
                         continue;
                     }
                     out.push((r.local, span, place, Some(via), site));
@@ -490,6 +479,7 @@ fn call_changes(
             // (a call through an interface it alone implements calls it directly).
             let lits = memo.lits.clone();
             if let Some(targets) = super::targets::forwarded(cx, &lits, d) {
+                sideways(memo);
                 let Some(targets) = targets.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)))
                 else {
                     // Functions not all known here may change it, whatever the mode.
@@ -547,6 +537,7 @@ fn call_changes(
                 );
             }
             let lits = memo.lits.clone();
+            sideways(memo);
             match super::targets::value_targets(cx, &lits, &want, read, 0) {
                 None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
@@ -559,6 +550,7 @@ fn call_changes(
             let via = format!("…({base})");
             let want: Vec<TyId> = args[skip..].iter().map(|a| unconverted(a).ty).collect();
             let lits = memo.lits.clone();
+            sideways(memo);
             match super::targets::value_targets(cx, &lits, &want, Read::FromAny, skip) {
                 None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
@@ -594,6 +586,9 @@ fn call_changes(
             // A receiver computed from the value has no mode to go by: followed too, as is every one
             // for a change that is known (the mode leaves out what an object literal's own method does).
             let computed = direct && !mutable;
+            if !direct || computed {
+                sideways(memo);
+            }
             let all = (!direct || computed)
                 .then(|| super::targets::method_targets(cx, &lits, callee, args))
                 .flatten();
@@ -624,6 +619,13 @@ fn call_changes(
             )
         }
         _ => None,
+    }
+}
+
+/// Notes that the walk goes on in functions its code doesn't name ([`super::settled::Settled::sideways`]).
+fn sideways(memo: &mut Memo) {
+    if let Some(s) = &mut memo.settled {
+        s.sideways();
     }
 }
 

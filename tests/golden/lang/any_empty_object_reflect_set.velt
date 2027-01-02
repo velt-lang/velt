@@ -1,0 +1,6 @@
+// `Reflect.set` gives an empty object held as an `any` a key, as an assignment does (#8399).
+// check: no leaks
+const o: any = {};
+const k = "a".slice(process.argv.length * 0);
+console.log(Reflect.set(o, k, 1), Reflect.set(o, "b", [2]));
+console.log(o.a, JSON.stringify(o), Object.keys(o).join(), Reflect.get(o, k));

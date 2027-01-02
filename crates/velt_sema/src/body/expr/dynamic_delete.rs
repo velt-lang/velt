@@ -10,6 +10,21 @@ use crate::hir;
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
+    /// `delete obj[k]` with a key known only when the program runs (#8437): of a variable made of an object
+    /// literal, it may delete each of the literal's properties.
+    fn note_deleted_any_of(&mut self, object: &ast::Expr) {
+        let mut keys = vec![];
+        self.trial_with(|s| {
+            let h = s.expr(object, None, crate::body::Want::Borrow);
+            let at = s.made_of_local(&h);
+            keys = crate::extra_keys::named::literal_keys(s.cx, &h, at);
+            h.ty
+        });
+        for k in keys {
+            self.note_deleted(None, &k);
+        }
+    }
+
     /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: std's
     /// `anyDeleteFault(obj, key)` (a proxy runs its `deleteProperty` trap), whose refusal is
     /// Node's `TypeError` as a runtime fault. `None` when `obj` is not dynamic. In a program that
@@ -49,6 +64,9 @@ impl FnCx<'_, '_> {
                 // (No name: a key known only at run time.)
                 self.note_dynamic_write(name, span);
                 self.note_deleted(None, name);
+                if name.is_empty() {
+                    self.note_deleted_any_of(object);
+                }
             }
         }
         let k = match key {

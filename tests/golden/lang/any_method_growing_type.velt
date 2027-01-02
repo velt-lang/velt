@@ -1,0 +1,33 @@
+// A function that calls itself at an ever larger type argument, behind a test that the value is a
+// primitive, and makes a generic class whose methods have a conditional type.
+type Primitive = string | number | boolean | symbol | bigint | null | undefined;
+type Item<T> = T extends (infer U)[] ? U : T;
+
+function isPrimitive(v: unknown): v is Primitive {
+  return v === null || (typeof v !== "object" && typeof v !== "function");
+}
+
+class Cell<T> {
+  constructor(readonly value: T) {}
+  items(): number {
+    const a: Item<T>[] = [];
+    return a.length;
+  }
+}
+
+function size<T>(t: T): string {
+  return `${new Cell<T>(t).items()}`;
+}
+
+function grow<T>(t: T): string {
+  const own = size(t);
+  if (isPrimitive(t)) return own + grow({ a: t });
+  return own;
+}
+
+function main() {
+  console.log(grow(1), grow("s"), grow([1]));
+  // Read by name.
+  const c: any = new Cell<string[]>(["x"]);
+  console.log(c.items(), c.value.length);
+}

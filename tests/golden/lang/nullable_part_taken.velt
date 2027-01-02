@@ -1,0 +1,221 @@
+// `walk(n.next)` where what is called takes the child away from its holder: the child is read to the end all
+// the same. Where nothing takes it away, it is given without being counted (veltc's `nullable_part_lent_vir`).
+// check: no leaks
+
+class Item {
+  next: Item | null = null;
+  text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+type Row = { left: Row | null; right: Row | null; name: string };
+
+const name = (s: string, n: number): string => `${s}-${n}`;
+
+function pair(s: string): Item {
+  const a = new Item(name(s, 1));
+  a.next = new Item(name(s, 2));
+  return a;
+}
+
+// The holders, for what takes a child away from one.
+const holders: Item[] = [];
+
+function cut(child: Item | null): string {
+  holders[0].next = null;
+  const other = new Item("over");
+  return child === null ? "none" : child.text + (other.text.length > 0 ? "" : "?");
+}
+
+// Through a closure, and a function chosen at run time.
+function told(child: Item | null, take: () => void): string {
+  take();
+  const other = new Item("over");
+  return child === null ? "none" : child.text + other.text.slice(4);
+}
+
+// A throw after it is taken.
+function thrown(child: Item | null): string {
+  holders[0].next = new Item("new");
+  if (child !== null) {
+    throw new Error(child.text);
+  }
+  return "none";
+}
+
+// An instance whose end takes it.
+class Guard {
+  constructor(public of: Item) {}
+  [Symbol.dispose](): void {
+    this.of.next = null;
+  }
+}
+
+function guarded(child: Item | null): string {
+  {
+    using g = new Guard(holders[0]);
+  }
+  const other = new Item("over");
+  return child === null ? "none" : child.text + other.text.slice(4);
+}
+
+// A list that holds the holder is emptied.
+const held: Item[] = [];
+
+function emptied(child: Item | null): string {
+  held.splice(0, held.length);
+  const other = new Item("over");
+  return child === null ? "none" : child.text + other.text.slice(4);
+}
+
+function fromList(s: string): string {
+  held.push(pair(s));
+  return emptied(held[0].next);
+}
+
+// The later argument takes it.
+function second(child: Item | null, n: number): string {
+  const other = new Item("over");
+  return child === null ? "none" : child.text + n + other.text.slice(4);
+}
+
+function taken(from: Item): number {
+  from.next = null;
+  return 3;
+}
+
+// A walk that takes the children off as it goes.
+function unlink(n: Item | null): number {
+  if (n === null) {
+    return 0;
+  }
+  holders[holders.length - 1].next = null;
+  holders.push(n);
+  const below = unlink(n.next);
+  return below + n.text.length;
+}
+
+// Through an accessor, and a name known at run time.
+const boxes: Box[] = [];
+
+class Box {
+  #item: Item | null;
+  constructor(item: Item) {
+    this.#item = item;
+  }
+  get item(): Item | null {
+    return this.#item;
+  }
+  clear(): void {
+    this.#item = null;
+  }
+  read(): string {
+    return cleared(this.#item);
+  }
+}
+
+function cleared(child: Item | null): string {
+  boxes[0].clear();
+  const other = new Item("over");
+  return child === null ? "none" : child.text + other.text.slice(4);
+}
+
+const rows: any[] = [];
+
+function byKey(child: Row | null, key: string): string {
+  rows[0][key] = null;
+  const other: Row = { left: null, right: null, name: "over" };
+  return child === null ? "none" : child.name + other.name.slice(4);
+}
+
+// A generator that waits while it is taken.
+function* slowly(child: Item | null): Generator<string> {
+  yield "first";
+  yield child === null ? "none" : child.text;
+}
+
+function waited(from: Item): string {
+  const g = slowly(from.next);
+  let s = g.next().value as string;
+  from.next = null;
+  const other = new Item("over");
+  s += " " + (g.next().value as string) + other.text.slice(4);
+  return s;
+}
+
+// An async function, at its `await`, and one on a task of its own.
+async function later(child: Item | null): Promise<string> {
+  await null;
+  return child === null ? "none" : child.text;
+}
+
+async function awaited(from: Item): Promise<string> {
+  const p = later(from.next);
+  from.next = null;
+  const other = new Item("over");
+  return (await p) + other.text.slice(4);
+}
+
+// Nobody takes anything: a tree and a list, compared and added up.
+function tree(depth: number, at: number): Row | null {
+  return depth === 0
+    ? null
+    : { left: tree(depth - 1, at * 2), right: tree(depth - 1, at * 2 + 1), name: name("t", at) };
+}
+
+function letters(r: Row | null): number {
+  return r === null ? 0 : r.name.length + letters(r.left) + letters(r.right);
+}
+
+function alike(a: Row | null, b: Row | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  return a.name === b.name && alike(a.left, b.left) && alike(a.right, b.right);
+}
+
+async function main() {
+  const a = pair("cut");
+  holders[0] = a;
+  console.log(cut(a.next), a.next === null);
+  const b = pair("told");
+  console.log(
+    told(b.next, () => {
+      b.next = null;
+    }),
+    b.next === null,
+  );
+  const c = pair("thrown");
+  holders[0] = c;
+  try {
+    thrown(c.next);
+  } catch (e) {
+    console.log((e as Error).message, c.next?.text);
+  }
+  const d = pair("guarded");
+  holders[0] = d;
+  console.log(guarded(d.next), d.next === null);
+  console.log(fromList("list"), held.length);
+  const e = pair("later");
+  console.log(second(e.next, taken(e)), e.next === null);
+  const f = pair("unlink");
+  f.next!.next = new Item("third");
+  holders.push(new Item("top"));
+  holders[holders.length - 1].next = f;
+  console.log(unlink(holders[holders.length - 1].next), f.next === null, holders.length);
+  const box = new Box(pair("box"));
+  boxes.push(box);
+  console.log(box.read(), box.item === null);
+  const row: Row = { left: { left: null, right: null, name: name("row", 1) }, right: null, name: "" };
+  rows.push(row);
+  console.log(byKey(row.left, "left"), row.left === null);
+  console.log(waited(pair("slow")));
+  console.log(await awaited(pair("async")));
+  const t = tree(6, 1);
+  console.log(letters(t), alike(t, tree(6, 1)), alike(t, tree(5, 1)));
+}
+
+await main();

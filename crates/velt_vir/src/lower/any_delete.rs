@@ -81,14 +81,16 @@ impl FnLower<'_, '_> {
             let (kept, other) = (self.new_block(), self.new_block());
             self.branch(fixed, kept, other);
             self.switch_to(kept);
-            self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
-            self.terminate(Terminator::Unreachable);
+            self.throw_refused_key("cannot delete '", &ka, FIXED_AFTER);
+            if !self.dead() {
+                self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
+                self.terminate(Terminator::Unreachable);
+            }
             self.switch_to(other);
         }
-        self.panic_msg(
-            "TypeError: deleting a property of this value through `any` is not supported yet (#823)",
+        self.refuse_any(
+            "deleting a property of this value through `any` is not supported yet (#823)",
         );
-        self.terminate(Terminator::Unreachable);
         self.switch_to(ok);
         self.rvalue_temp(
             Ty::Bool,
@@ -247,6 +249,10 @@ impl FnLower<'_, '_> {
             self.ret_status(DEL_FALSE);
             self.switch_to(plain);
         }
+        self.when_record_frozen((data, key), ty, |lw, has| match has {
+            true => lw.ret_status(DEL_FALSE),
+            false => lw.ret_status(DEL_TRUE),
+        });
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);

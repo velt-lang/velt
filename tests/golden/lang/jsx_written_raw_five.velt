@@ -1,0 +1,12 @@
+/** @jsxImportSource ./_jsx_write/raw_five */
+// A runtime whose `jsxWriteRaw` has no parameter `source` gets the other five
+// (docs/internals/contracts/jsx.md "Children that are no markup").
+import { Out } from "./_jsx_write/core";
+
+function main() {
+  const local = "a < b";
+  const out = new Out();
+  const draw = (write: (out: Out) => void) => write(out);
+  draw(() => <script type="module">text {"quoted"} {local}</script>);
+  console.log(out.parts.join("\n"));
+}
