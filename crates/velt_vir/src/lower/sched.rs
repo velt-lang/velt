@@ -61,6 +61,8 @@ impl FnLower<'_, '_> {
         }
         if enter {
             hooks::sched_export_enter(self).emit(self);
+            // (A library has no `main`.)
+            self.state_promises();
         } else {
             hooks::sched_export_exit(self).emit(self);
             // A foreign loop's handler on the first thread: what it made ready wakes the loop
