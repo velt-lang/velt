@@ -134,3 +134,13 @@ pub(super) fn generator_ret(cx: &mut Ctx, (def, owner_args): (DefId, &[TyId]), w
     f.ret = ret;
     f.ret_source = RetSource::Known;
 }
+
+/// The synthesized method of `c` has the result `ret`, which it was made before.
+pub(crate) fn given(cx: &mut Ctx, c: &RetCheck, ret: TyId) {
+    match &c.want {
+        RetWant::Field(index, base, args) => {
+            super::method_fields::given(cx, c.def, (*index, *base, args), ret, c.span);
+        }
+        _ => super::forwarders::set_result(cx, c.def, ret),
+    }
+}

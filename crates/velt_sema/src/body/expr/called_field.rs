@@ -24,7 +24,10 @@ impl FnCx<'_, '_> {
         let (Resolved::Def { def, .. } | Resolved::Virtual { def, .. }) = r else {
             return None;
         };
-        let info = self.cx.try_fn(*def).filter(|f| !f.source.is_some())?;
+        self.cx.try_fn(*def).filter(|f| !f.source.is_some())?;
+        // (The base method's may be inferred still.)
+        crate::body::returns::ret_of(self.cx, *def, span);
+        let info = self.cx.fn_info(*def);
         let class = self.cx.adt(info.owner?)?;
         let field = class.fields.iter().find(|f| f.name == prop.name)?;
         let TyKind::FnPtr {
