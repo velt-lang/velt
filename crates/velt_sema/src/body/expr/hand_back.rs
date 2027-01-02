@@ -17,6 +17,9 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::places::set_place_mode;
+#[path = "unused_splice.rs"]
+mod unused_splice;
+
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, ExprKind as H, LocalId, PassMode, StmtKind as S, TyId, UseMode};
 use crate::visit::{self, VisitMut};
