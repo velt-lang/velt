@@ -25,8 +25,10 @@ function put(data: usize, k: usize, unit: u16) {
   }
 }
 
-// `src` as UTF-16 code units (a WTF-8 lone surrogate is one unit; a byte that starts no
-// character is U+FFFD).
+/**
+ * `src` as UTF-16 code units (a WTF-8 lone surrogate is one unit; a byte that starts no
+ * character is U+FFFD).
+ */
 export function utf16Units(src: string): u16[] {
   const n = strByteLen(src);
   // No character has more units than bytes, but one that the text ends in the middle of: room for all,
@@ -77,9 +79,11 @@ export function utf16Units(src: string): u16[] {
   return out;
 }
 
-// Units `from..to` of `src`, whose units are `s`, as `substring` gives them (half of a pair is a unit of
-// its own), which has what finds places in long texts fast: a program that only parses JSON would have
-// that for this alone. In ASCII the places are the bytes'; other text is made of the units.
+/**
+ * Units `from..to` of `src`, whose units are `s`, as `substring` gives them (half of a pair is a unit of
+ * its own), which has what finds places in long texts fast: a program that only parses JSON would have
+ * that for this alone. In ASCII the places are the bytes'; other text is made of the units.
+ */
 @noInline
 export function unitsText(src: string, s: u16[], from: i64, to: i64): string {
   if (strByteLen(src) == s.length) {

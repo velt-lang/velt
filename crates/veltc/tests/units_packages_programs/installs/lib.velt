@@ -1,0 +1,10 @@
+// Keeps a function it is given, and runs it.
+let hook: (() => void) | null = null;
+
+export function setHook(f: () => void): void {
+  hook = f;
+}
+
+export function runHook(): void {
+  hook?.();
+}

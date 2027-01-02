@@ -1,0 +1,11 @@
+// velt/text (internal): where no build makes the programs of a module's patterns (on_native.velt; image_read.velt): `stdUsed("regexText")` is true there, so nothing calls these.
+
+import { Program } from "velt/text/regex/program";
+
+export function programMade(pattern: string, flags: string): Program | null {
+  return null;
+}
+
+export function faultMade(pattern: string, flags: string): string {
+  return "";
+}

@@ -11,9 +11,11 @@ use velt_sema::hir::{self, Lit, TyId, TyKind};
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{BinOp, Const, Operand, Rvalue, Ty};
 
-/// The bits before the first name's: the `typeof` tag, array and Buffer bits (any.rs).
-const FIRST: usize = 6;
-const _: () = assert!(super::any::TAG_FN_BOX_BIT < 1 << FIRST);
+/// The bits before the first name's: the `typeof` tag, array, Buffer and tuple bits (any.rs). A tuple
+/// has its length after them (any_length.rs), so it may seem to have such a field: `{ ...o }` then asks
+/// it for one, and is told that it has none.
+const FIRST: usize = super::any::TAG_TUPLE_LEN as usize;
+const _: () = assert!(super::any::TAG_TUPLE_BIT < 1 << FIRST);
 
 /// Before a name among the noted uses ([`FnLower::any_symbol_field`]).
 pub(super) const ASKED: char = '\u{2}';

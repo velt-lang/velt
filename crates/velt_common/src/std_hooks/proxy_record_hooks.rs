@@ -9,13 +9,13 @@ macro_rules! with_proxy_record_hooks {
         with_fault_variant_hooks! {
             $($rows)*
             /// `Object.values(r)`.
-            record_values_proxy => lang_hooks_proxy_record, "recordValuesProxy", sig(<A>(move Record(string, A)) -> [A]);
+            record_values_proxy => lang_hooks_proxy_record, "recordValuesProxy", sig(<A>(move Record(string, A)) -> [A] throws TypeError);
             /// `Object.entries(r)`.
-            record_entries_proxy => lang_hooks_proxy_record, "recordEntriesProxy", sig(<A>(move Record(string, A)) -> [tuple(string, A)]);
+            record_entries_proxy => lang_hooks_proxy_record, "recordEntriesProxy", sig(<A>(move Record(string, A)) -> [tuple(string, A)] throws TypeError);
             /// `Object.assign(into, from)`.
-            record_assign_proxy => lang_hooks_proxy_record, "recordAssignProxy", sig(<A>(move Record(string, A), move Record(string, A)) -> void);
+            record_assign_proxy => lang_hooks_proxy_record, "recordAssignProxy", sig(<A>(move Record(string, A), move Record(string, A)) -> void throws TypeError);
             /// `{ ...r }`.
-            record_spread_proxy => lang_hooks_proxy_record, "recordSpreadProxy", sig(<A>(move Record(string, A)) -> Record(string, A));
+            record_spread_proxy => lang_hooks_proxy_record, "recordSpreadProxy", sig(<A>(move Record(string, A)) -> Record(string, A) throws TypeError);
             /// `for (k in r)`, over a list of the keys.
             record_key_step_proxy => lang_hooks_proxy_record, "recordKeyStepProxy", sig(<A>(move Record(string, A), &or_null([string]), usize) -> usize);
             /// `r[k]`.
@@ -29,9 +29,9 @@ macro_rules! with_proxy_record_hooks {
             /// `k in r`.
             record_in_key_proxy => lang_hooks_proxy_record, "recordInKeyProxy", sig(<A>(&union(string, symbol), &Record(string, A)) -> bool);
             /// `Reflect.ownKeys(r)`.
-            record_own_keys_proxy => lang_hooks_proxy_record, "recordOwnKeysProxy", sig(<A>(move Record(string, A)) -> [union(string, symbol)]);
+            record_own_keys_proxy => lang_hooks_proxy_record, "recordOwnKeysProxy", sig(<A>(move Record(string, A)) -> [union(string, symbol)] throws TypeError);
             /// `Object.getOwnPropertySymbols(r)`.
-            record_own_symbols_proxy => lang_hooks_proxy_record, "recordOwnSymbolsProxy", sig(<A>(move Record(string, A)) -> [symbol]);
+            record_own_symbols_proxy => lang_hooks_proxy_record, "recordOwnSymbolsProxy", sig(<A>(move Record(string, A)) -> [symbol] throws TypeError);
             /// `Object.getOwnPropertyDescriptor(r, k)`.
             record_descriptor_proxy => lang_hooks_proxy_record, "recordDescriptorProxy", sig(<A>(move Record(string, A), move union(string, symbol)) -> or_undefined(object("{ value?: any, writable?: boolean, get?: any, set?: any, enumerable?: boolean, configurable?: boolean }")));
             /// `record_assign_proxy`'s fault variant (`fault_variants.rs`).

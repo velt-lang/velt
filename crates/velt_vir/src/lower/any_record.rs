@@ -26,8 +26,7 @@ impl FnLower<'_, '_> {
             .map(hir::DefId)
             .find(|&d| {
                 matches!(self.cx.hir.def(d), hir::Def::Adt(a)
-                if (a.name == "Record" || a.name.ends_with("::Record"))
-                    && a.fields.first().is_some_and(|f| f.name == "entries"))
+                if a.name == velt_common::std_item!(prelude_record, "Record"))
             })?;
         let (str_ty, any) = (self.cx.str_ty(), self.cx.any_ty());
         Some(self.cx.intern(TyKind::Adt(d, vec![str_ty, any])))
@@ -62,7 +61,7 @@ impl FnLower<'_, '_> {
         }
         let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
         let optional: Vec<bool> = a.fields.iter().map(|f| f.optional || f.cell).collect();
-        if a.name == "Record" || a.name.ends_with("::Record") {
+        if a.name == velt_common::std_item!(prelude_record, "Record") {
             return;
         }
         let Some(rec) = self.record_of_any() else {

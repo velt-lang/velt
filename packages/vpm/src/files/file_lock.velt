@@ -9,6 +9,9 @@ import { VpmError } from "../vpm_error";
 /** The longest pause between two tries, in milliseconds. */
 const LONGEST_PAUSE: i64 = 50;
 
+/** How long one waits without a word, in milliseconds. */
+const SLOW: f64 = 1000;
+
 /** An exclusive lock; `release` it. The end of the process, however it ends, gives it back too. */
 export class FileLock {
   #handle: usize | null;
@@ -17,8 +20,13 @@ export class FileLock {
     this.#handle = handle;
   }
 
-  /** Takes the lock of the file `path`, made when missing, once no one else has it. */
-  static async take(path: string): Promise<FileLock> throws VpmError {
+  /**
+   * Takes the lock of the file `path`, made when missing, once no one else has it. `slow` runs once
+   * when that takes longer than a second: the other may be stopped.
+   */
+  static async take(path: string, slow: () => void = () => {}): Promise<FileLock> throws VpmError {
+    const start = performance.now();
+    let told = false;
     let pause: i64 = 1;
     while (true) {
       let handle: usize | null = null;
@@ -30,6 +38,10 @@ export class FileLock {
       }
       if (handle != null) {
         return new FileLock(handle);
+      }
+      if (!told && performance.now() - start > SLOW) {
+        told = true;
+        slow();
       }
       await sleep(pause);
       pause = pause * 2 < LONGEST_PAUSE ? pause * 2 : LONGEST_PAUSE;

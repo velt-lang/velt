@@ -17,6 +17,7 @@ import * as th from "#sched-thread";
 import { processEnv } from "./process";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
+import { SEVERAL } from "./sched_mode";
 import * as mod from "./sched_module";
 import * as t from "./sched_task";
 import { nameThread } from "./thread_name";
@@ -47,8 +48,8 @@ function period(): usize {
 
 /** Starts the view's thread for worker 0's block `g` when `VELT_SCHED_DEBUG` asks for it. */
 export function start(g: usize): void {
-  const ms = period();
-  if (ms === 0 || !th.SUPPORTED) {
+  const ms = th.SUPPORTED ? period() : 0;
+  if (ms === 0) {
     return;
   }
   const a = m.lastingZeroed(16);
@@ -375,7 +376,7 @@ export function handlePauseSetup(): void {
  */
 @inline("always")
 export function handlePause(which: u64): void {
-  if (HANDLE_PAUSE.load("relaxed") === which) {
+  if (SEVERAL && HANDLE_PAUSE.load("relaxed") === which) {
     handlePaused();
   }
 }
@@ -383,7 +384,7 @@ export function handlePause(which: u64): void {
 /** Is the handle pause on for window `which` (a window that waits for more than time first)? */
 @inline("always")
 export function handleHeld(which: u64): bool {
-  return HANDLE_PAUSE.load("relaxed") === which;
+  return SEVERAL && HANDLE_PAUSE.load("relaxed") === which;
 }
 
 /**
