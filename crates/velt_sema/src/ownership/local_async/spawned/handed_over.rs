@@ -300,9 +300,12 @@ impl Body<'_, '_> {
             return false;
         };
         let v = Whose::Local(into.1);
-        if let (Some(_), Some((_, path))) = (c.entries, fields.split_last()) {
-            let ask = &mut |i, rest: &[String]| touched.reads_entries(cx, i, rest);
-            return self.flow.at_once(at, c) && flow.reads_entries(v, path, true, ask);
+        if let (Some((_, key)), Some((_, path))) = (&c.entries, fields.split_last()) {
+            let of = key.within(cx, into.0, &self.flow);
+            let ask = &mut |i: Into, rest: &[String]| {
+                touched.reads_entries(cx, i, rest, &of.within(cx, i.0, &flow))
+            };
+            return self.flow.at_once(at, c) && flow.reads_entries(v, (path, &of), true, ask);
         }
         let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
         self.flow.at_once(at, c) && flow.reads_late(v, fields, ask)

@@ -172,9 +172,10 @@ impl Body<'_, '_> {
                         By::Task => self.flow.at_once(at, c),
                         By::Workers(fields) => self.called_after(at, c, fields),
                     }
-                    && match (c.entries, rest.split_last()) {
-                        (Some(_), Some((_, path))) => {
-                            self.touched.reads_entries(self.cx, into, path)
+                    && match (&c.entries, rest.split_last()) {
+                        (Some((_, key)), Some((_, path))) => {
+                            let of = key.within(self.cx, into.0, &self.flow);
+                            self.touched.reads_entries(self.cx, into, path, &of)
                         }
                         _ => self.reads_only(into, rest),
                     }

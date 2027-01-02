@@ -14,7 +14,8 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{Entries, Into, Touch, ELEMENT};
+use super::keys::{Entries, Key};
+use super::touched::{Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
 mod build;
@@ -137,7 +138,9 @@ pub(super) struct Flow {
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
     /// The calls that may change what a `Map` or a `Set` has.
-    entries: FxHashMap<Span, Entries>,
+    entries: FxHashMap<Span, (Entries, Key)>,
+    /// The calls that ask for one entry of a `Map` or a `Set`.
+    asked: FxHashMap<Span, Key>,
     /// The containers whose elements a closure is given (`m.forEach((v) => …)`).
     walked: Vec<(Whose, Access)>,
     /// The expressions that are statements: nothing takes their value.

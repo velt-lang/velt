@@ -5,7 +5,8 @@ use velt_common::Span;
 
 use crate::hir::{DefId, LocalId};
 
-use super::super::touched::{Entries, Into, ELEMENT};
+use super::super::keys::{Entries, Key};
+use super::super::touched::{Into, ELEMENT};
 use super::super::Whose;
 use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
 
@@ -18,7 +19,7 @@ pub(in super::super) struct Later {
     /// Of one by a method: it changes how many elements the array has.
     pub length: bool,
     /// Of one by a method: what it may do to a `Map` or a `Set`. Whether a copy differs isn't known.
-    pub entries: Option<Entries>,
+    pub entries: Option<(Entries, Key)>,
     /// It only adds to what is there.
     adds: bool,
     /// It may give the part the value it has.
@@ -42,7 +43,7 @@ impl Flow {
                     fields,
                     method,
                     length: self.lengths.contains(&span),
-                    entries: self.entries.get(&span).copied(),
+                    entries: self.entries.get(&span).cloned(),
                     adds: *adds,
                     same: self.same.contains(&span),
                     span,
@@ -89,7 +90,7 @@ impl Flow {
             .collect();
         let seen = self.reached(call.at, &[]);
         let same = || (all.iter()).filter(|x| seen[x.at] && meet(&x.fields, &c.fields));
-        let adds = |x: &Later| x.adds || x.entries == Some(Entries::Given);
+        let adds = |x: &Later| x.adds || matches!(x.entries, Some((Entries::Given, _)));
         let back = same().count() > 1 && same().any(|x| !adds(x));
         seen[c.at] && !back && self.certain(call.at, c.at, &written, &[])
     }
@@ -202,12 +203,12 @@ impl Flow {
     }
 
     /// Is what the `Map` or `Set` at `path` of the parameter or capture `v` has certain to be read (`late`: once
-    /// the body has waited for something), and never changed by the body? By another name of it too,
-    /// which a `for...of` gives it. `ask`: by a function it is given to.
+    /// the body has waited for something), and never changed by the body: all of it, or the entry `of`? By
+    /// another name of it too, which a `for...of` gives it. `ask`: by a function it is given to.
     pub fn reads_entries(
         &self,
         v: Whose,
-        path: &[String],
+        (path, of): (&[String], &Key),
         late: bool,
         ask: &mut dyn FnMut(Into, &[String]) -> bool,
     ) -> bool {
@@ -233,7 +234,7 @@ impl Flow {
             };
             let read = match a.into {
                 Some(i) => p.len() <= path.len() && ask(i, &path[p.len()..]),
-                None => true,
+                None => self.asked.get(&a.span).is_none_or(|k| of.is(k)),
             };
             if read && there(a.at) {
                 return true;
