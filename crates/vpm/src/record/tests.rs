@@ -70,6 +70,7 @@ impl World {
         let mut record = serde_json::json!({
             "format": FORMAT,
             "velt": env!("CARGO_PKG_VERSION"),
+            "commit": commit(),
             "target": TARGET,
             "registry": text(&self.loc.registry),
             "cache": text(&self.loc.cache),
@@ -167,6 +168,7 @@ fn another_environment_ends_a_record() {
     for (field, value) in [
         ("format", json!(FORMAT + 1)),
         ("velt", json!("0.0.1")),
+        ("commit", json!("of another build")),
         ("target", json!("aarch64-apple-darwin")),
         ("registry", json!("https://registry.example")),
         ("cache", json!("/elsewhere/cache")),

@@ -83,6 +83,7 @@ pub(super) const NOTED_BY_STD: &[&str] = &[
     "askedSymbol",
     "catchesPanics",
     "classStatics",
+    "environment",
     "errorCause",
     "extraSource",
     "fetch-pool-reactor",
@@ -409,13 +410,16 @@ mod names_tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    /// The names in the calls of `call` (`stdUsed("name")`) in the files under `dir`.
+    /// The names in the calls of `call` (`stdUsed("name")`) in the files under `dir` but its tests,
+    /// which no program has.
     fn names(dir: &Path, call: &str, out: &mut BTreeSet<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 names(&path, call, out);
-            } else if path.extension().is_some_and(|e| e == "velt") {
+            } else if path.extension().is_some_and(|e| e == "velt")
+                && !path.to_string_lossy().ends_with(".test.velt")
+            {
                 let text = std::fs::read_to_string(&path).unwrap();
                 for rest in text.split(call).skip(1) {
                     if let Some(name) = rest.strip_prefix("(\"").and_then(|r| r.split('"').next()) {

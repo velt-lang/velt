@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xf6";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xf7";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -152,7 +152,7 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, library, wasm32, import_targets, unit_imports, loads, std_known, rules,
+        modules, root, units, library, wasm32, whole_panics, import_targets, unit_imports, loads, std_known, rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
@@ -194,7 +194,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
-        prelude_classes, adt_defs, local_async, ordered_classes, key_order_seen, erasure,
+        prelude_classes, adt_defs, local_async, crossed_closures, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
         symbol_members, list_view_holders,

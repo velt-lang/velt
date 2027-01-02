@@ -130,7 +130,9 @@ impl FnLower<'_, '_> {
         };
         let mut var = root;
         // A closure only called in its callback (`read_callback_def`): the variable is the
-        // caller's when the callback captured it too, not when it is the callback's own.
+        // caller's when the callback captured it too, not when it is the callback's own. One
+        // that code outside every read made (`Work::ByMode`) has no callback around it: what it
+        // captured is that code's.
         while let Some((Some(p), false)) = self.cx.closure_parent(def) {
             let f = self.cx.fn_def(def);
             let Some(c) = f.captures.iter().find(|c| c.inner == var) else {
@@ -138,7 +140,7 @@ impl FnLower<'_, '_> {
             };
             (var, def) = (c.outer, p);
             if !self.cx.fn_def(def).captures.iter().any(|c| c.inner == var) {
-                return false;
+                return !self.in_read_callback(def);
             }
         }
         if !self.own_nested() {
@@ -162,6 +164,17 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Is function `def` a `read` callback, or a closure made in one?
+    fn in_read_callback(&self, mut def: DefId) -> bool {
+        loop {
+            match self.cx.closure_parent(def) {
+                Some((_, true)) => return true,
+                Some((Some(p), false)) => def = p,
+                _ => return false,
+            }
+        }
+    }
+
     /// `f`, a transfer moving what this callback made into one of the caller's containers
     /// (caller_stores.rs): in a nested `read` callback (`own_nested`) that frame is outside
     /// every read, not the callback around this one (`lkLeaveTo`).
@@ -179,6 +192,11 @@ impl FnLower<'_, '_> {
         let work = Work::Fn(def, self.targs.clone());
         let own = cfunc(self.cx.func_read_own(work.clone(), false));
         let read = cfunc(self.cx.func_direct(work, LkMode::Read));
+        self.code_by_mode(read, own)
+    }
+
+    /// The code `read` in read mode, `own` outside it, in code whose mode is asked.
+    pub(super) fn code_by_mode(&mut self, read: Operand, own: Operand) -> Operand {
         let m = self.lk_mode();
         let reading = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, m, cint(0, Ty::U8)));
         let code = self.temp(Ty::Ptr);

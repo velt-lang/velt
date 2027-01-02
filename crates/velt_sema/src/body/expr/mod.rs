@@ -380,7 +380,7 @@ mod record_shaped;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
-mod regex_overrides;
+pub(crate) mod regex_overrides;
 mod regexp_match_reads;
 mod rejecting_objects;
 mod replacer_rest;

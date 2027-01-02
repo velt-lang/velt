@@ -1,0 +1,160 @@
+// velt/text (internal): the programs of a module's patterns, which the build made (std/generate/patterns.velt) in place of
+// putting the code that compiles patterns into it. They are one text, of the characters "0" to "o" but for the
+// texts in it:
+//
+//     image   = count (flags pattern length (fault | program))*
+//     fault   = "0" text
+//     program = "1" and the fields of program.velt's `Program`, as `programRead` takes them
+//
+// A number is five bits a character, the lowest first, each from "0" on, with 32 more where another follows. A
+// list has its length in front, a text its number of bytes. image_write.velt writes what this reads: a field of
+// `Program` is in both.
+
+import { regexImages, strByteAt } from "velt/lang/intrinsics";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+import { CharSet } from "velt/text/regex/char_set";
+import { Program } from "velt/text/regex/program";
+
+/** Reads an image from byte `at` on. */
+export class ImageReader {
+  at: usize = 0;
+
+  constructor(private text: string) {}
+
+  number(): u64 {
+    let n: u64 = 0;
+    let shift: u64 = 0;
+    while (true) {
+      const bits = (strByteAt(this.text, this.at as u64) as u64) - 48;
+      this.at++;
+      n |= (bits & 31) << shift;
+      if (bits < 32) {
+        return n;
+      }
+      shift += 5;
+    }
+  }
+
+  string(): string {
+    const n = this.number();
+    const from = this.at as u64;
+    this.at += n as usize;
+    return byteSlice(this.text, from, from + n, UNCOUNTED);
+  }
+
+  strings(): string[] {
+    const out: string[] = [];
+    for (let n = this.number(); n > 0; n--) {
+      out.push(this.string());
+    }
+    return out;
+  }
+
+  bytes(): u8[] {
+    const out: u8[] = [];
+    for (let n = this.number(); n > 0; n--) {
+      out.push(this.number() as u8);
+    }
+    return out;
+  }
+
+  words(): u32[] {
+    const out: u32[] = [];
+    for (let n = this.number(); n > 0; n--) {
+      out.push(this.number() as u32);
+    }
+    return out;
+  }
+
+  longs(): u64[] {
+    const out: u64[] = [];
+    for (let n = this.number(); n > 0; n--) {
+      out.push(this.number());
+    }
+    return out;
+  }
+
+  sizes(): usize[] {
+    const out: usize[] = [];
+    for (let n = this.number(); n > 0; n--) {
+      out.push(this.number() as usize);
+    }
+    return out;
+  }
+}
+
+/** The program `r` is at. */
+export function programRead(r: ImageReader): Program throws never {
+  const p = new Program();
+  p.code = r.words();
+  for (let n = r.number(); n > 0; n--) {
+    const set = new CharSet();
+    set.ranges = r.words();
+    p.sets.push(set);
+  }
+  p.ascii = r.longs();
+  p.joins = r.number() as u32;
+  p.marks = r.number() as u32;
+  p.groups = r.number() as u32;
+  p.names = r.strings();
+  p.literals = r.strings();
+  p.litWord = r.longs();
+  p.litBytes = r.sizes();
+  p.scan = r.number() as u32;
+  p.grams = r.bytes();
+  p.gramAt = r.sizes();
+  p.gramSize = r.number() as usize;
+  p.minBytes = r.number() as usize;
+  p.gramFold = r.bytes();
+  p.first = r.longs();
+  p.firstLow = r.number() as u8;
+  p.firstCount = r.number() as u8;
+  p.classStarts = r.words();
+  p.asciiClass = r.bytes();
+  p.required = (r.number() as i64) - 1;
+  p.hintAt = r.words();
+  p.hints = r.bytes();
+  const flags = r.number();
+  p.plain = (flags & 1) != 0;
+  p.units = (flags & 2) != 0;
+  p.anchored = (flags & 4) != 0;
+  p.exact = (flags & 8) != 0;
+  p.gramFolded = (flags & 16) != 0;
+  p.automaton = (flags & 32) != 0;
+  p.atEnd = (flags & 64) != 0;
+  p.endsAtEnd = (flags & 128) != 0;
+  p.suffix = (flags & 256) != 0;
+  p.quick = (flags & 512) != 0;
+  p.onePass = (flags & 1024) != 0;
+  if (r.number() != 0) {
+    p.backward = programRead(r);
+  }
+  return p;
+}
+
+/** A reader at what the build made of `pattern` with `flags`: its first number is 0 for a fault. */
+function made(pattern: string, flags: string): ImageReader {
+  const r = new ImageReader(regexImages());
+  for (let n = r.number(); n > 0; n--) {
+    const same = r.string() === flags;
+    const found = r.string() === pattern && same;
+    const size = r.number() as usize;
+    if (found) {
+      return r;
+    }
+    r.at += size;
+  }
+  panic("ICE: a pattern that the build did not compile");
+}
+
+/** The program of `pattern` with `flags`, or `null` where one of them is wrong ([`faultMade`]). */
+export function programMade(pattern: string, flags: string): Program | null {
+  const r = made(pattern, flags);
+  return r.number() == 0 ? null : programRead(r);
+}
+
+/** What is wrong with `pattern` or `flags`. */
+export function faultMade(pattern: string, flags: string): string {
+  const r = made(pattern, flags);
+  return r.number() == 0 ? r.string() : "";
+}
