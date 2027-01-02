@@ -1,0 +1,6 @@
+1
+{ names: [ 'x' ] }
+[ { eighth: 8 }, { eighth: 8 } ]
+{ inner: { deep: true } }
+[ { first: 'f' }, { second: [ 1, 2 ] } ]
+[ { third: { fourth: 4 } } ]

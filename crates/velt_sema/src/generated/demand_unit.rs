@@ -152,6 +152,12 @@ pub(super) fn method_args(cx: &mut Ctx, from: usize) -> Vec<MethodArgs> {
 
 /// Those in the body of `d`.
 fn method_args_in(cx: &Ctx, d: DefId) -> Vec<MethodArgs> {
+    args_in(cx, d, false)
+}
+
+/// The calls of generic interface methods in the body of generic function `d` at type arguments
+/// that name its type parameters (`open`), or the others.
+pub(super) fn args_in(cx: &Ctx, d: DefId, open: bool) -> Vec<MethodArgs> {
     let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
         return vec![];
     };
@@ -176,7 +182,7 @@ fn method_args_in(cx: &Ctx, d: DefId) -> Vec<MethodArgs> {
             } => (*iface, *slot, method_type_args),
             _ => return,
         };
-        if targs.is_empty() || targs.iter().any(|t| cx.ty.mentions_param(*t)) {
+        if targs.is_empty() || targs.iter().any(|t| cx.ty.mentions_param(*t)) != open {
             return;
         }
         let of_iface = cx.iface(iface).and_then(|i| i.methods.get(slot as usize));
