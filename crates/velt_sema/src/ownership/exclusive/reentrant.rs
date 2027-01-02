@@ -204,6 +204,9 @@ impl World<'_, '_> {
     }
 
     /// The function values that a call of `e` may run, by its type; `None` where they are not all known.
+    ///
+    /// Only the first ask of a type sets `Stores::looked_around`. Whoever asks this while the functions are
+    /// checked one by one (`super::check_fns`) has to set it on an answer that is known already, too.
     fn fitting(&self, e: &Expr) -> Option<Rc<[DefId]>> {
         if let Some(known) = self.fitting.borrow().get(&e.ty) {
             return known.clone();

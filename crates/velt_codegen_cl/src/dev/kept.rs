@@ -15,6 +15,7 @@ use velt_vir::Changed;
 
 use super::classify::{self, Decision};
 use super::facts::{self, Facts, FunctionFacts};
+use super::left::Left;
 use super::roles;
 
 /// See the module docs.
@@ -37,6 +38,8 @@ pub(crate) struct Kept {
     /// The functions that refer to each pinned one ([`FunctionFacts::pinned_refs`]).
     pinned_users: FxHashMap<String, FxHashSet<String>>,
     hooks: facts::StateHooks,
+    /// The functions whose address nothing takes any more, since this was asked last ([`Self::no_longer_taken`]).
+    dropped: Vec<String>,
 }
 
 /// A version of which functions changed, compared with the running one.
@@ -97,6 +100,7 @@ impl Kept {
             refs,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
+            dropped: vec![],
         };
         for (i, data) in program.statics.iter().enumerate() {
             kept.count_static(program, i, data);
@@ -105,6 +109,11 @@ impl Kept {
             kept.add(key, f);
         }
         kept
+    }
+
+    /// The functions whose address the versions since the last call took no more.
+    pub fn no_longer_taken(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.dropped)
     }
 
     /// The contents of static `i` of the running version, as `Facts::tables` has them.
@@ -120,6 +129,7 @@ impl Kept {
         facts: &Facts,
         program: &Program,
         changed: &Changed,
+        left: &Left,
     ) -> Option<Change> {
         let known = self.keys.len();
         if program.funcs.len() < known {
@@ -168,6 +178,14 @@ impl Kept {
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
             now.push(refs(func));
         }
+        // One that is called otherwise, and by name alone, gets another slot: its callers are looked for in the
+        // whole program.
+        let other = |(_, k, f, _): &(usize, String, FunctionFacts, bool)| {
+            left.is_called_otherwise(facts, k, &f.signature) && left.shares_slot(facts, k).is_none()
+        };
+        if funcs.iter().any(other) {
+            return None;
+        }
         // Another reference, a new function or a new table: what is reached may be another.
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
@@ -181,6 +199,7 @@ impl Kept {
             refs.iter().copied()
         };
         let unused = others.then(|| facts::unused_by(program, refs_now));
+        let added = facts::added(program, &canon, self.aggs.len(), self.statics.len());
         let mut change = Change {
             refs: now,
             unused,
@@ -189,7 +208,12 @@ impl Kept {
             funcs,
             lists,
         };
-        change.decision = self.decide(facts, &change);
+        let new = (change.funcs.iter()).map(|(_, k, f, _)| (k.as_str(), &f.signature));
+        let new: FxHashMap<&str, &facts::Signature> = new.collect();
+        change.decision = match left.change(|k| new.get(k).copied(), &added.0, &added.1) {
+            Some(why) => Decision::Restart(why),
+            None => self.decide(facts, &change, left),
+        };
         Some(change)
     }
 
@@ -223,7 +247,7 @@ impl Kept {
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
     /// were only added, and the module state is the same, so no layout, table or state was lost. A
     /// function no longer used is still in the program (`Facts::unused`).
-    fn decide(&self, facts: &Facts, change: &Change) -> Decision {
+    fn decide(&self, facts: &Facts, change: &Change, left: &Left) -> Decision {
         let old = |k: &String| facts.funcs.get(k);
         let keys = |of: &dyn Fn(&String, &FunctionFacts) -> bool| {
             let funcs = change.funcs.iter().filter(|(_, k, f, _)| of(k, f));
@@ -237,7 +261,8 @@ impl Kept {
         }
         let signatures = keys(&|k, f| old(k).is_some_and(|o| o.signature != f.signature));
         if let Some(k) = signatures.first() {
-            return Decision::Restart(classify::other_signature(k));
+            let shared = left.shares_slot(facts, k).unwrap_or(classify::Shared::Held);
+            return Decision::Restart(classify::other_signature(k, shared));
         }
         if edited.iter().any(|k| facts.main.contains(*k)) {
             return Decision::Restart(classify::MAIN_CHANGED.into());
@@ -367,6 +392,7 @@ impl Kept {
             if *n == 0 {
                 self.addresses.remove(key);
                 facts.address_taken.remove(key);
+                self.dropped.push(key.to_string());
             }
         }
     }
@@ -500,8 +526,13 @@ mod tests {
                 changed.push(i);
             }
             let now = program(&refs);
-            let change = (kept.change(&facts, &now, &Changed::functions_of(&now, changed.clone())))
-                .expect("only functions changed");
+            let change = (kept.change(
+                &facts,
+                &now,
+                &Changed::functions_of(&now, changed.clone()),
+                &Left::default(),
+            ))
+            .expect("only functions changed");
             let whole = facts::unused(&now);
             let told = change.unused.as_ref().unwrap_or(&facts.unused);
             assert_eq!(*told, whole, "{refs:?}");
@@ -561,8 +592,10 @@ mod tests {
             }
             let now = with_list(&refs, &list);
             let whole = Facts::update(&facts, &now, &changed);
-            let decision = classify::classify(&facts, &whole);
-            let change = kept.change(&facts, &now, &Changed::functions_of(&now, changed));
+            let left = Left::default();
+            let decision = left.classify(&facts, &whole, false, &[]);
+            let of = Changed::functions_of(&now, changed);
+            let change = kept.change(&facts, &now, &of, &left);
             let change = change.expect("the list alone is another");
             assert_eq!(change.decision, decision, "{refs:?} {list:?}");
             let was = facts.address_taken.clone();
@@ -576,6 +609,7 @@ mod tests {
         let mut other = with_list(&refs, &list);
         other.statics[0].address_free = false;
         let none = Changed::functions_of(&other, vec![]);
-        assert!(kept.change(&facts, &other, &none).is_none());
+        let left = Left::default();
+        assert!(kept.change(&facts, &other, &none, &left).is_none());
     }
 }

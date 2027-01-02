@@ -1,0 +1,19 @@
+deep: 1 2 3 4 5 6 7 8 L(8) 9 10 11 L(11) 12 B(6) 13 B(3) 14 | <div id="1">2<b title="3"><section title="4">5<b title="6"><p id="7"><i>8</i>9<em>10</em><i>11</i>12</p></b>13</section></b>14</div>
+and: f L(f) g h i L(i) j | <div><i>f</i>gh<i>i</i>j</div>
+tern: f L(f) x 1 z | <div><i>f</i>x<u>1</u>z</div>
+and: g i L(i) no L(no) j | <div>g<i>i</i><i>no</i>j</div>
+tern: e y 2 z | <div><p>e</p>y<u>2</u>z</div>
+map: ul x x0 L(x0) x! k0 y y1 L(y1) y! k1 end | <ul title="ul"><li id="x">x<i>x0</i>x!</li><li id="y">y<i>y1</i>y!</li>endx,y</ul>
+sp1: a o t l L(l) c | <div id="oi" title="t"><i>l</i>c</div>
+sp2: o q z c | <div title="qt" id="z">c</div>
+sp3: a o b k c | <div class="a" title="ot" id="oi" lang="b">c</div>
+sp5: bt in cl c B(bt) after | <div><b title="bt"><p title="int" id="ini" class="cl">c</p></b>after</div>
+key1: o i c k | <div title="ot" id="i">c</div>
+key2: i l L(l) c k | <div id="i"><i>l</i>c</div>
+read: v=n1 L(n1) v=n2 L(n2) | <div title="old">old<i>n1</i>n1<p title="n1">n1<i>n2</i>n2</p>n22</div>
+narrow: v=nn L(nn) | <div>start<i>nn</i>nnstart</div>
+local: l0+ L(l0+) l0++ L(l0++) | <div>l0<i>l0+</i>l0+<i>l0++</i>l0++</div>
+twice: kid L(kid) p L(p) L(a text long enough to live on the heap 3) | <div><i>kid</i>a text long enough to live on the heap 3<i>kid</i><i>a text long enough to live on the heap 3</i>a text long enough to live on the heap 3<p title="a text long enough to live on the heap 3"><i>kid</i><b>1</b><i>p</i></p><b>1</b><i>p</i>a text long enough to live on the heap 3</div>
+a text long enough to live on the heap 3 2
+threw b long enough to live on the heap, too h a ok L(ok) b
+wait: t a b L(b) c d e L(e) f | <div title="t">a heap heap heap heap heap<i>b</i>c<p>d<i>e</i>f</p>nn</div>

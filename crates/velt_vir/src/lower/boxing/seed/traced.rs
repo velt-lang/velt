@@ -135,9 +135,11 @@ impl Cx<'_> {
             };
             let none = closures.is_empty();
             let closures = closures.iter();
-            // One of this name may have other type parameters in this version.
+            // One of this name may have other type parameters in this version. (A generic closure's own
+            // come after those of the function it is in, which are the ones named.)
+            let own = matches!(key, CycleKey::Generic(_));
             let takes = |d: DefId, n: usize| match self.hir.def(d) {
-                Def::Fn(f) => f.generics as usize == n,
+                Def::Fn(f) => f.generics as usize == n || own && f.generics as usize > n,
                 _ => false,
             };
             let closures = closures.filter_map(|(d, ts)| Some((fns.get(d).copied()??, all(ts)?)));
