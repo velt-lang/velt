@@ -614,6 +614,7 @@ mod tests {
             target: velt_codegen_cl::host_triple(),
             optimize: true,
             cpu: None,
+            library: false,
         };
         let place = super::Place {
             dir: tmp.path().join("app.std"),

@@ -359,6 +359,7 @@ mod tests {
             release: true,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         let args: Vec<String> = args(&req, WasmFlavor::Browser)
             .unwrap()

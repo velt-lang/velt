@@ -40,7 +40,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/hooks/locale_case\";\nimport \"velt/lang/hooks/assertion\";\n\
     import \"velt/lang/hooks/clock\";\n\
     import \"velt/lang/hooks/sched_blocking\";\nimport \"velt/lang/hooks/sched_host\";\n\
-    import \"velt/lang/hooks/sched_cells\";\n\
+    import \"velt/lang/hooks/sched_cells\";\nimport \"velt/lang/hooks/sched_library\";\n\
     import \"velt/process/child/child_reactor\";\nimport \"velt/net/dns/lookup_sched\";\n\
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/net/tls/engine_client\";\nimport \"velt/net/tls/engine_handle\";\n\
