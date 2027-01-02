@@ -24,6 +24,10 @@ impl Cx<'_> {
     /// Values made as a `from` are seen as a `to`: what `to` names and `from` doesn't, in the
     /// same place, counts as made.
     fn note_seen_as(&mut self, from: TyId, to: TyId) {
+        #[cfg(test)]
+        if crate::lower::SEEN_UNNOTED.with(|n| n.get()) {
+            return;
+        }
         // A class's bases are made where it is.
         if from == to || self.is_class(from) && self.self_and_bases(from).contains(&to) {
             return;

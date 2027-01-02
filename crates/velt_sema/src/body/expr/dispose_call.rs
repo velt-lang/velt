@@ -189,7 +189,9 @@ impl FnCx<'_, '_> {
     /// if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }
     /// ```
     ///
-    /// An object something else still holds is left to its last drop, whose glue runs the hook.
+    /// `isUnique` is true for an object something else may hold too, as its class then counts as one
+    /// the program disposes of explicitly (`crate::ownership::using_held`): the hook runs now, and
+    /// the object's last drop doesn't run it again (#7738).
     fn using_cleanup(&mut self, mut recv: hir::Expr, l: hir::LocalId, span: Span) -> hir::Expr {
         set_place_mode(&mut recv, UseMode::Borrow);
         let prop = ast::Ident {

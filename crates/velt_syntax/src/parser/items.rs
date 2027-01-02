@@ -201,6 +201,10 @@ impl<'a> Parser<'a> {
             Some(Kw::Declare) if self.nth_word(1, "host") && self.nth(2) == Tok::LParen => {
                 ItemKind::ExternFn(self.parse_host_decl(lo)?)
             }
+            Some(Kw::Declare) if self.at_declared_type() => {
+                self.bump(); // declare
+                return self.parse_item_kind(lo, false);
+            }
             Some(Kw::Declare) => ItemKind::ExternFn(self.parse_declare(lo)?),
             _ if self.at_var_decl() => {
                 let var = self.parse_var_decl()?;
@@ -224,6 +228,17 @@ impl<'a> Parser<'a> {
         Ok(kind)
     }
 
+    /// At `declare interface`, `declare type` or `declare [const] enum`: the declaration says the
+    /// same without `declare`. (`declare class` has no bodies, so it isn't one of them.)
+    fn at_declared_type(&mut self) -> bool {
+        match self.nth(1) {
+            Tok::Kw(Kw::Interface | Kw::Enum) => true,
+            Tok::Kw(Kw::Type) => Self::is_ident_like(self.nth(2)),
+            Tok::Kw(Kw::Const) => self.nth(2) == Tok::Kw(Kw::Enum),
+            _ => false,
+        }
+    }
+
     /// `declare [async] function name(...): R;`,
     /// `declare unsafe function name(...): R;` (`unsafe` likewise: calling it needs unsafe code,
     /// which sema allows only on an `@intrinsic` declaration) or `declare decorator function
@@ -231,6 +246,14 @@ impl<'a> Parser<'a> {
     /// one).
     fn parse_declare(&mut self, lo: u32) -> PResult<FnSig> {
         self.bump(); // declare
+        if self.at_word("system") && matches!(self.nth(1), Tok::Kw(Kw::Function) | Tok::LParen) {
+            let at = self.cur_span();
+            self.report(
+                velt_common::Diagnostic::error("expected `function`, found `system`", at)
+                    .with_note("a function of the system's C library is declared with `declare c function name(…): R;`, one of another library with `declare c(\"<library>\") function …`"),
+            );
+            return Err(Fail);
+        }
         let is_unsafe = self.at_word("unsafe") && self.nth(1) == Tok::Kw(Kw::Function);
         if is_unsafe {
             self.bump(); // unsafe
@@ -441,14 +464,21 @@ impl<'a> Parser<'a> {
         let decorated = std::mem::take(&mut self.decorated_params);
         let generics = self.parse_generic_params()?;
         self.decorated_params = decorated;
-        let params = self.parse_params(is_generator)?;
+        let queries = self.queries;
+        let mut params = self.parse_params(is_generator)?;
         let this_param = self.this_type();
-        let ret = if self.eat(Tok::Colon) {
+        let mut ret = if self.eat(Tok::Colon) {
             Some(self.parse_ret_type()?)
         } else {
             None
         };
         let throws = self.parse_throws_clause()?;
+        if self.queried_since(queries) {
+            let known = super::param_queries::of_params(&mut params);
+            if let Some(ret) = &mut ret {
+                super::param_queries::in_type(ret, &known);
+            }
+        }
         Ok(FnSig {
             name,
             generics,

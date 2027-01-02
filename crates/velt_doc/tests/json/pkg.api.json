@@ -5,6 +5,7 @@
     {
       "module": "pkg/lib",
       "specifier": "pkg/lib",
+      "internal": false,
       "file": "lib.velt",
       "doc": "The fixture package of `velt doc --format json`: every kind of export, members, tags, links\nand re-exports. See `Point`.",
       "summary": "The fixture package of `velt doc --format json`: every kind of export, members, tags, links and re-exports.",
@@ -1563,6 +1564,7 @@
     {
       "module": "pkg/shapes",
       "specifier": "pkg/shapes",
+      "internal": false,
       "file": "shapes.velt",
       "doc": "Shapes, re-exported by `pkg/lib`.",
       "summary": "Shapes, re-exported by `pkg/lib`.",

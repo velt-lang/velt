@@ -8,7 +8,9 @@
 //! adapter is made per recorded target, generic over the arguments it adapts from: the
 //! adapter to `Ctx<any, number>` wraps a `Ctx<T0, number>`, and its instance at `T0 = string`
 //! is the adapter from `Ctx<string, number>`. Each slot converts between `T0` and `any` as a
-//! generic function does (boxing, a checked conversion out of `any`).
+//! generic function does (boxing, a checked conversion out of `any`). An argument of the target that
+//! names type parameters of the function around it (`v as Ctx<any, S>` in `f<S>`) is a parameter of the
+//! adapter's too, the same in what it wraps: the function's are none of the adapter's.
 //!
 //! The conversions are recorded while bodies are checked ([`FnCx::note_dynamic_iface`]); once
 //! every body is checked, [`make_dynamic_iface_adapters`] makes the adapter of each target.
@@ -18,7 +20,7 @@
 
 use velt_common::Span;
 
-use super::iface_adapt::{adaptable, is_dynamic_arg, Adapter, Mode};
+use super::iface_adapt::{adaptable, has_params, is_dynamic_arg, Adapter, Mode};
 use crate::body::{FnCx, Frame};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
@@ -70,26 +72,31 @@ impl FnCx<'_, '_> {
     }
 
     /// The generic adapter to `iface<to>` (module docs), made on first use: over one type
-    /// parameter per dynamic argument of `to`. `None` when `to` has none or a slot does not
-    /// convert.
+    /// parameter per dynamic argument of `to`, and one per argument over the type parameters around
+    /// it. `None` when `to` has no dynamic one or a slot does not convert.
     pub(super) fn dynamic_adapter(
         &mut self,
         iface: DefId,
         to: &[TyId],
         span: Span,
     ) -> Option<Adapter> {
-        let mut from = to.to_vec();
-        let mut n = 0;
-        for (i, t) in to.iter().enumerate() {
-            if is_dynamic_arg(self.cx, *t) {
-                from[i] = self.cx.ty.param(n);
+        let (mut from, mut to) = (to.to_vec(), to.to_vec());
+        let (mut n, mut dynamic) = (0, false);
+        for (f, t) in from.iter_mut().zip(&mut to) {
+            let boxes = is_dynamic_arg(self.cx, *t);
+            dynamic |= boxes;
+            if boxes || has_params(self.cx, *t) {
+                *f = self.cx.ty.param(n);
                 n += 1;
             }
+            if !boxes {
+                *t = *f;
+            }
         }
-        if n == 0 || !adaptable(self.cx, iface, &from, to, &mut Mode::generic()) {
+        if !dynamic || !adaptable(self.cx, iface, &from, &to, &mut Mode::generic()) {
             return None;
         }
-        Some(self.iface_adapter(iface, &from, to, n, span))
+        Some(self.iface_adapter(iface, &from, &to, n, span))
     }
 
     /// The generic adapter to `iface<to>` and its type arguments for a value of `iface<from>`:
@@ -108,7 +115,7 @@ impl FnCx<'_, '_> {
         for (a, b) in from.iter().zip(to) {
             match is_dynamic_arg(self.cx, *b) {
                 true => args.push(*a),
-                false if a == b => {}
+                false if a == b => args.extend(has_params(self.cx, *b).then_some(*a)),
                 false => return None,
             }
         }
@@ -132,6 +139,15 @@ pub(crate) fn make_dynamic_iface_adapters(cx: &mut Ctx) {
         let env = TyEnv::new(module, &[]);
         let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, None));
         g.dynamic_adapter(iface, &to, span);
+        // The function around it may be called at `any`, where the value's argument converts too.
+        let any = to.iter().copied().find(|t| is_dynamic_arg(g.cx, *t));
+        if let Some(any) = any.filter(|_| to.iter().any(|t| has_params(g.cx, *t))) {
+            let open = |t: &TyId| has_params(g.cx, *t);
+            let at_any: Vec<TyId> = (to.iter())
+                .map(|t| if open(t) { any } else { *t })
+                .collect();
+            g.dynamic_adapter(iface, &at_any, span);
+        }
         if first {
             g.never_adapters(iface, &at_never, span);
         }

@@ -63,6 +63,33 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// `throw new TypeError(msg)` of a text put together at run time, which begins with the name of the
+    /// class ([`hir::leading_text`]); `false`, with nothing emitted, where no `catch` takes it.
+    pub(super) fn throw_made_type_error(&mut self, msg: &hir::Expr) -> bool {
+        let Some(te) = self.type_error_to() else {
+            return false;
+        };
+        let live = |h| self.cx.std_hook_live(h);
+        let hook = live(velt_common::std_hook!(text_type_error))
+            .or_else(|| live(velt_common::std_hook!(assertion_failed)));
+        let Some(h) = hook else {
+            return false;
+        };
+        let mut msg = msg.clone();
+        without_class(&mut msg);
+        // The error takes the text over.
+        let text = match self.expr(&msg) {
+            Operand::Copy(p) if !self.take_temp(&p) => {
+                let str_ty = self.cx.str_ty();
+                self.share_value(Operand::Copy(p), str_ty)
+            }
+            text => text,
+        };
+        let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.call_type_error(h, vec![text], te);
+        true
+    }
+
     /// The type of a `TypeError` thrown here, if it goes anywhere. One of a function found to throw
     /// nothing is an error can_throw/ didn't count: the function is lowered again as one that throws
     /// ([`Self::own_error`]).
@@ -426,5 +453,18 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Unreachable);
         }
         self.switch_to(no);
+    }
+}
+
+/// Takes the name of the class from the start of the text `e`: the error has it already.
+fn without_class(e: &mut hir::Expr) {
+    match &mut e.kind {
+        hir::ExprKind::Call { args, .. } => args.first_mut().into_iter().for_each(without_class),
+        hir::ExprKind::Lit(hir::Lit::Str(s)) => {
+            if let Some(text) = s.strip_prefix("TypeError: ") {
+                *s = text.to_string();
+            }
+        }
+        _ => {}
     }
 }

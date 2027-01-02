@@ -13,6 +13,8 @@ fn has_hook(src: &str) -> bool {
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path())
+        // By std's unit on disk, where there is one, a debug build that holds an `any` has more of std.
+        .env("VELT_UNITS", "off")
         .output()
         .unwrap();
     assert!(

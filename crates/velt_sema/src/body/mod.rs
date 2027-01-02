@@ -81,6 +81,7 @@ mod for_in_record;
 mod for_iter;
 mod for_map;
 mod for_map_held;
+mod for_replaced;
 mod for_start;
 mod for_tuple;
 mod for_union;
@@ -102,6 +103,7 @@ pub(crate) mod iter_helpers;
 mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
+mod late_arms;
 mod late_consts;
 pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
@@ -435,6 +437,10 @@ pub(crate) struct FnCx<'a, 'm> {
     pub c_handle_arg: Option<(Span, expr::CCall)>,
     /// Checking the `Object.keys(x)` of a plain value inside the typed proxy hooks (`proxy.rs`).
     pub proxy_keys_inner: bool,
+    /// The `for…in` loops over an `any` being checked inside their test for a nothing
+    /// (`for_in_nullable`), each by the span of what it goes over, with the hidden constant that says
+    /// whether the `any` holds a text.
+    pub for_in_tested: FxHashMap<velt_common::Span, String>,
     /// Checking the branch of the typed proxy hooks taken when `x` is one (`proxy.rs`
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.

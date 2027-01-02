@@ -30,6 +30,9 @@ impl Cx<'_> {
         next.array_owners |= self.facts.array_owners.get();
         next.any_keys |= self.facts.any_keys.get();
         next.any_reflect |= self.facts.any_reflect.get();
+        next.reflect_names |= self.facts.reflect_names.get();
+        next.reflect_values |= self.facts.reflect_values.get();
+        next.reflect_hooks |= self.facts.reflect_hooks.get();
         next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
         // A read of a function's property may call its getter (std/lang/hooks/fn_props.velt), which the
@@ -68,6 +71,9 @@ impl Cx<'_> {
             f.any_delete,
             f.any_keys,
             f.any_reflect,
+            f.reflect_names,
+            f.reflect_values,
+            f.reflect_hooks,
             f.any_named_reads,
             f.any_number,
             f.any_applies,
@@ -101,7 +107,7 @@ pub(in crate::lower) fn outgrown(was: &[bool], is: &[bool]) -> bool {
 }
 
 /// How many [`CountedSeed::flags`](super::CountedSeed) there are: [`FLAGS`] names each, and `with_seed` sets each.
-pub(super) const FLAG_COUNT: usize = 26;
+pub(super) const FLAG_COUNT: usize = 29;
 
 /// What each of [`CountedSeed::flags`](super::CountedSeed) decides, program-wide, about live values or the tables
 /// they point at.
@@ -132,6 +138,9 @@ pub(super) const FLAGS: [&str; FLAG_COUNT] = [
     "whether a `with` takes the module lock for the record view of a function",
     "the `any` tables' call slot",
     "the `any` tables' index slot",
+    "what the `any` tables' reflection slot says of entries' names",
+    "what the `any` tables' reflection slot says of entries' values",
+    "what the `any` tables' reflection slot says of `toJSON`",
 ];
 
 /// The program-wide choices of `b`, as [`FLAGS`] names them.
@@ -163,5 +172,8 @@ pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
         b.fn_views.get(),
         b.any_calls.get(),
         b.any_indexes.get(),
+        b.reflect_names.get(),
+        b.reflect_values.get(),
+        b.reflect_hooks.get(),
     ]
 }

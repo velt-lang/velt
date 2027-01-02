@@ -332,8 +332,10 @@ mod tests {
         let (dir, opts, mut session, mut carried) = kept(&program("one"));
         let main = dir.path().join("main.velt");
         let whole = program("two");
-        // Another definition: refused.
-        std::fs::write(&main, whole.replace("word", "other")).unwrap();
+        // Another signature: refused.
+        let half = whole.replace("(): string", "(): \"two\"");
+        assert_ne!(half, whole);
+        std::fs::write(&main, half).unwrap();
         ON_REFUSED.with(|f| {
             *f.borrow_mut() = Some(Box::new(move || std::fs::write(&main, whole).unwrap()));
         });

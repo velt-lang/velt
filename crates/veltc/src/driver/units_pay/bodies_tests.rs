@@ -1,4 +1,4 @@
-use super::{names_much, prints_dynamic, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+use super::{names_much, names_some, prints_dynamic, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
 
 #[test]
 fn each_way_has_a_limit_for_builds_and_one_for_checks() {
@@ -193,6 +193,23 @@ fn a_regular_expression_and_json_are_seen_in_a_text() {
     }
 }
 
+/// What takes the first build of a small program to the unit: an array or a text with a value doesn't.
+#[test]
+fn what_brings_much_of_std_is_told_by_the_text_of_a_small_program() {
+    for some in [
+        "const m = new Map<string, number>();",
+        "function f(x: any) {}",
+        "const s: Set<string> = make();",
+        "async function f() {}",
+        "console.log(JSON.parse<number>(\"1\"));",
+    ] {
+        assert!(names_some(some), "{some}");
+    }
+    let plain = "// Many a company.\nclass P { constructor(public x: number) {} }\n\
+                 const a = [1, 2];\nfor (const n of a) { s += `${n}`; }\nconsole.log(new P(2).x, s);\n";
+    assert!(!names_some(plain));
+}
+
 /// One walk over the program's modules finds each use for itself, in whichever module it is.
 #[test]
 fn each_use_of_the_programs_code_is_found_on_its_own() {
@@ -203,7 +220,7 @@ fn each_use_of_the_programs_code_is_found_on_its_own() {
             module
         });
         let u = uses_of(parsed.iter());
-        [u.regex, u.json, u.tasks, u.message_getter]
+        [u.regex, u.json, u.tasks, u.message_getter, u.reflects]
     };
     for (n, text) in [
         (0, "const r = /ab+c/;"),
@@ -214,13 +231,16 @@ fn each_use_of_the_programs_code_is_found_on_its_own() {
         (2, "const f = async () => 1;"),
         (2, "class A { async f() {} }"),
         (3, "class A { get message(): string { return \"\"; } }"),
+        (4, "const p = new Proxy({ a: 1 }, {});"),
+        (4, "const p = Proxy.revocable({ a: 1 }, {});"),
+        (4, "console.log(Reflect.ownKeys({ a: 1 }));"),
     ] {
-        let mut only = [false; 4];
+        let mut only = [false; 5];
         only[n] = true;
         assert_eq!(uses(text), only, "{text}");
     }
     let text = "class A { static get message(): string { return \"\"; } message2 = 1; }";
-    assert_eq!(uses(text), [false; 4]);
+    assert_eq!(uses(text), [false; 5]);
 }
 
 /// `Reflect` and `Proxy` tell a check, by the text and by the code alike, and no build.

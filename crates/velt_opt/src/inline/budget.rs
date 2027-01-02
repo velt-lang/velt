@@ -4,15 +4,57 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{FuncId, Program};
 
-use super::{
-    cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, GENERATED_GROWTH, GENERATED_SLACK,
-    LOCAL_LOOPS, LOCAL_SLACK,
+use super::{cost, level, BUDGET_KNEE, BUDGET_PAST_KNEE, BUDGET_SLACK, LOOP_COST};
+
+/// Growth allowed a library function (`budget::local`).
+#[derive(Clone, Copy)]
+struct Allowance {
+    /// This share of its size for any call (numerator, denominator)...
+    share: (u64, u64),
+    /// ...and this much more,
+    slack: u64,
+    /// and this much on top for its calls in loops.
+    in_loops: u64,
+}
+/// In a program up to `BUDGET_KNEE`. Each function's code then grows about as
+/// much as it did when the library shared the program's budget, which a large program spent
+/// before most of its library was visited: velt_opt's passes after inlining work on that code in
+/// every build, warm ones too: with a flat allowance of `LOOP_COST`, examples/apps/todo-api's
+/// warm release build retired 7.7% more instructions than with the shared budget. Held to its
+/// size plus 120 with nothing more for loops, bench/set_algebra ran 10% more instructions; with
+/// 40 for any call (not its size) and `LOOP_COST` in loops, bench/stdport/bigint_keys 5% more;
+/// with its size plus 40, bench/async/timers_due_join 3.2% more; with 80, the warm build 3.1%.
+/// With `LOOP_COST / 2` in loops, the scheduler's `drain` spent it on its first callees and kept
+/// `node.run` a call: bench/async/race_small ran 5.2% more instructions than with `LOOP_COST`.
+const IN_SMALL: Allowance = Allowance {
+    share: (1, 1),
+    slack: 50,
+    in_loops: LOOP_COST,
 };
+/// In a larger program, whose library is most of it. All functions shared one budget there, and a
+/// statement more in the entry file changed what library functions inlined: an edit of
+/// examples/http_hello's server compiled 4 to 17 of its 26 units again, with allowances one to five, however
+/// large they are. With these the program is about as large as with the shared budget, and a server runs
+/// about as many instructions a request; with a quarter, 20 and 250 in loops shop-api was 8% larger and
+/// 2% faster, and with nothing in loops a server ran 3 to 9% more. What a hot path needs beyond them std
+/// marks `@inline`.
+const IN_LARGE: Allowance = Allowance {
+    share: (1, 8),
+    slack: 10,
+    in_loops: 100,
+};
+/// ...and a reader std generates for a program's types (`<generated>/std/…`, `GENERATED_STD`):
+/// `GENERATED_GROWTH` times its size plus `GENERATED_SLACK`. Such a reader is the hot loop of the
+/// program that asks for it and takes a number reader and a scanner's steps into it (`readJson`
+/// of bench/json/parse_object grows to three times its size); held to `LOOP_COST`, that row
+/// ran 3% more instructions and bench/json/parse_typed 3.3%.
+const GENERATED_GROWTH: u64 = 2;
+const GENERATED_SLACK: u64 = 2 * LOOP_COST;
 
 /// What is left of a library function's own allowance ([`Budget::own`]). A function other than a
-/// reader std generates may grow by its size plus `LOCAL_SLACK` (`any`), and its calls in loops by
-/// `LOCAL_LOOPS` more (`in_loops`); a generated reader by `GENERATED_GROWTH` times its size plus
-/// `GENERATED_SLACK`, wherever its calls are.
+/// reader std generates may grow by a share of its size and some slack (`any`), and its calls in loops by
+/// more (`in_loops`), how much the [`Allowance`] says; a generated reader by `GENERATED_GROWTH` times its
+/// size plus `GENERATED_SLACK`, and in a large program by the same share of that, wherever its calls are.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Own {
     pub(super) any: u64,
@@ -47,9 +89,10 @@ pub(crate) struct Budget {
     /// objects it would replace but for them (`heap_sroa::devirt`): the next round inlines them
     /// without charging the budget (module docs). Taken by that round.
     pub(crate) made_direct: FxHashMap<FuncId, Vec<FuncId>>,
-    /// Library functions spend allowances of their own ([`Budget::spends_own`]): in a program up
-    /// to `BUDGET_KNEE`, not in a larger one.
-    pub(super) own_allowances: bool,
+    /// The program is small, up to `BUDGET_KNEE`: library functions have the larger allowance
+    /// (`IN_SMALL`, not `IN_LARGE`), and the program's own find the round's starting call counts
+    /// ([`Budget::count_copy`]).
+    pub(crate) small: bool,
     /// What the functions dropped after earlier rounds called and took the address of
     /// ([`Budget::note_dropped`]).
     pub(super) dropped: Dropped,
@@ -65,10 +108,18 @@ pub(super) struct Dropped {
 impl Budget {
     /// Allow the program to grow by [`growth_for`] its size.
     pub fn for_program(program: &Program) -> Budget {
-        let size: u64 = program.funcs.iter().map(cost).sum();
+        let sizes = || program.funcs.iter().map(|f| (cost(f), local(f)));
+        let size: u64 = sizes().map(|(c, _)| c).sum();
+        let small = size <= BUDGET_KNEE;
+        // What the program's own code shares: of a large one, for its own size alone, as the library's
+        // functions spend none of it.
+        let sharing = match small {
+            true => size,
+            false => sizes().filter(|(_, local)| !local).map(|(c, _)| c).sum(),
+        };
         Budget {
             program: size,
-            remaining: growth_for(size),
+            remaining: growth_for(sharing),
             own: FxHashMap::default(),
             set_aside: vec![],
             set_aside_total: 0,
@@ -76,7 +127,7 @@ impl Budget {
             brought: FxHashMap::default(),
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
-            own_allowances: size <= BUDGET_KNEE,
+            small,
             dropped: Dropped::default(),
         }
     }
@@ -117,16 +168,6 @@ impl Budget {
         }
     }
 
-    /// Does `func` spend an allowance of its own ([`local`]), or the one the program's own code
-    /// shares? Past `BUDGET_KNEE` every function shares the program's budget, as before library
-    /// functions had allowances: with them, a large program's library code grew by its own size
-    /// while the knee held the program's code to a quarter of the rest, and
-    /// examples/http_hello's warm release build retired 16% more instructions (20% for
-    /// examples/apps/todo-api; with the allowances held to the knee's share, 11% and 10%).
-    pub(super) fn spends_own(&self, func: &velt_vir::vir::Function) -> bool {
-        self.own_allowances && local(func)
-    }
-
     /// Whether calls of `callee` came into a loop of `caller` with an inlined body (in an earlier
     /// round, or inherited from a callee it inlined).
     pub(super) fn was_brought(&self, caller: FuncId, callee: FuncId) -> bool {
@@ -149,31 +190,36 @@ impl Budget {
     /// program's types or not (`generated`), is visited: on its first visit it gets its
     /// allowance.
     pub(super) fn enter(&mut self, caller: FuncId, size: u64, generated: bool) {
+        let Allowance {
+            share: (part, of),
+            slack,
+            in_loops,
+        } = if self.small { IN_SMALL } else { IN_LARGE };
         let allowance = match generated {
             true => Own {
-                any: GENERATED_GROWTH * size + GENERATED_SLACK,
+                any: (GENERATED_GROWTH * size + GENERATED_SLACK) * part / of,
                 in_loops: 0,
             },
             false => Own {
-                any: size + LOCAL_SLACK,
-                in_loops: LOCAL_LOOPS,
+                any: size * part / of + slack,
+                in_loops,
             },
         };
         self.own.entry(caller).or_insert(allowance);
     }
 
-    /// `body`, a copy of `callee`, was inlined: past the knee, where the budget is shared and what
-    /// a function inlines follows the visit order anyway, `call_sites` (the round's counts) are
-    /// kept live, as main kept them, so a callee's later caller finds it called once and inlines
-    /// it whatever its size. Below the knee they stay the round's starting counts, for library
-    /// code that is the same in every build (`State::call_sites`).
+    /// `body`, a copy of `callee`, was inlined: in a large program `call_sites` (the round's counts) are
+    /// kept live for the program's own code, whose budget is shared and whose inlining follows the visit
+    /// order anyway, so a callee's later caller finds it called once and inlines it whatever its size. In a
+    /// small one, and for library code in any (`State::starting_sites`), they stay the round's starting
+    /// counts, which are the same in every build.
     pub(super) fn count_copy(
         &self,
         call_sites: &mut [u32],
         callee: FuncId,
         body: &velt_vir::vir::Function,
     ) {
-        if self.own_allowances {
+        if self.small {
             return;
         }
         if let Some(n) = call_sites.get_mut(callee.0 as usize) {

@@ -202,7 +202,7 @@ impl Notes {
     }
 
     fn token(&mut self, slot: u32) -> &'static AtomicU64 {
-        (self.tokens.entry(slot)).or_insert_with(|| super::leaked(u64::from(slot) + 1))
+        (self.tokens.entry(slot)).or_insert_with(|| super::words::leaked(u64::from(slot) + 1))
     }
 
     /// The initializer of `slot` runs again: what it noted before says nothing about its value.

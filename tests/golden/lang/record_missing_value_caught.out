@@ -1,0 +1,26 @@
+Cannot set properties of undefined (setting 'b')
+Cannot read properties of undefined (reading 'b')
+push
+read true Cannot read properties of undefined (reading 'b')
+read by a variable true Cannot read properties of undefined (reading 'b')
+write true Cannot set properties of undefined (setting 'b')
+update true Cannot read properties of undefined (reading 'b')
+method true Cannot read properties of undefined (reading 'push')
+element true Cannot read properties of undefined (reading '0')
+element write true Cannot set properties of undefined (setting '0')
+record in a record true Cannot read properties of undefined (reading 'b')
+record in a record, write true Cannot set properties of undefined (setting 'b')
+call true calls.a is not a function
+iterated true lists.a is not iterable
+taken apart true Cannot destructure property 'b' of 'points.a' as it is undefined.
+held true Cannot read properties of undefined (reading 'b')
+finally
+finally true Cannot read properties of undefined (reading 'length')
+element 0 true Cannot read properties of undefined (reading '0')
+element 1 true Cannot read properties of undefined (reading '1')
+element 20 true Cannot read properties of undefined (reading '20')
+named true Cannot read properties of undefined (reading 'proptrue')
+named, write true Cannot set properties of undefined (setting 'proptrue')
+later Cannot read properties of undefined (reading 'b')
+rejected,rejected
+1 1

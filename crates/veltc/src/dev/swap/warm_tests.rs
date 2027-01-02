@@ -21,6 +21,7 @@ mod comments;
 mod components;
 mod constant_circles;
 mod copied_constants;
+mod counted_names;
 mod differential;
 mod errors_asked;
 mod few;
@@ -639,10 +640,10 @@ export function peek(): number { note(); return 0; }
 }
 
 /// A closure that captures something more is another one, with an environment of its own. One that captures an
-/// array, which none did before, says something new of the program: it is lowered whole (once the splice
+/// array, which none did before, says something new of the program, and nobody else asked for it (once the splice
 /// lowered the closure against the old environment, an internal error).
 #[test]
-fn an_edit_changing_a_closures_captures_lowers_whole() {
+fn an_edit_changing_a_closures_captures_lowers_what_it_changes() {
     let src = "function main() { console.log(run()); }
 function run(): number {
   const a = 1;
@@ -654,8 +655,7 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("(captures)"), "{whole:?}");
+    assert_eq!(d.whole, None, "lowered whole");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

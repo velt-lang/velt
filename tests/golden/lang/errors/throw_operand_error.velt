@@ -1,0 +1,16 @@
+// An operand of `throw` that has an error of its own gets no second one.
+function f(): void {
+  throw Object.assign(new Error("x"), { code: 1 });
+}
+
+function g(): void {
+  throw missing;
+}
+
+function h(): void {
+  throw 1;
+}
+
+f();
+g();
+h();

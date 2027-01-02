@@ -22,6 +22,7 @@ const ENTRIES: &[&str] = &[
     ".route_error(",
     ".text_threw(",
     ".throw_cast_error(",
+    ".throw_made_type_error(",
     ".throw_text_by(",
     ".throw_type_error(",
     ".throw_type_error_key(",
@@ -120,6 +121,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".throw_type_error(",
         OF_ANY,
     ),
+    (
+        "any_not_fn.rs",
+        "throw_made_type_error",
+        ".call_type_error(",
+        Helper,
+    ),
     ("any_not_fn.rs", "throw_text_by", ".finish_call(", Helper),
     (
         "any_not_fn.rs",
@@ -193,7 +200,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".throw_type_error_text(",
         Scan("I::RecordViewSet | I::RecordViewDelete"),
     ),
-    ("any_reflect.rs", "any_reflect_body", ".call_hook(", Handed),
+    (
+        "any_reflect_asked.rs",
+        "reflect_hook",
+        ".call_hook(",
+        Handed,
+    ),
     (
         "any_set_site.rs",
         "throw_write_refused",
@@ -439,8 +451,14 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "intrinsics.rs",
         "intrinsic",
+        ".throw_made_type_error(",
+        Scan("panic_throws"),
+    ),
+    (
+        "intrinsics.rs",
+        "intrinsic",
         ".throw_type_error(",
-        Scan("failed_assertion"),
+        Scan("panic_throws"),
     ),
     ("js_string.rs", "push_any_text", ".emit_fault(", TEXT),
     (

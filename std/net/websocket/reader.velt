@@ -10,6 +10,7 @@
 // it is used: an idle connection holds none.
 
 import { Channel, channel } from "velt/sync/channel";
+import { inline } from "velt/lang/intrinsics";
 import { ByteBuf } from "velt/net/websocket/byte_buf";
 import {
   Frame,
@@ -84,6 +85,7 @@ export class Reader {
   }
 
   // Drops the buffer once every byte in it is used.
+  @inline("always")
   private releaseIfDrained() {
     if (this.pos == (this.buf.data.length as i64)) {
       this.buf.take();

@@ -64,6 +64,61 @@ pub fn failed_assertion(message: &str) -> Option<&str> {
     text.starts_with("type assertion failed").then_some(text)
 }
 
+/// What the message of a `Panic` says failed when it is the one of a check that a value is where its
+/// type says it is (`FnCx::checked_present`): the missing value of a record's key, a variable a closure
+/// cleared. An error the function throws, as an assertion's is.
+pub fn failed_presence(message: &str) -> Option<&str> {
+    let text = message.strip_prefix("TypeError: ")?;
+    let known = [
+        "Cannot read properties of ",
+        "Cannot set properties of ",
+        "Cannot destructure ",
+        "Cannot convert undefined or null",
+        "undefined is not iterable",
+        "the record has no value",
+    ];
+    let named = [
+        " is not a function",
+        " is not iterable",
+        " before this use",
+        " before this return",
+        " before it was assigned",
+    ];
+    let copied = text.contains("` was copied from a checked value, but it is ");
+    let any = known.iter().any(|k| text.starts_with(k)) || named.iter().any(|k| text.ends_with(k));
+    (any || copied).then_some(text)
+}
+
+/// Is a `Panic` of `args` an error that the function throws, with one error type for all: that of a
+/// check of Velt's own ([`failed_conversion`], [`failed_assertion`], [`failed_presence`])?
+pub fn panic_throws(args: &[super::Expr]) -> bool {
+    let [e] = args else {
+        return false;
+    };
+    let fails = |s| (failed_conversion(s).or_else(|| failed_assertion(s))).is_some();
+    literal_text(e).is_some_and(fails)
+        || leading_text(e).is_some_and(|s| failed_presence(s).is_some())
+}
+
+fn literal_text(e: &super::Expr) -> Option<&str> {
+    match &e.kind {
+        super::ExprKind::Lit(super::Lit::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// The literal a text begins with: the text itself, or the first part of a template's.
+pub fn leading_text(e: &super::Expr) -> Option<&str> {
+    use super::{Callee, ExprKind, Intrinsic};
+    match &e.kind {
+        ExprKind::Call {
+            callee: Callee::Intrinsic(Intrinsic::StrConcat),
+            args,
+        } => leading_text(args.first()?),
+        _ => literal_text(e),
+    }
+}
+
 /// The message a literal `Panic` throws as a TypeError. The live walk and
 /// lowering must agree, including for conversions made after checking bodies.
 pub fn panic_type_error(args: &[super::Expr], one_error: bool) -> Option<&str> {
@@ -75,7 +130,8 @@ pub fn panic_type_error(args: &[super::Expr], one_error: bool) -> Option<&str> {
     else {
         return None;
     };
-    failed_conversion(s).or_else(|| failed_assertion(s).filter(|_| one_error))
+    let checked = || failed_assertion(s).or_else(|| failed_presence(s));
+    failed_conversion(s).or_else(|| checked().filter(|_| one_error))
 }
 
 impl super::Expr {

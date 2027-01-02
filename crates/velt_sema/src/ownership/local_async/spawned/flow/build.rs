@@ -16,7 +16,7 @@ use super::super::touched::{
     changes_it, changes_length, container, element, element_params, given, is_method, object,
     Given, Into, ELEMENT,
 };
-use super::super::{unshared, Whose};
+use super::super::{keys, unshared, Whose};
 use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
@@ -44,6 +44,16 @@ pub(super) fn build(
     b.to(END);
     b.same();
     (b.flow, b.places)
+}
+
+fn plain(at: Node, fields: Vec<String>, span: Span) -> Access {
+    Access {
+        at,
+        fields,
+        into: None,
+        method: false,
+        span,
+    }
 }
 
 /// Where a jump out of a part of the body goes.
@@ -115,8 +125,7 @@ impl Build<'_, '_> {
         self.cur = Some(n);
     }
 
-    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally`
-    /// on the way.
+    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally` on the way.
     fn jump(&mut self, target: Node, inside: usize) {
         let outer = self.jumps.len() - inside;
         let through: Vec<usize> = (outer..self.jumps.len())
@@ -723,7 +732,13 @@ impl Build<'_, '_> {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
             }
+            if let Some(e) = keys::changes(self.cx, callee, args) {
+                self.flow.entries.insert(self.span, e);
+            }
             self.store(v, fields.clone(), adds, true);
+        }
+        if let Some(k) = keys::asks(self.cx, callee, args).filter(|_| i == 0) {
+            self.flow.asked.insert(self.span, k);
         }
         let what = given(self.cx, callee, args, i);
         (self.flow).gives_to(&what, i, (v, &fields), self.cur);
@@ -732,20 +747,14 @@ impl Build<'_, '_> {
             Given::Into(i) => (None, Some(i)),
             Given::Kept => {
                 if i > 0 {
-                    let at = self.step();
-                    let (into, method, span) = (None, false, self.span);
-                    let a = Access {
-                        at,
-                        fields,
-                        into,
-                        method,
-                        span,
-                    };
+                    let a = plain(self.step(), fields, self.span);
                     self.flow.kept.push((v, a));
                 }
                 return;
             }
             Given::Elements => {
+                let at = self.step();
+                self.flow.walk_through(v, at, fields.clone(), self.span);
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {
                     if let E::Closure(k) = unshared(x).kind {
@@ -758,16 +767,8 @@ impl Build<'_, '_> {
                 return;
             }
             Given::Unknown => {
-                let at = self.step();
-                let list = self.flow.unknown.entry(v).or_default();
-                let (into, method) = (None, false);
-                return list.push(Access {
-                    at,
-                    fields,
-                    into,
-                    method,
-                    span: self.span,
-                });
+                let a = plain(self.step(), fields, self.span);
+                return self.flow.unknown.entry(v).or_default().push(a);
             }
         };
         fields.extend(more.map(str::to_string));

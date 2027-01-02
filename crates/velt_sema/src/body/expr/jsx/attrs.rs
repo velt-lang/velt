@@ -28,6 +28,9 @@ pub(super) struct Attr {
     explicit: bool,
     /// The value's own type (for messages).
     written: TyId,
+    /// The value and the type declared for it, still to be checked and converted to [`Attr::value`]: a
+    /// spread's, while a later one may replace it.
+    unchecked: Option<(hir::Expr, Option<TyId>)>,
 }
 
 impl Attr {
@@ -42,6 +45,7 @@ impl Attr {
             fixed: None,
             explicit: true,
             written,
+            unchecked: None,
         }
     }
 }
@@ -96,28 +100,48 @@ impl FnCx<'_, '_> {
                 ast::JsxAttr::Spread { expr, span } => {
                     spread = true;
                     self.bind_attrs(&mut out, lets);
-                    let fields = self.spread_source(expr, lets);
+                    let fields = self.spread_fields(expr, None, lets, true);
+                    self.hold_sources(lets);
                     let names = fields.iter().map(|f| f.0.clone()).collect();
                     self.open_spread(names, open, lets);
-                    for (name, h, _) in fields {
+                    let rest = &el.attrs[i + 1..];
+                    let last = !rest
+                        .iter()
+                        .any(|a| matches!(a, ast::JsxAttr::Spread { .. }));
+                    for (name, h, src) in fields {
                         let Ok(fty) = self.attr_field(p, tag_attrs.as_ref(), &name, *span) else {
                             continue;
                         };
-                        let written = h.ty;
-                        // One that a later attribute replaces only holds its place: as in `tsc`, its value isn't
-                        // checked.
-                        let value = match is_written(&el.attrs[i + 1..], &name) {
-                            true => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, *span),
-                            false => self.attr_converted(p, h, fty, &name, tag),
-                        };
-                        let attr = Attr {
-                            name,
-                            value,
+                        let mut attr = Attr {
+                            value: self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, *span),
                             own: None,
                             fixed: None,
                             explicit: false,
-                            written,
+                            written: h.ty,
+                            unchecked: None,
+                            name,
                         };
+                        // One that a later attribute replaces only holds its place: as in `tsc`, its value isn't
+                        // checked.
+                        if !is_written(rest, &attr.name) {
+                            attr.unchecked = Some((h, fty));
+                        }
+                        // One the source may lack leaves the earlier value where it does.
+                        let earlier = out.iter().position(|a| a.name == attr.name);
+                        if let (Some(at), true) = (earlier, attr.unchecked.is_some()) {
+                            let there = src.given.clone();
+                            if let Some(there) = there.or_else(|| self.source_guard(&src, *span)) {
+                                let none = self.unit_expr(*span);
+                                self.check_attr(p, &mut out[at], tag);
+                                self.check_attr(p, &mut attr, tag);
+                                let before = std::mem::replace(&mut out[at].value, none);
+                                attr.value = self.spread_if(there, attr.value, before, *span);
+                            }
+                        }
+                        // (Before a later spread: whether that replaces it is seen there.)
+                        if last {
+                            self.check_attr(p, &mut attr, tag);
+                        }
                         add(&mut out, self, attr, *span);
                     }
                 }
@@ -140,10 +164,14 @@ impl FnCx<'_, '_> {
                         fixed,
                         explicit: true,
                         written,
+                        unchecked: None,
                     };
                     add(&mut out, self, attr, name_span);
                 }
             }
+        }
+        for attr in &mut out {
+            self.check_attr(p, attr, tag);
         }
         if let Some(t) = &tag_attrs {
             let children = !super::children::real_children(&el.children).is_empty();
@@ -151,6 +179,13 @@ impl FnCx<'_, '_> {
             self.missing_attrs(t, &out, children, tag_span);
         }
         Some(out)
+    }
+
+    /// Checks and converts the value of `attr`, if that is still to be done ([`Attr::unchecked`]).
+    fn check_attr(&mut self, p: &Provider, attr: &mut Attr, tag: &str) {
+        if let Some((h, fty)) = attr.unchecked.take() {
+            attr.value = self.attr_converted(p, h, fty, &attr.name, tag);
+        }
     }
 
     /// Evaluates the attributes so far, before what `lets` gets next (a spread source, a key).

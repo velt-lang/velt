@@ -9,6 +9,16 @@ use super::flags::FlagScan;
 use super::{Cx, FnLower, ScopeKind, Work};
 use crate::vir::{self, Function, Operand, Place, Rvalue, Terminator, Ty};
 
+/// Does initializer `init` have locals of its own (`[...FEW]`'s array while it is filled)? They
+/// are numbered from 0, so it can't be lowered in the middle of a function that has others.
+pub(super) fn has_locals(init: &hir::Expr) -> bool {
+    let mut found = false;
+    super::module_state::walk_expr_all(init, &mut |e: &hir::Expr| {
+        found |= matches!(e.kind, hir::ExprKind::Local(..));
+    });
+    found
+}
+
 impl Cx<'_> {
     /// Is constant `g`, no slot and no C constant, a function of its own?
     pub(super) fn is_constant_fn(&self, g: &hir::GlobalDef) -> bool {

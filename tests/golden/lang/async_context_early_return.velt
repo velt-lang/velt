@@ -1,0 +1,102 @@
+// check: no leaks
+// requires: unwinding
+// The end of an async function releases its async context, on a block every way out of it shares: what one
+// of them owned (a half-made object, a value a `throw` left) is no part of it. In a program that catches
+// panics, whose calls have cleanup pads.
+import { AsyncLocalStorage } from "velt/async_context";
+import { catchPanic } from "velt/task";
+
+const HERE = new AsyncLocalStorage<any>();
+
+class Answer {
+  readonly status: number;
+  constructor(
+    readonly body: string | number[] | null = null,
+    init?: { status: number },
+  ) {
+    const status = init?.status ?? 200;
+    if (status < 200) {
+      throw new RangeError(`no such status: ${status}`);
+    }
+    this.status = status;
+  }
+}
+
+async function made(s: string): Promise<Answer> {
+  await Promise.resolve();
+  return new Answer(s + HERE.getStore());
+}
+
+async function early(method: string): Promise<Answer> {
+  if (method !== "GET") {
+    return new Answer("no", { status: method === "PUT" ? 99 : 405 });
+  }
+  const answer = await HERE.run("x", () => made("a"));
+  return new Answer(answer.body, { status: 200 });
+}
+
+async function twoEarly(method: string): Promise<Answer> {
+  if (method === "POST") {
+    return new Answer("first", { status: 401 });
+  }
+  const names = [method, method];
+  if (method === "PUT") {
+    return new Answer(names.join("+"), { status: 99 });
+  }
+  const answer = await HERE.run(names, () => made("b"));
+  return new Answer(`${answer.body}!`, { status: 201 });
+}
+
+async function thrown(method: string): Promise<Answer> {
+  const held = [method];
+  if (method !== "GET") {
+    throw new Error(`not ${held.join()}`);
+  }
+  const answer = await HERE.run("y", () => made("c"));
+  return new Answer(answer.body, { status: 202 });
+}
+
+async function around(method: string): Promise<Answer> {
+  const log = [method];
+  try {
+    if (method === "POST") {
+      return new Answer(log.join(), { status: 403 });
+    }
+    const answer = await HERE.run("z", () => made("d"));
+    return new Answer(answer.body, { status: method === "PUT" ? 99 : 203 });
+  } finally {
+    log.push("end");
+    console.log(log.join(" "));
+  }
+}
+
+async function looped(method: string): Promise<Answer> {
+  let text = "";
+  for (const part of [method, "2", "3"]) {
+    if (part === "POST") {
+      return new Answer([1, 2], { status: 404 });
+    }
+    const answer = await HERE.run(part, () => made("e"));
+    text += answer.body;
+  }
+  return new Answer(text, { status: method === "PUT" ? 99 : 204 });
+}
+
+async function asked(name: string, page: (method: string) => Promise<Answer>) {
+  for (const method of ["GET", "POST", "PUT"]) {
+    try {
+      const answer = await catchPanic(() => page(method));
+      console.log(name, method, answer.status, String(answer.body));
+    } catch (e) {
+      console.log(name, method, (e as Error).name, (e as Error).message);
+    }
+  }
+}
+
+async function main() {
+  await asked("early", (m) => early(m));
+  await asked("twoEarly", (m) => twoEarly(m));
+  await asked("thrown", (m) => thrown(m));
+  await asked("around", (m) => around(m));
+  await asked("looped", (m) => looped(m));
+}

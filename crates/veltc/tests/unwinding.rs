@@ -243,7 +243,7 @@ function main() {
 #[test]
 fn a_velt_panic_is_caught_with_every_backend() {
     let dir = test_dir::TestDir::new();
-    for args in [&["run"][..], &["run", "--release"][..]] {
+    for args in EVERY_WAY {
         let out = velt(&dir, MAIN, args);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
@@ -273,7 +273,7 @@ fn a_velt_panic_is_caught_with_every_backend() {
 #[test]
 fn another_languages_exception_passes_the_catch() {
     let dir = test_dir::TestDir::new();
-    for args in [&["run"][..], &["run", "--release"][..]] {
+    for args in EVERY_WAY {
         let out = velt(&dir, FOREIGN, args);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -303,7 +303,7 @@ function main() {
   console.log("caught", m);
 }
 "#;
-    for args in [&["run"][..], &["run", "--release"][..]] {
+    for args in EVERY_WAY {
         let out = velt(&dir, main, args);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -335,7 +335,7 @@ function main() {
   console.log("not reached");
 }
 "#;
-    for args in [&["run"][..], &["run", "--release"][..]] {
+    for args in EVERY_WAY {
         let out = velt(&dir, main, args);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -458,7 +458,12 @@ fn assert_balanced(main: &str, runs: &[&[&str]], want: &str) {
     }
 }
 
-const DEBUG_AND_RELEASE: &[&[&str]] = &[&["run"], &["run", "--release"]];
+/// Built by each backend, and as `velt dev` runs it: its JIT registers the landing pads of its code, but on
+/// Windows.
+const EVERY_WAY: &[&[&str]] = match cfg!(unix) {
+    true => &[&["run"], &["run", "--release"], &["dev", "--host"]],
+    false => &[&["run"], &["run", "--release"]],
+};
 
 #[test]
 fn unwound_frames_drop_what_they_own() {
@@ -466,7 +471,7 @@ fn unwound_frames_drop_what_they_own() {
     for _ in 0..3 {
         want.push_str(OWNING_OUT);
     }
-    assert_balanced(OWNING, DEBUG_AND_RELEASE, &want);
+    assert_balanced(OWNING, EVERY_WAY, &want);
 }
 
 /// A `noalias` param's fields kept in locals (velt_opt noalias.rs) are stored back on the unwind
@@ -577,7 +582,7 @@ function main() {
 #[test]
 fn a_panic_in_a_generator_body_is_caught() {
     let dir = test_dir::TestDir::new();
-    for args in DEBUG_AND_RELEASE {
+    for args in EVERY_WAY {
         let out = velt_counted(&dir, GENERATORS, args);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let why = format!("{args:?}: {:?}: {stderr}", out.status);
@@ -689,7 +694,7 @@ E true
 
 #[test]
 fn pads_on_exit_edges_drop_only_what_the_edge_has_not() {
-    assert_balanced(EXIT_EDGES, DEBUG_AND_RELEASE, EXIT_EDGES_OUT);
+    assert_balanced(EXIT_EDGES, EVERY_WAY, EXIT_EDGES_OUT);
 }
 
 /// A value whose transfer panics (a function value that captured a weak collection, going to
@@ -733,7 +738,7 @@ async function main() {
 
 #[test]
 fn a_value_whose_transfer_panics_is_dropped() {
-    assert_balanced(TRANSFER, DEBUG_AND_RELEASE, "true 7\ntrue 7\n");
+    assert_balanced(TRANSFER, EVERY_WAY, "true 7\ntrue 7\n");
 }
 
 /// A resource whose own `clone()` makes a copy holding a function value that captured a weak
@@ -839,12 +844,12 @@ async function main() {
 
 #[test]
 fn a_copy_whose_settling_panics_releases_the_original_once() {
-    assert_balanced(SETTLE, DEBUG_AND_RELEASE, "true 5\ntrue 5\n");
+    assert_balanced(SETTLE, EVERY_WAY, "true 5\ntrue 5\n");
 }
 
 #[test]
 fn a_clone_returning_a_stored_object_releases_the_original_once() {
-    assert_balanced(SHARED_CLONE, DEBUG_AND_RELEASE, "true 3\ntrue 3\n");
+    assert_balanced(SHARED_CLONE, EVERY_WAY, "true 3\ntrue 3\n");
 }
 
 /// A drop in a cleanup pad that panics: the second panic aborts instead of unwinding through the
@@ -872,7 +877,7 @@ function main() {
 #[test]
 fn a_panic_during_a_cleanup_aborts() {
     let dir = test_dir::TestDir::new();
-    for args in [&["run"][..], &["run", "--release"][..]] {
+    for args in EVERY_WAY {
         let out = velt(&dir, PANIC_IN_CLEANUP, args);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);

@@ -380,6 +380,10 @@ impl FnLower<'_, '_> {
                 if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
                     return unit();
                 }
+                // A message that names a key known at run time (`r[k][i]`).
+                if one && hir::panic_throws(args) && self.throw_made_type_error(a) {
+                    return unit();
+                }
                 if self.panic_template(a) {
                     return unit();
                 }
@@ -435,13 +439,7 @@ impl FnLower<'_, '_> {
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
-                // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508). A function may have captured the
-                // object that holds it (an arrow in a class field, clone_ring.rs).
-                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
-                    true => self.clone_keeping_identity(v, t),
-                    false => self.clone_value(v, t),
-                };
+                let c = self.copy_value(v, t);
                 self.own_value(c, t)
             }
             (I::KeyOf, [a]) => {
@@ -604,6 +602,7 @@ impl FnLower<'_, '_> {
             }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
+            (I::AnyClassText, [x, which]) => self.any_class_text(x, which, ty),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),
@@ -657,7 +656,7 @@ impl FnLower<'_, '_> {
                 let c = match self.frozen_root(a) {
                     true => {
                         self.note_frozen_copy(a);
-                        self.clone_value(v, t)
+                        self.copy_value(v, t)
                     }
                     false => self.share_value(v, t),
                 };

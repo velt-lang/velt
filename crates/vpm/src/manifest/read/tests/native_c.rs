@@ -410,7 +410,10 @@ fn c_sources_that_are_not_are_errors() {
         let (message, _) = error(&with(&format!(
             "native: {{ {crate_key}, c: {{ x: {{ sources: [\"native/a.c\"] }} }} }}"
         )));
-        assert!(message.contains("was a Rust crate's"), "{message}");
+        assert!(
+            message.contains("is gone: a Rust crate is a C library"),
+            "{message}"
+        );
     }
     let m = "export const pkg: Package = { name: \"@s/p\", version: \"1.0.0\", native: { c: { x: { sources: [\"native/a.c\"] } } } };";
     let (message, _) = error(&format!(

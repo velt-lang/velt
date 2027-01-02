@@ -568,7 +568,7 @@ fn per_use_part(cx: &mut Ctx, e: &Expr, errors: &mut Vec<Diagnostic>) {
 /// evaluated at each use is taken over.
 pub(super) fn kept_by_share(
     cx: &mut Ctx,
-    f: DefId,
+    f: &super::patch::Target,
     param: usize,
     e: &Expr,
     errors: &mut Vec<Diagnostic>,
@@ -577,8 +577,20 @@ pub(super) fn kept_by_share(
     if mc::copied_value(cx, e.ty) || mc::hir_root(cx, e).is_none() {
         return;
     }
-    if shares_param(cx, f, param, &mut FxHashSet::default()) {
+    if target_shares(cx, f, param) {
         per_use_part(cx, e, errors);
+    }
+}
+
+/// Does `f`, or for an interface's method one that implements it, share its borrowed parameter
+/// `param` into what it keeps?
+pub(super) fn target_shares(cx: &Ctx, f: &super::patch::Target, param: usize) -> bool {
+    let shares = |f| shares_param(cx, f, param, &mut FxHashSet::default());
+    match f {
+        super::patch::Target::Fn(f) => shares(*f),
+        super::patch::Target::Iface(i, slot) => {
+            (super::patch::implementing(cx, *i, *slot).into_iter()).any(shares)
+        }
     }
 }
 
@@ -598,7 +610,7 @@ fn shares_param(cx: &Ctx, f: DefId, param: usize, seen: &mut FxHashSet<(DefId, u
     shares || next.into_iter().any(|(g, i)| shares_param(cx, g, i, seen))
 }
 
-/// Calls `on` with each parameter of `f` that its body shares (`None`), or passes on to a borrowed
+/// Calls `on` with each parameter of `f` that its body shares or will (`None`), or passes on to a borrowed
 /// parameter of a function (that and the parameter's index).
 pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<(DefId, usize)>)) {
     // Read in place: `f` may be a finished unit's function (std's, in a check by units).
@@ -615,6 +627,14 @@ pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<
             args,
         } => {
             if let Some(k) = args.first().and_then(param) {
+                on(k, None);
+            }
+        }
+        // Taken over, though the parameter is borrowed (an interface's method says so for all that
+        // implement it): the soft moves make it a share (`super::shares`).
+        E::Local(_, UseMode::Move) => {
+            let borrowed = |k: &usize| def.params[*k].mode == PassMode::Borrow;
+            if let Some(k) = param(x).filter(borrowed) {
                 on(k, None);
             }
         }

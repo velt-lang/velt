@@ -56,7 +56,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 ```
 - **Single file**: `build <file>` writes `./target/velt/<stem>` (`.exe` on Windows) relative to the
   current dir, object file next to it. If the file lives inside a package, its deps are installed
-  first.
+  first. `run <file>` of a file in no package and in another directory than the current one builds
+  in `./target/velt/run-<hash of that directory>/`, so that two files of one name are two programs.
 - **Package mode** (no file argument): finds `package.velt` upward from the cwd, builds its entry,
   output `<pkg>/target/velt/<name>[.exe]`, where `<name>` is the package name's last segment. Library-only packages can't be run.
 - `build --json`: instead of diagnostics on stderr, one JSON document on stdout:
@@ -330,7 +331,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `--format json`: the same documentation as one JSON document, `api.json` in the
   output directory, or the `.json` file `-o` names, or stdout for `-o -`. It is
   `{ schemaVersion, title, modules }`; `schemaVersion` (1) goes up when a field changes meaning
-  or goes away, and fields may be added without it. The fields are in
+  or goes away, and fields may be added without it. A module of the standard library with
+  `internal: true` is a file no program can import (an inner file of a module, or `std/lang`):
+  it is there for the items a public module exports again (`reexportedFrom`) and the links to
+  them, and a page or catalog should not list it. The fields are in
   https://veltlang.com/docs/tooling/cli/ "JSON output"; the docs website renders its API pages,
   search index and std catalog from it.
   `--format types` (with `--std` only): the standard library's TypeScript

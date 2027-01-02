@@ -1,0 +1,7 @@
+many_closures_one_spawn.velt:13:3: error: this `spawn` may run what it is given on another thread, and by its type the value may hold 5 closures that must stay on the task that created them
+many_closures_one_spawn.velt:24:7: this async closure modifies captured `clicks`
+many_closures_one_spawn.velt:29:7: this async closure modifies captured `keys`
+many_closures_one_spawn.velt:34:7: this async closure modifies captured `moves`
+many_closures_one_spawn.velt:39:7: this async closure modifies captured `opened`
+many_closures_one_spawn.velt:44:7: this async closure modifies captured `log`
+= note: where none of them is ever sent, give the value sent here a type that can't hold them: they can stay as they are then

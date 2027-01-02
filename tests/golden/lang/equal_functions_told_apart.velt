@@ -1,0 +1,75 @@
+// Functions and classes whose compiled code is the same: a release program keeps one copy of equal code
+// only where nothing can tell. Two function values are told apart by their addresses, and the cycle
+// collector tells the types of objects apart by the addresses of the code that walks them.
+function triple(x: number): number {
+  return x * 3 + 1;
+}
+function thrice(x: number): number {
+  return x * 3 + 1;
+}
+const arrow = (x: number): number => x * 3 + 1;
+const dart = (x: number): number => x * 3 + 1;
+
+class Left {
+  next: Left | null = null;
+  constructor(public name: string) {}
+  show(): string {
+    return "<" + this.name + ">";
+  }
+}
+class Right {
+  next: Right | null = null;
+  constructor(public name: string) {}
+  show(): string {
+    return "<" + this.name + ">";
+  }
+}
+
+const all: ((x: number) => number)[] = [triple, thrice, arrow, dart];
+for (const f of all) {
+  console.log(all.map((g) => (g === f ? "same" : "other")).join(" "), all.indexOf(f), f(2));
+}
+const seen = new Map<(x: number) => number, string>();
+for (const [i, f] of all.entries()) {
+  seen.set(f, `${seen.size}:${i}`);
+}
+console.log(seen.size, [...seen.values()].join(" "));
+console.log(new Set(all).size);
+
+const loose: any[] = [triple, thrice, arrow, dart, Left, Right];
+for (const f of loose) {
+  console.log(loose.indexOf(f), f.name);
+}
+
+// Rings of both classes, dropped and collected beside each other.
+let length = 0;
+for (let i = 0; i < 20000; i++) {
+  const a = new Left(`l${i}`);
+  a.next = new Left("end");
+  a.next.next = a;
+  const b = new Right(`r${i}`);
+  b.next = new Right("end");
+  b.next.next = b;
+  length += a.show().length + b.show().length;
+}
+console.log(length);
+const mixed: any[] = [new Left("a"), new Right("b")];
+for (const m of mixed) {
+  console.log(m instanceof Left, m instanceof Right, m.constructor.name, m.show());
+}
+
+function failLeft(n: number): number {
+  if (n > 1) throw new RangeError("left");
+  return n;
+}
+function failRight(n: number): number {
+  if (n > 1) throw new RangeError("right");
+  return n;
+}
+for (const f of [failLeft, failRight]) {
+  try {
+    f(2);
+  } catch (e) {
+    console.log((e as Error).stack!.split("\n")[0]);
+  }
+}

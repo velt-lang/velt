@@ -1,0 +1,6 @@
+// A module reached by `import type` alone never runs, nor does one it imports by value: their
+// functions are compiled all the same, with constants made by a spread in them (#6804).
+import type { Size } from "./_import_type_spread_const/types";
+
+const s: Size = { w: 1 };
+console.log(s);

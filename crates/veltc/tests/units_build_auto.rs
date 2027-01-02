@@ -95,8 +95,8 @@ const TASKS: &[(&str, &str)] = &[
     ("await sleep(1);\nconsole.log(JSON.stringify(4));\n", "4"),
 ];
 
-/// Programs with `async` code that load too few modules of std for a first build to expect that the
-/// unit saves what reading it takes. How much of them they use tells the ones after it
+/// Programs with `async` code that load few modules of std: the executor's are what the unit has checked
+/// already, so their first build goes by it. How much of them they use tells the ones after it
 /// (`units_pay.rs`).
 const LITTLE: &[&str] = &[
     "await sleep(1);\nconsole.log(1);\n",
@@ -136,7 +136,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_much_of_std_and_only_ther
     for (k, src) in LITTLE.iter().enumerate() {
         let name = format!("little{k}.velt");
         std::fs::write(tmp.path().join(&name), src).unwrap();
-        assert!(!loads(&["build", &name, "-o", "little"], None), "{src}");
+        assert!(loads(&["build", &name, "-o", "little"], None), "{src}");
     }
     // The root gives no hint of async code. The loaded modules must still tell a first
     // build that the read in the imported file is worth taking std's unit for.

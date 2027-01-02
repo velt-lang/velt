@@ -1,0 +1,50 @@
+// `deepEqual` of two `URL`s, `URLSearchParams` and `Headers`, alone and held in a value, compares what
+// they hold (#7834). Equal ones are equal in Node's `isDeepStrictEqual` too, which also takes two
+// different `URLSearchParams` or `Headers` for equal, as it doesn't see what they hold; `expect` of Jest
+// and Vitest does.
+
+type Page = { url: URL; query: URLSearchParams | null; headers: Headers[] };
+
+function page(url: string, query: string | null, accept: string): Page {
+  return {
+    url: new URL(url),
+    query: query == null ? null : new URLSearchParams(query),
+    headers: [new Headers({ accept, "x-a": "1" })],
+  };
+}
+
+console.log(
+  deepEqual(new URL("http://a.b/"), new URL("http://a.b")),
+  deepEqual(new URL("http://a.b/?x=1"), new URL("http://a.b/?x=2")),
+  deepEqual(new URL("http://a.b/#x"), new URL("http://a.b/")),
+);
+const built = new URLSearchParams("a=1");
+built.append("b", "2");
+console.log(
+  deepEqual(new URLSearchParams("a=1&b=2"), built),
+  deepEqual(new URLSearchParams("a=1&b=2"), new URLSearchParams("b=2&a=1")),
+  deepEqual(new URLSearchParams(), new URLSearchParams("")),
+);
+console.log(
+  deepEqual(
+    new Headers({ A: "1", b: "2" }),
+    new Headers([
+      ["b", "2"],
+      ["a", "1"],
+    ]),
+  ),
+  deepEqual(new Headers({ a: "1" }), new Headers({ a: "2" })),
+  deepEqual(
+    new Headers({ a: "1, 2" }),
+    new Headers([
+      ["a", "1"],
+      ["a", "2"],
+    ]),
+  ),
+);
+const one = page("http://a.b/", "q=1", "*/*");
+console.log(
+  deepEqual(one, page("http://a.b/", "q=1", "*/*")),
+  deepEqual(one, page("http://a.b/", null, "*/*")),
+  deepEqual(one, page("http://a.b/", "q=1", "text/html")),
+);

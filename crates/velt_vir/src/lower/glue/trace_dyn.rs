@@ -12,16 +12,19 @@
 //!   never holds the slot's other use (a value struct's `BitsEq`, in interface tables only).
 //! - **Interface values.** An interface table has no free slot (a value struct's uses them),
 //!   so the glue compares the value's table with those of the implementations the program
-//!   built for a class (`Boxing::iface_traced`), as the trace glue of a function value compares
-//!   drop entries (trace_env.rs), and visits the data pointer, the object, with that class's
-//!   glue. A table that matches none (a boxed value's) is left out: a leak at worst, never a
-//!   free of something live.
+//!   built (`Boxing::iface_traced`), as the trace glue of a function value compares
+//!   drop entries (trace_env.rs). It visits the data pointer of a counted object with that type's
+//!   glue. Any other value (an object literal of methods, an object of a class that nothing shares) is in
+//!   a box of the interface value's own, or is its own: what it refers to is visited as the interface
+//!   value's. Where interface values share such a box it has a count (any_borrowed.rs): with more than one
+//!   the box is visited itself, as a block, so that what it refers to is accounted for once. A table that
+//!   matches none is left out: a leak at worst, never a free of something live.
 
 use velt_sema::hir::{DefId, TyId};
 
 use super::vtable::{VtableKey, SLOT_TRACE};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, FnLower};
+use crate::lower::{cfunc, cint, unit, FnLower, Glue, Work};
 use crate::vir::{self, BinOp, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
@@ -119,9 +122,16 @@ impl FnLower<'_, '_> {
     /// The interface value of interface `iface` at `place`: its object, visited with its class's
     /// glue when its table is one the program built for a class (module docs).
     pub(super) fn trace_iface(&mut self, place: Place, iface: DefId, tv: (vir::Local, vir::Local)) {
-        let cands = self.cx.iface_counted(None, iface);
-        if cands.is_empty() {
+        let mut cands = self.cx.iface_counted(None, iface);
+        let mut boxed = self.cx.iface_boxed(None, iface);
+        boxed.retain(|&(_, c)| self.cx.refers(c));
+        if cands.is_empty() && boxed.is_empty() {
             return;
+        }
+        // By name: a generic implementation has a table for each of its types, whose ids follow the order the
+        // check met them in, which another way to load std changes.
+        for tables in [&mut cands, &mut boxed] {
+            tables.sort_by_cached_key(|&(index, c)| (index, self.cx.type_key(c), c.0));
         }
         let data = self.rvalue_temp(
             Ty::Ptr,
@@ -145,7 +155,50 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(no);
         }
+        for (index, c) in boxed {
+            let want = self.vtable_addr(VtableKey::Impl(index, c));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), want));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            self.trace_iface_box(&place, data.clone(), c, tv, done);
+            self.goto(done);
+            self.switch_to(no);
+        }
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// What the value of the uncounted type `c` refers to, which the interface value at `place` with the data
+    /// pointer `data` holds; on to `done` where others share its box.
+    fn trace_iface_box(
+        &mut self,
+        place: &Place,
+        data: Operand,
+        c: TyId,
+        tv: (vir::Local, vir::Local),
+        done: BlockId,
+    ) {
+        if self.cx.is_class(c) {
+            return self.trace_value(proj(place, Proj::Field(0)), c, tv);
+        }
+        if self.cx.shared_dyn_box(c) {
+            let count = Operand::Copy(self.count_place(data.clone()));
+            let own = Rvalue::Binary(BinOp::Eq, count, cint(1, Ty::U64));
+            let own = self.rvalue_temp(Ty::Bool, own);
+            let (inside, shared) = (self.new_block(), self.new_block());
+            self.branch(own, inside, shared);
+            self.switch_to(shared);
+            // The weak core knows no such block.
+            if !self.cx.weak_graph() {
+                let glue = cfunc(self.cx.func(Work::Glue(Glue::TraceIn, c)));
+                self.call_visit(tv, data.clone(), glue);
+            }
+            self.goto(done);
+            self.switch_to(inside);
+        }
+        let vt = self.cx.ty(c);
+        let held = proj(&self.operand_place(data, Ty::Ptr), Proj::Deref(vt));
+        self.trace_value(held, c, tv);
     }
 }

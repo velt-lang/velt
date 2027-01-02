@@ -9,6 +9,8 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
+use crate::any::Dynamic;
+use crate::body::consume::Synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, ExprKind as H, TyId, TyKind};
 
@@ -139,7 +141,7 @@ impl FnCx<'_, '_> {
         // A record whose values can't be `undefined` takes only defined values.
         let record_defined_only = self
             .record_args(tty)
-            .is_some_and(|(_, v)| !self.cx.ty.nothing_of(v).is_some_and(|n| n.has_undefined()));
+            .is_some_and(|(_, v)| !self.slot_holds_undefined(v));
         let fields = match record {
             true => None,
             false => match self.assign_target_fields(tty, target.span) {
@@ -281,13 +283,16 @@ impl FnCx<'_, '_> {
                     Some(e) => e.clone(),
                     None => read(&tname),
                 };
+                let symbol = match record {
+                    true => self.symbol_held(&key, &tname, span, &mut lets),
+                    false => None,
+                };
                 let place = match record {
                     true => ast::ExprKind::Index {
                         object: Box::new(target_read),
-                        index: Box::new(synth(
-                            ast::ExprKind::Lit(ast::Lit::Str(key.clone())),
-                            span,
-                        )),
+                        index: Box::new(symbol.unwrap_or_else(|| {
+                            synth(ast::ExprKind::Lit(ast::Lit::Str(key.clone())), span)
+                        })),
                         optional: false,
                         more: Vec::new(),
                     },
@@ -515,18 +520,15 @@ impl FnCx<'_, '_> {
         );
         let cond = self.expr(&cond, None, Want::Borrow);
         let tn = self.cx.display(tty);
+        // A symbol's key name without the mark it has (`crate::symbols`).
+        let key = key.trim_start_matches(crate::property_order::SYMBOL_KEY_PREFIX);
         let what = match record {
             true => format!("the key `{key}` of a `{tn}`"),
             false => format!("the field `{key}` of a `{tn}`"),
         };
-        let msg = self.str_lit(
-            &format!(
-                "TypeError: Object.assign copies `undefined` into {what}, which can't hold it"
-            ),
-            span,
-        );
-        let never = self.cx.ty.never;
-        let fail = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
+        let text = format!("Object.assign copies `undefined` into {what}, which can't hold it");
+        let msg = synth(ast::ExprKind::Lit(ast::Lit::Str(text)), span);
+        let fail = self.type_error_fault(msg, span);
         let unit = self.cx.ty.unit;
         let nothing = self.mk(H::Lit(hir::Lit::Unit), unit, span);
         self.mk(
@@ -669,14 +671,42 @@ impl FnCx<'_, '_> {
         let Some(a) = self.cx.adt(*d) else {
             return false;
         };
-        a.fields.iter().find(|f| f.name == key).is_some_and(|f| {
-            f.optional
-                || self
-                    .cx
-                    .ty
-                    .nothing_of(f.ty)
-                    .is_some_and(|n| n.has_undefined())
-        })
+        a.fields
+            .iter()
+            .find(|f| f.name == key)
+            .is_some_and(|f| f.optional || self.slot_holds_undefined(f.ty))
+    }
+
+    /// The symbol of the key name `key` (`crate::symbols`), for a source of the call whose target is
+    /// `tname`: a constant's held in a temporary, or `Symbol.iterator`. `None` for a text.
+    fn symbol_held(
+        &mut self,
+        key: &str,
+        tname: &str,
+        span: Span,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Option<ast::Expr> {
+        crate::property_order::symbol_key(key)?;
+        let syn = Synth::new(span, span.lo as usize);
+        if let Some(known) = key
+            .strip_prefix("[Symbol.")
+            .and_then(|k| k.strip_suffix(']'))
+        {
+            return Some(syn.member(syn.name("Symbol"), known));
+        }
+        let members = self.cx.symbol_members();
+        let (_, def) = members.iter().find(|(name, _)| name == key)?;
+        let symbol = self.cx.ty.intern(TyKind::Symbol);
+        let read = self.mk(H::Global(*def), symbol, span);
+        let held = format!("{tname}:{key}");
+        self.named_temp(&held, read, lets);
+        Some(syn.name(&held))
+    }
+
+    /// Can a place of type `t` hold `undefined`: a `T | undefined`, an `any` or an `unknown`?
+    fn slot_holds_undefined(&self, t: TyId) -> bool {
+        let nothing = self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined());
+        nothing || matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown))
     }
 
     /// The own keys an `Object.assign` source of type `t` gives, each with whether it is an

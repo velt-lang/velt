@@ -1,5 +1,5 @@
-error_cause_assigned_ways_sent.velt:41:5: error: this async closure modifies captured `byPatternN`, so it must stay on the task that created it
-error_cause_assigned_ways_sent.velt:52:5: error: this async closure modifies captured `whereMissingN`, so it must stay on the task that created it
-error_cause_assigned_ways_sent.velt:63:5: error: this async closure modifies captured `ofBaseN`, so it must stay on the task that created it
-error_cause_assigned_ways_sent.velt:74:5: error: this async closure modifies captured `bySuperN`, so it must stay on the task that created it
-error_cause_assigned_ways_sent.velt:85:5: error: this async closure modifies captured `byOverrideN`, so it must stay on the task that created it
+error_cause_assigned_ways_sent.velt:41:5: this async closure modifies captured `byPatternN` (stored in a `Kept`)
+error_cause_assigned_ways_sent.velt:52:5: this async closure modifies captured `whereMissingN` (stored in a `Kept`)
+error_cause_assigned_ways_sent.velt:63:5: this async closure modifies captured `ofBaseN` (stored in a `Kept`)
+error_cause_assigned_ways_sent.velt:74:5: this async closure modifies captured `bySuperN` (stored in a `Kept`)
+error_cause_assigned_ways_sent.velt:85:5: this async closure modifies captured `byOverrideN` (stored in a `Kept`)

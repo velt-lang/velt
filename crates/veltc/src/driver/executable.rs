@@ -44,7 +44,8 @@ pub(super) fn build_on_current_thread(
                     .collect::<Vec<_>>();
                 (held, objects)
             })
-            .filter(|(_, objects)| objects.iter().all(|o| o.is_file()));
+            // (Std's were compared with the stamp.)
+            .filter(|(held, objects)| objects[..held.objects].iter().all(|o| o.is_file()));
         if objects.is_none() {
             known = stamp::known(&stamp_path);
             // A build that fails half-way must not leave a stamp of the old one.
@@ -57,6 +58,8 @@ pub(super) fn build_on_current_thread(
         sess.record("stamp", t);
         (key, paths, stamp_path, objects)
     });
+    // Before a linker, a compile, or `velt run`'s program.
+    crate::small_pages::end();
     // A build that writes the executable without a stamp (`VELT_BUILD_STAMP=off`, `--report`)
     // leaves no stamp of an earlier one beside it.
     if stamped.is_none() && opts.emit == Emit::Exe {
@@ -101,7 +104,7 @@ pub(super) fn build_on_current_thread(
     // for a program that reaches nothing).
     let reaches = match sess.reaches.take() {
         Some(reaches) => reaches,
-        None => outside::reaches(&program),
+        None => outside::reaches(&program, &sess.prebuilt),
     };
     let backend = Backend::of_build(opts);
     let required = backend
