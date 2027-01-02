@@ -43,12 +43,16 @@ fn creates_null(callee: &ast::Expr, args: &[ast::Expr]) -> bool {
         && matches!(arg.kind, E::Lit(Lit::Null))
 }
 
-/// Does `e` read a `constructor` property (`x.constructor`)? Only then does the prelude's
+/// Does `e` read a `constructor` property (`x.constructor`, `x["constructor"]`)? Only then does the
+/// prelude's
 /// `anyConstructor` hold the dispatch over the program's classes, whose objects are module
 /// state (`body::expr::ctor_objects`); other programs get none of it.
 fn reads_constructor(e: &ast::Expr) -> bool {
     match &e.kind {
         E::Member { prop, .. } => prop.name == "constructor",
+        E::Index { index, .. } => {
+            matches!(&index.kind, E::Lit(Lit::Str(k)) if k.as_str() == "constructor")
+        }
         // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
         E::New { class, .. } => {
             matches!(&class.kind, K::Named { path, .. }
@@ -70,7 +74,9 @@ impl<'a> Visit<'a> for Scan<'a> {
     fn expr(&mut self, e: &'a ast::Expr) {
         self.unions.expr(e);
         match &e.kind {
-            E::Member { .. } | E::New { .. } => self.ctor_reads |= reads_constructor(e),
+            E::Member { .. } | E::Index { .. } | E::New { .. } => {
+                self.ctor_reads |= reads_constructor(e)
+            }
             E::Call { callee, args, .. } => {
                 self.null_proto |= creates_null(callee, args);
                 self.accessors |= crate::defined_accessors::defines_accessor(e);
