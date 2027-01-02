@@ -42,6 +42,16 @@ pub(crate) fn is_pinned(symbol: &str) -> bool {
         || PINNED_PREFIXES.iter().any(|p| base.starts_with(p))
 }
 
+/// The step of the async function with this symbol, if it is one.
+pub(super) fn step_of(symbol: &str) -> String {
+    format!("{symbol}$poll")
+}
+
+/// Is `symbol` that of the step of the function `of`?
+pub(super) fn is_step_of(symbol: &str, of: &str) -> bool {
+    symbol.strip_prefix(of) == Some("$poll")
+}
+
 /// Is the key ambiguous (a repeated symbol renamed with `$dup<n>`)?
 pub(crate) fn is_ambiguous(symbol: &str) -> bool {
     symbol.contains(DUPLICATE)
@@ -92,6 +102,25 @@ pub(crate) fn within(symbol: &str) -> &str {
     made.map_or(symbol, |at| &symbol[at + 1..])
 }
 
+/// Is `symbol` a function of std's, or one the compiler made for a function or a type of std's or for a built-in
+/// type? Not for a type of the program's own, or one that names it: values made before an edit of such a type
+/// are of the old one, which the user is to see as a restart.
+pub(crate) fn is_of_std(symbol: &str) -> bool {
+    let of = within(symbol);
+    if of.starts_with("_V3std") {
+        return true;
+    }
+    glue_type(of).is_some_and(|ty| !names_own(&display_type(ty)))
+}
+
+/// Does the type `shown` name one of the program's own? An object type spelled out is (std's few are taken for
+/// one), and so is a text that was cut.
+fn names_own(shown: &str) -> bool {
+    let word = |c: char| !(c.is_alphanumeric() || "_/:.$-".contains(c));
+    let own = |name: &str| name.contains("::") && !name.starts_with("std/");
+    shown.contains(['{', '~']) || shown.split(word).any(own)
+}
+
 /// The readable name of a type [`glue_type`] gives.
 pub(crate) fn display_type(ty: &str) -> String {
     let symbol = format!("_V{ty}");
@@ -139,6 +168,38 @@ pub(super) fn reaches_new_pinned(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_made_for_a_type_of_std_s_is_told_from_the_program_s_own() {
+        let glue = |ty: &str| {
+            let coded: String = (ty.chars())
+                .map(|c| match c.is_ascii_alphanumeric() {
+                    true => c.to_string(),
+                    false => format!("_{:02x}", c as u32),
+                })
+                .collect();
+            format!("_Gobjclone_{}{coded}", coded.len())
+        };
+        for ty in [
+            "std/prelude/errors::Error",
+            "std/prelude/map::Map<f64, bool>",
+            "fn() => string throws never",
+            "(f64 | string)[]",
+        ] {
+            assert!(is_of_std(&glue(ty)), "{ty}");
+        }
+        for ty in [
+            "main::Point",
+            "std/prelude/map::Map<string, state/cart::Item>",
+            "{ a: f64; b: string }",
+            "Option<shop::Item>[]",
+        ] {
+            assert!(!is_of_std(&glue(ty)), "{ty}");
+        }
+        assert!(is_of_std("_V3stdP7preludeN4sort"));
+        assert!(!is_of_std("_V4mainN4made"));
+        assert!(!is_of_std("_Gthunk_env__V4mainN17_7bclosure_230_7d"));
+    }
 
     #[test]
     fn roles_from_symbols() {
