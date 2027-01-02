@@ -273,6 +273,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("module_state::check_locked_access", || {
         kept_rules::check_locked_access(cx)
     });
+    kept_consts::say_lost(cx);
 }
 
 /// The passes that look at one body at a time, each at what the one before left (`crate::kept_block`).

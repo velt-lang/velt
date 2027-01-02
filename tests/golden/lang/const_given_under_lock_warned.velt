@@ -1,6 +1,7 @@
 // A module constant given to a function that keeps it, in a program that reads it under a lock: it
 // can't be module state there, so it is made again at each use, and a change through the one given on
-// is lost (Node prints 2). That is said as a warning. Nothing is said of one that no code changes.
+// is lost (Node prints 2). That is said as a warning, of a change in an object it holds and of one made
+// through a part that is given on too. Nothing is said of one that no code changes.
 type State = { count: number };
 type Options = { step: number };
 
@@ -24,10 +25,28 @@ class Steps {
   }
 }
 
+type Settings = { title: string; inner: State };
+
+class Panel {
+  settings: Settings;
+
+  constructor(settings: Settings) {
+    this.settings = settings;
+  }
+
+  hit(): void {
+    this.settings.inner.count++;
+  }
+}
+
 const config: State = { count: 0 };
 const service = new Service(config);
 const options: Options = { step: 3 };
 const steps = new Steps(options);
+const settings: Settings = { title: "a", inner: { count: 0 } };
+const panel = new Panel(settings);
+const both = { a: { count: 0 }, b: { count: 0 } };
+const part = new Service(both.a);
 const lock = new RwLock({ n: 1 });
 
 function main(): void {
@@ -37,5 +56,9 @@ function main(): void {
     lock.read((v) => v.n + options.step),
     steps.options.step,
   );
+  panel.hit();
+  part.hit();
+  console.log(lock.read((v) => v.n + settings.inner.count));
+  console.log(lock.read((v) => v.n + both.a.count));
 }
 main();

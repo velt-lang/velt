@@ -1,3 +1,9 @@
-const_given_under_lock_warned.velt:28:17: warning: a change through the `config` given on here is lost for the rest of the program
+const_given_under_lock_warned.velt:43:17: warning: a change through the `config` given on here is lost for the rest of the program
 `config` is a module constant that code under a lock reads, so each use makes it anew, and what is given on is an object of its own
 read what the lock's callback needs of `config` before it, or make both in `main`
+const_given_under_lock_warned.velt:47:15: warning: a change through the `settings` given on here is lost for the rest of the program
+`settings` is a module constant that code under a lock reads, so each use makes it anew, and what is given on is an object of its own
+read what the lock's callback needs of `settings` before it, or make both in `main`
+const_given_under_lock_warned.velt:49:14: warning: a change through the `both` given on here is lost for the rest of the program
+`both` is a module constant that code under a lock reads, so each use makes it anew, and what is given on is an object of its own
+read what the lock's callback needs of `both` before it, or make both in `main`
