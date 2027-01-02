@@ -1,0 +1,9 @@
+:18:27: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:19:27: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:20:27: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:24:27: warning: this call runs on the thread of the task that spawns it: its `Promise<any>` is given as another promise, which waits for it there
+:31:28: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:31:37: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:32:34: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:32:43: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it
+:33:27: warning: this call runs on the thread of the task that spawns it: its promise comes out of an `any`, so it has started before `spawn` gets it

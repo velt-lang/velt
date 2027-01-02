@@ -1,0 +1,35 @@
+// A call of an `any` starts its promise before `spawn` gets it, on the caller's task: velt says so at the
+// call, as where a cast makes another promise of its `Promise<any>`. It says nothing where the function has a type or the call is in the spawned task's own body.
+async function job(n: number): Promise<number> {
+  await Promise.resolve();
+  return n * 2;
+}
+function loose(n: number): any {
+  return job(n);
+}
+async function wide(n: number): Promise<any> {
+  return await job(n);
+}
+const f: any = job;
+const o: Record<string, any> = { job };
+const typed: (n: number) => Promise<number> = job;
+
+async function main() {
+  console.log(await spawn(f(1) as Promise<number>));
+  console.log(await spawn(o.job(2) as Promise<number>));
+  console.log(await spawn(loose(3) as Promise<number>));
+  console.log(await spawn(typed(4)));
+  console.log(await spawn(job(f.length)));
+  console.log(await spawn(async () => (await f(6)) as number));
+  console.log(await spawn(wide(8) as Promise<number>));
+  console.log(await (spawn(wide(9)) as Promise<number>));
+  const started = f(7) as Promise<number>;
+  console.log(await spawn(started));
+  const held = f(10);
+  console.log(await spawn(held as Promise<number>));
+  const no = process.argv.length > 99;
+  console.log(await spawn((f(11) ?? f(12)) as Promise<number>));
+  console.log(await spawn((no && f(13) || f(14)) as Promise<number>));
+  console.log(await spawn(f(15).then((n: number) => n + 1) as Promise<number>));
+}
+await main();
