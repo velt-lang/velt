@@ -121,6 +121,12 @@ impl Summaries {
         if is_place(&args[a]) && outer_mode(&args[a]) == Some(UseMode::BorrowMut) {
             return true;
         }
+        // (The library changes its receiver; what else it gets it only stores, as `splice` does.)
+        if let Callee::Def(g, _) = callee {
+            if a > 0 && cx.scopes[cx.fn_info(*g).module].is_std {
+                return false;
+            }
+        }
         let takes = |g: DefId, p: usize| match (cx.raised_modes_of(g), cx.defs.get(g.0 as usize)) {
             (Some(modes), _) => modes.get(p) == Some(&PassMode::BorrowMut),
             (None, Some(Some(Def::Fn(f)))) => {
