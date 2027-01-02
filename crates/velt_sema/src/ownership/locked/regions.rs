@@ -62,6 +62,8 @@ pub(super) struct Regions {
     /// (`super::given`).
     pub(super) closures: FxHashMap<Span, Vec<DefId>>,
     pub(super) results: FxHashMap<DefId, Rc<Vec<Expr>>>,
+    /// What the closures among the bodies throw (`super::stores`).
+    pub(super) thrown: FxHashMap<DefId, Rc<Vec<Expr>>>,
     pub(super) calls_followed: std::cell::Cell<u32>,
     /// The callback's captures: its capture local → the captured variable (in the function
     /// making the callback).
@@ -115,12 +117,13 @@ pub(super) struct Regions {
     pub(super) some_given: bool,
     /// Of each closure among the bodies: may its call make a promise from what it captured (`super::kept`)?
     pub(super) promise_makers: FxHashMap<DefId, bool>,
-    /// Where calls put a part of an object of the callback's own, which the variable may reach, outside as itself
-    /// ([`LEFT`]), and the loops of the bodies.
-    pub(super) left_at: FxHashMap<Key, Vec<(DefId, Span)>>,
-    pub(super) loops: Vec<Span>,
     /// The variables declared as an object that a call made and stored into the locked value (`super::made`).
     pub(super) given_back: FxHashSet<Key>,
+    /// What went into the locked value, what calls put outside as it is, and what the bodies say of their objects, once
+    /// that is asked (`super::stores`).
+    pub(super) went_in: Vec<super::stores::Went>,
+    pub(super) went_out: Vec<super::stores::Went>,
+    pub(super) origins: Option<Rc<super::stores::Origins>>,
     /// Captured variables stored into what may be of the locked value or a part of what the callback made
     /// ([`MIXED`]), or through a call that hands them back (`super::handed_back`), with where.
     pub(super) mixed: Vec<(LocalId, Span, Stored)>,
@@ -145,6 +148,7 @@ impl Regions {
             named: FxHashMap::default(),
             closures: FxHashMap::default(),
             results: FxHashMap::default(),
+            thrown: FxHashMap::default(),
             calls_followed: Default::default(),
             callback_captures: FxHashMap::default(),
             callback: c,
@@ -167,9 +171,10 @@ impl Regions {
             both: vec![],
             some_given: false,
             promise_makers: FxHashMap::default(),
-            left_at: FxHashMap::default(),
-            loops: vec![],
             given_back: FxHashSet::default(),
+            went_in: vec![],
+            went_out: vec![],
+            origins: None,
             mixed: vec![],
             outed: vec![],
             inbound: vec![],

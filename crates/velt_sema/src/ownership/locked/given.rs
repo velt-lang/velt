@@ -22,9 +22,18 @@ const MAX_DEPTH: u32 = 6;
 const MAX_CALLS: u32 = 200;
 
 impl Regions {
-    /// Notes what the closures among `bodies` return. Not a generator's: what it yields is in what it gives.
+    /// Notes what the closures among `bodies` return and throw. Not a generator's: what it yields is in what it gives.
     pub(super) fn note_results(&mut self, bodies: &[(DefId, FnDef)]) {
         for (d, f) in bodies {
+            let mut thrown = vec![];
+            visit_ref::exprs(&f.body.block, &mut |e| {
+                if let E::Throw(x) = &e.kind {
+                    thrown.push((**x).clone());
+                }
+            });
+            if !thrown.is_empty() {
+                self.thrown.insert(*d, thrown.into());
+            }
             if !f.is_generator && !f.is_async {
                 self.results.insert(*d, super::results(f).into());
             }
@@ -40,13 +49,11 @@ impl Regions {
             closures: vec![],
             called: vec![],
             named: vec![],
-            loops: vec![],
         };
         for (d, f) in bodies {
             uses.body = *d;
             visit_ref::block(&f.body.block, &mut uses);
         }
-        self.loops = std::mem::take(&mut uses.loops);
         let mut named: FxHashMap<Key, usize> = FxHashMap::default();
         for k in &uses.named {
             *named.entry(self.key(*k)).or_default() += 1;
@@ -217,14 +224,10 @@ struct Uses {
     /// Where one is called, and where one is named, in a call too.
     called: Vec<(Key, Span)>,
     named: Vec<Key>,
-    loops: Vec<Span>,
 }
 
 impl Visit for Uses {
     fn stmt(&mut self, s: &Stmt) {
-        if let S::While { .. } | S::ForOf { .. } = &s.kind {
-            self.loops.push(s.span);
-        }
         if let S::Let {
             local,
             init: Some(init),

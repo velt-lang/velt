@@ -8,6 +8,7 @@ use super::super::later::Stored;
 use super::super::links::{link_of, sources, Link};
 use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, LEFT, MIXED, MOVED, OUT};
 use super::super::summary::Summaries;
+use super::proved::{Origins, Went};
 use super::{holds_shared, is_handle, unshared, Stores};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
@@ -23,6 +24,9 @@ pub(in super::super) fn grow(
 ) {
     loop {
         r.changed = false;
+        if r.some_given && r.origins.is_none() {
+            r.origins = Some(Origins::of(cx, r, s, bodies).into());
+        }
         for (d, f) in bodies.iter_mut() {
             super::visit(cx, r, s, *d, f, false);
         }
@@ -59,17 +63,40 @@ impl Stores<'_, '_, '_, '_> {
         self.r.links.part_of(self.r.key((self.def, l)), home)
     }
 
-    /// Does a store into `place`, which reaches `dest`, put something that is in the locked value too into the
+    pub(super) fn callee_name(&self, callee: &Callee) -> Option<String> {
+        match callee {
+            Callee::Def(g, _) => crate::ownership::locked::short_name(self.cx, *g),
+            _ => None,
+        }
+    }
+
+    /// Does a store into `place`, which reaches `dest`, put something that may be in the locked value too into the
     /// outside state ([`GIVEN`])?
-    pub(super) fn given_goes_out(&self, place: &Expr, itself: bool, (dest, b): (u8, u8)) -> bool {
+    pub(super) fn may_go_out(&self, place: &Expr, itself: bool, (dest, b): (u8, u8)) -> bool {
         let both = b & GIVEN != 0 && dest & OUT != 0 && self.r.read.is_none();
         both && self.is_of(place, itself, OUT)
     }
 
-    /// Does a store of `value` into `place`, which reaches `dest`, put something into the locked value that an earlier
-    /// call may have put outside as it is ([`LEFT`])?
+    /// Does a store of `value` into `place`, which reaches `dest`, put something that surely is in the locked value too
+    /// into the outside state ([`GIVEN`])?
+    pub(super) fn given_goes_out(
+        &self,
+        place: &Expr,
+        itself: bool,
+        value: &Expr,
+        (dest, b): (u8, u8),
+    ) -> bool {
+        self.may_go_out(place, itself, (dest, b)) && {
+            let at = (self.def, value.clone());
+            let of = self.r.origins.as_ref();
+            of.is_some_and(|o| o.shares(self.r, &self.r.went_in, &at))
+        }
+    }
+
+    /// Does a store of `value` into `place`, which reaches `dest`, put something into the locked value that a call
+    /// surely put outside as it is ([`LEFT`])?
     pub(super) fn left_comes_in(
-        &mut self,
+        &self,
         place: &Expr,
         itself: bool,
         value: &Expr,
@@ -79,28 +106,34 @@ impl Stores<'_, '_, '_, '_> {
         if b & LEFT == 0 || dest & inside == 0 || self.r.read.is_some() {
             return false;
         }
-        let held = self.own_reached(value);
-        let within = |s: &Span, o: &Span| o.lo <= s.lo && s.hi <= o.hi;
-        let at = value.span;
-        let mut left = held.iter().filter_map(|k| self.r.left_at.get(k)).flatten();
-        let after = left.any(|(d, s)| {
-            let again = |l: &Span| within(s, l) && within(&at, l);
-            *d != self.def || s.lo <= at.lo || self.r.loops.iter().any(again)
-        });
-        after && self.is_of(place, itself, inside)
+        let at = (self.def, value.clone());
+        let of = self.r.origins.as_ref();
+        of.is_some_and(|o| o.holds_left(self.r, &self.r.went_out, &at))
+            && self.is_of(place, itself, inside)
     }
 
-    /// The call at `at` puts a part of `value`, an object of the callback's own, outside, and gets it as it is.
-    pub(super) fn leaves(&mut self, value: &Expr, at: Span) {
+    /// A call puts a part of `value`, an object of the callback's own, outside, and gets it as it is.
+    pub(super) fn leaves(&mut self, value: &Expr) {
         for k in self.own_reached(value) {
             self.r.some_given = true;
             self.r.add(k.0, k.1, LEFT);
-            let spans = self.r.left_at.entry(k).or_default();
-            if !spans.contains(&(self.def, at)) {
-                spans.push((self.def, at));
-                self.r.changed = true;
-            }
         }
+        self.went(value, true, |r| &mut r.went_out);
+    }
+
+    /// Notes that `value` went somewhere.
+    fn went(&mut self, value: &Expr, whole: bool, to: fn(&mut Regions) -> &mut Vec<Went>) {
+        let d = self.def;
+        let all = to(self.r);
+        if all
+            .iter()
+            .any(|w| w.value.0 == d && w.value.1.span == value.span)
+        {
+            return;
+        }
+        let value = (d, value.clone());
+        all.push(Went { value, whole });
+        self.r.changed = true;
     }
 
     /// The variables that are no homes among those that `value` may be, be a part of or hold, and that those may be in.
@@ -154,9 +187,14 @@ impl Stores<'_, '_, '_, '_> {
                 let (Some(a), Some(b)) = (args.get(i), args.get(j)) else {
                     continue;
                 };
+                // Or outside it: that goes into the value as a copy ([`LEFT`]).
+                if bits[i] & OUT != 0 && self.r.read.is_none() && self.is_of(a, true, OUT) {
+                    self.leaves(b);
+                }
                 if bits[i] & inside == 0 || !self.is_of(a, true, inside) {
                     continue;
                 }
+                self.went(b, false, |r| &mut r.went_in);
                 for l in self.sources(b) {
                     if !self.r.is_home(self.def, l) {
                         self.r.some_given = true;
@@ -181,6 +219,7 @@ impl Stores<'_, '_, '_, '_> {
             self.r.some_given = true;
             self.r.add(k.0, k.1, GIVEN);
         }
+        self.went(value, true, |r| &mut r.went_in);
     }
 
     /// Is `place` an object that a call made, stored into the locked value and gave back, or a part of it?
@@ -236,7 +275,13 @@ impl Stores<'_, '_, '_, '_> {
 
     /// The variables that `e`, in body `d`, may be, be a part of or hold: those of a closure that gives it too.
     /// `seen`: the closures looked at.
-    fn held_by(&mut self, d: DefId, e: &Expr, seen: &mut Vec<DefId>, out: &mut Vec<Key>) {
+    pub(super) fn held_by(
+        &mut self,
+        d: DefId,
+        e: &Expr,
+        seen: &mut Vec<DefId>,
+        out: &mut Vec<Key>,
+    ) {
         let mut of = vec![];
         {
             let r = &*self.r;

@@ -215,11 +215,21 @@ pub(super) fn stored(e: &Expr) -> &Expr {
 pub(super) struct Ways {
     /// The branches, each with the whole it is one of.
     branches: Vec<(Span, Span)>,
-    loops: Vec<Span>,
+    pub(super) loops: Vec<Span>,
     /// Where the body, or a turn of a loop, ends.
     exits: Vec<Span>,
     /// The locals given another value.
     assigned: Vec<LocalId>,
+}
+
+fn panics(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Panic),
+            ..
+        }
+    )
 }
 
 fn within(s: Span, o: Span) -> bool {
@@ -247,6 +257,22 @@ impl Ways {
     /// Is `e` in branch `x` itself, not in one of its branches?
     fn level(&self, e: Span, x: Span) -> bool {
         !(self.branches.iter()).any(|(y, _)| *y != x && within(*y, x) && within(e, *y))
+    }
+
+    /// Does `a` run whenever `b` does (but for the loops `but`), before or after it?
+    pub(super) fn leads(&self, a: Span, b: Span, but: &[Span]) -> bool {
+        let (all, turns) = (self.branches.iter().map(|x| &x.0), self.loops.iter());
+        let round = all.chain(turns.filter(|l| !but.contains(l)));
+        let mut round = round.filter(|s| within(a, **s));
+        let out = |e: &Span| a.lo >= b.hi && e.lo >= b.hi && e.hi <= a.lo;
+        round.all(|s| within(b, *s)) && !self.exits.iter().any(out)
+    }
+
+    /// Does `a` run whenever the body does?
+    pub(super) fn always(&self, a: Span) -> bool {
+        let round = self.branches.iter().map(|x| &x.0).chain(&self.loops);
+        let out = |e: &Span| e.hi <= a.lo;
+        !round.into_iter().any(|s| within(a, *s)) && !self.exits.iter().any(out)
     }
 
     /// Do `a` and `b` run together: in the same branches and loops, with no way out between them?
@@ -284,6 +310,8 @@ impl Visit for Ways {
                 self.branches.push((then.span, e.span));
                 self.branches.push((els.span, e.span));
             }
+            // (`x!`: the one arm runs, or nothing after it does.)
+            E::Match { arms, .. } if arms.iter().filter(|a| !panics(&a.body)).count() < 2 => {}
             E::Match { arms, .. } => {
                 let arms = arms.iter().map(|a| (a.body.span, e.span));
                 self.branches.extend(arms);

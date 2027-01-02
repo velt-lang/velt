@@ -12,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
+pub(super) use self::proved::{Origins, Went};
 use super::flows::call_flows;
 use super::handles::is_handle;
 use super::links::{link_of, Link};
@@ -30,6 +31,7 @@ use crate::visit::{self, VisitMut};
 
 mod in_read;
 mod into;
+mod proved;
 mod twice;
 pub(super) use into::grow;
 
@@ -155,7 +157,7 @@ impl Stores<'_, '_, '_, '_> {
             self.note_order(root, value, (dest, b), true);
         }
         let goes_out = !rebind
-            && (self.given_goes_out(place, true, (dest, b))
+            && (self.given_goes_out(place, true, value, (dest, b))
                 || self.left_comes_in(place, true, value, (dest, b)));
         self.into_given = self.is_given_back(place);
         if !goes_out && (rebind || own || dest == 0 || !crosses(dest, b)) {
@@ -195,13 +197,6 @@ impl Stores<'_, '_, '_, '_> {
             if let Err(kind) = self.transfer_owned(value, dest) {
                 self.unfixable.push(Unfixable { span, kind });
             }
-        }
-    }
-
-    fn callee_name(&self, callee: &Callee) -> Option<String> {
-        match callee {
-            Callee::Def(g, _) => crate::ownership::locked::short_name(self.cx, *g),
-            _ => None,
         }
     }
 
@@ -264,8 +259,8 @@ impl Stores<'_, '_, '_, '_> {
         // objects (velt_vir call.rs `changes_captured`): what may be the value's goes in as a
         // copy, whether or not the method stores it.
         let mut flows = flows;
-        // The flows that store (the others give the method a copy it only reads).
-        let stores = flows.len();
+        let stores = flows.len(); // (The others give the method a copy it only reads.)
+
         // A constructor's `this` is the object its `new` makes, not one of the caller's.
         let made = (self.s.dispatch.ctor(span))
             .is_some_and(|c| matches!(callee, Callee::Def(g, _) if *g == c.0));
@@ -314,21 +309,23 @@ impl Stores<'_, '_, '_, '_> {
             };
             let own_new = own && b.is_some_and(|b| self.r.is_own_new(self.def, &args[b]));
             let sides = (dest, bits[a]);
-            let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, sides));
+            let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, &args[a], sides));
             let comes_in = b.is_some_and(|b| self.left_comes_in(&args[b], own, &args[a], sides));
             let across = !own_new && crosses(dest, bits[a]);
             // What only holds new objects of both sides, or puts only what it makes there, is changed by the call and
             // can't be passed as a copy: its parts are copied where they go into the value.
-            let stays = (!across || b.is_some_and(|b| self.s.only_made(callee, span, (a, b))))
-                && (across || goes_out || comes_in)
+            let may = b.is_some_and(|b| self.may_go_out(&args[b], own, sides));
+            let changes = (across || may || comes_in)
+                && (!across || b.is_some_and(|b| self.s.only_made(callee, span, (a, b))))
                 && self.s.changes_arg(self.cx, (callee, span), args, a);
+            let stays = changes && (across || goes_out || comes_in);
             if stays && self.rewrite && comes_in && done.insert(a) {
                 let name = self.callee_name(callee);
                 self.r.both.push((span, name, args[a].span, false));
             }
-            if stays && !self.rewrite && dest & OUT != 0 {
+            if changes && !self.rewrite && dest & OUT != 0 {
                 let value = args[a].clone();
-                self.leaves(&value, span);
+                self.leaves(&value);
             }
             let cross = !stays && (goes_out || comes_in || across);
             self.into_given = b.is_some_and(|b| self.is_given_back(&args[b]));

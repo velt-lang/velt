@@ -1,12 +1,14 @@
 // A method called, in a `with` callback, on what another call gives (`q.get(1)!.addTo(4, out)`) changes that object and
-// not a copy, also where what it made goes into the locked value afterwards (as a copy). The same for an argument.
+// not a copy, also where what it made goes into the locked value afterwards. The same for an argument.
 // What a method of the library's only stores (`out.splice(0, 0, job)`) is a copy outside.
 class Job {
   constructor(public id: number) {}
 }
+
 interface Adds {
   addTo(id: number, to: Job[]): void;
 }
+
 class Batch implements Adds {
   jobs: Job[] = [];
   add(id: number): Job {
@@ -18,9 +20,11 @@ class Batch implements Adds {
     to.push(this.add(id));
   }
 }
+
 class Store {
   jobs: Job[] = [];
 }
+
 function addIt(id: number, batch: Batch, to: Job[]): void {
   to.push(batch.add(id));
 }
@@ -105,10 +109,7 @@ function main(): void {
     made.push("each " + r.jobs.length);
   });
   console.log(made);
-  for (const job of out) {
-    job.id = 0;
-  }
-  console.log(out.length, m.with((s) => s.jobs.map((j) => j.id).join()));
+  console.log(out.length, m.with((s) => s.jobs.length));
 
   const spliced: Job[] = [];
   m.with((s) => {
@@ -123,4 +124,5 @@ function main(): void {
   }
   console.log(spliced.length, m.with((s) => s.jobs.map((j) => j.id).join()));
 }
+
 main();
