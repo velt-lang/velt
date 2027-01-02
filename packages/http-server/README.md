@@ -15,8 +15,8 @@ another number after an `await` in a handler, and what a program keeps for each 
 or an `Atomic`. (All requests of an HTTP/2 connection are on its one task, and move together.) A
 program with module state (a module-level `let`, or a module constant computed at startup) spreads
 its connections too, but its handlers that touch module state take the process-wide lock that
-guards it for each poll, so they wait for each other on it; pass such state to the handler as a
-captured value to use every core. The
+guards it for each poll, so they wait for each other on it; put what the handlers only read in
+`shared(...)`, and what they change in `shared(new Mutex(...))`, to use every core. The
 properties a program gives a function through `any` are module state too. A listening server keeps
 the process alive after `main` returns, like Node, until `server.close()`; dropping the
 `HttpServer` value does not stop it. A `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
@@ -80,6 +80,10 @@ key that does not parse) throws `IoError`.
 - A handler returns a `Response` or a promise of one, as in Deno and Bun: an arrow or any
   function value, sync or `async` (`serve({ port: 8080 }, handle)`), and may take only `req`.
   `E` is what its promise rejects with, `F` what it throws.
+- What is made once and only read (a table, files kept in memory) goes in `shared(...)`:
+  `const files = shared(new Files())`, a module constant or a variable the handler captures.
+  Every request reads that one object. A plain object that the handler captures is copied for every
+  request, with all it holds.
 - Handlers run on several threads at once, each request with its own copy of what the handler
   captured, so a handler (and the callbacks it reaches) must not change a variable it captured:
   `(req) => { count++; … }` is a compile error at the `serve` call, with the `shared(...)` fix,
