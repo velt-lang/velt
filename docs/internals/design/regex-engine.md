@@ -152,6 +152,8 @@ compiler of patterns, and what they give can't differ from what the module would
 - The patterns of live code go to the program in one call, a few milliseconds a build. It gives the `Program` of
   each as text (`image_write.velt`), or what is wrong with it, all of them one string of the module
   (`regexImages()`, a constant of the lowering).
+- Where they are together more than 256,000 characters, as large counts make them (`[a-z]{0,10000}`), the module
+  compiles its patterns itself: it would be larger to send with them (veltc `driver/regex_images.rs`).
 - `regexOpen` reads the program of its pattern from there (`image_read.velt`) in place of compiling it. What
   runs after that is the same.
 - The first such build on a machine builds the program, in about a second, unless `velt cache warm --all` has: the

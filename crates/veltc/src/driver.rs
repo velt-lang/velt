@@ -327,6 +327,8 @@ pub struct Session {
     pub generator_build: bool,
     /// The build has the program's regular expressions compiled ([`regex_images`]).
     pub regex_images: bool,
+    /// What they were compiled to, until the lowering has it.
+    pub(crate) patterns_made: Option<String>,
     /// Run no source generator: what would need one is an error ([`BuildOptions::no_generators`]).
     pub no_generators: bool,
     /// The errors source generators gave (also in `diagnostics`): what they reported, and their
@@ -476,6 +478,11 @@ fn compile_to_vir_linking(
     if let Some(rounds) = rounds {
         rounds.note(sess, opts, true);
     }
+    if !regex_images::make(sess, &checked)? {
+        let why = "its regular expressions are larger compiled than what compiles them";
+        sess.regex_images = false;
+        return units_lowering::whole_again(sess, opts, dest, &whole, before, why);
+    }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {
@@ -496,7 +503,10 @@ fn lower_checked(
 ) -> Result<vir::Program, BuildError> {
     warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
-    let patterns_made = regex_images::of(sess, &checked)?;
+    let patterns_made = match sess.patterns_made.take() {
+        Some(made) => Some(made),
+        None => regex_images::of(sess, &checked)?,
+    };
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();

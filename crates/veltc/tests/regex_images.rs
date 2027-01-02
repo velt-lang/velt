@@ -27,6 +27,8 @@ const re = new RegExp("^gr[ae]y|cat$", "i");
 console.log(re.test("GREY"), structuredClone(re).test("a Cat"), String(re), re.flags);
 function wrong(): RegExp { return new RegExp("(a", "g"); }
 try { wrong(); } catch (e) { console.log(e.name, e.message); }
+try { console.log(new RegExp("a\u{1}:b", "\u{1}g")); } catch (e) { console.log(e.name); }
+console.log(new RegExp("3:\u{1}x", "g").test("3:\u{1}x"));
 "#;
 
 /// The same and one that is made when it runs.
@@ -84,5 +86,14 @@ fn a_release_module_has_its_patterns_programs_and_not_what_compiles_them() {
     // One pattern that isn't known: the module compiles all of them.
     let both = format!("{KNOWN}{MADE}");
     assert_eq!(built(&work, &both, "1").1, format!("{when_run}bbb\n"));
+    // Counts that come to more than what compiles them: the module is the one that does.
+    let counted = |n: u32| format!("console.log(/^[a-z]{{0,{n}}}$/.test(\"abc\"));\n");
+    for (count, built_ahead) in [(7000, true), (8000, false)] {
+        let module = ["1", "0"].map(|images| {
+            assert_eq!(built(&work, &counted(count), images).1, "true\n");
+            std::fs::read(work.join("page.wasm")).unwrap()
+        });
+        assert_eq!(module[0] != module[1], built_ahead, "{count}");
+    }
     let _ = std::fs::remove_dir_all(&work);
 }

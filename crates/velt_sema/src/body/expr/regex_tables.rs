@@ -20,12 +20,14 @@ const REGEX_TABLES: &str = "regexTables";
 /// The `stdUsed` name of "the program compiles patterns when it runs" (std/text/regex/engine.velt).
 pub const REGEX_TEXT: &str = "regexText";
 
-/// Before the flags and the pattern, a `\u{1}` between them, in the note of a known one.
+/// Before the length of the flags, a colon, the flags and the pattern in the note of a known one: either may
+/// hold any character.
 const KNOWN: &str = "regexKnown:";
 
 /// The flags and the pattern that `noted`, a name of `hir::Program::std_noted`, tells of.
 pub fn regex_noted(noted: &str) -> Option<(&str, &str)> {
-    noted.strip_prefix(KNOWN)?.split_once('\u{1}')
+    let (flags, texts) = noted.strip_prefix(KNOWN)?.split_once(':')?;
+    texts.split_at_checked(flags.parse().ok()?)
 }
 
 impl FnCx<'_, '_> {
@@ -51,7 +53,7 @@ impl FnCx<'_, '_> {
         }
         if self.cx.wasm32 {
             names.push(match known {
-                Some((pattern, flags)) => format!("{KNOWN}{flags}\u{1}{pattern}"),
+                Some((pattern, flags)) => format!("{KNOWN}{}:{flags}{pattern}", flags.len()),
                 None => REGEX_TEXT.to_string(),
             });
         }
