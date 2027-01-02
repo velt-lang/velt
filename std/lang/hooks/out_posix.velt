@@ -10,6 +10,7 @@ import { Ptr } from "velt/ffi/ptr";
 import { errno } from "velt/ffi/errno";
 import { noInline } from "velt/lang/intrinsics";
 import * as libc from "#out-libc";
+import { HAS_LOG, logWrite, toLog } from "#out-log";
 
 export { registerAtExit } from "./out_atexit";
 
@@ -65,6 +66,10 @@ export function wordWake(word: usize): void {
  * velt/process/tty's cache, state the writer's prebuilt object would share with the program).
  */
 export function stdoutIsTerminal(): bool {
+  // The log has each line at once, too.
+  if (HAS_LOG && toLog(1)) {
+    return true;
+  }
   // SAFETY: isatty only inspects the descriptor.
   return unsafe { isatty$out(1) } === 1;
 }
@@ -140,6 +145,10 @@ const CLOSED = new Atomic<u32>(0);
 
 /** Writes the `n` bytes at `p` to file descriptor `fd` (1 or 2). */
 export function osWrite(fd: i32, p: usize, n: usize): void {
+  if (HAS_LOG && toLog(fd)) {
+    logWrite(fd, p, n);
+    return;
+  }
   const bit = (1 as u32) << (fd as u32);
   if ((CLOSED.load("relaxed") & bit) !== 0) {
     return;

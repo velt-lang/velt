@@ -10,7 +10,7 @@
 // function here is a `TypeError` naming #924. Those that take a pattern (`replace`, `split`,
 // `match`, …) are in any_string_patterns.velt, arrays' and maps' in any_array_methods.velt.
 
-import { hookCall } from "velt/lang/intrinsics";
+import { hookCall, strByteLen } from "velt/lang/intrinsics";
 import { anyIsRegExp } from "./any_string_patterns";
 import { anyConcatPlain, anyString, anyText } from "./any_text";
 
@@ -47,7 +47,7 @@ export function anyStrArg(args: any[], k: i64): string {
 export function anyFnArg(args: any[], k: i64): any {
   const f = anyArg(args, k);
   if (typeof f !== "function") {
-    panic(`TypeError: ${anyCallbackText(f)} is not a function`);
+    throw new TypeError(`${anyCallbackText(f)} is not a function`);
   }
   return f;
 }
@@ -125,7 +125,7 @@ export function anyStr_lastIndexOf(s: string, args: any[]): any {
 /** Node's `TypeError` of `method` for a regular expression, which it doesn't search for. */
 function noRegExp(args: any[], method: string) {
   if (anyIsRegExp(anyArg(args, 0))) {
-    panic(`TypeError: ${anyNoRegExpError(method)}`);
+    throw new TypeError(`${anyNoRegExpError(method)}`);
   }
 }
 
@@ -179,19 +179,45 @@ export function anyStr_at(s: string, args: any[]): any {
 export function anyStr_repeat(s: string, args: any[]): any {
   const n = anyIntArg(args, 0, 0);
   if (n < 0 || n === 9223372036854775807) {
-    panic(`RangeError: Invalid count value: ${anyText(anyArg(args, 0), "")}`);
+    throw new RangeError(`Invalid count value: ${anyText(anyArg(args, 0), "")}`);
+  }
+  const bytes = strByteLen(s) as i64;
+  if (bytes > 0 && n > MAX_BYTES / bytes) {
+    throw new RangeError("Invalid string length");
   }
   return s.repeat(n);
 }
 
+/** Node's `RangeError` where `s` filled up to `n` units with `fill` is longer than a string may be. */
+function checkPad(s: string, n: i64, fill: string) {
+  const more = n - (s.length as i64);
+  const unit = fill.length as i64;
+  if (more <= 0 || unit == 0) {
+    return;
+  }
+  if (
+    more > MAX_BYTES ||
+    (more / unit) * (strByteLen(fill) as i64) + (strByteLen(s) as i64) > MAX_BYTES
+  ) {
+    throw new RangeError("Invalid string length");
+  }
+}
+
+// The most bytes a string holds (std/lang/string/value_bits.velt `MAX_LEN`).
+const MAX_BYTES: i64 = 2147483647;
+
 export function anyStr_padStart(s: string, args: any[]): any {
   const fill = anyArg(args, 1) === undefined ? " " : anyStrArg(args, 1);
-  return s.padStart(anyIntArg(args, 0, 0), fill);
+  const n = anyIntArg(args, 0, 0);
+  checkPad(s, n, fill);
+  return s.padStart(n, fill);
 }
 
 export function anyStr_padEnd(s: string, args: any[]): any {
   const fill = anyArg(args, 1) === undefined ? " " : anyStrArg(args, 1);
-  return s.padEnd(anyIntArg(args, 0, 0), fill);
+  const n = anyIntArg(args, 0, 0);
+  checkPad(s, n, fill);
+  return s.padEnd(n, fill);
 }
 
 export function anyStr_concat(s: string, args: any[]): any {
@@ -217,7 +243,7 @@ export function anyStr_concat(s: string, args: any[]): any {
 export function anyNum_toFixed(n: number, args: any[]): any {
   const digits = anyIntArg(args, 0, 0);
   if (digits < 0 || digits > 100) {
-    panic("RangeError: toFixed() digits argument must be between 0 and 100");
+    throw new RangeError("toFixed() digits argument must be between 0 and 100");
   }
   return hookCall("number_to_fixed", n, digits);
 }
@@ -227,7 +253,11 @@ export function anyNum_toString(n: number, args: any[]): any {
   if (radix === undefined) {
     return anyText(n, "");
   }
-  return n.toString(anyIntArg(args, 0, 10) as number);
+  const base = anyIntArg(args, 0, 10);
+  if (base < 2 || base > 36) {
+    throw new RangeError("toString() radix argument must be between 2 and 36");
+  }
+  return n.toString(base as number);
 }
 
 export function anyNum_toPrecision(n: number, args: any[]): any {
@@ -235,7 +265,11 @@ export function anyNum_toPrecision(n: number, args: any[]): any {
   if (p === undefined) {
     return anyText(n, "");
   }
-  return n.toPrecision(+p);
+  const digits = anyIntArg(args, 0, 0);
+  if (isFinite(n) && (digits < 1 || digits > 100)) {
+    throw new RangeError("toPrecision() argument must be between 1 and 100");
+  }
+  return n.toPrecision(digits as number);
 }
 
 export function anyNum_valueOf(n: number, args: any[]): any {

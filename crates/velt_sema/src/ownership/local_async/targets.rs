@@ -691,11 +691,10 @@ crate::units::codec::enums! {
 
 /// For a dispatched call whose targets are not known completely ([`targets_for`] gives `None`:
 /// an `any` converted to the interface, a literal storing a value that is not a function): what
-/// it may run by its method's name, the program's methods of that name and the functions its
-/// object literals store in a field of that name, and when one stores another value there (a
-/// parameter), every function value the program makes that fits the field's function type
-/// (every one when the field is not of a function type). `None` when the name is not known
-/// either.
+/// it may run by its method's name, the program's methods of that name and the functions its object literals
+/// store in a field of that name, and when one stores another value there (a parameter), every function value
+/// the program makes that fits the field's function type (every one when the field is not of a function type).
+/// `None` when the name is not known either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
     (lits, by_name): (&Literals, &ByName),
