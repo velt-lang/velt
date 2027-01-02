@@ -10,6 +10,8 @@
 //! So a call through such a function type (`Boxing::never_fns`), or through an `any`, asks the
 //! function's code what it takes, and stops with a `TypeError` where that is another type.
 
+mod seen_as;
+
 use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
 
 use super::glue::Glue;
