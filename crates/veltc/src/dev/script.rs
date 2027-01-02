@@ -143,7 +143,7 @@ impl Script {
                         return false;
                     }
                     if let Some(found) = following.found() {
-                        kept.set_error(found);
+                        kept.checked(found);
                     }
                     kept.tell_found();
                 }
@@ -411,6 +411,15 @@ impl Kept {
         self.unlisted.extend(self.files.remove(address));
     }
 
+    /// What the check `found`. It reads the files by itself: a mistake saved since it began is told of by the
+    /// reading that is to come, which has it in other words, and would be told of twice.
+    fn checked(&mut self, found: Option<String>) {
+        match found {
+            None => self.set_error(None),
+            Some(said) => self.found = Some((Instant::now(), said)),
+        }
+    }
+
     /// Tells of the mistake that was found, once nothing was saved for [`SETTLE`]: an editor may
     /// have been in the middle of writing the file, which is empty or cut off then.
     fn tell_found(&mut self) {
@@ -532,6 +541,25 @@ mod tests {
         kept.tell_found();
         assert_eq!((kept.number, kept.error.as_deref()), (1, Some("wrong")));
         assert!(kept.found.is_none());
+    }
+
+    /// The check reads the files by itself, and may have a mistake before the page is read again, in other words.
+    #[test]
+    fn a_mistake_the_check_finds_first_is_told_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kept = Kept {
+            dir: dir.path().into(),
+            ..Default::default()
+        };
+        kept.checked(Some("wrong, says the check".into()));
+        kept.tell_found();
+        assert_eq!((kept.number, &kept.error), (0, &None));
+        // (The page is read again: `Kept::read`.)
+        kept.found = Some((Instant::now() - SETTLE, "wrong".into()));
+        kept.tell_found();
+        assert_eq!((kept.number, kept.error.as_deref()), (1, Some("wrong")));
+        kept.checked(None);
+        assert_eq!((kept.number, &kept.error), (2, &None));
     }
 
     #[test]
