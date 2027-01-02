@@ -184,6 +184,10 @@ impl FnLower<'_, '_> {
         if sub.generics + base.generics != 0 || sub.fields.len() != base.fields.len() {
             return false;
         }
+        // A key it was given is a member too.
+        if self.cx.keeps_extras(s) != self.cx.keeps_extras(d) {
+            return false;
+        }
         same(&self.dyn_members_of(s), &self.dyn_members_of(d))
             && same(&self.call_members_of(s), &self.call_members_of(d))
     }

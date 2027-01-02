@@ -96,6 +96,9 @@ pub(crate) fn find(cx: &mut Ctx, written: &[TyId]) {
         return;
     }
     cx.demand_std(HOOKS[hook_index::extra_from].module());
+    if classes.iter().any(|&d| cx.may_be_given_keys(d)) {
+        cx.demand_std(HOOKS[hook_index::any_to_record_any].module());
+    }
     cx.whole.to.extend(to);
     for d in classes {
         if let Some(m) = cx.whole_method(d) {

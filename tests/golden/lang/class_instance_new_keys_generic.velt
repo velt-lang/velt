@@ -4,8 +4,8 @@ class P { x = 1; }
 class Q extends P { y = 2; }
 class R { r = 1; }
 interface Named { name: string; id(): number }
-class N1 implements Named { name = "n1"; }
-class N2 implements Named { name = "n2"; other = 1; }
+class N1 implements Named { name = "n1"; id(): number { return 1; } }
+class N2 implements Named { name = "n2"; other = 1; id(): number { return 2; } }
 function mark<T>(v: T, k: string): T { (v as any).mark = k; return v; }
 function markI(v: Named): void { (v as any).mark = "named"; }
 function setK<T extends object>(v: T, k: string): void { (v as any)[k] = k; }

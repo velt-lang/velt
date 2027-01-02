@@ -8,18 +8,22 @@
 //! source of the literal's `SpreadLit::kept`. What reads its fields is
 //! a method made for its class once a copy is shown ([`Ctx::whole_method`]). A generic subclass,
 //! which no test of the class tells the type arguments of, adds nothing.
+//!
+//! An instance of a class that may be given keys, or that one extends that may (`Ctx::may_be_given_keys`),
+//! is copied the same way, by a method that makes a record of all its entries: those keys with the rest.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::recheck::made_once;
-use crate::body::{FnCx, Frame, LocalKind};
+use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::getters::getter_def;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ThisSig};
 use crate::hir::{
     self, AdtKind, Def, DefId, ExprKind as H, Intrinsic, PassMode, PatKind, TyId, TyKind,
 };
+use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::resolve::TyEnv;
 
 /// The name of the variable that stands for an instance whose type hides some of its keys.
@@ -41,7 +45,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let (d, _) = self.cx.class_of(base.ty)?;
-        if self.cx.hidden_keys_of(d).is_empty() {
+        if self.cx.hidden_keys_of(d).is_empty() && !self.cx.may_be_given_keys(d) {
             return None;
         }
         // Its literal's type is known once that is made ([`Self::set_whole_type`]).
@@ -90,9 +94,16 @@ impl FnCx<'_, '_> {
     ) {
         for &d in from {
             let hidden = self.cx.hidden_keys_of(d);
-            let over = (claimed.iter()).any(|&i| hidden.contains(&names[i as usize]));
+            // A key it was given may be one of any name that the class has no field of.
+            let given = self.cx.may_be_given_keys(d);
+            let own: Vec<String> = (self.cx.adt(d).into_iter())
+                .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+                .collect();
+            let over = (claimed.iter())
+                .map(|&i| &names[i as usize])
+                .any(|n| hidden.contains(n) || given && !own.contains(n));
             // Inside the class, its `private` fields are the literal's too.
-            if !over && hidden.iter().all(|h| names.contains(h)) {
+            if !over && !given && hidden.iter().all(|h| names.contains(h)) {
                 continue;
             }
             if over {
@@ -106,7 +117,7 @@ impl FnCx<'_, '_> {
 
 impl Ctx<'_> {
     /// The keys an instance of class `d` may have that its type, or a rest of it, hides (module docs).
-    fn hidden_keys_of(&self, d: DefId) -> Vec<String> {
+    pub(in crate::body) fn hidden_keys_of(&self, d: DefId) -> Vec<String> {
         let mut out = self.private_fields(d);
         out.extend((self.added_by_subclasses(d).0.into_iter()).flat_map(|a| a.1));
         out
@@ -166,10 +177,10 @@ impl Ctx<'_> {
     }
 
     /// The method that copies every own field of an instance of class `d` into a new object, an `any`;
-    /// whether an instance of just that class has one its type hides, and the names of those
+    /// whether an instance of just that class has one its type hides or was given, and the names of those hidden
     /// (`hir::Program::whole_copies`). `None` in a check without std's `any`.
     pub(crate) fn whole_method(&mut self, d: DefId) -> Option<(DefId, bool, Vec<String>)> {
-        let private = !self.private_fields(d).is_empty();
+        let private = !self.private_fields(d).is_empty() || self.gains_field(d);
         let hidden = self.hidden_keys_of(d);
         made_once(self, |cx| cx.make_whole_method(d)).map(|m| (m, private, hidden))
     }
@@ -200,8 +211,13 @@ impl Ctx<'_> {
         g.owner = Some(d);
         g.cx.checking.push(def);
         let this = g.new_local("this", recv, false, span, LocalKind::This);
-        let this = g.mk(H::Local(this, hir::UseMode::Borrow), recv, span);
-        let value = g.whole_copy(&this, d, ret, span);
+        let value = match g.cx.may_be_given_keys(d) {
+            true => g.entries_copy(this, ret, span),
+            false => {
+                let this = g.mk(H::Local(this, hir::UseMode::Borrow), recv, span);
+                g.whole_copy(&this, d, ret, span)
+            }
+        };
         g.cx.checking.pop();
         let frame = std::mem::replace(&mut g.f, Frame::new(FnKind::Method, None));
         drop(g);
@@ -217,7 +233,24 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The body of [`Ctx::whole_method`], of the instance `this` of class `d`:
+    /// The body of [`Ctx::whole_method`] of a class whose instances may be given keys: a record of the
+    /// entries of `this`, as the `any` `any`.
+    fn entries_copy(&mut self, this: hir::LocalId, any: TyId, span: Span) -> hir::Expr {
+        let name = "<this>".to_string();
+        self.innermost_scope().names.insert(name.clone(), this);
+        let read = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::ExprKind::Ident(ast::Ident { name, span }),
+            span,
+        };
+        // The keys and values are read through the value's descriptor.
+        self.note_dyn_members();
+        let entries = hooks::any_to_record_any(ty::Any::of(read)).ast(span);
+        let record = self.expr(&entries, None, Want::Move);
+        self.coerce(record, any)
+    }
+
+    /// The body of [`Ctx::whole_method`] of any other, of the instance `this` of class `d`:
     /// `match (this) { InstanceOf(Q) => { …<Q's fields> }, …, _ => { …<d's> } }`.
     fn whole_copy(&mut self, this: &hir::Expr, d: DefId, ret: TyId, span: Span) -> hir::Expr {
         let mut arms = vec![];
