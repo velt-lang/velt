@@ -29,9 +29,11 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
+use crate::defs::ThrowSrc;
 use crate::hir::{Def, DefId};
 use crate::kept_literals::{bodies, said_in, std_passes, Body, GpuCode};
 use crate::kept_rules::Rules;
+use crate::throws::own_clauses::shown_srcs;
 use crate::units::codec::content_of;
 
 /// The kept check at the end of its passes: all but the program made of it.
@@ -260,10 +262,12 @@ const NOTED: [&str; 12] = [
     "throwing_ops",
 ];
 
-/// A number for what each table of `cx` holds, but for those of [`NOTED`].
+/// A number for what each table of `cx` holds, but for those of [`NOTED`] and the places of what no clause has to
+/// name ([`shown_throws`]).
 fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
-    let mut all = crate::units::codec::contents_of_all(cx);
-    all.retain(|(name, _)| !NOTED.contains(name));
+    let mut all = crate::units::codec::contents_of(cx, |name| {
+        name != "hidden_throws" && !NOTED.contains(&name)
+    });
     for (name, content) in &mut all {
         match *name {
             "objects" => *content = content_of(&objects(cx)),
@@ -277,6 +281,37 @@ fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
         }
     }
     all
+}
+
+/// What others see that the functions `all` throw (`throws::own_clauses`), each once, whatever the place: those of
+/// the edited code are `at`; and the places elsewhere of what no clause has to name. `throws`: does this function?
+fn shown_throws(
+    cx: &Ctx,
+    all: &[DefId],
+    at: &[Span],
+    throws: impl Fn(DefId) -> bool,
+) -> (Vec<Vec<u64>>, Vec<Span>) {
+    let shown = |d: &DefId| {
+        let srcs = (cx.try_fn(*d)).map_or_else(Vec::new, |_| shown_srcs(cx, *d));
+        let some = |s: &&ThrowSrc| !matches!(s, ThrowSrc::Call(d, ..) if !throws(*d));
+        let mut out: Vec<u64> = (srcs.iter().filter(some))
+            .map(|s| s.used_at(Span::DUMMY, |t| t))
+            .map(|s| match s {
+                ThrowSrc::Indirect(t, Some(site), to) if inside(at, &site) => {
+                    ThrowSrc::Indirect(t, Some(Span::DUMMY), to)
+                }
+                s => s,
+            })
+            .map(|s| content_of(&s))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    let elsewhere = cx.hidden_throws.iter().filter(|s| !inside(at, s));
+    let mut elsewhere: Vec<Span> = elsewhere.copied().collect();
+    elsewhere.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
+    (all.iter().map(shown).collect(), elsewhere)
 }
 
 /// An edit that says nothing new.
@@ -445,10 +480,17 @@ impl<'a> Within<'a> {
         {
             return Err("something made for others has its place");
         }
+        if shown_throws(kept, &all, were, throws) != shown_throws(now, &all, are, throws) {
+            return Err("what it throws");
+        }
         // What no list has, whatever it is: nobody has shown yet that it may be another.
         let others = ended.said.tables.iter().zip(tables(now));
-        if let Some((was, _)) = others.into_iter().find(|(was, is)| **was != *is) {
-            return Err(was.0);
+        let mut others = others
+            .filter(|(was, is)| **was != *is)
+            .map(|(was, _)| was.0);
+        if let Some(name) = others.next() {
+            crate::timings::say(|| format!("others too: {:?}", others.collect::<Vec<_>>()));
+            return Err(name);
         }
         Ok(Within {
             kept,
