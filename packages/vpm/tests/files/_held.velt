@@ -1,0 +1,33 @@
+// A file that another program has open: Windows lets nobody rename it meanwhile, nor its directory.
+
+import { existsSync } from "velt/fs";
+import { ChildProcess, spawn as start } from "velt/process/child";
+
+/** `p` as PowerShell takes it. */
+export function quoted(p: string): string {
+  return `'${p.replaceAll("'", "''")}'`;
+}
+
+/**
+ * Opens `path` in PowerShell for reading, sharing it with readers alone, until `until` (a statement) is
+ * done. Returns once it is open, which makes the file `marker`. The thread waits meanwhile, so that code
+ * that isn't async can call it.
+ */
+export function holdOpen(path: string, marker: string, until: string): ChildProcess {
+  const command = `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', 'Read'); Set-Content ${quoted(marker)} x; ${until}; $f.Close()`;
+  const holder = start("powershell", ["-NoProfile", "-Command", command], { stdin: "ignore" });
+  while (!existsSync(marker)) {
+    if (holder.exitCode != null) {
+      throw new Error(`PowerShell could not open ${path}`);
+    }
+  }
+  return holder;
+}
+
+/** What `until` is for a file that is open until something is at `path`, or for 20 s: a test that fails ends too. */
+export function untilThere(path: string): string {
+  return `for ($n = 0; $n -lt 1000 -and -not (Test-Path ${quoted(path)}); $n++) { Start-Sleep -Milliseconds 20 }`;
+}
+
+/** What `until` is for a file that is open for a moment, well below what a rename is tried again for. */
+export const A_MOMENT: string = "Start-Sleep -Milliseconds 300";

@@ -1,0 +1,103 @@
+// Putting an unpacked directory in its place on Windows while another program has a file in it open, as a
+// virus scanner has each new one for a moment: the rename is refused until it is closed.
+
+import { utf8Encode } from "velt/encoding";
+import { existsSync, readFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { ChildProcess } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Existing, installDir } from "../../src/toolchain/install_dir";
+import { installZig } from "../../src/toolchain/zig";
+import { A_MOMENT, holdOpen, untilThere } from "../files/_held";
+import { tgz } from "./_releases";
+import { failure, names, put, temp } from "./_world";
+
+/** The exit codes of `holders` once they are done. */
+async function ended(holders: ChildProcess[]): Promise<i64[]> {
+  const codes: i64[] = [];
+  for (const holder of holders) {
+    codes.push(await holder.wait());
+    holder.close();
+  }
+  return codes;
+}
+
+describe("an unpacked directory with an open file, on Windows", () => {
+  it("becomes zig's once the file is closed", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const [dir, marks] = [temp(), temp()];
+    const holders: ChildProcess[] = [];
+    const said = failure(
+      (): void => installZig(dir, "top", (into: string): void => {
+        const exe = put(into, "top/zig.exe", "zig");
+        holders.push(holdOpen(exe, join(marks, "open"), A_MOMENT));
+      }),
+    );
+    expect(said).toBe("no error");
+    expect(readFileSync(join(dir, "top/zig.exe"))).toBe("zig");
+    expect(names(dir)).toEqual(["top"]);
+    expect(await ended(holders)).toEqual([0]);
+  });
+
+  it("isn't waited for where another process has put zig there", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const [dir, marks] = [temp(), temp()];
+    const holders: ChildProcess[] = [];
+    const done = join(marks, "done");
+    const said = failure(
+      (): void => installZig(dir, "top", (into: string): void => {
+        const exe = put(into, "top/zig.exe", "second");
+        // Open until this test says so: a rename that waited would not end before its limit.
+        holders.push(holdOpen(exe, join(marks, "open"), untilThere(done)));
+        put(dir, "top/zig.exe", "first");
+      }),
+    );
+    put(marks, "done");
+    expect(said).toBe("no error");
+    expect(readFileSync(join(dir, "top/zig.exe"))).toBe("first");
+    expect(await ended(holders)).toEqual([0]);
+  });
+
+  it("becomes a toolchain's or a target pack's, whether one is there or not", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const archive = tgz([{ path: "top/bin/velt", data: utf8Encode("new"), mode: 0o755 }]);
+    const ways: Existing[] = ["keep", "replace"];
+    for (const existing of ways) {
+      const [dir, marks] = [temp(), temp()];
+      const dest = join(dir, "0.1.0");
+      const holders: ChildProcess[] = [];
+      if (existing == "replace") {
+        // The old one is open too, for as long as the new one.
+        const old = put(dest, "bin/velt", "old");
+        const until = `${untilThere(join(marks, "new"))}; ${A_MOMENT}`;
+        holders.push(holdOpen(old, join(marks, "old"), until));
+      }
+      const said = failure((): void => {
+        installDir({
+          archive,
+          top: "top",
+          dest,
+          what: "toolchain",
+          existing,
+          problem: (staging: string): string | null => {
+            const file = join(staging, "bin/velt");
+            holders.push(holdOpen(file, join(marks, "new"), A_MOMENT));
+            return null;
+          },
+        });
+      });
+      expect(said).toBe("no error");
+      expect(readFileSync(join(dest, "bin/velt"))).toBe("new");
+      expect(names(dir)).toEqual(["0.1.0"]);
+      expect((await ended(holders)).every((code) => code == 0)).toBe(true);
+      expect(existsSync(join(marks, "new"))).toBe(true);
+    }
+  });
+});

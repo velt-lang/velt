@@ -1,8 +1,10 @@
 // vpm: putting an unpacked archive in its place whole or not at all: toolchains (release.velt) and target
 // packs (`velt target add`). It is unpacked beside its place and renamed, so a cut-off install (a kill, a
-// full disk) leaves a hidden directory behind and never half a toolchain.
+// full disk) leaves a hidden directory behind and never half a toolchain. Each rename is tried again while
+// Windows refuses it because a file in the directory is open (replace_file_win32.velt).
 
-import { existsSync, mkdirSync, renameSync } from "velt/fs";
+import { moveDirectory } from "#replace-file";
+import { existsSync, mkdirSync } from "velt/fs";
 import { basename, dirname, join } from "velt/path";
 import { VpmError } from "../vpm_error";
 import { discardTree } from "./read_only";
@@ -66,7 +68,7 @@ function keepOrMove(staging: string, dest: string): void throws VpmError {
   let why: string | null = null;
   if (!existsSync(dest)) {
     try {
-      renameSync(staging, dest);
+      moveDirectory(staging, dest);
     } catch (e) {
       why = (e as Error).message;
     }
@@ -87,19 +89,19 @@ export function swapIntoPlace(staging: string, dest: string): void throws VpmErr
   const hadOld = existsSync(dest);
   if (hadOld) {
     try {
-      renameSync(dest, old);
+      moveDirectory(dest, old);
     } catch (e) {
       discardTree(staging);
       throw new VpmError(`cannot replace ${dest} (in use?): ${(e as Error).message}`);
     }
   }
   try {
-    renameSync(staging, dest);
+    moveDirectory(staging, dest);
   } catch (e) {
     const why = (e as Error).message;
     if (hadOld) {
       try {
-        renameSync(old, dest);
+        moveDirectory(old, dest);
       } catch (e2) {
         discardTree(staging);
         throw new VpmError(`cannot install into ${dest}: ${why}; the old one is now ${old}`);

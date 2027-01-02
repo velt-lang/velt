@@ -224,7 +224,7 @@ export class Root {
   /**
    * Removes an installed version or a link (a link's prefix stays). A version is renamed aside first
    * and then deleted, so it is gone whole or not at all: a rename that fails (Windows: a file of it is
-   * open) reports it in use and leaves it complete.
+   * open) reports it in use and leaves it complete. It isn't tried again: that answer is what is asked.
    */
   remove(toolchain: Toolchain): void throws VpmError {
     const version = toolchain.version;
