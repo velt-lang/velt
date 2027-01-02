@@ -572,7 +572,6 @@ impl FnLower<'_, '_> {
 
     /// A panic for a union view that reached a match with no arm for it.
     fn view_panic(&mut self) {
-        let a = self.panic_text("TypeError: a union view reached a use that needs its member");
-        self.panic_call(a);
+        self.panic_here("TypeError: a union view reached a use that needs its member");
     }
 }

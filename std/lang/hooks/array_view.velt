@@ -52,7 +52,8 @@ export class ArrayView<T> {
   constructor(target: any) {
     this.target = target;
     this.seen = [];
-    this.before = [];
+    // (Always replaced as a whole: until then it is the mirror, not a list of its own.)
+    this.before = this.seen;
     this.fault = undefined;
   }
 }

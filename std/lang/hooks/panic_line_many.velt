@@ -1,0 +1,62 @@
+// velt/lang/hooks (internal): a panic's line on stderr in a module whose program runs threads
+// (`#panic-line`, `--threads`): in one write, which another thread's output cannot split. The parts of
+// a message (panic_parts.velt) are put behind each other in a block of memory first; a message longer
+// than the block goes out in several writes.
+
+import {
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  strBorrowedWords,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+import { STDERR_NOW, writeStrCold } from "./stdout";
+
+/** Writes `panic: <msg>` and a newline to stderr. */
+export function writePanicLine(msg: string): void {
+  partsStart();
+  writePart("panic: ");
+  writePart(msg);
+  writePart("\n");
+  partsEnd();
+}
+
+/** The block's size. */
+const ROOM: usize = 1024;
+/** This thread's block, which the process ends with, and the bytes in it. */
+const BLOCK = new ThreadLocal<u64>(0);
+const FILLED = new ThreadLocal<u64>(0);
+
+export function partsStart(): void {
+  BLOCK.set(rawAlloc(ROOM) as u64);
+}
+
+export function writePart(part: string): void {
+  const n = strByteLen(part);
+  if ((FILLED.get() as usize) + n > ROOM) {
+    partsEnd();
+  }
+  if (n > ROOM) {
+    writeStrCold(STDERR_NOW, part);
+    return;
+  }
+  const at = FILLED.get() as usize;
+  const from = strDataAddress(part);
+  const to = (BLOCK.get() as usize) + at;
+  for (let i: usize = 0; i < n; i++) {
+    // SAFETY: `n` bytes of the text, which the block has room for behind the `at` it holds.
+    unsafe {
+      addressStore<u8>(to + i, addressLoad<u8>(from + i));
+    }
+  }
+  FILLED.set((at + n) as u64);
+}
+
+/** Writes what the block holds. */
+export function partsEnd(): void {
+  const n = FILLED.get();
+  FILLED.set(0);
+  // The units of the text are not asked for by a write: its bytes' number stands for them.
+  writeStrCold(STDERR_NOW, strBorrowedWords(BLOCK.get(), (n << 32) | n));
+}

@@ -1,0 +1,41 @@
+// check: also with VELT_THREADS=8
+// A constant `URLSearchParams` and a constant `Headers` that eight tasks append to keep every pair. They
+// are read with the module lock, as they change; but std's lists of texts are no longer what says so
+// (velt_vir `boxing/lists.rs`, `OWN_LISTS`): what does is that these classes assign their own fields.
+// Were all of those set in the constructor alone one day, two appends would run at once and lose some.
+import { workerCount } from "velt/task";
+
+const query = new URLSearchParams("a=1");
+const headers = new Headers();
+
+// (Apart: a task that takes the lock for one of them holds it to its next turn, for the other too.)
+async function ask(task: number): Promise<number> {
+  for (let i = 0; i < 20000; i++) {
+    query.append(`k${task}`, `${i}`);
+  }
+  return task;
+}
+
+async function head(task: number): Promise<number> {
+  for (let i = 0; i < 2000; i++) {
+    headers.append(`h${task}`, `${i}`);
+  }
+  return task;
+}
+
+async function main() {
+  const all = [0, 1, 2, 3, 4, 5, 6, 7];
+  let sum = 0;
+  for (const t of all.map((t) => spawn(ask(t), { worker: (t as i64) % workerCount() }))) {
+    sum += await t;
+  }
+  for (const t of all.map((t) => spawn(head(t), { worker: (t as i64) % workerCount() }))) {
+    sum += await t;
+  }
+  let values = 0;
+  for (const [, v] of headers) {
+    values += v.split(", ").length;
+  }
+  console.log(sum, [...query].length, values);
+}
+main();
