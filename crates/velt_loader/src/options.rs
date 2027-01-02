@@ -75,17 +75,32 @@ pub struct LoadOptions<'a> {
     pub edit_room: Option<EditRoom>,
     /// What a load of the program that was thrown away parsed ([`ParsedFiles`]).
     pub parsed: std::cell::RefCell<ParsedFiles>,
-    /// The bytes of the program's source, its packages' as [`Self::counts`] says, above which the load
+    /// The bytes of the program's source, its packages' as [`Self::apart`] says, above which the load
     /// ends where it is ([`crate::Loaded::stopped`]): what it is for doesn't serve a program that large.
     pub stop_above: Option<usize>,
-    /// Does the source of the package of this name count for [`Self::stop_above`]? (`None`: each.)
-    pub counts: Option<fn(&str) -> bool>,
     /// The program is to be written as JavaScript (`velt build --js`): the build has the condition
     /// `browser` and no target's, what only JavaScript has is parsed too
     /// (`velt_syntax::ParseOptions::for_js`), `import("./page")` is followed, and nothing of std is
     /// loaded: a module that imports a value of std has no entry for it in its
     /// [`crate::SourceModule::imports`]. Imports that say `type` are not followed.
     pub for_js: bool,
+    /// The packages whose source doesn't count as the others' for [`Self::stop_above`].
+    pub apart: Option<Apart>,
+}
+
+/// Packages whose source counts for a program's size only where it is much.
+#[derive(Clone, Debug, Default)]
+pub struct Apart {
+    pub names: std::collections::BTreeSet<String>,
+    /// So many bytes of all of them together count for nothing.
+    pub most: usize,
+}
+
+impl Apart {
+    /// The size of a program with `own` bytes, of itself and the other packages, and `apart` of these.
+    pub fn counted(&self, own: usize, apart: usize) -> usize {
+        own + if apart > self.most { apart } else { 0 }
+    }
 }
 
 /// Are std function bodies kept encoded until the check reaches them (`velt_sema::lazy_bodies`)?
