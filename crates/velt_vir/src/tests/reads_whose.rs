@@ -26,6 +26,17 @@ function pick(s: Store, c: Count): Node { c.n++; return s.nodes[1]!; }
 function pairs(x: Node, c: Count): number { const l = [x, x]; c.n++; return l.length; }
 function some<T extends { n: number }>(s: Store, c: T): number { const l = [s.nodes[0]!]; c.n++; return l.length; }
 function table(s: Store, title: string): string { const rows: Row[] = []; for (const n of s.nodes) rows.push({ node: n, rank: 0 }); rows.sort((a, b) => a.node.id - b.node.id); rank(rows); return title + rows.map((r) => r.rank).join(); }
+class Given { constructor(h: Hold, n: Node) { h.n = n; } }
+class Held { constructor(public h: Hold, n: Node) { this.h.n = n; } }
+class Derived extends Held { z = 1; constructor(h: Hold, n: Node) { super(h, n); this.z = 2; } }
+class Base { constructor(public h: Hold, public n: Node) {} }
+class Inits extends Base { z: Node = this.h.n = this.n; }
+class Plain { z = 1; rows: Row[] = []; constructor(public h: Hold, n: Node) { this.rows = [{ node: n, rank: 1 }]; } }
+class Steps { constructor(public h: Hold, public n: Node) {} *[Symbol.iterator](): Generator<number> { this.h.n = this.n; yield 1; } }
+class Other { n: Node | null = null; m = 1; }
+function into(h: Hold | Other, n: Node): void { h.n = n; }
+function* taker(h: Hold): Generator<number, void, Node> { while (true) { h.n = yield 1; } }
+function* echo(h: Hold): Generator<Node, void, number> { const n = yield h.n!; if (n > 0) yield h.n!; }
 function* walk(h: Hold, n: Node): Generator<number> { h.n = n; yield 1; h.n = null; yield 2; }
 ";
 
@@ -41,6 +52,7 @@ fn shares(read: &str) -> bool {
   const t = new Count();
   const ids: number[] = [];
   const many = hs.length > 1;
+  const tk = taker(hs[0]!), ec = echo(hs[0]!);
   const lk = new RwLock<Store>(new Store());
   console.log(lk.read((g) => {{ {read} return g.nodes.length; }}));
   console.log(hs.length + bs.length + m.size + t.n + ids.length);
@@ -77,6 +89,13 @@ fn readers_take_turns_where_an_object_may_be_either_sides() {
         "const f0 = () => { const b: Box = many ? bs[0]! : new Box1(); b.put(c); return 1; }; const fs = [f0]; fs[0]!();",
         "for (const x of walk(hs[0]!, c)) { if (x > 0) break; }",
         "[hs[0]!, new Hold()].forEach((h) => { h.n = c; });",
+        "new Given(hs[0]!, c);",
+        "new Held(hs[0]!, c);",
+        "new Derived(hs[0]!, c);",
+        "new Inits(hs[0]!, c);",
+        "for (const x of new Steps(hs[0]!, c)) ids.push(x);",
+        "into(hs[0]!, c);",
+        "const ys = [new Box1(), bs[1]!]; ys[1]!.put(c);",
     ]
     .into_iter()
     .filter(|read| shares(read))
@@ -94,6 +113,10 @@ fn readers_share_where_it_is_told() {
         "const h = first(hs); h.n = c; h.put(c);",
         "ids.push(g.nodes[0]!.id); t.n = g.nodes.length; console.log(table(g, \"a\"));",
         "for (const x of g.nodes.filter((n) => n.id > 1)) ids.push(x.id); console.log(JSON.stringify(g.nodes[0]!));",
+        "const o = new Plain(hs[0]!, c); ids.push(o.z); const b = new Base(hs[0]!, c); ids.push(b.n.id);",
+        "into(new Hold(), c);",
+        "let w = g.nodes[0]!; g.nodes.forEach((n) => { w = n; }); const b: Box = new Box1(); b.put(w); b.put(w);",
+        "tk.next(c); const f = (n: Node) => { tk.next(n); }; f(c); ec.next(1);",
         "hs.forEach((h) => { h.n = c; }); bs.find((b) => many)?.put(c);",
         "for (const h of m.values()) { h.n = c; }",
         "const h = new Hold(); h.n = g.nodes[0]!; h.put(g.nodes[1]!); set([h], g.nodes[0]!);",

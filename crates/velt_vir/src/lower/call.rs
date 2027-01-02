@@ -165,8 +165,7 @@ impl FnLower<'_, '_> {
         // lock set holding lock-set objects, as an iterator) leaves the call in read mode.
         let changes_captured = pre.is_empty()
             && args.iter().zip(&modes).enumerate().any(|(i, (a, m))| {
-                (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
-                    && (self.captured_root(a) || self.callers_outside(a))
+                (self.captured_root(a) || self.callers_outside(a)) && self.may_change(def, i, *m)
             });
         self.note_unknown(def, args, (pre.len(), ret));
         let rty = ret;

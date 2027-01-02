@@ -158,7 +158,7 @@ impl FnLower<'_, '_> {
     /// variable the callback captured from it, what a function or a method reads from one
     /// (`m.get(k)`), or a variable given only such values?
     pub(in crate::lower) fn callers_value(&mut self, e: &hir::Expr) -> bool {
-        self.own_captures && self.whose(takes_out::strip(e)) == Whose::Callers
+        self.own_captures && self.whose(e) == Whose::Callers
     }
 
     /// Is the place `e` in what the code outside every read holds: of a variable the callback
@@ -391,12 +391,26 @@ impl FnLower<'_, '_> {
         self.wanted_as_caller(args, ret, None)
     }
 
-    /// Does a step of the generator `g` run for the caller, which made it? Not one that yields
-    /// what may be of the lock set: the reader takes what it gives.
-    pub(in crate::lower) fn steps_as_caller(&mut self, g: &hir::Expr) -> bool {
+    /// Does a step of the generator `g`, sent `v`, run for the caller, which made it? One that yields what may
+    /// be of the lock set, or is sent such, gives each side what the other counts: readers take turns. (In a
+    /// method of its own that runs for the caller, `next`, all it is given is counted so.)
+    pub(in crate::lower) fn steps_as_caller(
+        &mut self,
+        g: &hir::Expr,
+        v: Option<&hir::Expr>,
+    ) -> bool {
+        if self.mode == LkMode::Deferred {
+            return true;
+        }
         let gty = self.sub(g.ty);
         let (y, _) = self.cx.gen_value_args(gty);
-        !self.cx.reaches_lock_set(y) && self.wanted_as_caller(std::slice::from_ref(g), y, None)
+        let unit = self.cx.intern(TyKind::Unit);
+        let caller = self.wanted_as_caller(std::slice::from_ref(g), unit, None);
+        let own = !self.cx.reaches_lock_set(y) && v.is_none_or(|v| self.gives_none_of_value(v));
+        if caller && !own {
+            self.cx.facts.reads_mixed.set();
+        }
+        caller && own
     }
 
     /// `member`, a write or a call of a member of an `any`, given `args` (the `any` first) and

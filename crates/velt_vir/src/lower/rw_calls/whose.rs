@@ -6,13 +6,13 @@
 //! is. So where one is changed that isn't known, readers take turns (`Boxing::reads_mixed`), and
 //! nothing counts as a reader. An object of the lock set tells by its count word (`LOCAL`).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, TyKind};
 
 use crate::lower::frozen::place_root;
 use crate::lower::module_state::walk_block_all;
 use crate::lower::takes_out::Gives;
-use crate::lower::{takes_out, FnLower, LkMode};
+use crate::lower::{takes_out, unset_reads, FnLower, LkMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lower) enum Whose {
@@ -52,16 +52,35 @@ fn either(a: Option<Whose>, b: Option<Whose>) -> Option<Whose> {
     }
 }
 
+/// Is the function `name` std's, or one its generators wrote for a program?
+fn of_std(name: &str) -> bool {
+    (name.strip_prefix("<generated>/").unwrap_or(name)).starts_with("std/")
+}
+
 /// How many variables and expressions of a value are looked through.
 const STEPS: u32 = 64;
 
 /// What was asked on the way to an answer.
 #[derive(Default)]
 struct Asked {
-    locals: FxHashSet<(LocalId, bool)>,
-    /// Those `whose_put` was asked of.
-    put: FxHashSet<LocalId>,
+    /// The variables being asked of, each with which question, the outermost first.
+    open: Vec<(LocalId, AskedOf)>,
+    /// Those answered, each with the first of `open` it left out as that was being asked already: an
+    /// answer that holds until that one has its own.
+    known: FxHashMap<(LocalId, AskedOf), (Option<Whose>, usize)>,
+    /// The first of `open` left out since the innermost was opened.
+    left_out: Option<usize>,
+    /// Was one left out at all? It says nothing of itself.
+    again: bool,
     steps: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum AskedOf {
+    Itself,
+    Part,
+    /// What was put into it (`whose_put`).
+    Put,
 }
 
 impl FnLower<'_, '_> {
@@ -70,8 +89,13 @@ impl FnLower<'_, '_> {
         if !self.own_captures {
             return Whose::Readers;
         }
-        let found = self.whose_at(e, false, &mut Asked::default());
-        found.unwrap_or(Whose::Readers)
+        let mut asked = Asked::default();
+        let found = self.whose_at(e, false, &mut asked);
+        // (Given nothing but itself: no value says whose it is.)
+        found.unwrap_or(match asked.again {
+            false => Whose::Readers,
+            true => Whose::Unknown,
+        })
     }
 
     /// Is `e` an object outside the lock set that the callback can't tell whose it is?
@@ -102,7 +126,19 @@ impl FnLower<'_, '_> {
             && self.mode == LkMode::Read
             && self.lock_ref(t).is_some()
             && !self.captured_root(e)
-            && self.whose(takes_out::strip(e)).may_be_callers()
+            && self.whose(e).may_be_callers()
+    }
+
+    /// Is `e` a part of whichever member of a union has it (`u.all`): read in a `match`, and no place of the
+    /// caller's? (`x!` is a `match` that gives what it looks at.)
+    pub(in crate::lower) fn of_member(&mut self, e: &hir::Expr) -> bool {
+        let K::Match { arms, .. } = &unset_reads::unshared(e).kind else {
+            return false;
+        };
+        arms.iter().any(|a| {
+            let t = self.sub(a.body.ty);
+            !self.cx.is_never(t) && !matches!(unset_reads::unshared(&a.body).kind, K::Local(..))
+        })
     }
 
     /// Code that isn't the callback's changes `a` or something in it: may that be the caller's, and not all of
@@ -318,9 +354,45 @@ impl FnLower<'_, '_> {
 
     /// Of a variable that isn't the caller's as a whole: of each value it is given.
     fn whose_local(&mut self, l: LocalId, part: bool, asked: &mut Asked) -> Option<Whose> {
-        if !asked.locals.insert((l, part)) {
+        let of = if part { AskedOf::Part } else { AskedOf::Itself };
+        self.once((l, of), asked, |lw, asked| lw.whose_given(l, part, asked))
+    }
+
+    /// What `f` says of `of`, asked once. `None` where the question is being asked already.
+    fn once(
+        &mut self,
+        of: (LocalId, AskedOf),
+        asked: &mut Asked,
+        f: impl FnOnce(&mut Self, &mut Asked) -> Option<Whose>,
+    ) -> Option<Whose> {
+        let first = |a: Option<usize>, b: usize| Some(a.map_or(b, |a| a.min(b)));
+        if let Some(&(w, out)) = asked.known.get(&of) {
+            if out < asked.open.len() {
+                asked.left_out = first(asked.left_out, out);
+            }
+            return w;
+        }
+        if let Some(at) = asked.open.iter().position(|o| *o == of) {
+            asked.again = true;
+            asked.left_out = first(asked.left_out, at);
             return None;
         }
+        let (at, outer) = (asked.open.len(), asked.left_out.take());
+        asked.open.push(of);
+        let w = f(self, asked);
+        asked.open.pop();
+        // What left this one out is asked again with its answer known.
+        asked.known.retain(|_, (_, out)| *out != at);
+        let out = asked.left_out.filter(|&o| o < at);
+        asked.known.insert(of, (w, out.unwrap_or(usize::MAX)));
+        asked.left_out = match (out, outer) {
+            (Some(o), _) => first(outer, o),
+            _ => outer,
+        };
+        w
+    }
+
+    fn whose_given(&mut self, l: LocalId, part: bool, asked: &mut Asked) -> Option<Whose> {
         let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
             return Some(Whose::Unknown);
         };
@@ -329,12 +401,14 @@ impl FnLower<'_, '_> {
             return Some(Whose::Readers);
         }
         let (given, in_closure) = self.values_given(l);
-        let mut all = in_closure.then_some(Whose::Unknown);
+        // (What a `catch` binds, or any binding not listed there.)
+        let untraced = in_closure || given.is_empty();
+        let mut all = untraced.then_some(Whose::Unknown);
         for (e, of_part) in given {
             all = either(all, self.whose_at(e, part || of_part, asked));
         }
         // What was put into it since (`xs.push(mine[0])`).
-        if part && self.body_changes(l) {
+        if part && self.body_changes_part(l) {
             let put = self.whose_put(l, asked);
             return Some(match either(all, put) {
                 Some(w) if w != Whose::Readers => w.unsure(),
@@ -348,9 +422,10 @@ impl FnLower<'_, '_> {
     /// what it gives a call beside it, and the same of each variable that names a part of it. Not known
     /// where it is in another object, or a closure has it that isn't given to a call right there.
     fn whose_put(&mut self, l: LocalId, asked: &mut Asked) -> Option<Whose> {
-        if !asked.put.insert(l) {
-            return None;
-        }
+        self.once((l, AskedOf::Put), asked, |lw, asked| lw.put_into(l, asked))
+    }
+
+    fn put_into(&mut self, l: LocalId, asked: &mut Asked) -> Option<Whose> {
         let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
             return Some(Whose::Unknown);
         };
@@ -432,6 +507,18 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         (before, ret): (usize, hir::TyId),
     ) {
+        // std calls it (`JSON.stringify` an object's `toJSON`).
+        if let (Some(o), 0) = (args.first(), before) {
+            let by_std = self
+                .cx
+                .cur_def
+                .is_some_and(|d| of_std(&self.cx.fn_def(d).name));
+            let f = self.cx.fn_def(def);
+            if by_std && f.self_ty.is_some() && !of_std(&f.name) {
+                let class = self.sub(o.ty);
+                self.note_hook(def, class);
+            }
+        }
         if !self.own_captures || self.mode != LkMode::Read {
             return;
         }
@@ -450,13 +537,59 @@ impl FnLower<'_, '_> {
             }
             let t = self.sub(a.ty);
             match steps || lends {
-                true => self.untold(t) && self.whose(a) != Whose::Readers,
-                false if deep => self.changed_mixes(a),
-                false => self.unknown_outside(a) || self.stops_at(a),
+                true if self.untold(t) && self.whose(a) != Whose::Readers => true,
+                // (A new object that holds the caller's: `for (const x of new S(mine))`.)
+                _ if deep && steps => self.changed_mixes(a),
+                true => false,
+                _ if deep => self.changed_mixes(a),
+                _ => self.unknown_outside(a) || self.stops_at(a),
             }
         });
         if changes {
             self.cx.facts.reads_mixed.set();
+        }
+    }
+
+    /// Notes that readers take turns where the constructor of `class`, given `args`, changes what may be the
+    /// caller's among them. It counts as the reader, whose the new object is.
+    pub(in crate::lower) fn note_made(&mut self, class: DefId, args: &[hir::Expr]) {
+        if !self.own_captures || self.mode != LkMode::Read {
+            return;
+        }
+        let changes = (args.iter().enumerate()).any(|(i, a)| {
+            let t = self.sub(a.ty);
+            let of = self.whose_any(std::slice::from_ref(a), &mut Asked::default());
+            of.is_some_and(|w| w.may_be_callers() || w == Whose::Unknown && self.untold(t))
+                && self.cx.ctor_changes(class, i)
+        });
+        if changes {
+            self.cx.facts.reads_mixed.set();
+        }
+    }
+
+    /// Notes that readers take turns where hook method `m` (`toJSON`, `toString`), which changes its object of type
+    /// `cls` or what that holds, may be called in a read: nothing there says whose the object is.
+    pub(in crate::lower) fn note_hook(&mut self, m: DefId, cls: hir::TyId) {
+        let reads = matches!(self.mode, LkMode::Read | LkMode::Checked);
+        let own = !of_std(&self.cx.fn_def(m).name);
+        if reads && own && self.cx.reaches_lock_set(cls) && self.cx.changes_arg(m, 0) {
+            self.cx.facts.reads_mixed.set();
+        }
+    }
+
+    /// May a call by name of `def` change its argument `i`, passed as `mode`? A method may change its
+    /// receiver. One lent may be changed too: sema says so of a function that is also used as a value.
+    pub(in crate::lower) fn may_change(
+        &mut self,
+        def: DefId,
+        i: usize,
+        mode: hir::PassMode,
+    ) -> bool {
+        match mode {
+            _ if i == 0 && self.cx.fn_def(def).self_ty.is_some() => true,
+            hir::PassMode::BorrowMut => true,
+            hir::PassMode::Borrow => self.cx.changes_arg(def, i as u32),
+            hir::PassMode::Owned | hir::PassMode::Copy => false,
         }
     }
 

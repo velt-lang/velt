@@ -22,6 +22,11 @@ rw_rows 20 20 0
 rw_rowseach 6 6 0
 rw_groups 4 4 0
 rw_mapped 11 11 0
+nm_set 779 779 0
+nm_var 1677 1677 0
+nm_list 1677 1677 0
+a_eachvar 79 79 0
+d_directvar 79 79 0
 thrownew 11 11 0
 thrownewin 14 14 0
 readers with another sum: 0 objects changed: 0
