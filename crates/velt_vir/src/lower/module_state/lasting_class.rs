@@ -57,6 +57,11 @@ impl Cx<'_> {
             return false;
         }
         let root = self.class_root(d);
+        self.lasting_family(root)
+    }
+
+    /// [`Self::lasting_class`] of the classes whose root is `root`.
+    pub(in crate::lower) fn lasting_family(&mut self, root: DefId) -> bool {
         record::answer("lasting_class", root, |_| self.clean_family(root))
     }
 
@@ -289,7 +294,7 @@ impl Cx<'_> {
     /// constructor once others may see the object? Not asked: a write by the field's name that reaches
     /// the object as another type, or through `any` (`Cx::written_by_name`), which a `#` or `readonly`
     /// field is safe from.
-    fn assigned_in_class(&mut self, base: TyId, index: u32) -> bool {
+    pub(in crate::lower) fn assigned_in_class(&mut self, base: TyId, index: u32) -> bool {
         record::answer("assigned_in_class", (base, index), |_| {
             // (Asked for the table of the program's field writes it makes.)
             let _ = self.field_written(base, index);
