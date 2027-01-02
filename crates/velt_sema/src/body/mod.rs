@@ -103,6 +103,7 @@ pub(crate) mod iter_helpers;
 mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
+mod late_arms;
 mod late_consts;
 pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
