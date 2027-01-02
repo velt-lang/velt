@@ -78,6 +78,8 @@ macro_rules! with_weak_hooks {
                 constructs(Cycles), prebuilt;
             /// The collection a safe point found due (cycles_due.velt).
             cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
+            /// The same, leaving garbage whose end runs code of the program.
+            cycle_collect_keeping => lang_hooks_cycles, "cycleCollectKeeping", sig(() -> void), prebuilt;
             // velt/mem `cycles` calls the next ones; the collector itself has no clock.
             /// One step of a collection of the running owner's set, a new one only if the set grew
             /// enough: is there more to do?
@@ -113,6 +115,10 @@ macro_rules! with_weak_hooks {
             /// Before a `new` of a tracked class in the program's code: a due collection runs.
             cycle_safepoint => lang_hooks_cycles_due, "cycleSafepoint", sig(() -> void), lowered,
                 constructs(Cycles);
+            /// Before an object literal of a tracked type there: a due collection runs, but for what
+            /// runs code of the program.
+            cycle_safepoint_keeping => lang_hooks_cycles_due, "cycleSafepointKeeping",
+                sig(() -> void), lowered, constructs(Cycles);
             /// Around code of the program a drop runs: no collection starts in between.
             cycle_hold => lang_hooks_cycles_due, "cycleHold", sig(() -> u64), lowered,
                 constructs(Cycles);

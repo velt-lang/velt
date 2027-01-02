@@ -1,1 +1,1 @@
-TypeError: Response constructor: Invalid response status code 204
+Uncaught TypeError: Response constructor: Invalid response status code 204
