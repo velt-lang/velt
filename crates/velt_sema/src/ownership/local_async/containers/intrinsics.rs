@@ -117,6 +117,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::ToAny
         | I::SpreadParam
         | I::AnyReflectInfo
+        | I::AnyClassText
         | I::AnyReflectCount
         | I::AnyReflectName
         | I::AnyReflectOptional
