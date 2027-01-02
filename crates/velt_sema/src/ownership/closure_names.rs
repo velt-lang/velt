@@ -175,7 +175,6 @@ mod tests {
             mode: PassMode::Borrow,
             share: false,
             counted: false,
-            late: false,
         }
     }
 

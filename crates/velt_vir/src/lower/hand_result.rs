@@ -106,7 +106,11 @@ impl FnLower<'_, '_> {
         let (obj, walk, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(nn, obj, done);
         self.switch_to(obj);
-        let one = self.unique_of(o.clone(), ty);
+        let c = self.count_place(o.clone());
+        let one = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, Operand::Copy(c), super::cint(1, Ty::U64)),
+        );
         self.branch(one, walk, done);
         self.switch_to(walk);
         let op = Place::local(self.copy_to_temp(o, Ty::Ptr));

@@ -7,6 +7,7 @@ import {
   addressStore,
   arrayDataAddress,
   arrayReadAddress,
+  inline,
   strByteLen,
   strDataAddress,
 } from "velt/lang/intrinsics";
@@ -87,7 +88,9 @@ export function readMatches(prog: Program, s: string, start: usize, all: bool, g
 
 /** `slotsAt` has two slots per group and two for the match. With no known end (`first`),
  * greedy spans take everything they can and splits take the preferred alternative unless
- * its first character rules it out. A success skips no higher-priority match. */
+ * its first character rules it out. A success skips no higher-priority match. Inlined: each
+ * caller's `first` decides much of it, and a prebuilt object keeps one copy for both otherwise. */
+@inline("always")
 function read(
   prog: Program,
   s: string,

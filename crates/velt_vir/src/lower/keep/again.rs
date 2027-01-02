@@ -238,7 +238,6 @@ impl<'h> Cx<'h> {
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
-            cycle_cell: |t| TyId => cx.cycle_cell(t);
             cycle_object: |t| TyId => cx.cycle_object(t);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();
@@ -252,6 +251,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
             proxy_traps: |()| () => cx.proxy_traps();
+            any_proxies: |()| () => cx.any_proxies();
             text_throws: |t| TyId => cx.text_throws(t);
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);

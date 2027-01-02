@@ -39,7 +39,13 @@ contributes what every string operation uses: a string of a byte range and the s
 
 `RegExp` reaches the engine through the functions of `std/text/regex/engine.velt` alone, whose
 parameters and results are numbers and strings, so that one of std's prebuilt objects can hold it
-([std objects](std-object.md)). An open regex is the address of a block (`engine_block.velt`): a
+([std objects](std-object.md)), in debug and in release builds. Every text `RegExp` makes comes from
+there too: `source`, `flags`, a match's text and its groups, the pieces of a subject, and the parts
+of a replacement, as places in it (`replacement.velt`). So the class imports none of the engine's
+modules, and a program with a regular expression loads and compiles neither the pattern's compiler
+nor the matchers. What a program can change stays with it: a replacement function is called, and
+the `exec` and the `[Symbol.replace]` of a class that extends `RegExp` are, by code compiled with the
+program. An open regex is the address of a block (`engine_block.velt`): a
 lock, the number of calls, the compiled program, the tables of its automatons, and the number of its
 groups. A copy shares the program, starts with the tables, and has a block of its own, a cache line
 long: one block for all copies was slower with eight tasks (185 against 143 ms). The block is freed with the

@@ -33,7 +33,7 @@ structs! {
         shares_captures, let_go, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share, counted, late }
+    Capture { outer, inner, mode, share, counted }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
@@ -693,7 +693,9 @@ enums! {
         284 => PromiseRejects,
         285 => FnMayThrow,
         286 => AnyIsBuffer,
-        // The next new one is 287 (a tag is a `u16`, #4702).
+        287 => IsObject,
+        288 => OwnHashBySecret,
+        // The next new one is 289 (a tag is a `u16`, #4702).
     }
 }
 

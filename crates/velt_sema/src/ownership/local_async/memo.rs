@@ -51,6 +51,8 @@ pub(super) struct Memo {
     pub exact: bool,
     /// Of those, the module constants that hold a function.
     pub fns: FxHashMap<LocalId, DefId>,
+    /// A deep copy that the body at hand makes holds nothing of the root (`super::deep_copies`).
+    pub apart: bool,
     /// How many closures the walk is in to see what they return ([`super::reach`]).
     pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).

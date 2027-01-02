@@ -24,7 +24,6 @@ impl PartialEq for ClosedCycles {
                     let CycleCapable {
                         walked,
                         objects,
-                        cells,
                         runs_code,
                         any_walked,
                         in_cells,
@@ -36,7 +35,7 @@ impl PartialEq for ClosedCycles {
                         ifaces: _,
                         dynamics: _,
                     } = c;
-                    let objects = (objects.clone(), cells.clone());
+                    let objects = objects.clone();
                     (
                         walked.clone(),
                         objects,
@@ -58,58 +57,47 @@ impl Cx<'_> {
     /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
     /// before had, and whether dropping one may run code of the program.
     pub(super) fn close_walked(&mut self, g: &Graph, out: &mut CycleCapable) {
-        (out.walked, out.any_walked, out.objects, out.cells) =
-            self.walked_roots(g, &out.roots, &out.tys);
+        (out.walked, out.any_walked, out.objects) = self.walked_roots(g, &out.roots, &out.tys);
         if let Some(c) = &self.boxing.cycles.0 {
             out.seeded = c.seeded.clone();
         }
         out.walked.extend(out.seeded.0.iter().copied());
         out.any_walked |= out.seeded.1;
         out.objects.extend(out.seeded.2.iter().copied());
-        // One the weak core comes to now is tracked no more: the versions then differ in it.
-        let seeded: Vec<TyId> = out.seeded.3.iter().copied().collect();
-        out.cells
-            .extend(seeded.into_iter().filter(|&t| !self.weak_cell(t)));
         out.runs_code = g.nodes.iter().any(|n| match n {
             Node::Ty(t) => match self.kind(*t) {
                 TyKind::Adt(d, _) if self.is_class(*t) => {
                     out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
                 }
-                _ => out.objects.contains(t) && self.drops_dispose(*t),
+                TyKind::Adt(..) => out.objects.contains(t) && self.drops_dispose(*t),
+                _ => false,
             },
             _ => false,
         });
-        for t in out.cells.clone() {
-            out.runs_code |= self.drops_dispose(t);
-        }
     }
 
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
     /// on a cycle of the references its objects' trace glue reports, at least one of which may be
     /// written once its holder is known ([`Link::later`]): the others lead to older objects. And
     /// whether one of those cycles goes through a dynamic value. And the object types of `tys`, the
-    /// cycle-capable blocks of no class, on such a cycle; and the types of the captured variables whose cells
-    /// are on one that none of those is on.
+    /// cycle-capable blocks of no class, on such a cycle.
     pub(super) fn walked_roots(
         &mut self,
         g: &Graph,
         roots: &FxHashSet<DefId>,
         tys: &FxHashSet<TyId>,
-    ) -> (FxHashSet<DefId>, bool, FxHashSet<TyId>, FxHashSet<TyId>) {
+    ) -> (FxHashSet<DefId>, bool, FxHashSet<TyId>) {
         let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
                 if self.counted(t)
-                    && (self.root_in(t, roots).is_some()
-                        || tys.contains(&t) && self.boxed_candidate(t))
+                    && (self.root_in(t, roots).is_some() || tys.contains(&t) && self.object_type(t))
                 {
                     starts.push(t);
                 }
             }
         }
-        // A cycle of closures and their variables alone has no such block: from each variable too.
-        let variables = self.captured_cells();
-        let links = self.ref_links((starts, &variables), Self::walks, false);
+        let links = self.ref_links(starts, Self::walks, false);
         let mut nodes: Vec<RefNode> = vec![];
         let mut index: FxHashMap<RefNode, usize> = FxHashMap::default();
         let mut edges: Vec<Vec<usize>> = vec![];
@@ -129,108 +117,30 @@ impl Cx<'_> {
             }
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
-        let closed = |edges: &mut dyn FnMut(usize) -> Vec<usize>| {
-            let (comps, _) = cyclic_components(&starts, edges);
-            let mut comp_of: Vec<Option<usize>> = vec![None; nodes.len()];
-            for (c, comp) in comps.iter().enumerate() {
-                comp.iter().for_each(|&i| comp_of[i] = Some(c));
-            }
-            let closed: FxHashSet<usize> = (later.iter())
-                .filter_map(|&(from, to)| comp_of[from].filter(|_| comp_of[from] == comp_of[to]))
-                .collect();
-            let all = comps.into_iter().enumerate();
-            all.filter(|(c, _)| closed.contains(c))
-                .flat_map(|(c, comp)| comp.into_iter().map(move |i| (c, i)))
-                .collect::<Vec<(usize, usize)>>()
-        };
+        let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
+        let mut comp_of: Vec<Option<usize>> = vec![None; nodes.len()];
+        for (c, comp) in comps.iter().enumerate() {
+            comp.iter().for_each(|&i| comp_of[i] = Some(c));
+        }
+        let closed: FxHashSet<usize> = (later.iter())
+            .filter_map(|&(from, to)| comp_of[from].filter(|_| comp_of[from] == comp_of[to]))
+            .collect();
         let mut walked = FxHashSet::default();
         let mut any = false;
         let mut objects = FxHashSet::default();
-        let mut left: Vec<bool> = vec![true; nodes.len()];
-        for (_, i) in closed(&mut |v| edges[v].clone()) {
-            match nodes[i] {
-                RefNode::Ty(t) if self.counted(t) && self.object_type(t) => {
-                    objects.insert(t);
-                    left[i] = false;
-                }
-                RefNode::Ty(t) if self.counted(t) => {
-                    if let Some(root) = self.root_in(t, roots) {
-                        walked.insert(root);
-                        left[i] = false;
+        for (_, comp) in (comps.into_iter().enumerate()).filter(|(c, _)| closed.contains(c)) {
+            for i in comp {
+                match nodes[i] {
+                    RefNode::Ty(t) if self.counted(t) && self.object_type(t) => {
+                        objects.insert(t);
                     }
-                }
-                RefNode::Ty(_) | RefNode::Below(..) => {}
-                RefNode::Held => any = true,
-            }
-        }
-        // Arrays cost more to track, as more programs share some: only those on a cycle that none of
-        // the above is on, nor a dynamic value.
-        for (i, n) in nodes.iter().enumerate() {
-            left[i] &= *n != RefNode::Held;
-        }
-        let among = |left: &[bool]| {
-            closed(&mut |v| match left[v] {
-                true => edges[v].iter().copied().filter(|&to| left[to]).collect(),
-                false => vec![],
-            })
-        };
-        for (_, i) in among(&left) {
-            if let RefNode::Ty(t) = nodes[i] {
-                if self.counted(t) && self.tracked_array(t) {
-                    objects.insert(t);
-                    left[i] = false;
+                    RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
+                    RefNode::Ty(_) | RefNode::Below(..) => {}
+                    RefNode::Held => any = true,
                 }
             }
         }
-        // And of what is left each goes through a variable that closures share.
-        let rest: FxHashMap<usize, usize> = among(&left).into_iter().map(|(c, i)| (i, c)).collect();
-        let mut cells = FxHashSet::default();
-        for &(from, to) in &later {
-            let (RefNode::Ty(f), RefNode::Ty(t)) = (nodes[from], nodes[to]) else {
-                continue;
-            };
-            let within = rest.get(&from).is_some_and(|c| rest.get(&to) == Some(c));
-            if within && self.holds_env(f) && !self.weak_cell(t) {
-                cells.insert(t);
-            }
-        }
-        (walked, any, objects, cells)
-    }
-
-    /// The types of the variables that closures share by their cells, in order.
-    fn captured_cells(&mut self) -> Vec<TyId> {
-        let envs: Vec<(DefId, Vec<TyId>)> = (self.facts.closure_envs.iter())
-            .map(|(_, d, targs)| (*d, targs.clone()))
-            .collect();
-        let mut out = vec![];
-        for (d, targs) in envs {
-            let owned = self.env_owned(d, &targs).into_iter();
-            out.extend(owned.filter(|(_, cell)| *cell).map(|(t, _)| t));
-        }
-        out.sort_unstable_by_key(|t| t.0);
-        out.dedup();
-        out
-    }
-
-    /// May the weak core come to the cell of a captured variable of type `t` (`Boxing::weak_cells`)? Its
-    /// count word then has the weak core's marks, and no slot.
-    fn weak_cell(&self, t: TyId) -> bool {
-        let cells = self
-            .boxing
-            .weak_cells
-            .whole(crate::lower::record::between());
-        cells.binary_search_by_key(&t.0, |c| c.0).is_ok()
-    }
-
-    /// Is `t` a type the collector may track by its box?
-    fn boxed_candidate(&mut self, t: TyId) -> bool {
-        self.object_type(t) || self.tracked_array(t)
-    }
-
-    /// Is `t` an array type whose arrays the collector may track: each one a block of its own, never a view
-    /// of another value's nor the one box of `undefined`?
-    fn tracked_array(&mut self, t: TyId) -> bool {
-        matches!(self.kind(t), TyKind::Array(_)) && !self.array_view(t) && !self.undefined_arrays()
+        (walked, any, objects)
     }
 
     /// Is `t` an object type of the program's, whose objects the collector may track? Not std's own: nearly

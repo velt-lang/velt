@@ -276,15 +276,25 @@ impl FnCx<'_, '_> {
 
     /// The rest entry of closure `w`, which calls `held`, a local holding an `any`, with the
     /// arguments its type lists: `(...#args) => held(...#args)`, so a widening passes every
-    /// argument on to the function held, as Node does. Made for the conversions lowering makes
-    /// inside others (`dynamic_fn_views`), where the program widens a value of its type (`dyn_fn.widened`); `None` elsewhere.
+    /// argument on to the function held, as Node does. A conversion that lowering makes inside
+    /// another (`dynamic_fn_views`) gets it where the program widens a value of its type
+    /// (`dyn_fn.widened`). One in a body has it made too, and `crate::fn_hiding::settle_entries`
+    /// gives it to the closure once every body is checked, where such a value is widened
+    /// (`dyn_fn.waiting`; `None` here).
     pub(super) fn dynamic_entry(&mut self, held: &ast::Ident, w: &hir::Expr) -> Option<DefId> {
         let hir::ExprKind::Closure(wd) = w.kind else {
             return None;
         };
         let widened = self.dyn_fn.widened.clone();
-        if !self.settled(w.ty) || !self.cx.widens_fn(&widened, w.ty) {
+        if !self.settled(w.ty) {
             return None;
+        }
+        match &widened {
+            Some(widened) if !self.cx.widens_fn(widened, w.ty) => return None,
+            Some(_) => {}
+            // Std's own conversions are checked without the program.
+            None if self.cx.scopes[self.module].is_std => return None,
+            None => {}
         }
         let callee = synth(ast::ExprKind::Ident(held.clone()), w.span);
         let spread = Shape::of(1, true);
@@ -295,6 +305,10 @@ impl FnCx<'_, '_> {
         self.dyn_fn.forwarding = outer;
         // It throws what the closure does.
         self.cx.dynamic_fn_closures.extend(entry);
+        if widened.is_none() {
+            self.dyn_fn.waiting = entry;
+            return None;
+        }
         self.dyn_fn.entered = entry.is_some();
         entry
     }

@@ -277,7 +277,6 @@ pub(super) fn closure_def(
             mode: *mode,
             share: false,
             counted: false,
-            late: false,
         });
         inner.push(l);
     }
