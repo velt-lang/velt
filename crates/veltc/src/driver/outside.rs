@@ -111,7 +111,6 @@ const PURE_OWN: &[&str] = &[
     "velt_heap_",
     "velt_module_",
     "velt_simd_",
-    "velt_arch_",
     "velt_math_",
     "velt_sched_",
     "velt_field_",
