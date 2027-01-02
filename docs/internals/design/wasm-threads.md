@@ -393,7 +393,8 @@ threads are a build's choice.
 - An engine has a limit of its own on nested calls, which may come before the end of the thread's
   stack: the run rejects with its error, and the program can't catch it. In Chrome 159 a debug
   build's `JSON.stringify` with a replacer ends so between 300 and 700 levels; node allows more than
-  3,000.
+  3,000. A worker of WebKit 27.2 has less room: between 50 and 100 levels in a debug build, between
+  100 and 150 in a release build.
 
 ## Tests
 
