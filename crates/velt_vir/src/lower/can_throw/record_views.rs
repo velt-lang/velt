@@ -68,7 +68,7 @@ pub(super) fn never(p: &Program, views: &Viewed, t: TyId) -> bool {
 }
 
 impl Cx<'_> {
-    pub(super) fn is_record(&self, t: TyId) -> bool {
+    pub(in crate::lower) fn is_record(&self, t: TyId) -> bool {
         record_value(|d| self.hir.def(d), &self.types, t).is_some()
     }
 
