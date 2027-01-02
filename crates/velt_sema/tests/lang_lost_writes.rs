@@ -126,3 +126,18 @@ fn an_object_seen_with_some_literals_is_no_copy() {
         );
     }
 }
+
+#[test]
+fn a_variable_given_no_other_value_is_as_a_constant() {
+    let made =
+        "let o: any = { n: 1, m: [2, 3] };\nlet x = o as { n: number; m: [number, number] };\n";
+    both(&format!("{made}x.n = 5;\nconsole.log(o.n);"), &[3]);
+    // Given another object, in the same code or in a function within, it may be that one.
+    for rest in [
+        "o = { n: 7 };\nx.n = 5;\nconsole.log(o.n);",
+        "x = { n: 7, m: [1, 2] };\nx.n = 5;\nconsole.log(o.n);",
+        "const other = () => {\n  o = { n: 7 };\n};\nother();\nx.n = 5;\nconsole.log(o.n);",
+    ] {
+        both(&format!("{made}{rest}"), &[]);
+    }
+}
