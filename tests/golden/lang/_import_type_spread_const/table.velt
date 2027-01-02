@@ -1,0 +1,15 @@
+const FEW = ["a", "b"];
+const ALL = ["x", ...FEW];
+const BY_NAME = { kind: "all", ...{ size: FEW.length } };
+
+function find(s: string): number {
+  const l = "y";
+  return ALL.indexOf(s) + ALL.indexOf(l);
+}
+
+function once(): string {
+  return ALL.join() + BY_NAME.size;
+}
+
+export const first = find("a");
+export const text = once();
