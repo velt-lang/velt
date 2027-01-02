@@ -9,9 +9,14 @@
 //! there to be given keys and has no field a key could be: such objects keep keys in a program
 //! whose own live code writes through an `any` ([`empty_filled`]). The walk of live code tells both
 //! ([`AddedKeys::own_write`], [`Ctx::note_held_any`]), of all it reaches, not the check of a body: a package that
-//! was checked before the program (`crate::units`) is walked with it. An object made with fields
-//! that only such a write reaches, and an instance of a class, which has the fields of its class,
-//! stay a `TypeError`. A program without a write pays nothing.
+//! was checked before the program (`crate::units`) is walked with it. An object made with fields, or
+//! an instance of a class, that only such a write reaches stays a `TypeError`. A program without a
+//! write pays nothing.
+//!
+//! An instance of a class gets a key by a write that names it, as an object does (#4511), and so do those of
+//! the classes that extend its class, which it may be one of. The bodies ask of a class whether its
+//! instances may have more keys (`Ctx::may_gain_field`): the round after the one that found it knows
+//! ([`grown`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -22,6 +27,7 @@ use crate::body::lazy_std::Assumed;
 use crate::callables::CALL_FIELD;
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
+use crate::view_refusal::assumed::{grow, more_than};
 
 /// What a check noted of the writes, in the program's own code, and of the casts that add a field.
 #[derive(Clone, Default)]
@@ -372,10 +378,15 @@ pub(super) fn callable(cx: &Ctx, d: DefId) -> bool {
     })
 }
 
-/// Is `d` an object type that can keep keys, without a field `key`?
+/// Is `d` an object type or a class whose objects can keep keys, without a field or a method `key`?
 fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
-    super::may_get_keys(cx, d)
-        && (cx.adt(d)).is_some_and(|a| a.fields.iter().all(|f| f.name != key))
+    let member = |a: &crate::defs::AdtInfo| {
+        a.fields.iter().any(|f| f.name == key)
+            || a.methods.contains_key(key)
+            || a.methods.contains_key(&format!("set {key}"))
+    };
+    (super::may_get_keys(cx, d) || super::class_keeps(cx, d))
+        && cx.adt(d).is_some_and(|a| !member(a))
 }
 
 /// May such a write give an object of the program's a key, as far as is known now?
@@ -393,7 +404,7 @@ pub(crate) fn any(cx: &Ctx) -> bool {
 /// to one that an interface with methods, or an object literal
 /// with some, is the type of, not known when the round started? What lists or tests the keys of
 /// such a value asks the object only where that is known (`FnCx::may_gain_keys`).
-pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
+pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
     let asks = !assumed.view_extends
         && (cx.keys_given.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
@@ -401,9 +412,15 @@ pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
             _ => false,
         });
     assumed.view_extends |= asks;
+    // The classes among them: who makes an instance, or asks for its keys, has to know.
+    let given = objects(cx);
+    let classes = more_than(&assumed.added_classes, super::added_classes(cx, &given));
+    let gains = !classes.is_empty();
+    grow(&mut assumed.added_classes, classes);
+    assumed.view_extends |= gains;
     let lists = cx.added_keys.lists_empty && !assumed.lists_any && fills_empty(cx);
     assumed.lists_any |= lists;
-    asks || lists
+    asks || gains || lists
 }
 
 /// Does the program give a key to an object of a type without fields?

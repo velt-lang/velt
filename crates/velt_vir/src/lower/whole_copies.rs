@@ -10,8 +10,17 @@ use velt_sema::key_order::PlanPart;
 use super::Part;
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
-use crate::lower::{cint, FnLower, ScopeKind};
+use crate::lower::{cint, record, Cx, FnLower, ScopeKind};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
+
+impl Cx<'_> {
+    /// May an instance of class `d`, or of one that extends it, be given keys?
+    fn may_be_given_keys(&self, d: hir::DefId) -> bool {
+        record::answer("keys_given_below", d, |o| {
+            (self.hir.extra_keys().all(o).iter()).any(|&s| s == d || self.strict_subclass(s, d))
+        })
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `let local = init` of an instance whose hidden keys the literal it is spread into may keep
@@ -189,7 +198,13 @@ impl FnLower<'_, '_> {
         };
         let (_, _, hidden) = self.cx.hir.whole_copies().get(&class)?;
         let fields = &self.cx.adt_def(d).fields;
-        let of_hidden = |i: u32| !after.contains(&i) && hidden.contains(&fields[i as usize].name);
+        // One that may be given keys has any other name among them.
+        let given = self.cx.may_be_given_keys(class);
+        let own = |n: &String| (self.cx.adt_def(class).fields.iter()).any(|f| f.name == *n);
+        let of_hidden = |i: u32| {
+            let name = &fields[i as usize].name;
+            !after.contains(&i) && (hidden.contains(name) || given && !own(name))
+        };
         if (0..fields.len() as u32).any(of_hidden) {
             return None;
         }

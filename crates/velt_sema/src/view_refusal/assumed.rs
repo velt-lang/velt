@@ -1,7 +1,7 @@
 //! What a round of the check assumes of views, and what it found more of (`Ctx::views_changed`).
 
 /// Those of `found` that `assumed` lacks.
-pub(super) fn more_than(assumed: &[String], found: Vec<String>) -> Vec<String> {
+pub(crate) fn more_than(assumed: &[String], found: Vec<String>) -> Vec<String> {
     found.into_iter().filter(|f| !assumed.contains(f)).collect()
 }
 
@@ -9,7 +9,7 @@ pub(super) fn more_than(assumed: &[String], found: Vec<String>) -> Vec<String> {
 /// grows: with a class of the round before given up for this one's, a class that comes back when it
 /// isn't assumed, and goes when it is, would start a round each time without end. (No program is
 /// known that does so: what a round assumes of a class hardly tells which views the next one has.)
-pub(super) fn grow(assumed: &mut Vec<String>, more: Vec<String>) {
+pub(crate) fn grow(assumed: &mut Vec<String>, more: Vec<String>) {
     assumed.extend(more);
     assumed.sort_unstable();
 }
