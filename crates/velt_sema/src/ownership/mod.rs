@@ -72,6 +72,7 @@ pub(crate) use locked::{
     check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,
 };
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
+pub(crate) use patch::{kept_of_initializer, roots_global};
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
 pub(crate) use std_callers::{of_unit as std_calls_of_unit, Calls as StdCalls};
