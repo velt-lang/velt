@@ -21,7 +21,7 @@ use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// What a call of an overload set depends on: where it is, what it is called on, its expected type,
 /// and what its arguments name.
-type CallKey = (Span, Option<TyId>, Option<TyId>, Vec<NamedLocal>);
+pub(super) type CallKey = (Span, Option<TyId>, Option<TyId>, Vec<NamedLocal>);
 
 /// What the calls keep (module docs).
 #[derive(Default)]
@@ -30,6 +30,9 @@ pub(crate) struct OverloadAny {
     /// called. A call that is an argument of others is checked in each of their tries: choosing
     /// again there, by more tries, would multiply the work at each level.
     chosen: FxHashMap<CallKey, (usize, Option<TyId>)>,
+    /// The same of the JSX elements whose component has overloads, or props that are a union, and why none
+    /// takes the element where none does (jsx/choose.rs).
+    pub(super) elements: FxHashMap<CallKey, Result<usize, Misfits>>,
     /// Where an `any` was converted to a type.
     pub unboxed: Vec<Span>,
     /// The overloaded method whose next call is of its implementation.
