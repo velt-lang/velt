@@ -4,6 +4,10 @@
 // holds, `null`, a method, a new key, a deleted field, an element of an array, a frozen object's
 // field, and the same by `Object.assign`, which writes the keys before it as in Node. The object
 // and the view stay as they were (std/lang/hooks/any_record.velt).
+// (Nothing says what `x` holds: a write that names the object adds the key.)
+function asAny(o: any): any {
+  return o;
+}
 class In {
   v = 1;
 }
@@ -26,7 +30,7 @@ function tried(what: string, f: () => void) {
   }
 }
 
-const x: any = new P();
+const x: any = asAny(new P());
 const r = x as Record<string, unknown>;
 try {
   r.n = "two";

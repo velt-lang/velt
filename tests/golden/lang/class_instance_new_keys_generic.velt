@@ -1,0 +1,24 @@
+// check: no leaks
+// As class_instance_new_keys, where the write is in generic code, through an interface, a union or `this`.
+class P { x = 1; }
+class Q extends P { y = 2; }
+class R { r = 1; }
+interface Named { name: string; id(): number }
+class N1 implements Named { name = "n1"; }
+class N2 implements Named { name = "n2"; other = 1; }
+function mark<T>(v: T, k: string): T { (v as any).mark = k; return v; }
+function markI(v: Named): void { (v as any).mark = "named"; }
+function setK<T extends object>(v: T, k: string): void { (v as any)[k] = k; }
+class Box<T> { constructor(v: T) { this.v = v; } v: T; tag(): void { (this.v as any).tag = "boxed"; (this as any).own = 1; } }
+const p = mark(new P(), "a"); console.log(JSON.stringify(p), (p as any).mark, Object.keys(p).join());
+const q = mark(new Q(), "b"); console.log(JSON.stringify(q), { ...q });
+const n1 = new N1(); markI(n1); const n2 = new N2(); markI(n2); console.log(JSON.stringify([n1, n2]), n1, n2);
+const r = new R(); setK(r, "dyn"); console.log(JSON.stringify(r), r);
+const b = new Box(new R()); b.tag(); console.log(JSON.stringify(b), b);
+const arr = [new P(), new Q()]; for (const e of arr) (e as any).seen = true; console.log(JSON.stringify(arr));
+const u: P | R = Math.random() < 2 ? new R() : new P(); (u as any).un = 1; console.log(JSON.stringify(u));
+const maybe: P | null = Math.random() < 2 ? new P() : null; if (maybe) (maybe as any).m = 1; console.log(JSON.stringify(maybe));
+class T { self(): string { (this as any).late = 5; return JSON.stringify(this); } } console.log(new T().self());
+class Counter { static n = 0; n = Counter.n++; } const cs = [1, 2, 3].map(() => new Counter()); (cs[1] as any).z = 1; console.log(JSON.stringify(cs));
+const copy = { ...(cs[1] as any) }; console.log(copy);
+console.log(p instanceof P, Object.entries(cs[1]).length, "z" in cs[1], "z" in cs[0]);

@@ -68,7 +68,7 @@ use crate::hir::{TyId, TyKind};
 use crate::timings;
 
 mod added;
-mod assumed;
+pub(crate) mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod elsewhere;

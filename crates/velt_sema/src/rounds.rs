@@ -165,7 +165,7 @@ fn run_from<'m>(
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             // And that interfaces' objects may get keys no type of theirs has.
-            let named = crate::extra_keys::named::grown(&cx, &mut assumed.borrow_mut());
+            let named = crate::extra_keys::named::grown(&mut cx, &mut assumed.borrow_mut());
             // The classes an `any` can reach, whose objects are to answer for their static members:
             // too, so that they start a round only where nothing else does.
             let statics = crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables);
