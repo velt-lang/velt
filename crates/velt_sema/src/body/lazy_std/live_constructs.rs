@@ -478,6 +478,14 @@ pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
     mark_hook(cx, index);
 }
 
+/// The program calls `name` through `any`: where it is one of the methods of arrays std has apart
+/// (velt_common `any_methods::later_list_method`), its hook is asked for.
+pub(crate) fn ask_list_method(cx: &mut Ctx, name: &str) {
+    if let Some(hook) = velt_common::std_hooks::any_methods::later_list_method(name) {
+        ask_hook(cx, hook);
+    }
+}
+
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
 pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).

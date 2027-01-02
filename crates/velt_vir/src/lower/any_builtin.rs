@@ -12,7 +12,7 @@
 //! none of them has the slots it had before.
 
 use velt_common::std_hooks::any_methods::{methods, record_key};
-use velt_common::std_hooks::Receiver;
+use velt_common::std_hooks::{Receiver, LATER_LISTS};
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
@@ -44,10 +44,17 @@ impl FnLower<'_, '_> {
     }
 
     /// std's methods of receiver `r` in the program, by name: the hook table's rows of `r`
-    /// (velt_common `std_hooks::any_methods`) whose module the program loads.
+    /// (velt_common `std_hooks::any_methods`) whose module the program loads. Those of an array that
+    /// few programs call are there where the program asked for them (`LATER_LISTS`).
     fn builtin_methods(&self, r: Receiver) -> Vec<(&'static str, DefId)> {
         methods(r)
-            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(h.qualified())?)))
+            .filter_map(|(name, h)| {
+                let hook = match h.module_entry == LATER_LISTS {
+                    true => self.cx.std_hook_live(h.qualified()),
+                    false => self.cx.std_hook_if_loaded(h.qualified()),
+                };
+                Some((name, hook?))
+            })
             .collect()
     }
 
