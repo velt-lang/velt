@@ -12,6 +12,15 @@ use crate::vir::{
     self, BinOp, Const, Function, Operand, Place, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
+/// The functions that reach the module state's block for all the others, each through one call that is given the
+/// program's descriptor first: for a slot, for a slot of a `workers.process` module, for the whole block. Whoever
+/// that call goes to (a hook of std, its entry in a library, one for workers with a copy of the state), `velt dev`
+/// finds the module state by these names.
+pub const MODULE_ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process", "_Gmodule_block"];
+
+/// The function that copies the block for a worker, in a program whose workers have copies.
+pub const MODULE_COPY: &str = "_Gmodule_copy";
+
 /// The symbol of the initializer of slot `n` (`Work::ModuleSlot`), before `n`.
 pub const SLOT_INIT: &str = "_Gmodule_slot_";
 
