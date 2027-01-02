@@ -75,14 +75,10 @@ impl FnCx<'_, '_> {
         };
         let names = &mut self.cx.method_facts.call_names;
         names.insert(join.prop.name.clone());
-        let mut all = vec![];
-        for e in [Some(v), sep].into_iter().flatten() {
-            let h = self.expr(e, Some(any), Want::Move);
-            all.push(self.share_if_place(h));
-        }
         let key = self.key_lit(&join.prop.name, join.prop.span);
         let text = self.key_lit(&join.text, span);
-        all.splice(1..1, [key, text]);
+        let mut all = vec![self.expr(v, None, Want::Borrow), key, text];
+        all.extend(sep.map(|s| self.expr(s, Some(any), Want::Move)));
         self.note_any_call();
         let called = self.any_call_op(Intrinsic::AnyCall, all, any, span);
         let kind = H::If {
