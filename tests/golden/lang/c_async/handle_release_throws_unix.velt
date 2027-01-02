@@ -1,0 +1,50 @@
+// requires: unix
+// check: no leaks
+// A release that throws after the last call in flight, when the handle itself is gone: the error
+// goes to who awaits the call, and nothing of the handle is left behind.
+import { NativeHandle, Ptr, StrBytes } from "velt/ffi";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function read$held(fd: i32, buf: Ptr<u8>, n: usize): isize;
+
+/** A block of C's allocator, whose release throws after it was freed where `n` is odd. */
+function block(n: number): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle.
+  const p = unsafe { malloc(8) };
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once.
+    unsafe {
+      free(q);
+    }
+    if (n % 2 === 1) {
+      throw new Error(`release ${n}`);
+    }
+  });
+}
+
+async function main() {
+  const held: i32[] = [0, 0];
+  // SAFETY: room for the two descriptors.
+  unsafe {
+    pipe(held);
+  }
+  for (let n = 0; n < 4; n++) {
+    let h: NativeHandle<u8> | null = block(n);
+    // SAFETY: the handle holds the block until the call left it.
+    const reading = unsafe { read$held(held[0], h!, 1) };
+    h.dispose();
+    h = null;
+    // SAFETY: one byte of a text.
+    unsafe {
+      write(held[1], "h", 1);
+    }
+    try {
+      console.log("read", await reading);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+}

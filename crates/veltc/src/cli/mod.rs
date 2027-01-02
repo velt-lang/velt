@@ -99,6 +99,9 @@ pub struct BuildArgs {
     pub json: bool,
     /// `--no-generators`: run no source generator; code that needs one is an error.
     pub no_generators: bool,
+    /// `velt build --js`: write the file and what it imports as JavaScript modules for a page
+    /// (`commands::js`).
+    pub js: bool,
 }
 
 /// How `velt dev` runs each version of the program.

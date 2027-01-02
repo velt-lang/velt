@@ -1,0 +1,12 @@
+m <ul
+a title <b> & "q"
+m >a long text between tags, of more bytes than are copied one by one
+t <b> & "q"
+t <literal>
+m <li class="row">Row &lt; 
+c 1
+c <!>
+m </li><li class="row">Row &lt; 
+c 2
+m <b>more</b></li><br></ul>
+end

@@ -6,19 +6,17 @@
 // homes in a row, and make each insertion walk or move all of them. So a map looks at how long its runs
 // of taken slots get. Past what a map with other keys hardly ever sees, it draws a secret from the OS
 // and places its keys again by it, and all later ones: strings (also in a map whose keys are of a union
-// or `any`) by another hash made with the secret, any other key by its hash times the secret, which gives any two different hashes one home for few of all
-// secrets. No program draws a secret that has no such map.
+// or `any`) by another hash made with the secret, and so bigints, tuples and `struct` values, part by
+// part (`ownHashBySecret`); any other key by its hash times the secret, which gives any two different
+// hashes one home for few of all secrets. No program draws a secret that has no such map.
 //
 // Looking at each insertion would cost a tenth of its time, so a map looks at one of its newest keys
 // every `LOOK_EVERY` entries: until then, too few pile up to matter. One with objects as keys doesn't
 // look, as nobody can choose where an object is.
 //
 // Keys chosen to stay just under the limit cost each operation about six times what others do.
-//
-// A tuple, a `struct` value or a bigint has a hash made of its parts', which may be the same for
-// different keys: such keys stay together whatever the secret.
 
-import { arrayReadAddress, hash, hashBySecret, noInline } from "velt/lang/intrinsics";
+import { arrayReadAddress, hash, hashBySecret, keyEq, noInline } from "velt/lang/intrinsics";
 import { osRandomU64 } from "velt/lang/random/os";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
 import { place } from "velt/lang/map/slots";
@@ -81,12 +79,33 @@ export function mapPlaceOf<K, V>(m: Map<K, V>, e: usize): u64 {
 }
 
 /**
- * That of a key in a map with the secret `secret`. A call of its own that only reads, so what the
+ * `Map.lookup` of a key with a hash of its own by the secret, in a map that has one. A call of its own,
+ * so the lookup inlined into a program keeps nothing in memory for it, that only reads, so what the
  * optimizer knows of a map holds across it (velt_opt `map_probe` knows it by name).
  */
 @noInline
-export function textBySecret<K>(key: K, secret: u64): u64 {
-  return hashBySecret(key, secret);
+export function lookupBySecret<K, V>(m: Map<K, V>, key: K): i64 {
+  const p = hashBySecret(key, m.secret);
+  const mask = m.slots.length - 1;
+  let s = (p >> m.shift) as usize;
+  let dist: usize = 0;
+  while (true) {
+    const w = m.slots[s];
+    if (w == 0) {
+      return -(s as i64) - 1;
+    }
+    if (((w ^ p) >> 32) == 0) {
+      const e = ((w & POS_MASK) - 1) as usize;
+      if (keyEq(m.entryKeys[e], key)) {
+        return e as i64;
+      }
+    }
+    if (((s - ((w >> m.shift) as usize)) & mask) < dist) {
+      return -(s as i64) - 1;
+    }
+    s = (s + 1) & mask;
+    dist++;
+  }
 }
 
 /**
@@ -228,7 +247,7 @@ function secretBeside<K, V>(m: Map<K, V>): u64 {
   let found = 0;
   for (let back: usize = 1; back <= LOOK_BACK && found < 3; back++) {
     const h = hash(m.entryKeys[n - back]);
-    // Only a string has another place by the secret 1 than its hash.
+    // A key with a hash of its own by the secret has another place by the secret 1 than its hash.
     if (hashBySecret(m.entryKeys[n - back], 1) == h) {
       if (found == 0) {
         last = h;
