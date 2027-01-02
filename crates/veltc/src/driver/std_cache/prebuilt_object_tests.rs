@@ -557,8 +557,6 @@ fn the_space_for_a_text_is_nobody_else_s() {
     assert_eq!(noalias("str_append"), [false, false]);
 }
 
-}
-
 /// [`every_object_is_made`] for WebAssembly, whose variants of std's modules are its own.
 #[test]
 fn every_object_of_webassembly_is_made() {

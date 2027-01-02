@@ -201,7 +201,7 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
         }
         if let Some(t) = self.frozen_record() {
-            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, t));
+            let want = self.table_mark_addr(t);
             let table = Operand::Copy(proj(&inner, Proj::Field(1)));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table, want));
             let yes = self.new_block();
