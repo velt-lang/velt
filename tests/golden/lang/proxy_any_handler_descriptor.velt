@@ -1,0 +1,59 @@
+// check: no leaks
+// The `getOwnPropertyDescriptor` trap of a handler held as `any` answers any object, whose attributes are
+// read as JavaScript reads them, `undefined`, or something that is an error a `catch` takes (#823).
+function said(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, e instanceof TypeError, (e as Error).message);
+  }
+}
+const target: any = { x: 1, y: 2 };
+function described(answer: (t: any, k: any) => any): any {
+  const handler: any = { getOwnPropertyDescriptor: answer };
+  return new Proxy(target, handler);
+}
+const answers: [string, (t: any, k: any) => any][] = [
+  ["value", () => ({ value: 1, configurable: true })],
+  ["all", () => ({ value: 5, writable: true, enumerable: true, configurable: true })],
+  ["truthy", () => ({ value: 1, writable: 1, enumerable: "yes", configurable: {} })],
+  ["empty but configurable", () => ({ configurable: true })],
+  ["getter", () => ({ get: () => 1, configurable: true, enumerable: 0 })],
+  ["undefined", () => undefined],
+  ["forwarded", (t, k) => Reflect.getOwnPropertyDescriptor(t, k)],
+  ["parsed", () => JSON.parse('{"value":[1],"configurable":true}')],
+  ["a record", () => ({ value: 2, configurable: true }) as Record<string, any>],
+  ["a number", () => 5],
+  ["null", () => null],
+  ["a text", () => "x"],
+  ["not configurable", () => ({ value: 1, configurable: false })],
+  ["both", () => ({ value: 1, get: () => 1, configurable: true })],
+  [
+    "thrown",
+    () => {
+      throw new TypeError("by the trap");
+    },
+  ],
+];
+for (const [name, answer] of answers) {
+  const p = described(answer);
+  said(name, () => Reflect.getOwnPropertyDescriptor(p, "x"));
+  said(name + ", own", () => Object.hasOwn(p, "x"));
+  said(name + ", keys", () => Object.keys(p).join());
+  said(name + ", spread", () => Object.keys({ ...p }).join());
+}
+
+// The attributes are asked for in JavaScript's order, each once.
+const log: string[] = [];
+const watched: any = new Proxy({ value: 3, configurable: true, writable: true } as any, {
+  get(t: any, k: any): any {
+    log.push("get " + String(k));
+    return t[k];
+  },
+  has(t: any, k: any): boolean {
+    log.push("has " + String(k));
+    return k in t;
+  },
+});
+said("watched", () => Reflect.getOwnPropertyDescriptor(described(() => watched), "x"));
+console.log(log.join());

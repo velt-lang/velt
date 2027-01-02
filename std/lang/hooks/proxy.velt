@@ -22,6 +22,7 @@ import {
 } from "velt/lang/hooks/any_object";
 import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
 import { arrayIndexKey, deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
+import { anyDescriptor } from "velt/lang/proxy/descriptor";
 import { proxyKey } from "velt/lang/proxy/keys";
 import {
   proxyEntries,
@@ -340,10 +341,10 @@ export function proxyNewAny(target: any, handler: any): any {
     ownKeys: "ownKeys" in handler ? (t: any): any => handler.ownKeys(t) : undefined,
     getOwnPropertyDescriptor:
       "getOwnPropertyDescriptor" in handler
-        ? (
-          t: any,
-          k: string | symbol,
-        ): PropertyDescriptor | undefined => handler.getOwnPropertyDescriptor(t, k)
+        ? (t: any, k: string | symbol): PropertyDescriptor | undefined => {
+          const d = handler.getOwnPropertyDescriptor(t, k);
+          return d === undefined ? undefined : anyDescriptor(d, k);
+        }
         : undefined,
     defineProperty:
       "defineProperty" in handler

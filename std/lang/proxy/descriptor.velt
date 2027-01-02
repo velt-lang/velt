@@ -2,6 +2,7 @@
 // and how a trap's descriptor is completed and checked against the target's.
 
 import { Reflect } from "velt/lang/proxy/reflect";
+import { proxyKeyText } from "velt/lang/proxy/keys";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
@@ -112,4 +113,37 @@ export function proxyCompatible(d: PropertyDescriptor, t: PropertyDescriptor | u
     }
   }
   return true;
+}
+
+/**
+ * What the `getOwnPropertyDescriptor` trap of a handler held as `any` answered for `key` (not
+ * `undefined`), as a descriptor: JavaScript's ToPropertyDescriptor, which reads the attributes the
+ * object has.
+ */
+export function anyDescriptor(d: any, key: string | symbol): PropertyDescriptor {
+  if (d === null || (typeof d !== "object" && typeof d !== "function")) {
+    panic(
+      `TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '${proxyKeyText(key)}'`,
+    );
+  }
+  const out: PropertyDescriptor = {};
+  if ("enumerable" in d) {
+    out.enumerable = d.enumerable ? true : false;
+  }
+  if ("configurable" in d) {
+    out.configurable = d.configurable ? true : false;
+  }
+  if ("value" in d) {
+    out.value = d.value;
+  }
+  if ("writable" in d) {
+    out.writable = d.writable ? true : false;
+  }
+  if ("get" in d) {
+    out.get = d.get;
+  }
+  if ("set" in d) {
+    out.set = d.set;
+  }
+  return out;
 }
