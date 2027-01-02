@@ -1,0 +1,27 @@
+"" true true
+"a" true true
+"17" true true
+"products" true true
+"A-Z_a.z!~*'()" true true
+"abcdefghijklmnopqrstuvwxyz0123456789" true true
+true %3B%2C%2F%3F%3A%40%26%3D%2B%24%23
+3528 257578783 3440 836951247 940
+1649744664 sm%C3%B6rg%C3%A5s sm%C3%B6rg%C3%A5s
+26130480 %E6%97%A5%E6%9C%AC%E8%AA%9E %E6%97%A5%E6%9C%AC%E8%AA%9E
+64314341 a%F0%9F%98%80b a%F0%9F%98%80b
+1779626 %F0%9F%98%80 %F0%9F%98%80
+1809959 %F4%8F%BF%BF %F4%8F%BF%BF
+931845754 URIError: URI malformed URIError: URI malformed
+1283611281 URIError: URI malformed URIError: URI malformed
+64325350 URIError: URI malformed URIError: URI malformed
+1837190852 plain%F0%9F%98%80plain plain%F0%9F%98%80plain
+55574 URIError: URI malformed URIError: URI malformed
+450 %C3%A9 %C3%A9
+302844 a%20b a%20b
+7972059 100%25 100%25
+245755 %2541 %2541
+page=2&sort=name-asc_1.0*&q=a+b%26c%3Dd&%C3%A4=%7E%27%28%29%21&=
+https://example.com/products/17?page=2#top /products/17 ?page=2 #top
+https://example.com/a%20b/%C3%A4?q=a%20b%27#x%20y%60 /a%20b/%C3%A4 ?q=a%20b%27 #x%20y%60
+https://user:p%40ss@example.com/%7Ea/c?x=%20#%20 /%7Ea/c ?x=%20 #%20
+file:///C:/a%20b /C:/a%20b  

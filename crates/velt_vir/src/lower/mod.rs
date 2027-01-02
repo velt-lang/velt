@@ -10,8 +10,7 @@
 //!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
 //! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's location,
-//!   and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): every statement records its HIR node's, and panics name theirs (track_caller.rs).
 
 mod abi;
 mod adapters;
@@ -46,6 +45,7 @@ mod any_get_builtin;
 mod any_glue;
 mod any_has;
 mod any_has_builtin;
+mod any_holds;
 mod any_iface;
 mod any_iface_adapters;
 mod any_index_key;
@@ -306,6 +306,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_lasting;
 mod rc_tracked;
 mod receiver;
 mod record;

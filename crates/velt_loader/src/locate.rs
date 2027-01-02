@@ -81,9 +81,17 @@ pub trait PackageResolver {
         None
     }
 
-    /// The build's `define` constants (name → literal source), from the root package.
+    /// The `define` constants of the program's own modules (name → literal source), from the
+    /// root package.
     fn defines(&self) -> std::collections::BTreeMap<String, String> {
         Default::default()
+    }
+
+    /// The `define` constants the module `importer` is read with: those of the package
+    /// containing it, with the root package's laid over them.
+    fn defines_of(&self, importer: &Path) -> std::collections::BTreeMap<String, String> {
+        let _ = importer;
+        self.defines()
     }
 
     /// The directory of npm package `name` that a git dependency of the package containing
@@ -147,6 +155,15 @@ impl PackageResolver for vpm::PackageGraph {
 
     fn defines(&self) -> std::collections::BTreeMap<String, String> {
         vpm::PackageGraph::defines(self)
+    }
+
+    fn defines_of(&self, importer: &Path) -> std::collections::BTreeMap<String, String> {
+        // The program decides where both name one; a package gets no name from another
+        // dependency, and the program none from any.
+        let own = self.enclosing_package(importer).map(|p| p.define.clone());
+        let mut all = own.unwrap_or_default();
+        all.extend(vpm::PackageGraph::defines(self));
+        all
     }
 
     fn npm_package(&self, importer: &Path, name: &str) -> Option<PathBuf> {

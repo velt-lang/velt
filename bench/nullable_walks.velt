@@ -1,0 +1,44 @@
+// A tree and a list with children that may be `null`, walked by functions that take such a child.
+type Row = { left: Row | null; right: Row | null; up: Row | null; v: number };
+type Link = { next: Link | null; v: number };
+
+function tree(depth: number, up: Row | null): Row | null {
+  if (depth === 0) {
+    return null;
+  }
+  const r: Row = { left: null, right: null, up, v: depth };
+  r.left = tree(depth - 1, r);
+  r.right = tree(depth - 1, r);
+  return r;
+}
+
+function sum(r: Row | null): number {
+  return r === null ? 0 : r.v + sum(r.left) + sum(r.right);
+}
+
+function list(n: number): Link {
+  const first: Link = { next: null, v: 0 };
+  let cur = first;
+  for (let i = 1; i < n; i++) {
+    const x: Link = { next: null, v: i };
+    cur.next = x;
+    cur = x;
+  }
+  return first;
+}
+
+function add(l: Link | null): number {
+  return l === null ? 0 : l.v + add(l.next);
+}
+
+function main() {
+  const t = tree(14, null);
+  const l = list(5000);
+  let s = 0;
+  for (let i = 0; i < 100; i++) {
+    s += sum(t) + add(l);
+  }
+  console.log(s);
+}
+
+main();

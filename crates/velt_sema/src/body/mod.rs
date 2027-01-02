@@ -83,6 +83,7 @@ mod for_map;
 mod for_map_held;
 mod for_start;
 mod for_tuple;
+mod for_union;
 mod forward_consts;
 mod forward_trials;
 mod fractions;
@@ -198,7 +199,7 @@ use crate::defs::{Bound, FnKind, ThrowSrc};
 use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
-pub(crate) use added_bodies::check_added;
+pub(crate) use added_bodies::{before_more, check_added};
 pub(crate) use defaults::{
     gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
 };
