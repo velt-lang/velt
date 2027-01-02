@@ -266,7 +266,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // runs it right without read mode's deferred frees.
         let frame_own = in_frame && !borrowed && !self.own_nested();
         let reached = self.called_here.contains(&def) || borrowed;
-        let given = !read_callback && self.given_callers(def);
+        let given = self.given_callers(def, read_callback);
         let inner = (!read_callback && (frame_own || reached && self.runs_own(def)) || given)
             && self.mode == LkMode::Read
             && self.own_captures;

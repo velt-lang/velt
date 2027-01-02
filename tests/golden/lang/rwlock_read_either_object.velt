@@ -197,6 +197,85 @@ class Walks {
   }
 }
 
+class Maker {
+  k = 1;
+  last: Box2 | null = null;
+  make(x: Node): Box2 {
+    const b = new B1();
+    b.n = x;
+    return b;
+  }
+  keep(x: Node): Box2 {
+    const b = new B1();
+    b.n = x;
+    this.last = b;
+    return b;
+  }
+}
+
+function fresh(m: Box2[], x: Node): Box2 {
+  const b = new B1();
+  b.n = x;
+  return m.length > 50 ? m[0] : b;
+}
+
+function freshHold(m: Hold[], x: Node): Hold {
+  const b = new Hold();
+  b.n = x;
+  return m.length > 50 ? m[0] : b;
+}
+
+function wrapd(m: Box2[], x: Node): Box2[] {
+  const b = new B1();
+  b.n = x;
+  return [b, m[0]];
+}
+
+class V1 {
+  last: Node | null = null;
+  all: Node[] = [];
+  go(f: () => Node): void {
+    this.last = new Node(f().id);
+  }
+  keep(f: () => Node): void {
+    this.last = f();
+  }
+  each(f: (n: Node) => Node): void {
+    for (const n of this.all) {
+      this.last = f(n);
+    }
+  }
+}
+
+interface IV {
+  go(f: () => Node): void;
+  keep(f: () => Node): void;
+  each(f: (n: Node) => Node): void;
+}
+
+class V2 implements IV {
+  last: Node | null = null;
+  all: Node[] = [];
+  go(f: () => Node): void {
+    this.last = new Node(f().id);
+  }
+  keep(f: () => Node): void {
+    this.last = f();
+  }
+  each(f: (n: Node) => Node): void {
+    for (const n of this.all) {
+      this.last = f(n);
+    }
+  }
+}
+
+class Fn {
+  f: () => Node;
+  constructor(f: () => Node) {
+    this.f = f;
+  }
+}
+
 function run(k: string, st: Store, s2: Store): number {
   const c = new Node(7);
   const d = new Node(9);
@@ -446,6 +525,169 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return count([o]);
     }
+    case "goname": {
+      const v = new V1();
+      st.read((g) => {
+        v.go(() => c);
+        v.go(() => d);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goname_keep": {
+      const v = new V1();
+      st.read((g) => {
+        v.keep(() => c);
+        v.keep(() => d);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goname_each": {
+      const v = new V1();
+      v.all.push(c);
+      v.all.push(d);
+      st.read((g) => {
+        v.each((n) => n);
+        v.each((n) => c);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goiface_keep": {
+      const o = new V2();
+      const v: IV = o;
+      st.read((g) => {
+        v.keep(() => c);
+        v.keep(() => d);
+        return 0;
+      });
+      return o.last!.id + c.id + d.id;
+    }
+    case "goiface_each": {
+      const o = new V2();
+      o.all.push(c);
+      o.all.push(d);
+      const v: IV = o;
+      st.read((g) => {
+        v.each((n) => n);
+        v.each((n) => c);
+        return 0;
+      });
+      return o.last!.id + c.id + d.id;
+    }
+    case "retvar": {
+      st.read((g) => {
+        const gi = (): Box2 => bs[0];
+        const b = gi();
+        b.put(c);
+        b.put(d);
+        gi().put(c);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "mapname": {
+      st.read((g) => {
+        const m = new Map<string, Hold>();
+        m.set("a", hs[0]);
+        m.get("a")!.n = c;
+        m.get("a")!.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "setown": {
+      st.read((g) => {
+        const hs2 = new Set<Hold>();
+        hs2.add(hs[0]);
+        for (const h of hs2) {
+          h.n = c;
+          h.n = d;
+        }
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "fresh": {
+      let t = 0;
+      st.read((g) => {
+        const b = fresh(bs, c);
+        b.put(d);
+        b.put(c);
+        const q = b.put(d);
+        t = q === null ? 0 : q.id;
+        for (let j = 0; j < 5; j++) {
+          const e = fresh(bs, c);
+          e.put(d);
+        }
+        return 0;
+      });
+      return t + count(bs);
+    }
+    case "freshhold": {
+      let t = 0;
+      st.read((g) => {
+        const b = freshHold(hs, c);
+        b.n = d;
+        b.n = c;
+        b.n = d;
+        t = b.n!.id;
+        return 0;
+      });
+      return t + counts(hs);
+    }
+    case "makerkeep": {
+      const m = new Maker();
+      st.read((g) => {
+        const b = m.keep(c);
+        b.put(d);
+        b.put(c);
+        b.put(d);
+        m.make(c).put(d);
+        return 0;
+      });
+      return count([m.last!]);
+    }
+    case "wrapped": {
+      st.read((g) => {
+        const l = wrapd(bs, c);
+        l[0].put(d);
+        l[1].put(d);
+        l[1].put(c);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "mapped": {
+      st.read((g) => {
+        const l = hs.map((h) => {
+          const k2 = new Hold();
+          k2.n = h.n;
+          return k2;
+        });
+        l[0].n = c;
+        l[0].n = d;
+        l.forEach((h) => {
+          h.n = c;
+          h.n = d;
+        });
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "sliced": {
+      st.read((g) => {
+        const l = hs.slice();
+        l[0].n = c;
+        l[0].n = d;
+        for (const h of hs.filter((x) => x.n !== null)) {
+          h.n = c;
+        }
+        return 0;
+      });
+      return counts(hs);
+    }
     case "genleft": {
       let at = c;
       const gen = function* (): Generator<number> {
@@ -608,7 +850,7 @@ function run(k: string, st: Store, s2: Store): number {
 
 async function reader(st: Store, s2: Store, names: string[]): Promise<number> {
   let sum = 0;
-  for (let r = 0; r < 3; r++) {
+  for (let r = 0; r < 30; r++) {
     for (const k of names) {
       sum += run(k, st, s2);
     }
@@ -646,6 +888,20 @@ async function main() {
     "ownliteral",
     "helperreturns",
     "anycall",
+    "goname",
+    "goname_keep",
+    "goname_each",
+    "goiface_keep",
+    "goiface_each",
+    "retvar",
+    "mapname",
+    "setown",
+    "fresh",
+    "freshhold",
+    "makerkeep",
+    "wrapped",
+    "mapped",
+    "sliced",
     "genleft",
     "genleftfor",
     "genleftthrow",
@@ -667,7 +923,7 @@ async function main() {
   }
   let wrong = 0;
   for (const t of all) {
-    if ((await t) != sum * 3) {
+    if ((await t) != sum * 30) {
       wrong++;
     }
   }

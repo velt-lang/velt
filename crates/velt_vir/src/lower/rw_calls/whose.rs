@@ -7,9 +7,9 @@
 //! nothing counts as a reader. An object of the lock set tells by its count word (`LOCAL`).
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{self, Callee, DefId, ExprKind as K, LocalId, TyKind};
+use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, TyKind};
 
-use crate::lower::{FnLower, LkMode};
+use crate::lower::{takes_out, FnLower, LkMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::lower) enum Whose {
@@ -69,7 +69,11 @@ impl FnLower<'_, '_> {
         if asked.steps > STEPS {
             return Some(Whose::Unknown);
         }
-        if self.caller_object(e) {
+        // A copy of an object type's fields is a new object.
+        if self.part_copy_upcast(e) {
+            return Some(Whose::Readers);
+        }
+        if self.captured_root(e) {
             return Some(Whose::Callers);
         }
         match &e.kind {
@@ -115,16 +119,26 @@ impl FnLower<'_, '_> {
                 true => self.whose_all(xs, false, asked),
                 false => Some(Whose::Readers),
             },
+            // Called, it may give what it captured.
+            K::Closure(d) if part => self.whose_captured(*d, asked),
             K::Closure(_) | K::FnRef(..) => Some(Whose::Readers),
             // What a function returns is of what it was given, or new.
             K::Call { callee, args } => {
-                let given = self.whose_all(args, part, asked);
+                let given = self.whose_all(args, true, asked);
                 let through = match callee {
                     Callee::Def(..) | Callee::Intrinsic(_) | Callee::ParamMethod { .. } => None,
-                    Callee::Indirect(f) => self.whose_at(f, part, asked),
+                    Callee::Indirect(f) => self.whose_at(f, true, asked),
                     Callee::Virtual { .. } | Callee::Dyn { .. } => given,
                 };
+                // A new object is the reader's, and nothing says so later.
+                let made = match callee {
+                    Callee::Intrinsic(Intrinsic::Clone) => return Some(Whose::Readers),
+                    Callee::Def(d, _) => self.cx.changes_arg(*d, takes_out::MAKES),
+                    _ => false,
+                };
+                let made = made || args.iter().any(|a| self.lends_function(a));
                 match (through, given) {
+                    (_, Some(Whose::Callers)) if made => Some(Whose::Unknown),
                     (Some(Whose::Readers) | None, _) => given.or(Some(Whose::Readers)),
                     // It may make a new object there, or have one of the other kind.
                     _ => Some(Whose::Unknown),
@@ -132,6 +146,76 @@ impl FnLower<'_, '_> {
             }
             _ => Some(Whose::Unknown),
         }
+    }
+
+    /// Of what closure `def` captured: the reader's, or not known.
+    fn whose_captured(&mut self, def: DefId, asked: &mut Asked) -> Option<Whose> {
+        let f = self.cx.fn_def(def);
+        let mut all = Some(Whose::Readers);
+        for c in &f.captures {
+            let e = self.variable(c.outer);
+            all = either(all, self.whose_at(&e, true, asked));
+        }
+        all
+    }
+
+    /// The variable `l` of this function, as an expression.
+    fn variable(&self, l: LocalId) -> hir::Expr {
+        hir::Expr {
+            kind: K::Local(l, hir::UseMode::Borrow),
+            ty: self.info[l.0 as usize].ty,
+            span: velt_common::Span::default(),
+        }
+    }
+
+    /// Is the argument `a` a reader's function that gives what the lock set may hold, or an object
+    /// made here that holds one? Code that runs for the caller would let go of what such a function
+    /// gives, which the reader didn't count.
+    pub(in crate::lower) fn lends_function(&mut self, a: &hir::Expr) -> bool {
+        match &takes_out::strip(a).kind {
+            K::Closure(d) => {
+                let t = self.sub(self.cx.fn_def(*d).ret);
+                self.cx.reaches_lock_set(t) || self.cx.is_dynamic(t)
+            }
+            K::New { args: xs, .. }
+            | K::AdtLit { fields: xs, .. }
+            | K::Variant { args: xs, .. }
+            | K::ArrayLit(xs)
+            | K::Tuple(xs) => xs.iter().any(|x| self.lends_function(x)),
+            K::WrapSome(x) | K::ToDyn { expr: x, .. } => self.lends_function(x),
+            _ => false,
+        }
+    }
+
+    /// May code of a `read` callback that captured closure `def`'s variables run a trap of a `Proxy` of
+    /// the caller's around what the lock set may hold? The handler is the caller's code, and no call
+    /// of it is seen here.
+    pub(in crate::lower) fn captures_proxy(&mut self, def: DefId) -> bool {
+        if !self.cx.has_proxies() {
+            return false;
+        }
+        let f = self.cx.fn_def(def);
+        let mut work: Vec<_> = (f.captures.iter())
+            .map(|c| self.info[c.outer.0 as usize].ty)
+            .collect();
+        let mut seen = FxHashSet::default();
+        while let Some(t) = work.pop() {
+            let t = self.sub(t);
+            let t = self.cx.ph_rep(t);
+            if !seen.insert(t) || self.cx.is_ph(t) {
+                continue;
+            }
+            if self.cx.proxiable(t) && self.cx.reaches_lock_set(t) {
+                return true;
+            }
+            match self.cx.kind(t) {
+                TyKind::Str | TyKind::Dyn(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => {}
+                TyKind::Shared(_) | TyKind::Promise(..) => {}
+                TyKind::Array(e) | TyKind::Option(e, _) => work.push(e),
+                _ => work.extend(self.cx.part_types(t)),
+            }
+        }
+        false
     }
 
     fn whose_all(&mut self, xs: &[hir::Expr], part: bool, asked: &mut Asked) -> Option<Whose> {
@@ -175,12 +259,7 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let mut own = vec![];
         for c in &f.captures {
-            let info = &self.info[c.outer.0 as usize];
-            let e = hir::Expr {
-                kind: K::Local(c.outer, hir::UseMode::Borrow),
-                ty: info.ty,
-                span: velt_common::Span::default(),
-            };
+            let e = self.variable(c.outer);
             let t = self.sub(e.ty);
             let captured = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
                 Some(hir::Def::Fn(f)) => f.captures.iter().any(|o| o.inner == c.outer),
@@ -211,10 +290,13 @@ impl FnLower<'_, '_> {
             _ => ret,
         };
         let steps = self.cx.fn_def(def).is_generator || self.cx.is_generator_obj(ret);
+        let lends = args.iter().any(|a| self.lends_function(a));
         let changes = (args.iter().enumerate()).any(|(i, a)| {
-            let t = self.sub(a.ty);
-            let may = match steps {
-                true => self.untold(t) && self.whose(a) != Whose::Readers,
+            let may = match steps || lends {
+                true => {
+                    let t = self.sub(a.ty);
+                    self.untold(t) && self.whose(a) != Whose::Readers
+                }
                 false => self.unknown_outside(a),
             };
             may && self.cx.changes_arg(def, (before + i) as u32)

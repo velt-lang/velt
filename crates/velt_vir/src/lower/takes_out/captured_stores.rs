@@ -16,6 +16,7 @@ use velt_sema::hir::{
 };
 
 use super::strip;
+use crate::lower::module_state::walk_block_all;
 use crate::lower::whole::Whole;
 use crate::lower::{cfunc, record, Cx, FnLower, LkMode, Work};
 use crate::vir::{FuncId, Operand};
@@ -192,19 +193,53 @@ fn bindings(p: &hir::Pat, out: &mut Vec<LocalId>) {
     }
 }
 
+/// Asked of `changes_arg` in place of a parameter: may the function make a new object?
+pub(in crate::lower) const MAKES: u32 = u32::MAX;
+
 impl Cx<'_> {
     /// Does function `def` change what its parameter `i` names, a part of it? By its body and those
-    /// it gives the parameter to.
+    /// it gives the parameter to. `i` may be [`MAKES`].
     pub(in crate::lower) fn changes_arg(&mut self, def: DefId, i: u32) -> bool {
         record::answer("changes_arg", (def, i), |_| {
             if let Some(&known) = self.changed_args.get(&(def, i)) {
                 return known;
             }
-            let changes = changes_param(self.hir, def, i as usize, &mut FxHashSet::default());
+            let changes = match i {
+                MAKES => makes_new(self.hir, def, &mut FxHashSet::default()),
+                _ => changes_param(self.hir, def, i as usize, &mut FxHashSet::default()),
+            };
             self.changed_args.insert((def, i), changes);
             changes
         })
     }
+}
+
+/// [`MAKES`]: an object literal or a `new` in the body, in a closure in it or in a function it calls,
+/// or a call of code not known here. One of std's gives what it was given, a part of it or a new
+/// container of them, if none of what it was given is a function (`lends_function`).
+fn makes_new(hir: Whole<'_>, def: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+    if !seen.insert(def) {
+        return false;
+    }
+    let hir::Def::Fn(f) = hir.def(def) else {
+        return true;
+    };
+    if f.name.starts_with("std/") {
+        return false;
+    }
+    let (mut makes, mut calls) = (false, vec![]);
+    walk_block_all(&f.body.block, &mut |e| match &e.kind {
+        E::New { .. } | E::AdtLit { .. } => makes = true,
+        E::Call { callee, .. } => match callee {
+            Callee::Def(d, _) => calls.push(*d),
+            Callee::Intrinsic(I::Clone) => makes = true,
+            Callee::Intrinsic(_) => {}
+            _ => makes = true,
+        },
+        E::Closure(d) => calls.push(*d),
+        _ => {}
+    });
+    makes || calls.into_iter().any(|d| makes_new(hir, d, seen))
 }
 
 /// [`Cx::changes_arg`], with what was asked on the way.

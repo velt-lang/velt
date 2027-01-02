@@ -89,7 +89,9 @@ impl FnLower<'_, '_> {
             } else if self.unknown_outside(a) && changes(self) {
                 self.cx.facts.reads_mixed.set();
                 return false;
-            } else if !self.new_for_call(a) && !self.gives_none_of_value(a) {
+            } else if self.lends_function(a)
+                || !self.new_for_call(a) && !self.gives_none_of_value(a)
+            {
                 store = true;
             }
         }
@@ -228,7 +230,14 @@ impl FnLower<'_, '_> {
     }
 
     /// Is closure `def` given to a call (`gives`) that hands it what it changes?
-    pub(in crate::lower) fn given_callers(&mut self, def: DefId) -> bool {
+    /// `reads`: it is a `read` callback.
+    pub(in crate::lower) fn given_callers(&mut self, def: DefId, reads: bool) -> bool {
+        if reads {
+            if self.captures_proxy(def) {
+                self.cx.facts.reads_mixed.set();
+            }
+            return false;
+        }
         let gives = self.read_info.gives;
         let changed = gives.is_some() && self.changes_params(def);
         if changed && gives == Some(Whose::Unknown) || self.closure_mixes(def) {
