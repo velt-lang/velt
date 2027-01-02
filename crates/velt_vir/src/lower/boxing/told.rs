@@ -90,6 +90,10 @@ macro_rules! with_fields {
             alloc_sites
             gen_frames
             frozen_arrays
+            list_any_write
+            list_writes
+            writes_asked
+            list_cuts
             never_fns
         }
     };

@@ -1,0 +1,56 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_DEBUG_ALLOC=1
+// A list in a module constant that tasks on several workers change and read: each task finds it whole
+// in its own turn.
+import { workerCount } from "velt/task";
+
+type Row = { id: number; name: string };
+
+const ROWS: Row[] = Array.from({ length: 8 }, (_, i) => ({ id: i, name: `row ${i}` }));
+const WORDS = ["one", "two"];
+const all = (): Row[] => ROWS;
+
+async function changes(task: i64): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    const mine = all();
+    const length = mine.length;
+    for (let i = 0; i < 20; i++) {
+      mine.push({ id: 100 + i, name: `more ${task} ${i}` });
+    }
+    mine[round % 8] = { id: round % 8, name: `row ${round % 8}` };
+    mine.length = length;
+    WORDS.push(`w${task}`);
+    WORDS.pop();
+    wrong += length === 8 && WORDS.length === 2 ? 0 : 1;
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function reads(): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    let s = "";
+    for (const row of all()) {
+      s += row.name;
+    }
+    const last = all()[7];
+    wrong += s.length === 40 && last.name === "row 7" && WORDS.join() === "one,two" ? 0 : 1;
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let i: i64 = 0; i < 4; i++) {
+    tasks.push(spawn(changes(i), { worker: i % workerCount() }));
+    tasks.push(spawn(reads(), { worker: (i + 1) % workerCount() }));
+  }
+  console.log((await Promise.all(tasks)).join());
+  console.log(JSON.stringify(ROWS), WORDS.join());
+}
+
+main();

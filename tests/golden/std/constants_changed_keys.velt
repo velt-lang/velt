@@ -1,0 +1,46 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_DEBUG_ALLOC=1
+// An object in a module constant has a key that its type does not, which tasks on several workers write:
+// each task finds it whole in its own turn.
+import { workerCount } from "velt/task";
+
+type Row = { id: number; name: string };
+
+const ROW = { id: 1, name: "row", more: "more" } as any as Row;
+const row = (): Row => ROW;
+const held = (x: unknown): any => x;
+
+async function changes(task: i64): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    const any = held(row());
+    any.more = `more ${task} ${round}`;
+    wrong += Object.keys(row()).length === 3 && any.more === `more ${task} ${round}` ? 0 : 1;
+    any.more = "more";
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function reads(): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    wrong +=
+      `${row().id} ${row().name} ${Object.keys(row()).join()}` === "1 row id,name,more" ? 0 : 1;
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let i: i64 = 0; i < 4; i++) {
+    tasks.push(spawn(changes(i), { worker: i % workerCount() }));
+    tasks.push(spawn(reads(), { worker: (i + 1) % workerCount() }));
+  }
+  console.log((await Promise.all(tasks)).join());
+  console.log(JSON.stringify(ROW));
+}
+
+main();
