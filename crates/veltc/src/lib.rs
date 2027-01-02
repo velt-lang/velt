@@ -17,5 +17,6 @@ pub mod link;
 pub mod native;
 mod numbers_report;
 pub mod open_files;
+pub mod small_pages;
 
 pub mod style;
