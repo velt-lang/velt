@@ -1,0 +1,42 @@
+// Readers that make rings of their own around the store's objects.
+class Node { id: number; text: string; next: Node | null = null; links: Map<string, Node> = new Map(); kids: Node[] = []; by: Record<string, Node> = {}; constructor(id: number) { this.id = id; this.text = `node ${id}, long enough for the heap`; } }
+class Graph { nodes: Node[] = []; }
+function build(g: Graph, n: number) { const all: Node[] = []; for (let i = 0; i < n; i++) { all.push(new Node(i)); } for (let i = 0; i < n; i++) { all[i].next = all[(i + 1) % n]; all[i].links.set("n", all[(i + 1) % n]); all[i].kids.push(all[(i + 2) % n]); all[i].by["k"] = all[i]; } g.nodes = all; }
+function bad(n: Node): number { return n.text == `node ${n.id}, long enough for the heap` ? 0 : 1; }
+function ringAround(g: Graph, k: number): number {
+  let b = 0;
+  const a = new Node(1000 + k); const c = new Node(2000 + k); a.next = c; c.next = a; a.links.set("x", c); c.links.set("x", a); c.by["self"] = c;
+  for (const n of g.nodes) { a.kids.push(n); c.links.set(`s${n.id}`, n); a.by[`r${n.id}`] = n; }
+  for (const n of a.kids) { b += bad(n); } for (const n of c.links.values()) { b += bad(n); }
+  c.next = g.nodes[k % g.nodes.length]; c.next = a;
+  return b + bad(a.next!);
+}
+async function reader(st: shared<RwLock<Graph>>, other: shared<RwLock<Graph>>, seed: number, rounds: number): Promise<number> {
+  let b = 0;
+  for (let r = 0; r < rounds; r++) {
+    b += st.read((g) => ringAround(g, seed + r));
+    b += st.read((g) => {
+      // A ring made before a nested read, changed after it.
+      const a = new Node(1); const c = new Node(2); a.next = c; c.next = a; let keep: Node | null = a; keep = c; keep = a;
+      const x = other.read((h) => ringAround(h, r) + ringAround(g, r));
+      a.kids.push(c, g.nodes[0]); c.text = "changed"; a.next = null; a.next = c; c.by["z"] = a;
+      return x + (a.next!.text == "changed" ? 0 : 1) + bad(g.nodes[0]) + bad(a);
+    });
+    const out: Node[] = [];
+    st.read((g) => {
+      for (let i = 0; i < 3; i++) { const a = new Node(10 + i); const c = new Node(20 + i); a.next = c; c.next = a; a.links.set("c", c); let t: Node | null = c; t = a; out.push(a); }
+      let junk = 0; for (let i = 0; i < 20; i++) { const a = new Node(i); a.next = a; junk += a.id; }
+      return junk;
+    });
+    for (const n of out) { b += bad(n) + bad(n.next!); n.next!.text = "mine now"; b += n.links.get("c")!.text == "mine now" ? 0 : 1; }
+    for (let i = 0; i < 40; i++) { const a = new Node(i); a.next = a; }
+    if (r % 8 == 0) { await Promise.resolve(0); }
+  }
+  return b;
+}
+async function writer(st: shared<RwLock<Graph>>, rounds: number) { for (let r = 0; r < rounds; r++) { st.write((g) => { if (r % 3 == 0) { build(g, 5 + r % 4); } else { const n = g.nodes[1]; n.next = n; n.kids = [g.nodes[0], n]; n.by = {}; n.by["me"] = n; } }); await Promise.resolve(0); } }
+async function main() {
+  const st = shared(new RwLock<Graph>(new Graph())); const other = shared(new RwLock<Graph>(new Graph())); st.write((g) => build(g, 6)); other.write((g) => build(g, 4));
+  const rounds = Number(process.env.ROUNDS ?? "200"); const all: Promise<number>[] = []; for (let t = 0; t < 8; t++) { all.push(spawn(reader(st, other, t, rounds))); }
+  const w = [spawn(writer(st, rounds)), spawn(writer(other, rounds))]; let b = 0; for (const p of all) { b += await p; } for (const p of w) { await p; } console.log("bad", b);
+}

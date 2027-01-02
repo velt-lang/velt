@@ -81,3 +81,4 @@ asked 150000 n8 got 124214/s CPU us 8.85 p50 131807 p99 257036
 3. shop-api, 3 workers: the lock of a store that holds a Record. #8510 (CPU 88 -> 12 us). #8534 lets readers in at once (stores whose record type no literal makes; #8519 for the rest).
 4. page from a constant list, 3 workers: still under the module lock, CPU +9.6 %: the list is made by a function that pushes. Program given to cloud-a3c7fcf3.
 Scripts: branch claude/servers-060-wip, bench/servers-060.
+For who works on std's strings: strEquals, strHash and strCompare are known to velt_opt and the LLVM backend by their plain symbol; a version with a suffix (_R, _K for RwLock's read mode) is a call for each comparison (#8534). Ports of test servers below 32768, else they clash with the load program's own. (velt/crew is full, so these two stand here.)

@@ -1,0 +1,19 @@
+// The price of one small write and one small read: of a type that can link to itself, and of one that can't.
+class Linked { n: number = 0; next: Linked | null = null; tags: string[] = []; }
+class Plain { n: number = 0; name: string = "a"; tags: string[] = []; }
+class A { items: Linked[] = []; } class B { items: Plain[] = []; }
+function main() {
+  const a = shared(new RwLock<A>(new A())); const b = shared(new RwLock<B>(new B())); const m = shared(new Mutex<A>(new A()));
+  a.write((s) => { for (let i = 0; i < 100; i++) { s.items.push(new Linked()); } for (let i = 0; i < 100; i++) { s.items[i].next = s.items[(i + 1) % 100]; } });
+  m.with((s) => { for (let i = 0; i < 100; i++) { s.items.push(new Linked()); } for (let i = 0; i < 100; i++) { s.items[i].next = s.items[(i + 1) % 100]; } });
+  b.write((s) => { for (let i = 0; i < 100; i++) { s.items.push(new Plain()); } });
+  const N = 3000000; const t = [performance.now()];
+  for (let i = 0; i < N; i++) { b.write((s) => { s.items[i % 100].n += i; }); } t.push(performance.now());
+  for (let i = 0; i < N; i++) { a.write((s) => { s.items[i % 100].n += i; }); } t.push(performance.now());
+  for (let i = 0; i < N; i++) { a.write((s) => { const x = s.items[i % 100]; const y = x.next!; x.next = null; x.next = y; }); } t.push(performance.now());
+  for (let i = 0; i < N; i++) { m.with((s) => { const x = s.items[i % 100]; const y = x.next!; x.next = null; x.next = y; }); } t.push(performance.now());
+  let n = 0; for (let i = 0; i < N / 10; i++) { n += a.read((s) => { let k = 0; let at = s.items[0]; for (let j = 0; j < 100; j++) { k += at.n; at = at.next!; } return k; }); } t.push(performance.now());
+  for (let i = 0; i < N / 10; i++) { n += b.read((s) => { let k = 0; for (const p of s.items) { k += p.n; } return k; }); } t.push(performance.now());
+  const names = ["write plain", "write linked", "write relinks", "Mutex relinks", "read linked x100", "read plain x100"];
+  console.log(names.map((w, i) => `${w} ${((t[i + 1] - t[i]) * 1e6 / (i > 3 ? N / 10 : N)).toFixed(1)}`).join(", "), n > 0);
+}

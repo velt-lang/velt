@@ -1,0 +1,18 @@
+// 100,000 objects linked both ways in a store; each write replaces one: mean, 99.9 % and worst write, and a read after.
+class Node { id: number; prev: Node | null = null; next: Node | null = null; constructor(i: number) { this.id = i; } }
+class Ring { all: Node[] = []; }
+function link(a: Node, b: Node) { a.next = b; b.prev = a; }
+function main() {
+  const st = shared(new LOCK<Ring>(new Ring())); const N = 100000; const W = 200000;
+  st.WRITE((r) => { for (let i = 0; i < N; i++) { r.all.push(new Node(i)); } for (let i = 0; i < N; i++) { link(r.all[i], r.all[(i + 1) % N]); } });
+  const took: number[] = [];
+  for (let w = 0; w < W; w++) {
+    const i = (w * 7919) % N; const b = performance.now();
+    st.WRITE((r) => { const old = r.all[i]; const n = new Node(i); link(r.all[(i + N - 1) % N], n); link(n, r.all[(i + 1) % N]); r.all[i] = n; old.next = null; if (KEEP) { old.next = old; } old.prev = null; });
+    took.push(performance.now() - b);
+  }
+  took.sort((a, b) => a - b); let sum = 0; for (const t of took) { sum += t; }
+  const b = performance.now(); let n = 0; for (let k = 0; k < 20; k++) { n += st.READ((r) => { let at = r.all[0]; let c = 0; for (let i = 0; i < N; i++) { c += at.id & 1; at = at.next!; } return c; }); }
+  const rd = (performance.now() - b) / 20;
+  console.log(`mean ${(sum / W * 1000).toFixed(2)} us, 99.9 % ${(took[Math.floor(W * 0.999)] * 1000).toFixed(1)} us, worst ${took[W - 1].toFixed(2)} ms, over 1 ms: ${took.filter((t) => t > 1).length}; a walk of all in read ${rd.toFixed(2)} ms ${n > 0}`);
+}

@@ -1,0 +1,81 @@
+// Graphs in stores: readers walk, sort, copy and take parts out while writers link, unlink, drop, throw and move.
+class Node {
+  id: number; gen: number; text: string; links: Map<string, Node> = new Map(); kids: Node[] = []; up: Node | null = null; tags: Record<string, string> = {};
+  constructor(id: number, gen: number) { this.id = id; this.gen = gen; this.text = `node ${id} of ${gen}, long enough for the heap`; this.tags["g"] = `${gen} also long enough for the heap, this`; }
+}
+class Graph { nodes: Map<string, Node> = new Map(); roots: Node[] = []; byTag: Record<string, Node> = {}; }
+
+function build(g: Graph, n: number, gen: number) {
+  const all: Node[] = [];
+  for (let i = 0; i < n; i++) { all.push(new Node(i, gen)); }
+  for (let i = 0; i < n; i++) {
+    const a = all[i]; a.links.set("next", all[(i + 1) % n]); a.links.set("self", a);
+    if (i > 0) { const up = all[(i - 1) >> 1]; up.kids.push(a); a.up = up; }
+    g.nodes.set(`n${i}`, a); g.byTag[`t${i % 3}`] = a;
+  }
+  g.roots = [all[0]];
+}
+function bad(n: Node): number {
+  return n.text == `node ${n.id} of ${n.gen}, long enough for the heap` && n.tags["g"] == `${n.gen} also long enough for the heap, this` ? 0 : 1;
+}
+function tree(n: Node): number { let b = bad(n); for (const k of n.kids) { b += tree(k); if (k.up == null || k.up.id != n.id || k.up.gen != n.gen) { b++; } } return b; }
+function around(g: Graph): number {
+  const first = g.nodes.get("n0"); if (first == null) { return 0; }
+  let at = first; let b = 0;
+  for (let i = 0; i < 20; i++) { b += bad(at); const next = at.links.get("next"); if (next == null) { return b; } if (next.gen != at.gen) { b++; } at = next; }
+  return b;
+}
+async function reader(st: shared<RwLock<Graph>>, other: shared<RwLock<Graph>>, seed: number, rounds: number): Promise<number> {
+  let b = 0; const kept: Node[] = []; let held: Map<string, Node> = new Map();
+  for (let r = 0; r < rounds; r++) {
+    b += st.read((g) => around(g));
+    b += st.read((g) => { let x = 0; for (const n of g.roots) { x += tree(n); } return x; });
+    b += st.read((g) => { const mine = [...g.nodes.values()]; mine.sort((p, q) => q.id - p.id); const again = new Map<number, Node>(); for (const n of mine) { again.set(n.id, n); } let x = 0; for (const n of again.values()) { x += bad(n); } return x; });
+    if (r % 4 == seed % 4) {
+      const c = st.read((g) => { const n = g.nodes.get("n1"); return n == null ? null : n.clone(); });
+      if (c != null) { b += tree(c) + (c.links.get("self")!.id == 1 ? 0 : 1); kept.push(c); if (kept.length > 3) { kept.shift(); } c.links.delete("self"); }
+      held = st.read((g) => g.nodes.clone());
+      for (const n of held.values()) { b += bad(n); }
+    }
+    b += st.read((g) => other.read((h) => around(g) + around(h)));
+    if (r % 5 == 0) { const own = new Graph(); build(own, 5, 1); b += around(own); own.nodes = new Map(); }
+    if (r % 8 == 0) { await Promise.resolve(0); }
+  }
+  for (const n of kept) { b += bad(n); }
+  return b;
+}
+async function writer(st: shared<RwLock<Graph>>, other: shared<RwLock<Graph>>, seed: number, rounds: number): Promise<number> {
+  let thrown = 0;
+  for (let r = 0; r < rounds; r++) {
+    const gen = seed * 100000 + r;
+    switch ((r + seed) % 6) {
+      case 0: st.write((g) => build(g, 8, gen)); break;
+      case 1: st.write((g) => { const n = g.nodes.get("n3"); if (n != null) { n.links.delete("self"); n.links.set("self", n); } }); break;
+      case 2: try { st.write((g) => { build(g, 6, gen); if (gen >= 0) { throw new Error("half"); } }); } catch (e) { thrown++; } break;
+      case 3: st.write((g) => { g.nodes = new Map(); g.roots = []; g.byTag = {}; }); break;
+      case 4: { const fresh = new Graph(); build(fresh, 7, gen); const take = fresh.nodes; st.write((g) => { g.nodes = take; g.roots = []; g.byTag = {}; }); break; }
+      default: { const moved = st.read((g) => g.nodes.clone()); other.write((g) => { g.nodes = moved; g.roots = []; }); }
+    }
+    if (r % 16 == 0) { await Promise.resolve(0); }
+  }
+  return thrown;
+}
+async function shortLived(rounds: number): Promise<number> {
+  let b = 0;
+  for (let r = 0; r < rounds; r++) {
+    const s = shared(new RwLock<Graph>(new Graph())); s.write((g) => build(g, 6, r));
+    const q = [spawn(once(s)), spawn(once(s)), spawn(once(s))]; for (const p of q) { b += await p; }
+  }
+  return b;
+}
+async function once(s: shared<RwLock<Graph>>): Promise<number> { return s.read((g) => around(g)); }
+async function main() {
+  const st = shared(new RwLock<Graph>(new Graph())); const other = shared(new RwLock<Graph>(new Graph()));
+  st.write((g) => build(g, 8, 7)); other.write((g) => build(g, 8, 9));
+  const rounds = Number(process.env.ROUNDS ?? "200"); const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) { all.push(spawn(reader(st, other, t, rounds))); }
+  const ws = [spawn(writer(st, other, 1, rounds)), spawn(writer(st, other, 2, rounds)), spawn(writer(other, st, 3, rounds))];
+  const sl = spawn(shortLived(rounds));
+  let b = 0; for (const p of all) { b += await p; } let th = 0; for (const p of ws) { th += await p; }
+  console.log("bad", b, await sl, th);
+}
