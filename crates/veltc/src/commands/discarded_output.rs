@@ -31,6 +31,7 @@ impl Discarded {
         })?;
         let args = BuildArgs {
             output: Some(discarded.dir.join("program")),
+            objects_away: false,
             ..args.clone()
         };
         Ok(Some((discarded, args)))

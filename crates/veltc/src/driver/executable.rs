@@ -12,12 +12,11 @@ pub(super) fn build_on_current_thread(
         opts.emit,
         Emit::Exe | Emit::Lib | Emit::StaticLib | Emit::Obj
     ) {
-        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
+        OutputPaths::of(opts, &target).check()?;
     }
     // From before the stamp, which names objects a build at the same time could remove, through
     // the link. With no lock there yet, no build has placed any: its turn comes at placing them.
-    let place =
-        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).std_objects();
+    let place = OutputPaths::of(opts, &target).std_objects();
     if opts.emit == Emit::Exe && place.lock_exists() {
         sess.turn = place.lock(sess.verbose);
     }
@@ -32,8 +31,8 @@ pub(super) fn build_on_current_thread(
         let t = Instant::now();
         let backend = Backend::resolve(opts.backend, opts.release).0;
         let key = stamp::options_key(opts, backend);
-        let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
-        let stamp_path = stamp::path(&paths.executable);
+        let paths = OutputPaths::of(opts, &target);
+        let stamp_path = stamp::path(&paths.stamps());
         let objects = stamp::read(&stamp_path, &key)
             .map(|held| {
                 // Not checked again, and the check is what finds them.
@@ -63,8 +62,8 @@ pub(super) fn build_on_current_thread(
     // A build that writes the executable without a stamp (`VELT_BUILD_STAMP=off`, `--report`)
     // leaves no stamp of an earlier one beside it.
     if stamped.is_none() && opts.emit == Emit::Exe {
-        let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
-        let _ = std::fs::remove_file(stamp::path(&paths.executable));
+        let paths = OutputPaths::of(opts, &target);
+        let _ = std::fs::remove_file(stamp::path(&paths.stamps()));
     }
     if let Some((_, paths, stamp_path, Some((held, objects)))) = &stamped {
         // Before anything asks for units: said only to who asks for it.
@@ -133,7 +132,7 @@ pub(super) fn build_on_current_thread(
             .map(Artifact::Llvm)
             .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
     }
-    let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
+    let paths = OutputPaths::of(opts, &target);
 
     let t = Instant::now();
     if backend == Backend::Cranelift && velt_codegen_llvm::is_wasm(&target) {

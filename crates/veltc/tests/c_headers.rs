@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod objects_of;
 mod test_dir;
 mod velt_cli;
 mod zig_env;
@@ -513,12 +514,12 @@ fn an_unchanged_build_with_a_registry_package_is_not_compiled_again() {
     .unwrap();
     // Built outside `app`, whose listing the stamp records.
     std::fs::create_dir(dir.path().join("out")).unwrap();
-    let exe = format!("out/app{}", std::env::consts::EXE_SUFFIX);
-    let stamp = dir.path().join(format!("{exe}.build-stamp"));
+    let stamp = format!("app{}.build-stamp", std::env::consts::EXE_SUFFIX);
     let mut seen = Vec::new();
     for _ in 0..2 {
         let o = velt(dir.path(), &home, &["build", "-o", "../out/app"]);
         assert!(o.status.success(), "{}", output(&o));
+        let stamp = objects_of::dir(&dir.path().join("app"), "app").join(&stamp);
         let written = std::fs::metadata(&stamp).unwrap().modified().unwrap();
         seen.push((written, std::fs::read_to_string(&stamp).unwrap()));
     }

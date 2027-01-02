@@ -5,6 +5,7 @@
 //! (which a hello program doesn't load) in a copy of std.
 
 mod no_window;
+mod objects_of;
 mod test_dir;
 
 use std::path::{Path, PathBuf};
@@ -211,7 +212,8 @@ fn an_edit_of_an_unreached_std_file_is_seen_by_a_build_that_asked_no_file_s_hash
     );
     // The stamp has the files the program loaded, and one line for all others.
     let stamp = std::fs::read_to_string(
-        dir.join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX)),
+        objects_of::dir(dir, "main")
+            .join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX)),
     )
     .unwrap();
     let files = stamp.lines().filter(|l| l.starts_with("file ")).count();
