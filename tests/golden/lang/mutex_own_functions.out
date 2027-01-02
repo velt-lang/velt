@@ -1,0 +1,8 @@
+list 2 5 2,10,0,1
+object 14 7
+map 7
+field count 34 70
+undo 7
+write 3
+read 3
+after 14 7,7

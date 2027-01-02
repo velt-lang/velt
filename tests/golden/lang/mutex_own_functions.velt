@@ -1,0 +1,92 @@
+// The callback of a lock calls functions it made itself and keeps in a list, an object, a `Map`, a class's
+// field or a variable: they run while the lock is held, and make no promise.
+class Nd {
+  id = 0;
+  next: Nd | null = null;
+}
+
+class Graph {
+  nodes: Nd[] = [new Nd(), new Nd()];
+  total = 0;
+}
+
+class Step {
+  constructor(readonly name: string, readonly run: () => number) {}
+}
+
+const k = 1;
+
+function main() {
+  const m = shared(new Mutex(new Graph()));
+  m.with((g) => {
+    const steps: (() => number)[] = [];
+    steps.push(() => g.nodes.length);
+    steps.push(() => {
+      g.total += 5;
+      return g.total;
+    });
+    for (let i = 0; i < 2; i++) {
+      steps.push(() => g.nodes[i].id + i);
+    }
+    console.log("list", steps[0](), steps[1](), steps.map((s) => s()).join());
+  });
+  m.with((g) => {
+    const ops = {
+      add: (n: number): number => (g.total += n + k),
+      last: (): Nd => g.nodes[g.nodes.length - 1],
+    };
+    ops.add(3);
+    ops.last().id = 7;
+    console.log("object", g.total, g.nodes[1].id);
+  });
+  m.with((g) => {
+    const by = new Map<string, (n: number) => number>();
+    by.set("up", (n) => (g.nodes[0].id += n));
+    by.set("down", (n) => (g.nodes[0].id -= n));
+    by.get("up")!(9);
+    by.get("down")?.(2);
+    console.log("map", g.nodes[0].id);
+  });
+  m.with((g) => {
+    const s = new Step("count", () => g.nodes.length * 10);
+    let f = (): number => g.total;
+    const before = f();
+    f = () => s.run() + before;
+    const pair: [() => number, number] = [() => f() + 1, 2];
+    console.log("field", s.name, f(), pair[0]() * pair[1]);
+  });
+  m.with((g) => {
+    const undo: (() => void)[] = [];
+    const set = (i: number, id: number): void => {
+      const old = g.nodes[i].id;
+      undo.push(() => {
+        g.nodes[i].id = old;
+      });
+      g.nodes[i].id = id;
+    };
+    set(0, 100);
+    set(0, 200);
+    while (undo.length > 0) {
+      undo.pop()!();
+    }
+    console.log("undo", g.nodes[0].id);
+  });
+  const rw = shared(new RwLock(new Graph()));
+  rw.write((g) => {
+    const ops = {
+      grow: (): number => {
+        g.nodes.push(new Nd());
+        return g.nodes.length;
+      },
+    };
+    console.log("write", ops.grow());
+  });
+  console.log(
+    "read",
+    rw.read((g) => {
+      const ask: (() => number)[] = [() => g.nodes.length, () => g.total];
+      return ask[0]() + ask[1]();
+    }),
+  );
+  console.log("after", m.with((g) => `${g.total} ${g.nodes.map((n) => n.id).join()}`));
+}

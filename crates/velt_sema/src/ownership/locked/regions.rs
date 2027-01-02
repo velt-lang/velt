@@ -98,6 +98,8 @@ pub(super) struct Regions {
     pub(super) own_new: FxHashSet<Key>,
     /// The closures that are only called, each call of which is known (`super::given`).
     pub(super) only_called: FxHashSet<DefId>,
+    /// Of each closure among the bodies: may its call make a promise from what it captured (`super::kept`)?
+    pub(super) promise_makers: FxHashMap<DefId, bool>,
     /// Captured variables stored into what may be of the locked value or a part of what the callback made
     /// ([`MIXED`]), with where.
     pub(super) mixed: Vec<(LocalId, Span)>,
@@ -141,6 +143,7 @@ impl Regions {
             call_locals: FxHashSet::default(),
             own_new: FxHashSet::default(),
             only_called: FxHashSet::default(),
+            promise_makers: FxHashMap::default(),
             mixed: vec![],
             outed: vec![],
             inbound: vec![],

@@ -327,6 +327,7 @@ fn crossings(
 ) -> Crossings {
     let mut r = regions::Regions::new(c, bodies, moved);
     r.sums = s.sums.clone();
+    r.promise_makers = kept::promise_makers(cx, bodies);
     r.read = read;
     if read.is_some() {
         let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {
