@@ -36,6 +36,9 @@ int32_t velt_end(void);
   still sleep in its code after `velt_end`. Loading it again gives the same, ended program.
 - **Signals**: `velt_start` sets the process to ignore SIGPIPE, as a program does, and it stays so after
   `velt_end`. A write to a closed pipe or socket then fails with `EPIPE` in the host's code too.
+- **An app on Android sets `TMPDIR`** to its cache folder (Java's `getCacheDir()`, `setenv` in its C code)
+  before `velt_start`. Android 10 gives an app none (Android 15 does), and `os.tmpdir()` is then
+  `/data/local/tmp`, which an app can't write. Only Java knows the folder: it differs by user and device.
 - **Faults**: a panic, an uncaught error and `process.exit` end the process, the host with it, as they
   do in a program. `velt_on_fault` gives the host the message of the first two first, for its report.
 
