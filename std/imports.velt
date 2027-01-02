@@ -138,7 +138,7 @@ export const imports: Imports = {
   },
   /** The powers that printing and reading a double multiply by: tables, or made when asked for. */
   "#powers": { native: "./lang/number/powers.velt", default: "./lang/number/powers_small.velt" },
-  "#fives": { native: "./lang/number/fives.velt", default: "./lang/number/powers_small.velt" },
+  "#fives": { native: "./lang/number/fives.velt", default: "./lang/number/fives_small.velt" },
   /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /**
@@ -219,10 +219,7 @@ export const imports: Imports = {
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
    * library's where there is one, the compiled code's allocator (not zeroed) in the browser.
    */
-  "#symbol-record": {
-    js: "./lang/symbol/record_mem_js.velt",
-    default: "./lang/symbol/record_mem.velt",
-  },
+  "#sym-mem": { js: "./lang/symbol/record_mem_js.velt", default: "./lang/symbol/record_mem.velt" },
   /**
    * The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): `clock_gettime`
    * on macOS and Linux, the performance counter and precise system time on Windows, WASI's

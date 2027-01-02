@@ -525,7 +525,8 @@ const COPIED: &[(&str, &[&str])] = &[
 ];
 
 /// [`COPIED`] for every object: the powers WebAssembly works out instead of carrying them.
-pub const COPIED_BY_ALL: &[&str] = &["std/lang/number/powers_small"];
+pub const COPIED_BY_ALL: &[&str] = &[POWERS, "std/lang/number/fives_small"];
+const POWERS: &str = "std/lang/number/powers_small";
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
 pub fn copied(object: &str) -> &'static [&'static str] {
     let of = COPIED.iter().find(|(m, _)| *m == object);
