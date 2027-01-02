@@ -1,0 +1,58 @@
+// check: no leaks
+// `super.toISOString()` in a class that extends `Date`, where a `catch` takes the `RangeError` of an invalid
+// date: in the override itself, in a function that calls it and through an `any`. It is the text of the
+// date's own time, whatever the class overrides.
+class Own extends Date {
+  override toISOString(): string {
+    try {
+      return super.toISOString();
+    } catch (e) {
+      return `own ${(e as Error).name}`;
+    }
+  }
+}
+
+class Passing extends Date {
+  override toISOString(): string {
+    return `<${super.toISOString()}>`;
+  }
+}
+
+class Further extends Passing {
+  override toISOString(): string {
+    return `[${super.toISOString()}]`;
+  }
+}
+
+class Other extends Date {
+  override getTime(): number {
+    return NaN;
+  }
+}
+
+function text(d: Date): string {
+  try {
+    return d.toISOString();
+  } catch (e) {
+    return `${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+for (const d of [
+  new Own(0),
+  new Own(NaN),
+  new Passing(0),
+  new Passing(NaN),
+  new Further(5),
+  new Further(NaN),
+  new Other(0),
+]) {
+  const held: any = d;
+  let said = "";
+  try {
+    said = held.toISOString();
+  } catch (e) {
+    said = (e as Error).name;
+  }
+  console.log(text(d), said);
+}

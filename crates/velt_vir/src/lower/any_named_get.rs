@@ -1,7 +1,7 @@
 //! A read through `any` of a record's key named as a member every object inherits (`constructor`,
 //! `__proto__`, #6516). The record may have it as a key of its own,
 //! which nearly no read meets, so the usual read pays nothing for it: `Glue::AnyGet` of a record
-//! answers `ST_NAMED` for these names alone, and the place that reads asks slot 21 of the `any`
+//! answers `ST_NAMED` for these names alone, and the place that reads asks slot 23 of the `any`
 //! table, which only the tables of records have, on its way to the error (`any_get_again`).
 
 use velt_sema::hir::{TyId, TyKind};
@@ -13,8 +13,9 @@ use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
-/// The slot of `Glue::AnyGetNamed`.
-pub(super) const SLOT_GET_NAMED: i128 = 21;
+/// The slot of `Glue::AnyGetNamed`, for nothing else in the table of any type: a read of a value whose
+/// type the optimizer knows calls what its table has here, also where that code never runs.
+pub(super) const SLOT_GET_NAMED: i128 = 23;
 /// The answer of a record's `Glue::AnyGet` for a key named as an inherited member: not read.
 pub(super) const ST_NAMED: i128 = 12;
 
@@ -51,7 +52,7 @@ impl FnLower<'_, '_> {
         Some(Operand::Const(Const::Static(id), Ty::Ptr))
     }
 
-    /// The answer to a read that `SLOT_GET` answered with `st`: slot 21's where it is `ST_NAMED`.
+    /// The answer to a read that `SLOT_GET` answered with `st`: slot 23's where it is `ST_NAMED`.
     pub(super) fn any_get_again(
         &mut self,
         st: Operand,

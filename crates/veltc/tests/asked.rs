@@ -290,6 +290,24 @@ fn a_table_s_mark_is_the_table_to_code_that_compares() {
     ]));
 }
 
+/// Whether an `any` may hold a value of a type is what the type's table says, which one program builds when
+/// a function names it and the other once an object is made: not what that function told.
+#[test]
+fn what_a_table_says_is_not_told_by_who_names_it() {
+    compare(named(&[
+        "any_key_record_compound_string",
+        "proxy_record_throws_shapes",
+    ]));
+    compare(named(&["freeze_parsed_define", "freeze_parsed_key"]));
+}
+
+/// A function that writes lists tells so only in a program that asks which lists are written, for its
+/// module constants: that is a question of the function.
+#[test]
+fn whether_writes_of_lists_are_told_is_asked() {
+    compare(named(&["spawn_fn_value_args", "spawn_promise_forms"]));
+}
+
 #[test]
 #[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
 fn every_golden() {

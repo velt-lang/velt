@@ -5,7 +5,7 @@
 //!
 //! | slot | entry |
 //! |---|---|
-//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table (any_length.rs) |
+//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table and the length in a tuple's (any_length.rs) |
 //! | 1 | `AnyTruthy`: `(data: ptr) -> bool` |
 //! | 2 | `AnySame`: `(a: ptr, b: ptr, mode: u8) -> bool`, `===` of two data pointers of this type; `mode` (`ANY_SAME_*`, any_eq.rs) asks for SameValueZero or SameValue, which only a C struct's content needs here |
 //! | 3 | `AnyNumber`: `(data: ptr) -> f64`, JavaScript's `ToNumber` (booleans, numbers and strings; every type in a program with operators on `any`, any_number.rs) |
@@ -16,11 +16,13 @@
 //! | 13 | `AnyKeys` (any_keys.rs), when the program lists the keys of an `any` |
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
-//! | 21 | `AnyGetNamed` (any_named_get.rs), of records alone |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
 //! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
+//! | 23 | `AnyGetNamed` (any_named_get.rs), of records alone |
+//!
+//! A slot has one meaning and one signature in the tables of all types.
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -57,6 +59,9 @@ pub(super) const TAG_ARRAY_BIT: u64 = 8;
 pub(super) const TAG_BUFFER_BIT: u64 = 16;
 /// A function whose box a cycle collection looks into (weak_object.rs `traces_fn_box`).
 pub(super) const TAG_FN_BOX_BIT: u64 = 32;
+/// A tuple, whose number of elements is the bits from [`TAG_TUPLE_LEN`] on (any_length.rs).
+pub(super) const TAG_TUPLE_BIT: u64 = 64;
+pub(super) const TAG_TUPLE_LEN: u32 = 7;
 pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
@@ -275,7 +280,11 @@ impl FnLower<'_, '_> {
             );
             self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y))
         } else {
-            let f = self.cx.func(Work::Glue(Glue::Same, ty));
+            // A tuple is an array in JavaScript, and so itself with a `NaN` in it too. Each holder may
+            // have a box of its own, so it is found by its parts, `NaN`s being equal.
+            let tuple = matches!(self.cx.kind(ty), TyKind::Tuple(_)) && self.cx.may_hold_nan(ty);
+            let glue = if tuple { Glue::KeySame } else { Glue::Same };
+            let f = self.cx.func(Work::Glue(glue, ty));
             let out = Place::local(self.temp(Ty::Bool));
             let args = vec![
                 Operand::Copy(Place::local(a)),

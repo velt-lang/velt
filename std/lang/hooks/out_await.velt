@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the program's threads' output before an uncaught error on a C
 // library's thread ends the process (out_native.velt `awaitOutput`, `trackThreads`), on native
-// targets (`#stdout-await`); out_await_none.velt on WebAssembly, which has one thread and, on a JS
+// targets (`#out-wait`); out_await_none.velt on WebAssembly, which has one thread and, on a JS
 // host, no C library.
 
 import * as buf from "#stdout-buffer";

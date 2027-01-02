@@ -76,3 +76,50 @@ fn three_closures_move_up_as_the_ones_before_them_go() {
         &[ITSELF, CHANGES],
     ]);
 }
+
+/// The same closure, saved in the function, in another closure and in a `read` callback in turn, taken out and put
+/// back: what its copy for another thread does goes by where it is made, though its own code is the same.
+#[test]
+fn a_closure_put_into_another_is_handed_over_as_one_made_there() {
+    let app = |body: &str| {
+        format!(
+            "class Names {{ names: string[] = [\"a\", \"b\"]; }}
+type Store = shared<RwLock<Names>>;
+class Bag {{ text: string[] = []; }}
+function collect(s: Store, n: number): string[] {{
+  const out = new Bag();
+  const later: (() => void)[] = [];
+  s.read(v => {{ if (v.names.length > 1) later.push(() => {{ out.text.push(`first ${{n}}`); }}); }});
+  {body}
+  for (const f of later) {{ f(); }}
+  return out.text;
+}}
+function main() {{
+  const s: Store = shared(new RwLock<Names>(new Names()));
+  for (let i = 0; i < 3; i++) {{ console.log(collect(s, i).join(\",\")); }}
+}}
+"
+        )
+    };
+    let it = "later.push(() => { out.text.push(`n${n}`); });";
+    let plain = app(it);
+    let nested = app(&format!("const mk = () => {{ {it} }}; mk();"));
+    let own = app(&format!(
+        "const mk = () => {{ const out = new Bag(); {it} }}; mk();"
+    ));
+    let read = app(&format!("s.read(v => {{ {it} }});"));
+    let none = app("");
+    let mut d = Differential::start(&[("main.velt", &plain)]).expect("the program builds");
+    let mut warm = 0;
+    let saves = [
+        &nested, &own, &nested, &plain, &read, &nested, &read, &plain, &none, &nested, &none,
+        &plain,
+    ];
+    for (i, text) in saves.into_iter().enumerate() {
+        match d.reload(&[("main.velt", text)]) {
+            Reload::Warm => warm += 1,
+            Reload::Refused(why) => assert!(!why.contains("ICE"), "{i}: {why}"),
+        }
+    }
+    assert!(warm > 3, "{warm} of the saves were warm");
+}

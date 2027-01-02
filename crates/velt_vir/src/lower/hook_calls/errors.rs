@@ -1,6 +1,6 @@
 //! The calls of std's hooks that may throw.
 
-use velt_sema::hir;
+use velt_sema::hir::{self, TyId};
 
 use super::Call;
 use crate::lower::FnLower;
@@ -10,9 +10,16 @@ impl<R> Call<R> {
     /// May the hook throw where every function's type says so (one error type for all): what its
     /// exact type said it never throws has nowhere to go here, and is uncaught.
     pub(in crate::lower) fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
-        lw.cx.hir.types().one_error.is_some()
-            && matches!(lw.cx.hir.def(self.def), hir::Def::Fn(_))
-            && lw.cx.call_sig(self.def, &self.targs).1.is_some()
+        self.error(lw).is_some()
+    }
+
+    /// The type of what such a hook throws.
+    pub(in crate::lower) fn error(&self, lw: &mut FnLower<'_, '_>) -> Option<TyId> {
+        lw.cx.hir.types().one_error?;
+        match lw.cx.hir.def(self.def) {
+            hir::Def::Fn(_) => lw.cx.call_sig(self.def, &self.targs).1,
+            _ => None,
+        }
     }
 
     /// The call of a hook that throws, its error going where one of a user call goes: to this

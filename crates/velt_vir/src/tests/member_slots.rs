@@ -72,3 +72,35 @@ console.log(typeof row);",
     );
     assert_eq!((found.len(), out.as_str()), (0, "object\n"), "{found:?}");
 }
+
+/// A slot is one glue's in the tables of all types. Code for a value that may be a record reads a slot
+/// only records have, also where the optimizer knows that the value is none, and calls what it finds.
+#[test]
+fn no_slot_is_two_kinds_of_glue() {
+    let src = "\
+class Row { n = 0; set w(x: number) { this.n = x; } get w(): number { return this.n; } }
+const record: Record<string, number> = { a: 1 };
+const all: any[] = [new Row(), record, [1, 2], \"s\", (n: number): number => n + 1];
+const target: any = new Row();
+Reflect.set(all[0], \"w\", 5, target);
+for (const x of all) { console.log(typeof x.constructor, typeof x); }
+all[1].b = 2;
+console.log(target.n, Object.keys(all[1]));
+";
+    let v = super::lower_ok(&super::std_src::check_src(src));
+    let mut slots = std::collections::BTreeMap::<u32, std::collections::BTreeSet<&str>>::new();
+    for (at, c) in v.statics.iter().flat_map(|s| &s.relocs) {
+        let super::vir::Const::Func(f) = c else {
+            continue;
+        };
+        let symbol = &v.funcs[f.0 as usize].symbol;
+        if let Some((glue, _)) = symbol.strip_prefix("_Gany").and_then(|s| s.split_once('_')) {
+            slots.entry(*at).or_default().insert(glue);
+        }
+    }
+    let has = |glue: &str| slots.values().any(|s| s.contains(glue));
+    assert!(has("getnamed") && has("accessor"), "{slots:?}");
+    for (at, glues) in &slots {
+        assert_eq!(glues.len(), 1, "byte {at} of the tables: {glues:?}");
+    }
+}

@@ -6,7 +6,8 @@
 // Positions in a subject are byte offsets, as the matchers have them, but where a search starts,
 // which is the program's: a UTF-16 code unit.
 
-import { arrayWithCapacity, slotForget, strByteLen, strLen } from "velt/lang/intrinsics";
+import { faultMade, programMade } from "#regex";
+import { arrayWithCapacity, slotForget, stdUsed, strByteLen, strLen } from "velt/lang/intrinsics";
 import { byteSlice } from "velt/lang/string/byte_slice";
 import {
   blockOf,
@@ -48,6 +49,16 @@ export function regexOpen(pattern: string, flags: string): u64 {
 }
 
 function compiled(pattern: string, flags: string): u64 {
+  // A module for WebAssembly may have the programs of its patterns, and not what compiles them.
+  if (stdUsed("regexText")) {
+    return compiledNow(pattern, flags);
+  } else {
+    const made = programMade(pattern, flags);
+    return made === null ? 0 : blockOf(shared(made));
+  }
+}
+
+function compiledNow(pattern: string, flags: string): u64 {
   try {
     const names: string[] = [];
     // Copies: the parser keeps what it is given, and a hook only borrows its strings.
@@ -61,6 +72,14 @@ function compiled(pattern: string, flags: string): u64 {
 
 /** What is wrong with `pattern` or `flags`, which `regexOpen` refused: compiled once more for it. */
 export function regexFault(pattern: string, flags: string): string {
+  if (stdUsed("regexText")) {
+    return faultNow(pattern, flags);
+  } else {
+    return faultMade(pattern, flags);
+  }
+}
+
+function faultNow(pattern: string, flags: string): string {
   try {
     compileRegExp(pattern.clone(), flags.clone(), []);
   } catch (e) {

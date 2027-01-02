@@ -51,12 +51,13 @@ impl Cx<'_> {
             return;
         }
         let signatures = self.slot_signatures();
+        let last = (signatures.keys().copied()).fold(SLOT_LENGTHS, i128::max);
         let stops: Vec<(i128, FuncId)> = (signatures.into_iter())
             .map(|(slot, sig)| (slot, self.func(Work::UnbuiltSlot(sig.0, sig.1))))
             .collect();
         self.drain(true);
         let display = self.empty_display();
-        let n = SLOT_LENGTHS + HIDDEN + 1;
+        let n = last + HIDDEN + 1;
         let at = |slot: i128| (8 * (slot + HIDDEN)) as u32;
         let mut relocs: Vec<(u32, Const)> = (stops.into_iter())
             .map(|(slot, f)| (at(slot), Const::Func(f)))

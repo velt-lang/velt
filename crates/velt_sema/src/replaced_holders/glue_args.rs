@@ -69,6 +69,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         // as callbacks; generator resumes apart).
         I::StrConcat
         | I::NativeThreads
+        | I::RegexImages
         | I::ThrowLoc
         | I::AnyTo
         | I::AnyToExact

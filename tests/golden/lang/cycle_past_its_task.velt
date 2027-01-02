@@ -1,0 +1,73 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A handler that holds itself through what it captured, and outlives the task that made it in a store of the
+// module, is freed once it is taken out, as in Node: by another task, much later, or never while it is used.
+import { cycles } from "velt/mem";
+
+type Job = () => number;
+
+const store = new Map<number, Job>();
+
+class Seat {
+  job: Job | null = null;
+}
+
+function add(n: number): void {
+  const kept: Job[] = [];
+  const me: Job = () => {
+    kept.push(me);
+    return kept.length + n;
+  };
+  me();
+  store.set(n, me);
+}
+
+// A ring through an object of a class.
+function addSeat(n: number): void {
+  const seat = new Seat();
+  const me: Job = () => {
+    seat.job = me;
+    return n;
+  };
+  me();
+  store.set(n, me);
+}
+
+// One that only calls itself.
+function addCalls(n: number): void {
+  let turns = 0;
+  const me: Job = () => {
+    turns++;
+    return turns % 3 === 0 ? n : me();
+  };
+  me();
+  store.set(n, me);
+}
+
+const makers = [add, addSeat, addCalls];
+
+async function request(n: number): Promise<number> {
+  await null;
+  makers[n % 3](n);
+  const old = store.get(n - 200);
+  const got = old === undefined ? 0 : old();
+  store.delete(n - 200);
+  return got;
+}
+
+async function main() {
+  for (let i = 0; i < 3; i++) {
+    makers[i](100_000 + i);
+  }
+  let sum = 0;
+  for (let i = 0; i < 3000; i++) {
+    sum += await spawn(request(i));
+  }
+  console.log(sum, store.size);
+  // While the program runs, and not at its end alone.
+  console.log("freed on the way:", cycles.stats().freed > 4000);
+  // Those that were there from the start still have what they captured.
+  console.log(store.get(100_000)!(), store.get(100_001)!(), store.get(100_002)!());
+}
+
+main();
