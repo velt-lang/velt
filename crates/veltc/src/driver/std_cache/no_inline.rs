@@ -241,15 +241,23 @@ impl Keys {
             .or_else(|| at(&self.conservative, Assumed::Conservative))
     }
 
-    /// The object this build links, if it links one it doesn't compile: [`Keys::find`]'s, but
+    /// The object of `cache` this build links, if it links one it doesn't compile: [`Keys::find`]'s, but
     /// none for the one without the whole-program attributes in a filling build, which compiles
     /// and stores its own for programs like it.
+    fn cached(&self, cache: &Cache, filling: bool) -> Option<(PathBuf, Assumed)> {
+        match self.find(cache)? {
+            (_, Assumed::Conservative) if filling => None,
+            found => Some(found),
+        }
+    }
+
+    /// The object of `store` this build links, if it links one it doesn't compile.
     fn linked(&self, store: &Store, filling: bool) -> Option<(Object, Assumed)> {
         match store {
-            Store::Cache(cache) => match self.find(cache)? {
-                (_, Assumed::Conservative) if filling => None,
-                (path, assumed) => Some((Object::File(path), assumed)),
-            },
+            Store::Cache(cache) => {
+                let (path, assumed) = self.cached(cache, filling)?;
+                Some((Object::File(path), assumed))
+            }
             Store::Toolchain(carried) => {
                 let at = |key, assumed| {
                     let found = carried.object(carried.find(key)?)?;
@@ -413,6 +421,7 @@ mod tests {
                 ("b".into(), vec![], object("1.o")),
                 ("c".into(), vec![], object("2.o")),
             ],
+            ..Served::default()
         };
         let declared =
             |s: &str| vir::Function::new(s.into(), vec![], vir::Ty::I64, Linkage::Import);
@@ -527,6 +536,7 @@ mod tests {
         velt_opt::optimize(&mut without, velt_opt::OptLevel::Speed);
         let served = Served {
             entries: vec![("served".into(), vec![], PathBuf::from("0.o"))],
+            ..Served::default()
         };
         let mut skipped = program.clone();
         let mut with = program;
@@ -679,7 +689,7 @@ mod tests {
         // An empty cache: both compiled, each with what its key says.
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path(), u64::MAX);
-        assert!(keys.linked(&cache, true).is_none());
+        assert!(keys.cached(&cache, true).is_none());
         let (each, stored_before) = to_compile(&cache, vec![(0, keys)]);
         assert!(stored_before.is_empty());
         assert_eq!(
@@ -700,10 +710,10 @@ mod tests {
         // The one without found: a build that doesn't fill links it, one that fills compiles
         // and stores its own, and links the one found if its own fails to compile.
         let without = compile::store(&cache, &keys.conservative, b"object").unwrap();
-        let found = keys.linked(&cache, false);
+        let found = keys.cached(&cache, false);
         assert_eq!(found, Some((without.clone(), Assumed::Conservative)));
         assert!(
-            keys.linked(&cache, true).is_none(),
+            keys.cached(&cache, true).is_none(),
             "a filling build compiles"
         );
         let (each, stored_before) = to_compile(&cache, vec![(0, keys)]);
@@ -714,7 +724,7 @@ mod tests {
         let own = compile::store(&cache, &keys.program, b"object").unwrap();
         for filling in [false, true] {
             assert_eq!(
-                keys.linked(&cache, filling),
+                keys.cached(&cache, filling),
                 Some((own.clone(), Assumed::Program))
             );
         }

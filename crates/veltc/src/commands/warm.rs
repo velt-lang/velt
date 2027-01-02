@@ -245,57 +245,6 @@ pub fn std_unit_command(out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `velt cache std-functions --out <dir>`: compile std's `@noInline` functions, as the programs a toolchain
-/// carries for warming up use them, into `<dir>/<target>.bin`, a toolchain's `lib/std-functions`
-/// (`std_cache::carried`). For packaging a release: a program or a function that fails is an error.
-pub fn std_functions_command(out: &Path) -> Result<(), String> {
-    let dir = warm_dir().ok_or_else(no_programs)?;
-    let mut all = programs(&dir, true);
-    all.extend(users(&dir));
-    let work = out.join(format!("making-{}", std::process::id()));
-    let (objects, built) = (work.join("objects"), work.join("built"));
-    let said = |e: std::io::Error| format!("{}: {e}", work.display());
-    std::fs::create_dir_all(&objects).map_err(said)?;
-    std::fs::create_dir_all(&built).map_err(said)?;
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
-    let failed = side_by_side(all.len(), at_once(), |n| {
-        let made = Command::new(&exe)
-            .args(["build", "--release"])
-            .arg(&all[n])
-            .arg("-o")
-            .arg((built.join(n.to_string())).with_extension(std::env::consts::EXE_EXTENSION))
-            .env("VELT_BUILD_STAMP", "off")
-            .env(crate::driver::COLLECT_FUNCTIONS, &objects)
-            .env_remove(super::cpu::CPU_VAR)
-            .stdin(Stdio::null())
-            .output();
-        let name = all[n].display();
-        let said = match &made {
-            Ok(made) => String::from_utf8_lossy(&made.stderr).into_owned(),
-            Err(e) => e.to_string(),
-        };
-        let lacks = said.contains(crate::driver::NOT_COLLECTED);
-        (lacks || !made.is_ok_and(|m| m.status.success())).then(|| format!("{name}: {said}"))
-    });
-    let failed: Vec<String> = failed.into_iter().flatten().collect();
-    let target = crate::driver::BuildOptions::default().target();
-    let packed = match failed.is_empty() {
-        true => crate::driver::pack_functions(&objects, out, &target).map_err(said),
-        false => Err(format!(
-            "some of std's functions did not compile: {}",
-            failed.join("; ")
-        )),
-    };
-    let _ = std::fs::remove_dir_all(&work);
-    let (count, size) = packed?;
-    eprintln!(
-        "velt: wrote {count} of std's functions ({} KB) to {}",
-        size / 1024,
-        out.display()
-    );
-    Ok(())
-}
-
 /// What a warm-up that had failures says: the programs that did not compile, then the prebuilt
 /// hook modules; `None` without either.
 fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
@@ -399,12 +348,16 @@ enum Done {
 }
 
 /// How many programs are built side by side: a build is on one core for half of its time.
-fn at_once() -> usize {
+pub(super) fn at_once() -> usize {
     (velt_vir::parallel::jobs() / 2).clamp(1, 4)
 }
 
 /// `work` of each number below `count`, `at_once` of them at a time: what each gave, in order.
-fn side_by_side<R: Send>(count: usize, at_once: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+pub(super) fn side_by_side<R: Send>(
+    count: usize,
+    at_once: usize,
+    work: impl Fn(usize) -> R + Sync,
+) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let one = || {
         let mut done = vec![];
@@ -722,7 +675,7 @@ fn toolchain_key() -> velt_build_cache::Key {
 /// The warm-up programs: those [`LIST`] in `dir` lists, in its order (one path per line, relative to
 /// `dir`; `#` starts a comment line), then the other `.velt` files of `dir` by name. Those
 /// [`ALL_LIST`] lists come last with `all`, and else not.
-fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
+pub(super) fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
     let listed = |list: &str| -> Vec<PathBuf> {
         let list = std::fs::read_to_string(dir.join(list)).unwrap_or_default();
         (list.lines().map(str::trim))
@@ -753,7 +706,7 @@ pub(crate) fn user_programs() -> Vec<PathBuf> {
 }
 
 /// The programs built as a user's ([`Builds::AsUsers`]): those of `users/` beside the list.
-fn users(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn users(dir: &Path) -> Vec<PathBuf> {
     let mut programs: Vec<PathBuf> = (std::fs::read_dir(dir.join("users")).into_iter())
         .flatten()
         .flatten()
@@ -774,7 +727,7 @@ const ALL_LIST: &str = "all.txt";
 /// `$VELT_SHARE/warm`; else `share/velt/warm` beside the std this velt uses
 /// (`velt_loader::std_root`: `<prefix>/std` installed, the checkout's `std/` in one, wherever
 /// its target directory is), so the programs and the std they exercise come from one place.
-fn warm_dir() -> Option<PathBuf> {
+pub(super) fn warm_dir() -> Option<PathBuf> {
     if let Some(share) = std::env::var_os("VELT_SHARE").filter(|s| !s.is_empty()) {
         return Some(Path::new(&share).join("warm")).filter(|d| d.is_dir());
     }
@@ -783,7 +736,7 @@ fn warm_dir() -> Option<PathBuf> {
 
 /// The error of a warm-up without [`warm_dir`]: std's unit is there, which alone looks warm, and
 /// builds go on compiling what the cache should have.
-fn no_programs() -> String {
+pub(super) fn no_programs() -> String {
     let set = std::env::var_os("VELT_SHARE").filter(|s| !s.is_empty());
     let missing = match set {
         Some(share) => format!(

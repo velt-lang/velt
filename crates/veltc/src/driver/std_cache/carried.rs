@@ -217,3 +217,73 @@ pub(crate) fn pack(from: &Path, out: &Path, target: &str) -> std::io::Result<(us
     std::fs::write(out.join(format!("{target}.bin")), &file)?;
     Ok((objects.len(), file.len()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(n: u8) -> Key {
+        Key([n; 32])
+    }
+
+    /// The file of two functions, one with facts, in a directory of its own.
+    fn packed() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let from = tmp.path().join("collected");
+        std::fs::create_dir(&from).unwrap();
+        let facts = ObjectFacts {
+            function: "nounwind memory(read)".into(),
+            params: vec![" nocapture".into(), String::new()],
+        };
+        collect(&from, &key(9), &(b"the ninth".to_vec(), None)).unwrap();
+        collect(&from, &key(2), &(b"a\nsecond".to_vec(), Some(facts))).unwrap();
+        // What a build that was stopped left.
+        std::fs::write(from.join("half.123"), "x").unwrap();
+        let out = tmp.path().join("out");
+        assert_eq!(pack(&from, &out, "t").unwrap().0, 2);
+        (tmp, out.join("t.bin"))
+    }
+
+    #[test]
+    fn a_function_is_found_by_its_key_with_its_facts() {
+        let (_tmp, file) = packed();
+        let carried = Carried::open(&file).unwrap();
+        let object = |n| carried.find(&key(n)).and_then(|at| carried.object(at));
+        assert_eq!(object(9), Some((b"the ninth".to_vec(), None)));
+        let (second, facts) = object(2).unwrap();
+        assert_eq!(second, b"a\nsecond");
+        let facts = facts.unwrap();
+        assert_eq!(facts.function, "nounwind memory(read)");
+        assert_eq!(facts.params, [" nocapture", ""]);
+        for other in [0, 3, 255] {
+            assert_eq!(object(other), None);
+        }
+    }
+
+    /// A file cut short or changed gives no object that isn't what was packed.
+    #[test]
+    fn a_damaged_file_gives_nothing_wrong() {
+        let (_tmp, file) = packed();
+        let whole = std::fs::read(&file).unwrap();
+        for at in 0..whole.len() {
+            std::fs::write(&file, &whole[..at]).unwrap();
+            if let Some(carried) = Carried::open(&file) {
+                let last = carried.find(&key(9)).unwrap();
+                assert_eq!(carried.object(last), None, "cut at {at}");
+            }
+            let mut changed = whole.clone();
+            changed[at] ^= 1;
+            std::fs::write(&file, &changed).unwrap();
+            if let Some(carried) = Carried::open(&file) {
+                let right = |n, object: &[u8]| {
+                    let found = carried.find(&key(n)).and_then(|at| carried.object(at));
+                    found.is_none_or(|(o, _)| o == object)
+                };
+                assert!(
+                    right(9, b"the ninth") && right(2, b"a\nsecond"),
+                    "changed at {at}"
+                );
+            }
+        }
+    }
+}
