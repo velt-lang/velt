@@ -219,7 +219,12 @@ function pathFailure(code: i32): TlsFailure {
     code == e.UNSUPPORTED_SIGNATURE_FOR_KEY
   ) {
     alert = DECRYPT_ERROR;
-  } else if (code == e.EKU_NOT_FOUND || code == e.NO_SERVER_KEY_USAGE || code == e.NO_CERT_SIGN) {
+  } else if (
+    code == e.EKU_NOT_FOUND ||
+    code == e.NO_SERVER_KEY_USAGE ||
+    code == e.NO_CERT_SIGN ||
+    code == e.ANCHOR_NOT_CA
+  ) {
     alert = UNSUPPORTED_CERTIFICATE;
   } else if (code == e.BAD_ENCODING || code == e.TRAILING_DATA || code == e.NOT_VALID_FOR_NAME) {
     alert = BAD_CERTIFICATE;

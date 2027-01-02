@@ -1,0 +1,26 @@
+// velt/net (internal): extKeyUsage, what a certificate's key is for, on the path of a TLS server's.
+
+import { Certificate } from "velt/net/tls/x509/certificate";
+import { DerReader, OID } from "velt/net/tls/x509/der";
+import { OID_KP_SERVER_AUTH } from "velt/net/tls/x509/oids";
+import { EKU_NOT_FOUND, EMPTY_EKU, VALID } from "velt/net/tls/x509/verify_error";
+
+/** `VALID` where `cert`'s extKeyUsage has serverAuth or is not there, else why not (verify_error.velt). */
+export function serverPurpose(cert: Certificate): i32 {
+  const eku = cert.extKeyUsage;
+  if (eku.tag == 0) {
+    return VALID;
+  }
+  if (eku.start == eku.end) {
+    return EMPTY_EKU;
+  }
+  const r = new DerReader(cert.der);
+  r.pos = eku.start;
+  while (r.pos < eku.end) {
+    const id = r.next(OID, eku.end);
+    if (r.equals(id, OID_KP_SERVER_AUTH)) {
+      return VALID;
+    }
+  }
+  return EKU_NOT_FOUND;
+}

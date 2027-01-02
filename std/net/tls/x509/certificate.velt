@@ -68,6 +68,9 @@ export class Certificate {
   /** basicConstraints: whether this is a CA, and its pathLenConstraint (-1 for none). */
   isCa: bool;
   pathLen: i64;
+  /** Whether basicConstraints is there, and whether the old Netscape type names a CA for TLS. */
+  constrained: bool;
+  netscapeCa: bool;
   /** keyUsage's bits (bit 0 is digitalSignature, 5 keyCertSign), or -1 without the extension. */
   keyUsage: i64;
   /** extKeyUsage's contents (a SEQUENCE of OIDs); `tag` 0 without the extension. */
@@ -100,6 +103,8 @@ export class Certificate {
     this.publicKey = none();
     this.isCa = false;
     this.pathLen = -1;
+    this.constrained = false;
+    this.netscapeCa = false;
     this.keyUsage = -1;
     this.extKeyUsage = none();
     this.subjectAltName = none();
@@ -208,7 +213,7 @@ function twoDigits(b: u8[], p: usize): i64 {
 
 // A UTCTime ("YYMMDDHHMMSSZ", 1950-2049) or GeneralizedTime ("YYYYMMDDHHMMSSZ") below `end`,
 // as Unix seconds (RFC 5280 §4.1.2.5: UTC, with seconds, no fractions).
-function readTime(r: DerReader, end: usize): i64 {
+export function readTime(r: DerReader, end: usize): i64 {
   const t = r.any(end);
   const b = r.b;
   let p = t.start;

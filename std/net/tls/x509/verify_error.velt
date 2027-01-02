@@ -53,6 +53,8 @@ export const EMPTY_EKU: i32 = 25;
 export const TRAILING_DATA: i32 = 26;
 /** An issuer's keyUsage is there without keyCertSign. */
 export const NO_CERT_SIGN: i32 = 27;
+/** A trusted certificate that is no CA signed another. */
+export const ANCHOR_NOT_CA: i32 = 28;
 
 /** Whether `e` ends the search for a path at once. */
 export function isFatal(e: i32): bool {
@@ -85,7 +87,12 @@ function rank(e: i32): i32 {
   if (e == PATH_LEN_VIOLATED) {
     return 220;
   }
-  if (e == NO_SERVER_KEY_USAGE || e == NO_CERT_SIGN || e == END_ENTITY_USED_AS_CA) {
+  if (
+    e == NO_SERVER_KEY_USAGE ||
+    e == NO_CERT_SIGN ||
+    e == END_ENTITY_USED_AS_CA ||
+    e == ANCHOR_NOT_CA
+  ) {
     return 210;
   }
   if (e == INVALID_VALIDITY) {
@@ -154,7 +161,7 @@ export function describeError(e: i32): string {
   if (e == INVALID_VALIDITY) {
     return "a certificate's validity ends before it starts";
   }
-  if (e == NO_SERVER_KEY_USAGE) {
+  if (e == NO_SERVER_KEY_USAGE || e == ANCHOR_NOT_CA) {
     return "unsuitable certificate purpose (INVALID_PURPOSE)";
   }
   if (e == END_ENTITY_USED_AS_CA) {
