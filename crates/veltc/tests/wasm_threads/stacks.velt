@@ -79,7 +79,8 @@ async function finish(ok: bool, text: string, timer: bool): Promise<bool> {
 async function main() {
   const asks = asked() as i64;
   const worker = asks % 100;
-  const levels: i64 = asks < 100 ? 3000 : 200;
+  // WebKit's workers have room for 50 and not for 100 in a debug build, whose calls take the most.
+  const levels: i64 = asks < 100 ? 3000 : 40;
   const ok = await spawn(run(100), { worker });
   const text = await spawn(writes(levels), { worker });
   console.log(await spawn(finish(ok, text, asks === 200), { worker }));
