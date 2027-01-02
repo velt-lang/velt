@@ -1,0 +1,37 @@
+// velt/net (internal): the critical extensions OpenSSL takes in a certificate that is trusted, more
+// than this client reads (extensions.velt): those of policies, of addresses, a proxy's and OCSP's.
+
+import { DerReader } from "velt/net/tls/x509/der";
+import { OID_NETSCAPE_TYPE } from "velt/net/tls/x509/oids";
+import { Tlv } from "velt/net/tls/x509/tlv";
+
+// id-pe's ipAddrBlocks, autonomousSysIds and proxyCertInfo, and id-pkix-ocsp-nocheck.
+const ADDRESSES: u8[] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x07];
+const SYSTEMS: u8[] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x08];
+const PROXY: u8[] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x0e];
+const NO_CHECK: u8[] = [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x05];
+
+// The last byte of those of id-ce (2.5.29): keyUsage, subjectAltName, basicConstraints,
+// nameConstraints, cRLDistributionPoints, certificatePolicies, policyMappings, policyConstraints,
+// extKeyUsage and inhibitAnyPolicy. Not the key identifiers, which aren't critical.
+const KNOWN: u8[] = [15, 17, 19, 30, 31, 32, 33, 36, 37, 54];
+
+/** Whether OpenSSL takes the extension `id` (an OID `r` read) where it is critical. */
+export function takenCritical(r: DerReader, id: Tlv): bool {
+  const b = r.b;
+  if (id.end - id.start == 3 && b[id.start] == 0x55 && b[id.start + 1] == 0x1d) {
+    for (const n of KNOWN) {
+      if (b[id.start + 2] == n) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return (
+    r.equals(id, OID_NETSCAPE_TYPE) ||
+    r.equals(id, ADDRESSES) ||
+    r.equals(id, SYSTEMS) ||
+    r.equals(id, PROXY) ||
+    r.equals(id, NO_CHECK)
+  );
+}

@@ -2,15 +2,19 @@
 // rustls's webpki keeps it: the subject's name, the public key and the name constraints. Beside
 // them what OpenSSL, and so Node, looks at in one that is given (`ca`): the whole certificate, its
 // validity, whether it may sign others for TLS servers, and its pathLenConstraint. Of a built-in root
-// these are not kept, and count as met. An extension nobody knows does not count, and a v1 root is
-// taken too.
+// these are not kept, and count as met. A v1 root is taken too.
 
 import { keyAlgorithm } from "velt/net/tls/x509/algorithms";
 import { Certificate, readTime } from "velt/net/tls/x509/certificate";
 import { BIT_STRING, DerReader, INTEGER, SEQUENCE } from "velt/net/tls/x509/der";
 import { CertificateRefused, REFUSED_VERSION } from "velt/net/tls/x509/refused";
 import { serverPurpose } from "velt/net/tls/x509/purpose";
-import { ANCHOR_NOT_CA, NO_CERT_SIGN, VALID } from "velt/net/tls/x509/verify_error";
+import {
+  ANCHOR_NOT_CA,
+  NO_CERT_SIGN,
+  UNSUPPORTED_CRITICAL_EXTENSION,
+  VALID,
+} from "velt/net/tls/x509/verify_error";
 
 const KU_CERT_SIGN: i64 = 32;
 
@@ -57,8 +61,8 @@ export class TrustAnchor {
 
   /**
    * The anchor of the certificate `der` (a root, or any certificate to trust as one), read as
-   * webpki's `anchor_from_trusted_cert` reads it: a critical extension that is not known does
-   * not count, and a v1 certificate (no version, no extensions, as old private roots are) gives
+   * webpki's `anchor_from_trusted_cert` reads it: with a critical extension that is not known it
+   * signs no other, and a v1 certificate (no version, no extensions, as old private roots are) gives
    * its subject and key. Throws a `bad_certificate` `TlsFailure` when it does not parse.
    */
   static fromCertificate(der: u8[]): TrustAnchor {
@@ -119,8 +123,12 @@ export class TrustAnchor {
 
 // Whether `c` signs other certificates, as OpenSSL's `check_ca` tells of a v3 one: its keyUsage has
 // keyCertSign where it is there, it is a CA by its basicConstraints, or without these by that keyUsage
-// or by Netscape's type, and its extKeyUsage has serverAuth where it is there.
+// or by Netscape's type, and its extKeyUsage has serverAuth where it is there. It has
+// no critical extension that OpenSSL doesn't know.
 function signing(c: Certificate): i32 {
+  if (c.unhandled) {
+    return UNSUPPORTED_CRITICAL_EXTENSION;
+  }
   if (c.keyUsage >= 0 && (c.keyUsage & KU_CERT_SIGN) == 0) {
     return NO_CERT_SIGN;
   }

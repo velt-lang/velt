@@ -1,6 +1,7 @@
 // velt/net (tests): what counts of a trusted certificate that is given (path.velt, trust_anchor.velt):
 // it is compared whole, and its basic constraints, key usage and validity count as in OpenSSL. Each
-// answer and its code are Node 22's for the same certificates. Made with OpenSSL 3.0.13, P-256. Run by
+// answer and its code are Node 22's for the same certificates, but that Node has no code of its own for
+// an unhandled critical extension (UNSPECIFIED). Made with OpenSSL 3.0.13, P-256. Run by
 // `velt test std/`.
 import { base64Decode } from "velt/encoding/base64";
 import { TlsFailure } from "velt/net/tls/alert";
@@ -17,7 +18,8 @@ import { describe, expect, it } from "velt/test";
  * server, `v1`, and `v1i` that `v1` signed. `p0` has a path length of 0, `ip0` is a CA under it, and
  * `p0n` a new key of its own name. `fk` has keyCertSign and is no CA. `ca` is a plain one, and `twinca`
  * has its name and key, for localhost, as `ren`, a renewed one, and `gex`, which ended in 2021. `eku` and `eks` have an extended key usage
- * for clients, and for both. `ex` and `oex` ended in 2021, `fu` starts in 2040. An `l` before a
+ * for clients, and for both. `cun`, `cpo`, `csk`
+ * and `coc` have a critical extension: an unknown one, policies, a key identifier and OCSP's nocheck. `ex` and `oex` ended in 2021, `fu` starts in 2040. An `l` before a
  * name is a certificate for localhost that one signed.
  */
 function certificates(): string[] {
@@ -68,6 +70,14 @@ function certificates(): string[] {
     "leku MIIBaTCCAQ+gAwIBAgICAiEwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFZWt1Y2EwHhcNMjcwMTAyMTk0MjU5WhcNMzYxMjMwMTk0MjU5WjARMQ8wDQYDVQQDDAZ2aWN0aW0wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQftezvfw+sW1y5IyvyDp6Q/hjIrCY0rOLwqkC0Sm2B5GCt7/H9f63BHse2kukavCkGujri576kcvzow8/KVH9Bo1gwVjAUBgNVHREEDTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFCyEBkz5ccjz7EnL2TTyf60UmKkVMB8GA1UdIwQYMBaAFEgX6fvSO7fAq7BFGQd99zvik168MAoGCCqGSM49BAMCA0gAMEUCIFsJXIYWu+G03lB3yKcne9KfaW1bjROEwzFgPYSWtJcSAiEAic1cPNpsWzVP6PxDB1pRL0ixh0AaW/s1brS8+ZCIQYI=",
     "eks MIIBcjCCARmgAwIBAgIUG6PJIiFWqxvWv5lg1KdOd4dyW5gwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFZWtzY2EwHhcNMjcwMTAyMTk1MTA5WhcNMzYxMjMwMTk1MTA5WjAQMQ4wDAYDVQQDDAVla3NjYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABG1FIvhxC5t38RU/Wy7V+3x6gT13uh1UzjThSXBLPosl4r1+0zj97pth4dN1vSabY2e7nZcr252NyE1jJMo6t9OjUTBPMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMB0GA1UdDgQWBBSCkG5+dO4pOKRLUoayQ57aeT3ZGzAKBggqhkjOPQQDAgNHADBEAiAieUr4qSOlQeMiy8LTflOr57TRkRaFJ4NSGw4l5EXz2AIgVf4kOV1K8/MjbKY2W6gAfr0olpHMzkA+A4EGdtAEV6I=",
     "leks MIIBaTCCAQ6gAwIBAgIBBDAKBggqhkjOPQQDAjAQMQ4wDAYDVQQDDAVla3NjYTAeFw0yNzAxMDIxOTUxMDlaFw0zNjEyMzAxOTUxMDlaMBExDzANBgNVBAMMBnZpY3RpbTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAi/g3GRCR2gFxSmX7eSh/0mdh7v3dORi06iPMRVIxxndxyj4HzERarTh3zJTvdaJ7YeTekLmY9bB01Um16D4WyjWDBWMBQGA1UdEQQNMAuCCWxvY2FsaG9zdDAdBgNVHQ4EFgQU30Uyx12v4EbrerKezvuBrZ608mUwHwYDVR0jBBgwFoAUgpBufnTuKTikS1KGskOe2nk92RswCgYIKoZIzj0EAwIDSQAwRgIhAPIlCQpnvsQsDjwPezl48aEMPswkYNAepde7GaPdFI2GAiEAw20LdpTQ2/Tve2HGIicyDU0AZhQpnmZ79DO7eE32E5g=",
+    "cun MIIBYTCCAQigAwIBAgIUbeFKZlWGowJy+Eo4tkMaCm3+kxQwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY3VuY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjAQMQ4wDAYDVQQDDAVjdW5jYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE7Fi9L5HPiVj5gTT1UNcetr5F6tf5GalwtLb7UH/ANPXUHcZwCtgRIz/weyr3iQe+EP1dSZcq26jowTDMpDWXujQDA+MA8GA1UdEwEB/wQFMAMBAf8wDAYDKgMEAQH/BAIFADAdBgNVHQ4EFgQUCMDaqt3E3UYMbvVAT5gSR596kn0wCgYIKoZIzj0EAwIDRwAwRAIgB6q+t7E4JX4Gt8iPaDqCcdQQQ0WmiAyiBIj1PmoqFRICIDgyV0Nl85XovpcRl7JsE5UHzHyNP3fECLJkluSlMXT0",
+    "lcun MIIBajCCAQ+gAwIBAgICfSYwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY3VuY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjARMQ8wDQYDVQQDDAZ2aWN0aW0wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATGqhQFgQSZS5Jj7T5IvIFIbHcrW3szv85vqoDtWUXKs+dadihcAFvrFWQ6NWlssR6nW7eEon4YSsBWeojvXTZ3o1gwVjAUBgNVHREEDTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFPbRpJmMOwRNDTe9hlP7mE0ftbPnMB8GA1UdIwQYMBaAFAjA2qrdxN1GDG71QE+YEkefepJ9MAoGCCqGSM49BAMCA0kAMEYCIQDhjsosqhSJJOvYSAf9StLZiIvOzWww9V7dkE9CcWseNQIhAO+BaLTY9kTIjzQoQ+leRdYcd1BR3xK+qqxxHDwPlvG2",
+    "cpo MIIBaTCCAQ+gAwIBAgIUEWXwmJIeVd1KZ0k92p49aFO6fvUwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY3BvY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjAQMQ4wDAYDVQQDDAVjcG9jYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABICkG5oaSbE1dZuln8RVa7ODtwjYSUwfxpmGvRByjZfSW1mdfSn6uxrhglinnZpLoaMYTWCut8J+IsqQBGLkGyqjRzBFMA8GA1UdEwEB/wQFMAMBAf8wEwYDVR0gAQH/BAkwBzAFBgMqAwQwHQYDVR0OBBYEFKFVKFNSt5p7YFFbtX+CVQ/7yew4MAoGCCqGSM49BAMCA0gAMEUCIGuQ/NhSCHnQflXVMzX7FtE6rHSdt33x4z12PpI5+7wtAiEA+ZjjGBycO+BT+4CKbRC393DIdvIQKeZP6EGaaWyGFZM=",
+    "lcpo MIIBajCCAQ+gAwIBAgICPIMwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY3BvY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjARMQ8wDQYDVQQDDAZ2aWN0aW0wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATvKVsAPTKMpURNh5o/uP7QvWi7JPM4e3EHsTZeAnI6bP/Eyq/gncFaZ4HLIAb/0ghKKl+kJFWAlnUSXcApKFWWo1gwVjAUBgNVHREEDTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFPl9LPtxxlxuWwAf1QY33zxFZ2DPMB8GA1UdIwQYMBaAFKFVKFNSt5p7YFFbtX+CVQ/7yew4MAoGCCqGSM49BAMCA0kAMEYCIQD103THtjrQ8DgKqZJklwBlZDDkl4DdSDdlHM7pmn6vNwIhAJOI8CJ+5p71wAlUZsVJJTf0SykLauWX5k7UYIZzqYL7",
+    "csk MIIBVTCB/aADAgECAhQYGNgT9FdU8vTffsfSYsx2LK6MwTAKBggqhkjOPQQDAjAQMQ4wDAYDVQQDDAVjc2tjYTAeFw0yNzAxMDIxOTU4NTVaFw0zNjEyMzAxOTU4NTVaMBAxDjAMBgNVBAMMBWNza2NhMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENt8AdMMZrORdw+9GeW10VNYahzyMzpAkriFeKI5p2ZNI6h1l/dEnzHj5vD/gTvkXzSFosEFoZPA41Hdr6ihuBKM1MDMwDwYDVR0TAQH/BAUwAwEB/zAgBgNVHQ4BAf8EFgQUHWu2/hu+APVXkUIUni9lhOWhnJUwCgYIKoZIzj0EAwIDRwAwRAIgLgfGhUudCaU612HC1btCISRjYRJoSoXCkx5H1bSRfuICIGLZkFIspjYdfm3CgC0gt+y6nhIFbVnf2YBV9sBerwij",
+    "lcsk MIIBaTCCAQ+gAwIBAgICOtAwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY3NrY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjARMQ8wDQYDVQQDDAZ2aWN0aW0wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR41paAQwEgl+vh5aTJDoytrbLnflgaxrJyfR/yBRvnpk3qCL3mkvaDTMBeyuF39yi0HwXMmsgnAbuHvxCC4cbZo1gwVjAUBgNVHREEDTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFNFYzBdhpVi8pZYDNO37V6Y4s7nCMB8GA1UdIwQYMBaAFB1rtv4bvgD1V5FCFJ4vZYTloZyVMAoGCCqGSM49BAMCA0gAMEUCIEltlBXDJx+EuIWvQ0/YmnHw/tKL7qIs4Af56BvlJW6/AiEAqw0CDvTtLUWfQw6HKepAZxP+sRWwUNXgAQ3Zs7o12IA=",
+    "coc MIIBZzCCAQ6gAwIBAgIUZuUYagqT91p/Hdrp58rRzW6sRQcwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY29jY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjAQMQ4wDAYDVQQDDAVjb2NjYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABC3W1isEniQYDQD9KTGro0Q3C7UdAV6bHbBsawH33COn0s1xtqti0v83SLbV6az+o7j7f5W+LyJL0yfZ5JkoS5CjRjBEMA8GA1UdEwEB/wQFMAMBAf8wEgYJKwYBBQUHMAEFAQH/BAIFADAdBgNVHQ4EFgQUdncD6sQyujKyaopmfVxLceArubEwCgYIKoZIzj0EAwIDRwAwRAIgEymRN7lTGl6KIi4fbtoiO4mVQ2imV6tGSZYRleZxHycCIE572ykkZ2Fjluk0/mS+nt5VCeLJ4DW5O4hoA7A7C17k",
+    "lcoc MIIBaDCCAQ+gAwIBAgICHO4wCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwFY29jY2EwHhcNMjcwMTAyMTk1ODU1WhcNMzYxMjMwMTk1ODU1WjARMQ8wDQYDVQQDDAZ2aWN0aW0wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARmzaaIGhEe+FXO9c+80bxn1yzllgzId5fAG9mKUJzuUy8LPWnopl3kLZ6L2omU+sWnIJBrqFzVefyzQb/9CM/uo1gwVjAUBgNVHREEDTALgglsb2NhbGhvc3QwHQYDVR0OBBYEFHO6Kck4YPdxkTgGHj+FpA7Zho1aMB8GA1UdIwQYMBaAFHZ3A+rEMroysmqKZn1cS3HgK7mxMAoGCCqGSM49BAMCA0cAMEQCIHbYQR1tBP1OoKLIaIlvh+FQu0AEXveokJB/paPyykNsAiAON1fp7edRCEY8w3UEsdhUIpGigKqY9z0UeqNAleInzw==",
   ];
 }
 
@@ -134,6 +144,13 @@ describe("a trusted certificate", () => {
   it("signs others for servers, where it has an extended key usage", () => {
     expect(answer("leks", "eks")).toBe("ok");
     expect(answer("leku", "eku")).toBe(PURPOSE);
+  });
+
+  it("signs others where OpenSSL knows its critical extensions", () => {
+    expect(answer("lcpo", "cpo")).toBe("ok");
+    expect(answer("lcoc", "coc")).toBe("ok");
+    expect(answer("lcun", "cun")).toBe("UNHANDLED_CRITICAL_EXTENSION");
+    expect(answer("lcsk", "csk")).toBe("UNHANDLED_CRITICAL_EXTENSION");
   });
 
   it("is a renewed one of the same name and key too, beside one that has ended or not", () => {

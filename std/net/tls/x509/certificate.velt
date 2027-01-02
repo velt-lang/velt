@@ -11,6 +11,7 @@
 
 import { daysFromCivil, daysInMonth } from "velt/time/civil";
 import { keyAlgorithm, signatureAlgorithm } from "velt/net/tls/x509/algorithms";
+import { takenCritical } from "velt/net/tls/x509/critical";
 import {
   BIT_STRING,
   BOOLEAN,
@@ -71,6 +72,8 @@ export class Certificate {
   /** Whether basicConstraints is there, and whether the old Netscape type names a CA for TLS. */
   constrained: bool;
   netscapeCa: bool;
+  /** Whether a critical extension is there that OpenSSL doesn't take (critical.velt). */
+  unhandled: bool;
   /** keyUsage's bits (bit 0 is digitalSignature, 5 keyCertSign), or -1 without the extension. */
   keyUsage: i64;
   /** extKeyUsage's contents (a SEQUENCE of OIDs); `tag` 0 without the extension. */
@@ -105,6 +108,7 @@ export class Certificate {
     this.pathLen = -1;
     this.constrained = false;
     this.netscapeCa = false;
+    this.unhandled = false;
     this.keyUsage = -1;
     this.extKeyUsage = none();
     this.subjectAltName = none();
@@ -180,6 +184,9 @@ export class Certificate {
         }
         const value = r.next(OCTET_STRING, ext.end);
         r.done(ext.end, REFUSED_TRAILING_DATA);
+        if (critical && !takenCritical(r, id)) {
+          this.unhandled = true;
+        }
         seen = readExtension(this, r, id, critical && !anchor, value, seen);
         r.pos = ext.end;
       }
