@@ -392,7 +392,7 @@ fn std_scope(
     // std's own `#name` variants that the target does not use, as for a package.
     if let Ok(src) = std::fs::read_to_string(&imports) {
         let map = vpm::manifest::read::read_std_imports(velt_common::FileId(0), &src);
-        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target());
+        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target(), false);
         extra_roots.retain(|f| !unused.contains(&file_key(f)));
     }
     let scope = CheckScope {
@@ -443,9 +443,8 @@ fn check_target(target: &str) -> Result<(), BuildError> {
 /// What is said of a `target` velt knows nothing of.
 pub(super) fn unsupported(target: &str) -> String {
     format!(
-        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, \
-         Linux and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and \
-         wasm32-unknown-unknown)"
+        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, Linux \
+         and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
     )
 }
 
@@ -477,7 +476,7 @@ fn without_other_variants(mut scope: CheckScope, opts: &driver::BuildOptions) ->
     if imports.is_empty() {
         return scope;
     }
-    let unused = unselected_variants(root, imports, &opts.target());
+    let unused = unselected_variants(root, imports, &opts.target(), !opts.release);
     scope.extra_roots.retain(|f| !unused.contains(&file_key(f)));
     scope
 }

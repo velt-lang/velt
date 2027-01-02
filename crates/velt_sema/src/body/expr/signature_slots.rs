@@ -36,7 +36,7 @@ impl FnCx<'_, '_> {
         }
         let mut from_result = slots.to_vec();
         let hint = self.cx.ty.without_error_types(hint);
-        self.cx.match_context(c.ret, hint, &mut from_result);
+        _ = self.cx.match_context(c.ret, hint, &mut from_result);
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;

@@ -46,7 +46,6 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
-mod code;
 mod entries;
 
 use std::borrow::Cow;
@@ -57,11 +56,10 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::FxHasher;
 
 use crate::vir::{
-    AggId, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue,
-    StaticId, Stmt, Terminator, Ty,
+    AggId, AggLayout, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj,
+    Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
-pub use code::code_bytes;
 pub use entries::{has_entry, hooks_as_entries};
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
@@ -76,9 +74,12 @@ pub enum Mode {
     Link,
 }
 
-/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)?
+/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)? So is a generator object's,
+/// which ends with its state: what steps, closes, traces and frees it is in its own table.
 pub fn is_state_layout(name: &str) -> bool {
-    name.ends_with(" state") || name.ends_with(" promise")
+    [" state", " promise", " generator"]
+        .iter()
+        .any(|of| name.ends_with(of))
 }
 
 /// The prints of statics by how far down they were reached ([`Canon::static_print`]).
@@ -283,7 +284,11 @@ impl<'p> Canon<'p> {
 
     /// How a function's text names aggregate `id`: the same for two aggregates exactly when their
     /// spellings are.
+    /// (The block of module state by its name: what a function reads of it is in its places.)
     fn agg_name(&self, id: AggId) -> &str {
+        if self.state_block(Ty::Agg(id)).is_some() {
+            return " module slots";
+        }
         match self.mode {
             Mode::Link => self.agg(id),
             Mode::HotReload => self
@@ -472,16 +477,32 @@ impl<'p> Canon<'p> {
             .map_or("?", |e| e.symbol.as_str())
     }
 
+    /// The layout of `ty` if it is the block of module state, which a later version of `velt dev` has with more
+    /// slots after those there are.
+    fn state_block(&self, ty: Ty) -> Option<&AggLayout> {
+        let Ty::Agg(id) = ty else { return None };
+        let layout = self.program.aggs.get(id.0 as usize);
+        layout.filter(|l| l.name == crate::STATE_AGG_NAME)
+    }
+
     fn place(&self, out: &mut String, place: &Place) {
         out.push_str(" _");
         number(out, place.local.0);
+        let mut state = None;
         for proj in &place.proj {
+            let block = state.take();
             match proj {
                 Proj::Field(n) => {
                     out.push('.');
                     number(out, *n);
+                    let field = block.and_then(|l: &AggLayout| l.fields.get(*n as usize));
+                    if let Some((ty, offset)) = field {
+                        let _ = write!(out, "@{offset}");
+                        self.ty(out, *ty);
+                    }
                 }
                 Proj::Deref(ty) => {
+                    state = self.state_block(*ty);
                     out.push_str(".*");
                     self.ty(out, *ty);
                 }

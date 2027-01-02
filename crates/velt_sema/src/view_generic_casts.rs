@@ -245,21 +245,23 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key that the object always
+    /// none at a type with functions in it no field of which is written (#6877), and none where the program deletes a key that the object always
     /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
-    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
+    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view
+    /// (`Views::casts`): `placed`, those types.
     pub(crate) fn given_pairs(
         &mut self,
         sources: &[TyId],
         may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
         held: &mut dyn FnMut(&mut Self, TyId) -> bool,
+        placed: &mut Vec<TyId>,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         if views.given.is_empty() {
             return vec![];
         }
-        let (sites, looked) = (views.given.clone(), views.looked.clone());
-        let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
+        let looked = views.looked.clone();
+        let mut given: Vec<TyId> = views.given.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
         let unknown_keys = views.unknown_keys;
@@ -273,6 +275,7 @@ impl Ctx<'_> {
             .cloned()
             .collect();
         let (mut own, mut told) = (Holders::default(), Holders::default());
+        let mut classes = Holders::default();
         // Of each object: could the program tell a copy of it, and has it each key written through
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
@@ -295,12 +298,21 @@ impl Ctx<'_> {
             .collect();
         let mut out = vec![];
         for t in given {
-            if self.declared_by_std(t) || self.runs_own_code(t, &mut own) {
+            let written = self.holds_written(t, &writes, &mut told);
+            // One with code of its own only where the program writes a field of it: a view of such an
+            // object costs more than the copy, which nobody tells from it otherwise.
+            // Nor one that holds an instance of a class of the program: the instance is read as itself
+            // wherever it is, and a view of all that can be given there made counted arrays of a program's
+            // lists (a type of options with a pair in it, under 50 sources).
+            if self.declared_by_std(t)
+                || self.runs_own_code(t, &mut own)
+                    && (!written || self.holds_own_class(t, &mut classes))
+            {
                 continue;
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
+            let looked = looked.contains(&t) || written;
             let taken = |of: &Option<(TyId, bool, bool)>| {
                 let (s, tells, keeps) = (*of)?;
                 (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
@@ -316,12 +328,18 @@ impl Ctx<'_> {
             }
             // (Also where none of them may be a view: the place is one of a conversion all the same.)
             if of.iter().any(|of| taken(of).is_some()) {
-                let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
-                let places = places.filter(|&at| at != Span::DUMMY);
-                self.object_impls.views.casts.extend(places);
+                self.place_given(t);
+                placed.push(t);
             }
         }
         out
+    }
+
+    /// The places where a dynamic value is given as `t` without a cast are places of a view.
+    pub(crate) fn place_given(&mut self, t: TyId) {
+        let views = &mut self.object_impls.views;
+        let places = views.given.iter().filter(|s| s.0 == t).map(|s| s.1);
+        (views.casts).extend(places.filter(|&at| at != Span::DUMMY));
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?
@@ -335,6 +353,13 @@ impl Ctx<'_> {
     /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
     fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
         own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
+    }
+
+    /// Does an object of type `t`, or one within it, hold an instance of a class that std doesn't declare?
+    fn holds_own_class(&mut self, t: TyId, classes: &mut Holders) -> bool {
+        classes.holds(self, t, &mut |cx, x| {
+            cx.class_of(x).is_some() && !cx.declared_by_std(x)
+        })
     }
 
     /// [`Self::runs_own_code`] of an object of type `x` itself.

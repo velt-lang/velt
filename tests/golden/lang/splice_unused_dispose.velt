@@ -1,0 +1,17 @@
+// Elements taken out by a `splice` nothing takes the result of are disposed first to last, once
+// they are out of the array.
+const left: string[] = [];
+class R {
+  constructor(public n: string) {}
+  [Symbol.dispose](): void {
+    left.push(this.n);
+  }
+}
+function main(): void {
+  const xs = ["a", "b", "c", "d", "e"].map((n) => new R(n));
+  xs.splice(1, 3);
+  console.log(left, xs.map((x) => x.n));
+  xs.splice(0, 1);
+  console.log(left, xs.map((x) => x.n));
+}
+main();

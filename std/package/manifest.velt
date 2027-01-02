@@ -46,8 +46,8 @@ export type Package = {
   paths?: Record<string, string>;
   /// Conditional imports, like Node's `imports`: `#name` → a file, or the files per build
   /// condition, `{ "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" } }`. The first
-  /// condition the build has wins; `default` comes last. A `#name` resolves only in the package's
-  /// own modules.
+  /// condition the build has wins; `default` comes last. `development` is every build's but a
+  /// `--release` one's. A `#name` resolves only in the package's own modules.
   imports?: Record<string, Import>;
   /// The JavaScript of the host modules the package's `declare host("m")` functions import, for
   /// the glue a `velt build --host <package>` build writes: `{ kv: "./src/kv.mjs" }`.
@@ -57,6 +57,10 @@ export type Package = {
   /// Makes the package a host package: `velt build --host <package>` builds programs for the
   /// JavaScript platform it describes.
   host?: Host;
+  /// Programs for the command line of the projects that depend on the package, by name: with
+  /// `{ pack: "src/tools/pack.velt" }`, `velt pack` runs it there, and so does `velt tool <package>
+  /// pack`. One runs only when somebody types its name.
+  tools?: Record<string, Tool>;
   /// How the package's modules compile JSX.
   jsx?: Jsx;
   /// Build-time constants, as Vite's `define`: `{ __DEV__: "false" }`. Each value is the source
@@ -98,6 +102,18 @@ export type Package = {
 /// `default` (every build), and a host package's own condition (`Host.condition`), which only a
 /// `velt build --host` build for that package has.
 export type Import = string | Record<string, string>;
+
+/// A program a package brings for its users' command line: its root file, a `/`-separated path below
+/// `src/`, or an object that says what it does too.
+export type Tool = string | ToolEntry;
+
+/// A tool with a description.
+export type ToolEntry = {
+  /// The tool's root file, a `/`-separated path below `src/`: `"src/tools/pack.velt"`.
+  entry: string;
+  /// One line about the tool, which `velt --help` shows in a project that has it.
+  description?: string;
+};
 
 /// A host package's platform (`velt build --host <package>`): the compiler knows no platform, so
 /// everything a platform needs is here.
@@ -292,7 +308,8 @@ export type CLibrary = {
   /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
   /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
   /// in the order written, but `darwin` not to iOS where there is an `ios`, nor `linux` to Android
-  /// where there is an `android`. Only for a library with `sources`.
+  /// where there is an `android`. Only for a library with `sources`, its own or here: one with none of
+  /// its own is there only on the targets that have some here.
   platforms?: Record<string, CPlatform>;
 };
 

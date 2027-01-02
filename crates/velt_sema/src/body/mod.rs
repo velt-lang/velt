@@ -83,6 +83,7 @@ mod for_map;
 mod for_map_held;
 mod for_start;
 mod for_tuple;
+mod for_union;
 mod forward_consts;
 mod forward_trials;
 mod fractions;
@@ -186,7 +187,9 @@ mod written_type;
 mod written_values;
 mod yield_infer;
 
-use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
+use self::expr::{
+    arrow_result_core::WiderCall, open_union_args::UntoldCall, trial_memo::NamedLocal,
+};
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
@@ -196,7 +199,7 @@ use crate::defs::{Bound, FnKind, ThrowSrc};
 use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
-pub(crate) use added_bodies::check_added;
+pub(crate) use added_bodies::{before_more, check_added};
 pub(crate) use defaults::{
     gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
 };
@@ -356,6 +359,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The calls whose expected union its order didn't fit, and whether leaving its type
     /// parameters open did (`expr/open_union_args.rs`).
     pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
+    /// Calls an arrow among whose arguments had to give nothing too, or did not fit either way
+    /// (`expr/arrow_result_core.rs`).
+    pub wider_calls: FxHashMap<Span, Vec<(WiderCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -448,6 +454,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// implementation (`overload_call::signature_value`), taken by that call
     /// (`signature_slots`): it fixes the implementation's type parameters nothing else fixes.
     pub signature_result_hint: Option<TyId>,
+    /// The call about to be checked is awaited where this promise is expected, whose value may be `null` or
+    /// `undefined`; the call's own expected type leaves that out.
+    pub awaited_whole: Option<(Span, TyId)>,
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
@@ -592,6 +601,11 @@ pub(crate) struct FnCx<'a, 'm> {
     pub jsx_list_folded: bool,
     /// The function of the list being written: it writes its rows (`expr/jsx/write.rs`).
     pub jsx_row: Option<Span>,
+    /// The children of a JSX tag are only held against its props (`expr/jsx/tag_children.rs`).
+    pub jsx_children_tried: bool,
+    /// What the function about to be checked writes, for an element that is a value
+    /// (`expr/jsx/write_later.rs`).
+    pub jsx_later: Option<Vec<expr::jsx::Later>>,
     /// A list is being checked for a fold: lists inside it are not tried (each try may check
     /// its rows twice).
     pub jsx_list_trial: bool,

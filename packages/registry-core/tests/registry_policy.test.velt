@@ -54,6 +54,24 @@ describe("the publish policy", () => {
     expect(await answer(fields, [file("src/state.velt", "")])).toBe("201 published `p` 1.0.0\n");
   });
 
+  it("wants the files of `tools` among the files", async () => {
+    const r = new TestRegistry();
+    const answer = async (fields: string, more: ArchiveEntry[]): Promise<string> => {
+      const files = [...packageFiles("p", "1.0.0", fields), ...more];
+      const got = await r.upload("p", "1.0.0", packArchive(files), contentChecksum(files));
+      return `${got.status} ${got.text}`;
+    };
+    for (const path of ["src/target/x.velt", "src/Pack.velt", "src/pac.velt"]) {
+      const fields = `tools: { ok: "src/pack.velt", pack: { entry: "${path}" } }`;
+      expect(await answer(fields, [file("src/pack.velt", "")])).toBe(
+        `400 cannot publish \`p\`: the tool \`pack\` is \`${path}\`, which is not among the published files (a package's modules are published from \`src/\`, without its \`target\` directories)`,
+      );
+    }
+    expect(r.blobs.size).toBe(0);
+    const fields = `tools: { pack: "src/pack.velt" }`;
+    expect(await answer(fields, [file("src/pack.velt", "")])).toBe("201 published `p` 1.0.0\n");
+  });
+
   it("checks a deep path in time proportional to its length", async () => {
     // 20,000 directories: each prefix rebuilt as a string would be some 400 MB of keys.
     const r = new TestRegistry();

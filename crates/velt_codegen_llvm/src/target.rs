@@ -179,7 +179,12 @@ impl Target {
     /// - WebAssembly has no native stack to probe and no unwind tables.
     pub fn function_attributes(&self) -> Vec<&'static str> {
         if self.is_wasm() {
-            return vec!["nounwind"];
+            // A level for size (`$VELT_LLVM_OPT`) is these attributes and `opt -O2` (`llc.rs`).
+            return match crate::clang::opt_flag() {
+                "-Os" => vec!["nounwind", "optsize"],
+                "-Oz" => vec!["nounwind", "optsize", "minsize"],
+                _ => vec!["nounwind"],
+            };
         }
         let mut attrs = vec!["uwtable"];
         if self.parts {
@@ -211,12 +216,6 @@ impl Target {
         })
     }
 
-    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
-    /// that had none, and emulates it with calls no library of a program has.
-    pub fn thread_data_arg(&self) -> Option<&'static str> {
-        (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
-    }
-
     /// Whether the program is one for iOS. The simulator's run on a Mac's processor, so they have
     /// all that macOS' have.
     fn is_ios(&self) -> bool {
@@ -227,6 +226,12 @@ impl Target {
     /// ([`Target::deployment_target_arg`] is macOS's).
     pub fn clang_triple(&self) -> String {
         clang_triple(&self.triple)
+    }
+
+    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
+    /// that had none, and emulates it with calls no library of a program has.
+    pub fn thread_data_arg(&self) -> Option<&'static str> {
+        (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
     }
 
     /// Whether code for this target must be position independent (PIE executables).

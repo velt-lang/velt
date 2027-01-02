@@ -296,6 +296,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let state = self.new_local(Ty::Ptr, Some("state".into()));
         let cx = self.new_local(Ty::Ptr, Some("cx".into()));
         let targs = self.targs.clone();
+        self.cx.note_list_writes(def, &targs);
         let result = match f.is_generator {
             true => self.cx.gen_args(f, &targs).0,
             false => self.cx.async_result(f),

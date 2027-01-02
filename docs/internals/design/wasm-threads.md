@@ -204,6 +204,11 @@ streams.
   and stops every worker too. So does a worker that ends before the program, in node; a browser
   tells nobody of a worker that closes itself. `workers` is a whole number from 1 to 256, else a
   `RangeError`.
+- **An error that rejects `runVelt`** comes from a worker with its kind (`instanceof TypeError`), name,
+  message, stack and cause (an `AggregateError` with its `errors`, each of them in the same way), and with
+  the fields of its own that a message can carry. One it can't
+  (a function, the error itself again) is left out. A value that isn't an error comes as it is, or
+  as an error with its text.
 
 ### What is refused
 
@@ -268,6 +273,36 @@ What such a module may count on:
   copy first. Another thread may add memory at any time: make the view when it is used.
 - On a page that isn't cross-origin isolated, and in a browser without `Atomics.waitAsync`, the program runs
   on worker 0 alone, with the same modules.
+
+### A page with workers of its own
+
+A page may make the workers itself and give each its part of a step, with no task of the program's: each
+worker calls the program's exports (`@export`, [c-ffi.md](c-ffi.md)), and they wait for each other with
+JavaScript's `Atomics` on a word of their own. The glue's `openVelt` gives such a worker what a thread
+needs before it runs any of the program:
+
+| What | How |
+|---|---|
+| An instance | the same module over the same shared memory, which the page makes |
+| The memory laid out, the modules' starts and `main` | by the one worker that opens it with `first: true`, before any other opens it |
+| A stack | memory added for it, 1 MiB unless `stack` says otherwise; `__stack_pointer` at its top, `velt_stack_low` above its bottom, so the check of a stack's end holds |
+| Thread-local values | a block above the stack with their bytes at a start, its address in `velt_tls_base` |
+
+```js
+// The page (cross-origin isolated):
+const module = await WebAssembly.compileStreaming(fetch("sim.wasm"));
+const memory = new WebAssembly.Memory({ initial: MEMORY_PAGES, maximum: 4096, shared: true });
+// Each worker, lane 0 first:
+const { exports } = await openVelt(module, { memory, first: lane === 0 });
+exports.work(phase, lane);
+```
+
+A worker's heap is its own as any thread's is: it begins at the first block it takes. `velt:threads` has
+nothing to start here, so `workerCount()` is 1. A panic in an export throws a `VeltExit` in the worker that
+called it, and calls too deep for its stack a `WebAssembly.RuntimeError`; the glue sets `__stack_pointer`
+back then, so the worker may call again (a call through the glue costs some 25 ns more than one of the
+instance's own export). What the function had begun stays as it was. The memory of a worker that ended stays
+taken, and a lock it held stays locked: a page ends its workers between steps.
 
 ## Compilation
 

@@ -1,0 +1,34 @@
+// A runtime that keeps an element's props and whose tags give their handlers an event of their own
+// element.
+export interface El {
+  readonly id: string;
+}
+export interface Input extends El {
+  readonly text: string;
+}
+export interface Ev<T> {
+  readonly target: T;
+  stop(): void;
+}
+export class InputEv implements Ev<Input> {
+  constructor(readonly target: Input) {}
+  stop(): void {
+    console.log("stopped", this.target.id);
+  }
+}
+export class Node {
+  constructor(readonly tag: string, readonly props: any) {}
+}
+export function jsx(tag: string, props: any, key?: any): any {
+  return new Node(tag, props);
+}
+export const jsxs = jsx;
+export function Fragment(p: { children?: any }): any {
+  return p.children;
+}
+export namespace JSX {
+  export type Element = any;
+  export interface IntrinsicElements {
+    input: { onBlur?: (e: Ev<Input>) => void; children?: any };
+  }
+}
