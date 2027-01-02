@@ -293,6 +293,10 @@ impl Names {
         let Some(def) = self.defs.get(id).cloned() else {
             return id.to_string();
         };
+        if def.starts_with(velt_vir::STATE_AGG_NAME) {
+            // Code of a version before reaches the slots that it knew through the block as it was then.
+            return format!("{kind}[{}]", velt_vir::STATE_AGG_NAME);
+        }
         let (outer, depth) = (
             std::mem::replace(&mut self.cycle, usize::MAX),
             self.open.len(),
