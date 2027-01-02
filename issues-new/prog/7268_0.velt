@@ -1,0 +1,6 @@
+interface Shape { kind: string }
+class Late implements Shape { kind: string = "late"; lock: Mutex<number> = new Mutex<number>(1); }
+function mk(): Shape { return new Late(); }
+const s = mk();
+const p = new Proxy({ s }, { get(t, k, r) { return Reflect.get(t, k, r); } });
+console.log(p.s.kind);

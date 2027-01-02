@@ -1,0 +1,3 @@
+78922.velt:10:11: error: converting an `any` to `State` is not supported yet (#924): no run-time test for `{ kind: "off"; n: f64 }`
+  = note: test the value first (`typeof`, `instanceof`) and convert it to that member
+exit 1

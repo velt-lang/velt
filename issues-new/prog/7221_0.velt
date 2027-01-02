@@ -1,0 +1,4 @@
+const a: unknown = "s";
+function g(): number { return typeof a === "string" ? a.length : -1; }
+function h(x: unknown): () => number { return () => typeof x === "string" ? x.length : -1; }
+console.log(g(), h("abc")());

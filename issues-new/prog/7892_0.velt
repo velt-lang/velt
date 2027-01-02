@@ -1,0 +1,2 @@
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");

@@ -1,0 +1,2 @@
+7349_0.velt:3:23: error: no field `init` on type `Opt<S>`
+exit 1

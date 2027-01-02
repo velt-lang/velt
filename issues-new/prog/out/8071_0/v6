@@ -1,0 +1,5 @@
+8071_0.velt:16:32: error: field `f` conflicts with the field inherited from `Quiet`
+
+8071_0.velt:4:25: error: mismatched types
+  = note: expected "no", found "yes"
+exit 1

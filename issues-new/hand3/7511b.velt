@@ -1,0 +1,2 @@
+function keys(t: string): string[] { const o: any = JSON.parse(t); const out: string[] = []; for (const k in o.meta) out.push(k); return out; }
+console.log(keys('{"meta":{"a":1}}'), keys('{"meta":null}'), keys('{}'));

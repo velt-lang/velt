@@ -1,0 +1,2 @@
+7484_0.velt:11:12: error: no field `k` on type `shared<A>`
+exit 1

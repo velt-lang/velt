@@ -1,0 +1,5 @@
+import { InstanceRequest, Output } from "velt/generate";
+export function mark(req: InstanceRequest, out: Output): void {
+  out.line(`(globalThis as { counter?: number }).counter = 5;`);
+  out.line(`return "marked";`);
+}

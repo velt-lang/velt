@@ -1,0 +1,18 @@
+class Table { p: f32[] = []; m: f32[] = []; }
+function work(t: Table, s: i64): void {
+  const o = s * 4;
+  const [x, y, z, w] = [t.p[o], t.p[o + 1], t.p[o + 2], t.p[o + 3]];
+  t.m[o] = x * y + z;
+  t.m[o + 1] = y * z + w;
+  t.m[o + 2] = z * w + x;
+  t.m[o + 3] = w * x + y;
+}
+const t = new Table();
+for (let i: i64 = 0; i < 4000; i++) { t.p.push(0.5); t.m.push(0.0); }
+for (let k: i64 = 0; k < 1000; k++) { for (let s: i64 = 0; s < 1000; s++) { work(t, s); } }
+console.log(t.m[7]);
+
+// With these three lines: 180,242,475 instructions; without: 65,186,749.
+const held: any[] = [[1.0 as f32] as f32[]];
+const n = held[0] as f32[];
+console.log(n.length);

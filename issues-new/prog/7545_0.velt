@@ -1,0 +1,4 @@
+const r: Record<string, any> = { a: 1, [Symbol.toStringTag]: "Lit" };
+console.log(String(r), r[Symbol.toStringTag]); // Node: [object Lit] Lit     Velt: [object Object] Lit
+r[Symbol.toStringTag] = "Set";
+console.log(String(r));                        // Node: [object Set]         Velt: [object Object]

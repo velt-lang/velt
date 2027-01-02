@@ -1,0 +1,6 @@
+interface Box<T> { value: T | undefined }
+let n = 1;
+const x: any = { get value() { return n * 2; }, set value(v: any) { n = v; } };
+const d = x as Box<number>;
+d.value = 5;
+console.log(d.value, x.value, n);

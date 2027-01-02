@@ -1,0 +1,15 @@
+7632_0.velt:1:14: error: cannot find `component` in this scope
+
+7632_0.velt:1:44: error: type annotations needed for parameter `ctx`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+7632_0.velt:1:7: error: type annotation needed for `Deep`: a closure in its initializer uses it
+  = note: write its type, e.g. `const Deep: T = …`
+
+7632_0.velt:6:14: error: `await` is only allowed inside async functions
+  = note: mark the enclosing function or arrow `async`
+
+7632_0.velt:6:20: error: cannot find `renderToString` in this scope
+
+7632_0.velt:1:1: error: `main` function not found in the root module
+exit 1

@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a number (it is a string) at 8084_12.velt:5:1
+exit 1

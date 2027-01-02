@@ -1,0 +1,12 @@
+class Counter {
+  count = 0;
+  get(): number { this.count += 1; return this.count; }
+}
+type Job = { name: string; get: () => number };
+const jobs: Job[] = [];
+function add(name: string, get: () => number): void { jobs.push({ name, get }); }
+add("a", () => 7);
+const key: "get" | "name" = "get";
+for (const job of jobs) { const f = job[key]; if (f === "x") { console.log("x"); } }
+const c = new Counter();
+if (c.get() > 5) { console.log("many"); }

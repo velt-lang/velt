@@ -1,0 +1,9 @@
+type W = { id: number; note?: string };
+type Row = { id: number };
+const own: W[] = [{ id: 1, note: "a" }];
+const rows = own as any as Row[];
+const p: Row = { id: 2 };
+const q: Row = { id: 3 };
+Object.assign(q, p);                // Nothing to do with the rows.
+rows[0]!.id = 9;
+console.log(JSON.stringify(own));   // Node: [{"id":9,"note":"a"}], Velt: [{"id":9}]

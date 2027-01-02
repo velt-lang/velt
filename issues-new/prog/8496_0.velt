@@ -1,0 +1,7 @@
+interface Slots { d?: number }
+const s: any = JSON.parse('{"d":1,"head":"h"}');
+const view = s as Slots;
+s.d = 2;
+const r: Record<string, any> = {};
+Object.assign(r, view);
+console.log(view.d, JSON.stringify(r));   // Node: 2 {"d":2,"head":"h"}, Velt: 1 {"d":1}

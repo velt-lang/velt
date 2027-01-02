@@ -1,0 +1,6 @@
+class Own { items: number[] = [1]; n = 0; [Symbol.dispose]() { this.items.push(9); this.n = 5; } }
+const p = new Own();
+{ using q = p; q.items.push(2); q.n = 3; console.log(p.items.join(), p.n); }
+console.log(p.items.join(), p.n);
+function f(o: Own) { { using x = o; x.n++; } console.log(o.n, o.items.length); }
+f(new Own());

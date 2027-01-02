@@ -1,0 +1,12 @@
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+let held: any = "on";
+const b: any = {
+  get kind(): any {
+    return held;
+  },
+  n: 1,
+};
+const s = b as State;
+held = "off";
+console.log(told(s));

@@ -1,0 +1,2 @@
+7671_0.velt:1:27: error: package `lib` is not a dependency, and no npm package of that name was found (add it with `velt add lib`, or install it into `node_modules`)
+exit 1

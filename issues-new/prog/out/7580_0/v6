@@ -1,0 +1,4 @@
+7580_0.velt:13:10: error: `holds` throws `NotFound`, which its `throws` clause does not allow
+  --> 7580_0.velt:12:34: declared here
+  = note: add `NotFound` to the `throws` clause, or catch it
+exit 1

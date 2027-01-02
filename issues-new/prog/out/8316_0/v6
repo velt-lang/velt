@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a <T>(T) => T (it is a function)
+exit 101

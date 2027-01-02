@@ -1,0 +1,28 @@
+8402_0.velt:1:52: error: expected `;`, found `:`
+
+8402_0.velt:4:8: error: expected `;`, found `'velt-compile'`
+
+8402_0.velt:5:9: error: expected `;`, found `std`
+
+8402_0.velt:5:12: error: unterminated string literal
+
+8402_0.velt:6:11: error: expected `;`, found `with`
+
+8402_0.velt:7:52: error: expected `;`, found `:`
+
+8402_0.velt:10:8: error: expected `;`, found `'velt-compile'`
+
+8402_0.velt:11:9: error: expected `;`, found `std`
+
+8402_0.velt:11:12: error: unterminated string literal
+
+8402_0.velt:12:11: error: expected `;`, found `with`
+
+8402_0.velt:13:52: error: expected `;`, found `:`
+
+8402_0.velt:16:8: error: expected `;`, found `'velt-compile'`
+
+8402_0.velt:17:9: error: expected `;`, found `std`
+
+8402_0.velt:17:12: error: unterminated string literal
+exit 1

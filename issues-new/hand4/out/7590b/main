@@ -1,0 +1,3 @@
+[{"a":"z","c":{"list":null}},{"a":"y","c":{"list":true}}]
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=103/103
+exit 0

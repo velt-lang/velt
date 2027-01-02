@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot add property a: an object of a fixed shape gets no new properties through `any` (#924) at 8437_2.velt:2:5
+exit 1

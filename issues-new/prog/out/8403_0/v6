@@ -1,0 +1,17 @@
+8403_0.velt:9:18: error: a `Placed[]` cannot be converted to `(boolean | string | i64 | f64 | Placed | null | undefined)[]` in a field initializer or a default value
+  = note: TypeScript allows this; Velt converts such a value by building a new one, which it does only inside a function body for now
+  = note: convert the elements instead: `(…).map((x): boolean | string | i64 | f64 | Placed | null | undefined => x)`
+
+8403_0.velt:5:104: error: cannot iterate over a value of type `Kid`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+8403_0.velt:6:123: error: no field `length` on type `Kid`
+  = note: `Kid` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+8403_0.velt:6:150: error: cannot index a value of type `Kid`
+
+8403_0.velt:7:94: error: cannot iterate over a value of type `Kid`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+8403_0.velt:1:1: error: `main` function not found in the root module
+exit 1

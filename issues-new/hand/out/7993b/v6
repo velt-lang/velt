@@ -1,0 +1,3 @@
+7993b.velt:5:34: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor
+exit 1

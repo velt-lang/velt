@@ -1,0 +1,5 @@
+7048h.velt:1:66: error: `Error.captureStackTrace` is not a static method
+
+7048h.velt:1:90: error: class `E` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => E = E;` (#943)
+exit 1

@@ -1,0 +1,3 @@
+8116_2.velt:2:6: error: the type `() => string` does not satisfy the constraint `() => void`
+  = note: required by `T extends () => void` of function `call`
+exit 1

@@ -1,0 +1,2 @@
+Uncaught TypeError: `String` of a function through `any` is not supported yet (#924) at 8451b.velt:2:27 at 8451b.velt:2:20
+exit 1

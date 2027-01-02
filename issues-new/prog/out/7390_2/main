@@ -1,0 +1,8 @@
+7390_2.velt:1:21: error: cannot find module `./lib`
+  = note: tried `lib.velt`
+  = note: tried `lib.ts`
+  = note: tried `lib.tsx`
+  = note: tried `lib/index.velt`
+  = note: tried `lib/index.ts`
+  = note: tried `lib/index.tsx`
+exit 1

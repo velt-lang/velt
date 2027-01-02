@@ -1,0 +1,20 @@
+class Doc {
+  kind: "doc" = "doc";
+  title = "a";
+}
+class Dir {
+  kind: "dir" = "dir";
+  name = "b";
+}
+const all: (Doc | Dir)[] = [new Doc(), new Dir()];
+
+const docs = all.filter((e) => e.kind === "doc");
+console.log(docs.map((d) => d.title).join()); // right
+
+class Shelf {
+  docs = all.filter((e) => e.kind === "doc");
+  first = all.find((e) => e.kind === "doc");
+}
+const shelf = new Shelf();
+console.log(shelf.docs.map((d) => d.title).join());
+console.log(shelf.first?.title);

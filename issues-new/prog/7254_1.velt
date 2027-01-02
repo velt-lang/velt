@@ -1,0 +1,7 @@
+import { gpu, gpuCode, vec4f, Vec4f, clamp } from "velt/gpu";
+@gpu
+function f(a: Vec4f, b: Vec4f): Vec4f {
+  const x = 1.0 - clamp(a.x, 0.0, 1.0);
+  return vec4f(Math.pow(x, 5.0));
+}
+console.log(gpuCode(f).text);

@@ -1,0 +1,8 @@
+function main() {
+  const held: any = { f: (x: number, y?: number): number => y ?? x };
+  const g = held.f as <T>(x: T) => T;
+  const m: (x: number) => number = g;
+  const w: (x: number, y: number) => number = m;
+  console.log(w(1, 7)); // Node: 7. Velt: 1
+}
+main();

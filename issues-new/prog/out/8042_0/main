@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not an object { n: number; sub(): number } (it is an object)
+exit 1

@@ -1,0 +1,5 @@
+TypeError: Method Date.prototype.toString called on incompatible receiver [object Date]
+TypeError: Method Date.prototype.toString called on incompatible receiver [object Date]
+TypeError: this is not a Date object.
+TypeError: this is not a Date object.
+exit 0

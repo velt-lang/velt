@@ -1,0 +1,7 @@
+type P = { a: number };
+const src = (): any => JSON.parse('{"a":1,"x":"ex"}');
+const o: any = src(); const p1 = o as P; o.x = 3; console.log(p1.a);
+const p = src() as P; const pa: any = p;
+Object.freeze(p);
+try { pa.a = 9; console.log("went"); } catch (e) { console.log("stopped"); }
+console.log(p.a, Object.isFrozen(p));

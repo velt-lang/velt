@@ -1,0 +1,4 @@
+7014_1.velt:1:15: error: tagged templates (`` tag`…` ``) are not supported: call a function with the template literal as its argument
+
+7014_1.velt:1:62: error: expected `{`, found `a`
+exit 1

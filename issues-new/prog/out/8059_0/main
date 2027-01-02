@@ -1,0 +1,5 @@
+8059_0.velt:26:11: error: the function passed to `with` may use module state: it uses `ended` (through `make` -> `Counts.[Symbol.dispose]`)
+  --> 8059_0.velt:22:10: an `any` is converted to `{ is: "none" }` here, so a value of that type may be an object of any class
+  = note: `with` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other
+  = note: make an object of your own there in place of converting it whole: `{ a: x.a as string, b: x.b as number }`
+exit 1

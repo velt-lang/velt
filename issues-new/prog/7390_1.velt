@@ -1,0 +1,7 @@
+import { Box } from "./lib";
+import { label, bump } from "./state";
+const keep: ((x: number) => number)[] = [];
+export function read(b: Box, f: (x: number) => number): number { b.n += 0; return f(b.n); }
+export function apply(f: (x: number) => number): number { return run2((x) => f(x) + 1); }
+export function run2(f: (x: number) => number): number { return f(3); }
+export function text(b: Box): string { b.n += 0; const s = b.s; bump(); return s.toUpperCase(); }

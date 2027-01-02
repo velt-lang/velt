@@ -1,0 +1,4 @@
+7892_2.velt:8:16: error: cannot find type `State` in this scope
+
+7892_2.velt:10:13: error: cannot find `told` in this scope
+exit 1

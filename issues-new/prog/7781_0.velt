@@ -1,0 +1,6 @@
+const f: Record<string, number> = { a: 1 };
+Object.defineProperty(f, "k", { value: 5, writable: false, enumerable: false, configurable: false });
+function put(r: Record<string, number>, k: string): string {
+  try { r[k] = 9; return "set"; } catch (e) { return String(e); }
+}
+console.log(put(f, "a"), put(f, "k"));

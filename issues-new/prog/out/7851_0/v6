@@ -1,0 +1,8 @@
+7851_0.velt:9:3: error: no field `k` on type `{ k: f64; n: f64 } | { get k(): f64; set k(v: f64); n: f64 }`
+  = note: `{ k: f64; n: f64 } | { get k(): f64; set k(v: f64); n: f64 }` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+7851_0.velt:10:25: error: `Object.keys` lists the keys of an object, a class or struct instance or a `Record`, found `{ k: f64; n: f64 } | { get k(): f64; set k(v: f64); n: f64 }`
+
+7851_0.velt:11:19: error: cannot spread a value of type `{ k: f64; n: f64 } | { get k(): f64; set k(v: f64); n: f64 }` into an object
+  = note: object spread works on structs, classes and object literals
+exit 1

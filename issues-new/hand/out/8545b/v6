@@ -1,0 +1,2 @@
+8545b.velt:1:9: error: expected `function`, found `class`
+exit 1

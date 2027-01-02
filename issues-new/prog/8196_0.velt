@@ -1,0 +1,4 @@
+export const pkg: Package = {
+  name: "game", version: "1.0.0",
+  build: { files: ["assets"] },
+};

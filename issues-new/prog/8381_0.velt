@@ -1,0 +1,14 @@
+struct P { v: unknown; }
+const t: [number, number] = [NaN, 1];
+const held: unknown = t;
+const m = new Map<unknown, number>();
+m.set(held, 1);
+const s = new Set<unknown>([held]);
+s.add(held);
+console.log(m.has(held), s.size, held === held); // false 2 false; Node: true 1 true
+
+const p: P = { v: NaN };
+const q: unknown = p;
+const n = new Map<unknown, number>();
+n.set(q, 1);
+console.log(n.has(q)); // false

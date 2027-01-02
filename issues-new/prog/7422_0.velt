@@ -1,0 +1,3 @@
+function add<P extends { a?: number }>(p: P, q: { t?: number; w?: number }) { return { ...p, ...q, a: 1 }; }
+function run<P extends { a?: number }>(p: P): any { return add(p, { w: 1, t: 2 }); }
+console.log(JSON.stringify(run({ b: 1, a: 2 })));

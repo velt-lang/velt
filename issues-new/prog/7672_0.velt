@@ -1,0 +1,15 @@
+class Circle {
+  r = 2;
+}
+class Square {
+  s = 3;
+}
+function area(x: Circle | Square): number {
+  switch (true) {
+    case x instanceof Circle:
+      return x.r;
+    default:
+      return 0;
+  }
+}
+console.log(area(new Circle()));

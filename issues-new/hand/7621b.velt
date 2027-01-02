@@ -1,0 +1,8 @@
+type Door = { door: "open"; n: number } | { door: "shut"; n: number };
+  const made = { wide: false, n: 4, get door(): "open" | "shut" { return this.wide ? "open" : "shut"; } };
+  const h = ({ d: made } as any) as { d: Door };
+  console.log(h.d.door);
+  made.wide = true;
+  console.log(h.d.door);
+  // Node: shut, open   Velt: shut, shut
+  

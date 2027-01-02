@@ -1,0 +1,1 @@
+const a = Object.freeze({ n: 1 }); const b: { n: number; more?: string } = a as { n: number; more?: string }; try { b.more = "x"; } catch (e) { console.log((e as Error).message); }

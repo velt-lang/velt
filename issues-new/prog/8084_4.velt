@@ -1,0 +1,10 @@
+type I = { n: number };
+class H { row: I | null = null; }
+const h = new H();
+const w: any = h;
+const g: any = JSON.parse('{"n":4}');
+w.row = g;
+const c = g as I;
+g.n = "x";
+try { console.log(h.row!.n); } catch (e) { console.log("caught"); }
+// Node: x, Velt: Uncaught TypeError

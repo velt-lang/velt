@@ -1,0 +1,5 @@
+7349_1.velt:4:18: error: cannot infer type parameter `T0` of `{ init: Partial<S> }`
+
+7349_1.velt:4:18: error: mismatched types
+  = note: expected { init: { k?: f64; z?: boolean } }, found { init: Partial<S> }
+exit 1

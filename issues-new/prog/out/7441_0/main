@@ -1,0 +1,12 @@
+7441_0.velt:1:1: error: cannot find `m` in this scope
+
+7441_0.velt:1:9: error: type annotations needed for parameter `d`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+7441_0.velt:2:17: error: `Node` is not a class
+
+7441_0.velt:2:22: error: cannot find `i` in this scope
+
+7441_0.velt:9:21: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+exit 1

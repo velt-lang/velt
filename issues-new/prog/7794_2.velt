@@ -1,0 +1,10 @@
+  import { PriorityQueue } from "velt/collections";
+  let armed = false;
+  const q: PriorityQueue<number> = new PriorityQueue<number>((a, b) => {
+    if (armed) { armed = false; q.clear(); }
+    return (a - b) as i64;
+  });
+  for (const n of [5, 3, 8, 1, 9]) q.push(n);
+  armed = true;
+  console.log(q.pop());
+  

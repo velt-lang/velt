@@ -1,0 +1,12 @@
+prog/out/7762_0/p.mts:3
+  throw new Error("outer", { cause: new TypeError("inner") });
+        ^
+
+Error: outer
+    at main (prog/out/7762_0/p.mts:3:9) {
+  [cause]: TypeError: inner
+      at main (prog/out/7762_0/p.mts:3:37)
+}
+
+Node.js v22.24.0
+exit 1

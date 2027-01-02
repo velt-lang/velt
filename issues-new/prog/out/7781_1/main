@@ -1,0 +1,2 @@
+panic: TypeError: Cannot delete property 'k' of #<Object> at 7781_1.velt:4:9
+exit 101

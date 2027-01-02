@@ -1,0 +1,16 @@
+7931_0.velt:7:22: error: cannot find module `./maker`
+  = note: tried `maker.velt`
+  = note: tried `maker.ts`
+  = note: tried `maker.tsx`
+  = note: tried `maker/index.velt`
+  = note: tried `maker/index.ts`
+  = note: tried `maker/index.tsx`
+
+7931_0.velt:12:22: error: cannot find module `./part`
+  = note: tried `part.velt`
+  = note: tried `part.ts`
+  = note: tried `part.tsx`
+  = note: tried `part/index.velt`
+  = note: tried `part/index.ts`
+  = note: tried `part/index.tsx`
+exit 1

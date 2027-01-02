@@ -1,0 +1,3 @@
+function parse(s: string): any { return JSON.parse(s); }
+function t(n: string, f: () => unknown): void { try { f(); console.log(n, "no error"); } catch (e) { console.log(n, "caught"); } }
+t("repeat", () => "abc".repeat(-1));

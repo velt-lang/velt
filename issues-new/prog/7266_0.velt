@@ -1,0 +1,2 @@
+function deep(n: number): Loader { return n === 0 ? start() : deep(n - 1); }  // start() calls setTimeout
+export const loader = deep(100_000);

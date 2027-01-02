@@ -1,0 +1,6 @@
+7280_1.velt:1:30: error: expected `;`, found `:`
+
+7280_1.velt:1:66: error: expected `(`, found ``RangeError``
+
+7280_1.velt:1:102: error: expected `(`, found `it`
+exit 1

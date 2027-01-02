@@ -1,0 +1,2 @@
+const f = (): unknown => ("ab" as any).repeat(-1);
+try { f(); console.log("no error"); } catch (e) { console.log("caught"); }

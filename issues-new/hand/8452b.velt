@@ -1,0 +1,9 @@
+type P = { n: number; s?: string; in: { k: number } };
+const mk = (): any => JSON.parse('{"n":1,"s":"a","in":{"k":2}}');
+function set(x: any): void { x.n = 6; }
+{ const a: any = mk(); const o = a as P; a.n += 5; console.log("compound", o.n); }
+{ const a: any = mk(); const o = a as P; const b = a; b.n = 6; console.log("alias", o.n); }
+{ const a: any = mk(); const o = a as P; set(a); console.log("fn", o.n); }
+{ const a: any = mk(); const o = a as P; delete a.s; console.log("delete", o.s); }
+{ const a: any = mk(); const o = a as P; const h = { a }; h.a.n = 6; console.log("container", o.n); }
+{ const a: any = mk(); const o = a as P; const r = a as Record<string, any>; r.n = 6; console.log("record", o.n); }

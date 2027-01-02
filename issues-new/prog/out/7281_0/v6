@@ -1,0 +1,2 @@
+panic: TypeError: the value is not an object { value: any } (it is an object)
+exit 101

@@ -1,0 +1,15 @@
+class Refused extends Error {}
+type P = { a: number };
+function attempt(p: P): void {
+  try {
+    Object.defineProperty(p, "a", { value: 2 });
+    console.log("not thrown");
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+attempt(new Proxy({ a: 1 }, {
+  defineProperty(t: any, k: string | symbol, d: PropertyDescriptor): boolean {
+    throw new Refused("no");
+  },
+}));

@@ -1,0 +1,5 @@
+type P = { n: number; s?: string; in: { k: number } };
+const a: any = JSON.parse('{"n":1,"s":"a","in":{"k":2}}');
+const o = a as P;
+console.log(a.n++);
+console.log(o.n);   // Node: 2, Velt: 1

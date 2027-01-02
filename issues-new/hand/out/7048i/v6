@@ -1,0 +1,6 @@
+7048i.velt:1:30: error: no method named `toArray` found for type `[usize, f64][]`
+
+7048i.velt:1:48: error: `Iterator` is a type, not a value
+
+7048i.velt:1:95: error: cannot find `Array` in this scope
+exit 1

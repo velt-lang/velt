@@ -1,0 +1,8 @@
+import { installOnWorkers } from "velt/task";
+async function main() {
+const cfg = { v: 1 };
+const inst = installOnWorkers(async (n: number) => "" + cfg.v);
+const c2 = cfg; c2.v = 2;
+console.log(await inst.spawnOn(1, async (f) => await f(1)));
+}
+await main();

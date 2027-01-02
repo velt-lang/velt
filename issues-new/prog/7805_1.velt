@@ -1,0 +1,14 @@
+type Wrap = <T>(x: T) => T[];
+type Id = <T>(x: T) => T;
+
+class Box<U> {
+  constructor(public v: U) {}
+}
+function f<U>(u: U): Box<U> {
+  return new Box<U>(u);
+}
+
+const wrap: Wrap = (x) => [x, x];
+const id: Id = (x) => x;
+const ids: Id[] = [id, id, id];
+console.log(f<Wrap>(wrap).v(1).length, f<Id[]>(ids).v.length); // 2 3

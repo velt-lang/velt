@@ -1,0 +1,8 @@
+const cfg = { v: 1 };
+const f = () => cfg.v;
+const t = spawn(async () => {
+  await sleep(1);
+  return f();
+});
+cfg.v = 7;
+console.log(await t); // 1; Node: 7

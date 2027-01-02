@@ -1,0 +1,6 @@
+7031_0.velt:5:18: error: cannot find type `ArrayLike` in this scope
+
+7031_0.velt:2:8: error: cannot find type `RegExpExecArray` in this scope
+
+7031_0.velt:7:11: error: type `PromiseSettledResult` takes 2 type argument(s) but 1 were supplied
+exit 1

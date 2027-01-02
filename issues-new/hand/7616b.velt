@@ -1,0 +1,5 @@
+const z: any = null; const u: any = undefined; const five: any = 5;
+function t(n: string, f: () => void): void { try { f(); console.log(n, "no error"); } catch (e) { console.log(n, String(e)); } }
+t("keys", () => { Object.keys(z); }); t("values", () => { Object.values(z); }); t("entries", () => { Object.entries(u); });
+t("delete", () => { delete z.x; }); t("in", () => { console.log("a" in five); });
+t("of5", () => { for (const x of five) console.log(x); }); t("ofnull", () => { for (const x of z) console.log(x); });

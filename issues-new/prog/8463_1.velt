@@ -1,0 +1,9 @@
+async function main(): Promise<void> {
+  const o = { rows: [{ v: 1 }, { v: 2 }] };
+  await spawn(async () => {
+    const rows = o.rows.filter((r) => r.v > 1);
+    for (const r of rows) r.v = 9;
+  });
+  console.log(o.rows[1].v);
+}
+main();

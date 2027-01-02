@@ -1,0 +1,14 @@
+type D<T> = { m?: T };
+type In<P> = P extends { m?: infer T } ? T : never;
+class Model<T> {
+  constructor(public value: T) {}
+}
+function take(m: Model<boolean>): boolean {
+  return m.value;
+}
+const made: Model<In<D<boolean>>> = new Model<In<D<boolean>>>(true);
+console.log(take(made));
+const direct: In<D<boolean>> = false;
+const list: In<D<boolean>>[] = [true, direct];
+const plain: boolean[] = list;
+console.log(plain.length);

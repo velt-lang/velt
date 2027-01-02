@@ -1,0 +1,1 @@
+let a: WeakKey = {}; const b: PromiseFulfilledResult<number> = { status: "fulfilled", value: 1 }; const c: PromiseRejectedResult = { status: "rejected", reason: 1 }; console.log(typeof a, b.value, c.reason);

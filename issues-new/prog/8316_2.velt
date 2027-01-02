@@ -1,0 +1,3 @@
+const g = held.f as <T>(x: T) => T;
+const w: (x: number, y: number) => number = g;
+console.log(w(1, 7)); // Node: 7. Velt: 1

@@ -1,0 +1,5 @@
+{ a: 1 }
+default: 1
+x: 1
+default: 1
+exit 0

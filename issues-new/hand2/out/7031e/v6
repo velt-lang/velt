@@ -1,0 +1,6 @@
+7031e.velt:1:8: error: cannot find type `WeakKey` in this scope
+
+7031e.velt:1:31: error: cannot find type `PromiseFulfilledResult` in this scope
+
+7031e.velt:1:108: error: cannot find type `PromiseRejectedResult` in this scope
+exit 1

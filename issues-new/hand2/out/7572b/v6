@@ -1,0 +1,7 @@
+7572b.velt:2:74: error: cannot move a field out of a class instance
+  = note: use `.clone()` to copy the field's value
+
+7572b.velt:2:74: error: cannot move `d` out of its `using` declaration
+  --> 7572b.velt:2:37: declared with `using` here
+  = note: `d` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+exit 1

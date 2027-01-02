@@ -1,0 +1,8 @@
+7691_2.velt:2:29: error: cannot find module `./hot`
+  = note: tried `hot.velt`
+  = note: tried `hot.ts`
+  = note: tried `hot.tsx`
+  = note: tried `hot/index.velt`
+  = note: tried `hot/index.ts`
+  = note: tried `hot/index.tsx`
+exit 1

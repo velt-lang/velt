@@ -1,0 +1,2 @@
+method.velt:14:12: error: no method named `three` found for type `shared<A>`
+  = note: `shared<A>` cannot be read like a `A`: other threads read it at the same time, so it is read in place only when nothing in `A` could change it or run code on it (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a type parameter, or a class with subclasses or with a `clone()` of its own)

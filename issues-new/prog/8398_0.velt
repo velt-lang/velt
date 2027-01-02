@@ -1,0 +1,4 @@
+type D<T> = { __model?: T };
+type In<P> = P extends { __model?: infer T } ? T : never;
+const s: In<D<string>> = "x";            // right
+const a: In<D<string | null>> = null;    // error: expected never, found null

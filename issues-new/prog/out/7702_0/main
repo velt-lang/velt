@@ -1,0 +1,3 @@
+the number written through `any` doesn't fit the type i32
+not reached
+exit 0

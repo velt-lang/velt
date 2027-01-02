@@ -1,0 +1,5 @@
+7498b.velt:1:50: error: an `Object.freeze` result where a `Record<string, unknown>` is expected is not supported yet: its fields could be written there
+  = note: Node throws a `TypeError` when a frozen object's field is written, which Velt checks while compiling: pass it where a `Readonly<T>` is expected
+
+7498b.velt:1:91: error: `Object.isFrozen` is not supported yet
+exit 1

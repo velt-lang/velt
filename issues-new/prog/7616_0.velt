@@ -1,0 +1,7 @@
+const z: any = null;
+const five: any = 5;
+try {
+  Object.keys(z);
+} catch (e) {
+  console.log(String(e)); // Node: TypeError: Cannot convert undefined or null to object
+}

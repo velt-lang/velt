@@ -1,0 +1,3 @@
+7452_arr.velt:1:26: error: `new Array(n)` would hold `n` empty slots, which Velt has no value for
+  = note: write `new Array<T>(n).fill(value)` or `Array.from({ length: n }, (_, i) => ...)`
+exit 1

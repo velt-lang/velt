@@ -1,0 +1,4 @@
+8117b.velt:8:38: error: this closure modifies captured `n`, so it must stay on the task that created it
+  --> 8117b.velt:8:9: but it is sent on a channel here
+  = note: the task receiving it runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+exit 1

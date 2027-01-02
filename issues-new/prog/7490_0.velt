@@ -1,0 +1,6 @@
+function f(): void {
+  const o: any = { n: 4, get() { return this.n; } };
+  const g = o.get;
+  g.call(o);
+}
+for (let i = 0; i < 5; i++) f();

@@ -1,0 +1,2 @@
+interface Meta { name?: string; [key: string]: unknown }
+const m: Meta = { name: "a" }; m.self = m; console.log(m);

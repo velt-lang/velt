@@ -1,0 +1,3 @@
+type Row = { name: string; n: number };
+function load(t: string): Row { const x: any = JSON.parse(t); const r = x as Row; r.name = "new"; return r; }
+try { const r = load('{ "name": "x", "n": "text" }'); console.log(r.n + 1); } catch (e) { console.log("caught", (e as Error).message); }

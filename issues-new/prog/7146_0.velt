@@ -1,0 +1,6 @@
+type W0<T> = { f0?: W1<T>; f1?: W1<T>; f2?: W1<T>; f3?: W1<T>; f4?: W1<T>; f5?: W1<T>; f6?: W1<T>; f7?: W1<T> };
+// W1 … the same way
+type W6<T> = { v: Promise<T> };
+function f(x: W0<number>): boolean { return x.f0 === undefined; }
+const x: W0<never> = {};
+console.log(f(x));

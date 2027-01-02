@@ -1,0 +1,6 @@
+interface Cell<T> { readonly value: T | undefined; get(k: any): any }
+function mk<T>(v: T): Cell<T> {
+  const x: any = { get value() { return v; }, get(k: any) { return v; } };
+  return x as Cell<T>;
+}
+console.log(mk(4).value, mk("s").value);

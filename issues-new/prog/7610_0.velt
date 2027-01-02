@@ -1,0 +1,8 @@
+const o: any = { a: 1 };
+Object.defineProperty(o, "k", { value: 5, writable: false, enumerable: false, configurable: false });
+const r = o as Record<string, number>;
+try {
+  console.log(delete r["k"], o.k);
+} catch (e) {
+  console.log((e as Error).name, o.k);
+}

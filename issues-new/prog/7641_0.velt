@@ -1,0 +1,6 @@
+const pair: [symbol, number] = [Symbol("s"), 1];
+try {
+  console.log(pair.toString());
+} catch (e) {
+  console.log((e as Error).message);
+}

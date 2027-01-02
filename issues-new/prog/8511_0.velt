@@ -1,0 +1,5 @@
+import { f32x4 } from "velt/simd";
+const a: f32[] = [1, 2, 3, 4];
+Object.freeze(a);
+f32x4.splat(9).store(a);        // goes in: a is 9,9,9,9
+a[0] = 5;                       // TypeError

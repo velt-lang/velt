@@ -1,0 +1,10 @@
+8523_0.velt:7:21: error: cannot iterate over a value of type `Kid`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+8523_0.velt:15:28: error: no method named `entries` found for type `Kid`
+  = note: `Kid` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+8523_0.velt:7:34: error: cannot modify `x` while a `for...of` loop iterates over `x`
+  --> 8523_0.velt:7:21: the loop borrows the array here
+  = note: the loop points into `x` until it ends; collect the changes and apply them after the loop, or loop over indexes (`for (let i = 0; i < x.length; i++)`)
+exit 1

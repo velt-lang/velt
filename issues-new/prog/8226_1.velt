@@ -1,0 +1,2 @@
+const k = 4294967295 | 0;
+console.log(s.slice(k));

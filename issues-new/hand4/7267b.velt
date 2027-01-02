@@ -1,0 +1,4 @@
+class Bad extends Error {} const boom = (n: number): number => { throw new Bad("b" + n); };
+type Fn = (n: number) => number; const f: Fn = (n) => "a".replace(/a/, () => String(boom(n))).length;
+async function later(n: number): Promise<number> { return f(n); }
+await later(2).catch((e: unknown) => console.log(String(e)));

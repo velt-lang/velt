@@ -1,0 +1,32 @@
+7146_0.velt:1:21: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:33: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:45: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:57: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:69: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:81: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:93: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:105: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:21: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:33: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:45: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:57: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:69: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:81: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:93: error: cannot find type `W1` in this scope
+
+7146_0.velt:1:105: error: cannot find type `W1` in this scope
+exit 1

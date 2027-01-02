@@ -1,0 +1,4 @@
+8114_0.velt:2:44: error: cannot find `broken` in this scope
+
+8114_0.velt:1:1: error: `main` function not found in the root module
+exit 1

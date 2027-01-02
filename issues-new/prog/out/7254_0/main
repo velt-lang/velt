@@ -1,0 +1,6 @@
+fn f_92tkbt(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+  let q: vec2<f32> = a.xy;
+  return vec4<f32>(vec2<f32>(q.y, q.x), 0.0f, 0.0f);
+}
+
+exit 0

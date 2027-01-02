@@ -1,0 +1,8 @@
+7840b.velt:4:77: error: cannot use `c.h` here: this call may modify it through another argument
+  --> 7840b.velt:4:72: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+7840b.velt:7:63: error: cannot use `h` here: this call may modify it through another argument
+  --> 7840b.velt:7:60: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

@@ -1,0 +1,3 @@
+class C { f?: number = 1; }
+const c: any = new C(); try { delete c.f; console.log("gone"); } catch (e) { console.log("caught"); }
+console.log(Reflect.deleteProperty(c, "f"));

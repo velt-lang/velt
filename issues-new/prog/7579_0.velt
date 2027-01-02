@@ -1,0 +1,10 @@
+class Inner { n = 1; k = 2; }
+class Outer { a = new Inner(); x?: number = 4; }
+class Boom extends Error {}
+type Of<T> = { a: { n: number }; x?: number | T };
+function put(x: any): string {
+  const w: Of<Boom> = x;
+  try { w.a = { n: 6 }; return "written"; } catch (e) { return "refused"; }
+}
+const o = new Outer();
+console.log(put(o), o.a.n); // Node: written 6    Velt: written 1

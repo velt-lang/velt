@@ -1,0 +1,2 @@
+function at(xs: { n: number }[], i: number): number { return xs[i].n; }
+try { at([], 3); } catch (e) { console.log("caught", (e as Error).message); }

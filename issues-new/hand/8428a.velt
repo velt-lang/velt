@@ -1,0 +1,5 @@
+type Step = (x: number) => number;
+function run<T>(f: () => T): T { return f(); }
+async function runA<T>(f: () => Promise<T>): Promise<T> { return await f(); }
+const a: Step[] = await runA(async () => [(x) => x + 1]);
+console.log(a[0](1));

@@ -1,0 +1,9 @@
+async function main(): Promise<void> {
+  const rows = [{ id: 1, v: 1 }, { id: 2, v: 2 }];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r) r.v = 9;
+  });
+  console.log(rows[1].v);
+}
+main();

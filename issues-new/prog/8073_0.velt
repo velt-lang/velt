@@ -1,0 +1,8 @@
+type Row = { name: string; n: number; z?: number };
+class H { row: Row | null = null; }
+const h = new H();
+const w: any = h;
+const vs: any[] = [{ name: "a", n: 1 }, { name: "b", n: 2 }];
+let s = 0;
+for (let i = 0; i < 1000000; i++) { w.row = vs[i % 2]; s = (s + h.row!.n) % 1000003; }
+console.log(s);

@@ -1,0 +1,7 @@
+  let o: any = {};
+  const k = "a".slice(process.argv.length * 0);
+  o[k] = 1;
+  const t = o as { a: number };
+  t.a = 5;
+  console.log(o.a);   // Node: 5, Velt: 1
+  

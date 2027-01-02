@@ -1,0 +1,5 @@
+async function main() {
+  await null;
+  throw new Error("outer", { cause: new TypeError("inner") });
+}
+main();

@@ -1,0 +1,7 @@
+import { gpu, gpuCode, vec4f, Vec4f, vec2f } from "velt/gpu";
+@gpu
+function f(a: Vec4f, b: Vec4f): Vec4f {
+  const q = a.xy;
+  return vec4f(vec2f(q.y, q.x), 0.0, 0.0);
+}
+console.log(gpuCode(f).text);

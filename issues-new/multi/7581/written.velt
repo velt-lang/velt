@@ -1,0 +1,1 @@
+export declare generated("./written_gen") function written<T>(value: T): string;

@@ -1,0 +1,3 @@
+interface Row { size(): i64 }
+class A implements Row { size(): i64 { if (broken) throw new Error("no"); return 1; } }
+class B implements Row { size(): i64 { return 2; } }

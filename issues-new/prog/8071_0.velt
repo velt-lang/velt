@@ -1,0 +1,16 @@
+// 1. The methods of a class aren't looked at where an object type with methods is asked for.
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+class Task { run(): number { return 1; } }
+const a: HasRun<Task> = "yes"; // Velt: "no"
+
+// 2. A function type doesn't tell an optional parameter from a required one that takes `undefined`.
+type OneArg<F> = F extends ((a: number) => void) ? "yes" : "no";
+const b: OneArg<(a: number, b: string | undefined) => number> = "no"; // Velt: "yes"
+
+// 3. A result that a bound calls `void` is lost.
+function out<T extends () => void>(f: T): any { return f(); }
+console.log(out((): number => 7)); // Node: 7, Velt: undefined
+
+// 4. A function that returns a value isn't taken where a value of a function type without a result is asked for.
+interface Quiet { f: () => void }
+interface Loud extends Quiet { f: () => string } // Velt: an error; so are an index signature, a spread and a bound with such a field

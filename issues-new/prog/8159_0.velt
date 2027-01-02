@@ -1,0 +1,4 @@
+  export class P { size = 1; }
+  export function make(): P { return new P(); }
+  export const LIMIT = 9;
+  

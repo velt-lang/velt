@@ -1,0 +1,4 @@
+7739_1.velt:3:11: error: cannot use `xs` here: this call may modify it through another argument
+  --> 7739_1.velt:3:3: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

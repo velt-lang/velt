@@ -1,0 +1,2 @@
+panic: TypeError: Cannot set properties of undefined (setting 'b') at 7103_0.velt:3:3
+exit 101

@@ -1,0 +1,16 @@
+function later(g: () => number): () => Promise<number> {
+  return async () => g();
+}
+
+async function main() {
+  let p = 1;
+  const fs: (() => number)[] = [() => p];
+  let v = () => 1;
+  for (let i = 0; i < 3; i++) {
+    if (p === 1) break;
+    fs.push(() => (v = () => 2)());
+  }
+  await spawn(later(() => ++p)());
+  console.log(fs[0]());   // Node: 2; Velt: 1
+}
+main();

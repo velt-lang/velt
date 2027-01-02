@@ -1,0 +1,10 @@
+const seen: string[] = [];
+const start = (): Record<string, number> => ({ a: 1, b: 2, x: 3 });
+const p: Record<string, number> = new Proxy<Record<string, number>>(start(), {
+  get(t, k) {
+    seen.push(String(k));
+    return t[k as string];
+  },
+});
+const { a, b, ...rest } = p;
+console.log(a, b, rest, seen.join());

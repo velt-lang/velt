@@ -1,0 +1,11 @@
+import { Box } from "./lib";
+import { read, apply, text, run2 } from "./util";
+import { cur, count, setCur, label, init, bump, last } from "./state";
+function work(b: Box, k: number): number { b.n += 0; const o = new Box(k); o.next = b; return o.sum() + b.sum(); }
+function say(b: Box): string { b.n += 0; return text(b); }
+function all(): string { init(); const b = new Box(5); const r: string[] = []; for (let k = 0; k < 3; k++) { r.push(String(work(b, k)), say(b), String(count), cur.s, String(b.xs.length), String(b.sum()), String(run2((x) => x)), String(last.length)); bump(); } return r.join(" "); }
+function std(xs: number[], t: string): string { const ys = xs.slice(1); ys.push(3); return ys.map((x) => x * 2).reduce((a, b) => a + b, 0) + [t, t].join('+') + t.toUpperCase() + `${t}/${t}` + [1, 2].map((x) => x).length; }
+console.log(std([1, 2], 'q'));
+let i = 0;
+console.log("T", all());
+setInterval(() => { i++; console.log("T", all()); }, 60);

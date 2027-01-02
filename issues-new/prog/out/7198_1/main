@@ -1,0 +1,6 @@
+7198_1.velt:1:3: error: expected `;`, found `velt`
+
+7198_1.velt:2:30: error: expected `;`, found `25`
+
+7198_1.velt:3:50: error: expected `;`, found `0`
+exit 1

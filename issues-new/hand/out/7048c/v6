@@ -1,0 +1,11 @@
+7048c.velt:1:20: error: `process.platform` is not supported
+  = note: the builtin `process` has `process.env.NAME`, `process.stdout.write(s)`, `process.argv`, `process.exit(code)` and `process.memoryUsage()`; `cwd()` is in `velt/process`
+
+7048c.velt:1:45: error: `process.version` is not supported
+  = note: the builtin `process` has `process.env.NAME`, `process.stdout.write(s)`, `process.argv`, `process.exit(code)` and `process.memoryUsage()`; `cwd()` is in `velt/process`
+
+7048c.velt:1:77: error: no function `uptime` in `process`
+
+7048c.velt:1:94: error: `process.hrtime` is not supported
+  = note: the builtin `process` has `process.env.NAME`, `process.stdout.write(s)`, `process.argv`, `process.exit(code)` and `process.memoryUsage()`; `cwd()` is in `velt/process`
+exit 1

@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to read only property '0' of object '[object Array]' at 8511_0.velt:5:1
+exit 1

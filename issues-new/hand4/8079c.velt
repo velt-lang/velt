@@ -1,0 +1,2 @@
+interface L { label?: string }
+const m = new Map<string, number>([["k", 1]]); (m as any as L).label = "z"; const c = structuredClone(m); console.log((c as any as L).label, c.size);

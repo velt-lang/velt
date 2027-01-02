@@ -1,0 +1,11 @@
+7634e.velt:2:67: error: `Meta` has no field `name` (in `Pick`)
+
+7634e.velt:2:113: warning: `Meta` has no field `name` (in `Omit`)
+  = note: there is nothing to omit; TypeScript accepts this too
+
+7634e.velt:2:125: error: no field `z` on type `{  }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+7634e.velt:3:23: error: no field `z` on type `{  }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

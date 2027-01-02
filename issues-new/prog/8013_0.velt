@@ -1,0 +1,6 @@
+import { isAbsolute, join } from "velt/path";
+
+const there = "C:\\work\\a.txt";
+console.log(isAbsolute(there));
+console.log(join("C:\\here", there));
+console.log(join("C:\\here\\in", "..\\b.txt"));

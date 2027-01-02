@@ -1,0 +1,2 @@
+7594_0.velt:4:19: error: type `Mutex` takes 1 type argument(s) but 0 were supplied
+exit 1

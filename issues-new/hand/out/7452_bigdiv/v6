@@ -1,0 +1,2 @@
+7452_bigdiv.velt:1:27: error: invalid suffix `n` for number literal
+exit 1

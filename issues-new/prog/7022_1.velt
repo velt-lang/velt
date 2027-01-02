@@ -1,0 +1,7 @@
+const m: any = new Map<string, number>([["a", 1]]);
+const p: any = new Proxy(m, {
+  get(t: any, k: any) {
+    return k === Symbol.iterator ? () => [7, 8][Symbol.iterator]() : t[k];
+  },
+});
+for (const x of p) console.log(x);

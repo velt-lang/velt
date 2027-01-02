@@ -1,0 +1,2 @@
+type P = { n: number };
+const a: any = JSON.parse('{"n":1}'); const o = a as P; const b = a; b.n = 6; console.log(o.n);

@@ -1,0 +1,5 @@
+for (let i = 0; i < 100; i++) {
+  const m = new Map<string, unknown>();
+  m.set("self", m);
+}
+console.log("done");

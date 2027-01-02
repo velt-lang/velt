@@ -1,0 +1,9 @@
+class Topic { n = 0; }
+interface Sized { size(): number }
+class Holder implements Sized {
+  private m = new Mutex(new Topic());
+  size(): number { return 1; }
+}
+const s: Sized = new Holder();
+function show<T>(x: T): string { return String(x); }
+console.log(show(s));

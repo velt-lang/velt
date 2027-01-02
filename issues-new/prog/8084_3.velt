@@ -1,0 +1,4 @@
+const o: any = { a: 1 };
+const c = o as { [k: string]: number };
+c["b"] = 2;
+console.log(o.b);   // Node: 2, Velt: TypeError: Cannot add property b, object is not extensible

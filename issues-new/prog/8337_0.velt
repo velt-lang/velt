@@ -1,0 +1,5 @@
+type Params<P extends string> =
+  P extends `${string}:${infer N}/${infer R}` ? N | Params<R>
+  : P extends `${string}:${infer N}` ? N
+  : never;
+const a: Params<"/u/:id/p/:post"> = "id";

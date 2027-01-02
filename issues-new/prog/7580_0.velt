@@ -1,0 +1,20 @@
+class NotFound extends Error {}
+
+const p: any = new Proxy({ a: 1 }, {
+  get: (t: any, key: string | symbol): any => {
+    throw new NotFound("no " + String(key));
+  },
+  has: (t: any, key: string | symbol): boolean => {
+    throw new TypeError("has");
+  },
+});
+
+function holds(): boolean throws TypeError {
+  return "a" in p;
+}
+
+try {
+  console.log(holds());
+} catch (e) {
+  console.log(e.name, e.message);
+}

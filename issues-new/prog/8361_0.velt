@@ -1,0 +1,9 @@
+class C<T> {
+  constructor(private readonly v: T) {}
+  next(): any { return new C<T[]>([this.v]); }
+  plain(): T { return this.v; }
+}
+function main() {
+  const d: any = new C<number>(1);
+  console.log(d.plain());
+}

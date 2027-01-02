@@ -1,0 +1,5 @@
+const isH = (x: unknown): x is H => typeof x === "function";
+const own: unknown = (n: number): number => { throw new RangeError("own"); };
+if (isH(own)) {
+  try { own(1); } catch (e) { console.log((e as Error).name); } // Node: RangeError, Velt: TypeError
+}

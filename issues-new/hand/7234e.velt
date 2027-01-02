@@ -1,0 +1,18 @@
+type Q = (string | null)[];
+function* g(q: Q): Generator<number> {
+  if (q[0] === null) return;
+  yield 1;
+  const v = q[0];
+  yield v.length;
+}
+function main() {
+  const q: Q = ["xyz"];
+  const it = g(q);
+  console.log(it.next().value);
+  q[0] = null;
+  try {
+    console.log(it.next().value);
+  } catch (e) {
+    console.log(e instanceof TypeError);
+  }
+}

@@ -1,0 +1,3 @@
+interface Meta { name?: string; [key: string]: unknown }
+const p: Pick<Meta, "name"> = { name: "b" }; console.log(p.name);
+const q: Partial<Meta> = { name: "c" }; console.log(q.name);

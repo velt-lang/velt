@@ -1,0 +1,6 @@
+type S = { kind: "x"; w: number } | { kind: "y"; u: string };
+function un<P extends { a?: number }>(p: P, s: S) { return s.kind === "x" ? { ...p, ...s, a: 2 } : { ...s, ...p, a: 3 }; }
+function pick(f: (n: string) => any): any;
+function pick(f: (n: number) => any): any;
+function pick(f: (n: any) => any): any { return f(1); }
+console.log(JSON.stringify(pick((n: number) => un({ a: n }, { kind: "x", w: 2 }))));

@@ -1,0 +1,9 @@
+7342_0.velt:9:10: error: cannot cast `T` as `{ n: f64; tag?: string }`
+
+7342_0.velt:14:15: error: `Object.freeze` of a `{ n: f64; tag?: string }` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+
+7342_0.velt:15:20: error: `Object.isFrozen` is not supported yet
+
+7342_0.velt:15:40: error: `Object.isFrozen` is not supported yet
+exit 1

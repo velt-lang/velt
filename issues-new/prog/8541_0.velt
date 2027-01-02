@@ -1,0 +1,16 @@
+class Conn {
+  peer: Conn | null = null;
+  [Symbol.dispose]() {
+    console.log("closed");
+  }
+}
+class Pool {
+  free: Conn[] = [];
+}
+const pool = shared(new Mutex<Pool>(new Pool()));
+pool.with((p) => {
+  const a = new Conn();
+  const b = new Conn();
+  a.peer = b;
+  b.peer = a;
+});

@@ -1,0 +1,15 @@
+class Shelf {
+  rows = [{ id: 1, v: 1 }, { id: 2, v: 2 }];
+  set(id: number): void {
+    const r = this.rows.find((x) => x.id === id);
+    if (r) r.v = 9;
+  }
+}
+async function main(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.set(2);
+  });
+  console.log(s.rows[1].v);
+}
+main();

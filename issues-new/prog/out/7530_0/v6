@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a Record<string, number> (it is a function)
+exit 101

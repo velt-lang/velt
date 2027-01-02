@@ -1,0 +1,9 @@
+function run(f: () => number): number {
+  begin();
+  try {
+    return f();
+  } catch (e) {
+    undo();
+    throw e; // counted as a throw of its own
+  }
+}

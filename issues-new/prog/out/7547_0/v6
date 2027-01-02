@@ -1,0 +1,5 @@
+7547_0.velt:5:74: error: a value of type `{ list: f64[]; name: string; o: string }` converts to `C` by copying its fields, and this program assigns field `o`, which the other object would not see
+  --> 7547_0.velt:4:3: `o` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `C` made from a `{ list: f64[]; name: string; o: string }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ list: r.list, name: r.name, o: r.o }` (a new object in TypeScript too), or declare the parameter or variable as `{ list: f64[]; name: string; o: string }`
+exit 1

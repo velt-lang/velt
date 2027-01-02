@@ -1,0 +1,6 @@
+class A extends Error {}
+async function giving<T, V>(body: () => Promise<T>, v: V): Promise<T> { await body(); throw v; }
+const g = (n: number): number => n;
+giving(async () => 1, "s" as string | undefined).then((n) => g(n), (e: unknown) => { console.log("then", String(e)); return 0; });
+try { await giving(async () => 1, null as string | null); } catch (e) { console.log(`${e}`); }
+await giving(async () => { if (g(1) === 1) throw new A("a"); return 1; }, "s" as string | undefined).catch((e: unknown) => console.log(String(e)));

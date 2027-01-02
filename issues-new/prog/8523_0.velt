@@ -1,0 +1,19 @@
+type Kid = string | number | null | Kid[] | number[];
+
+function a(k: Kid): number {
+  let n = 0;
+  let x: Kid = k;
+  if (Array.isArray(x)) {
+    for (const c of x) { n += 1; x = null; }        // cannot iterate over a value of type `Kid`
+  }
+  return n;
+}
+
+function b(k: Kid): number {
+  let n = 0;
+  if (Array.isArray(k)) {
+    for (const [i, c] of k.entries()) { n += 1; }   // no field `length` on type `Kid`
+  }
+  return n;
+}
+console.log(a(["a", "b"]), b(["a", "b"]));          // Node 22: 2 2

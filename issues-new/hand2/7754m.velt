@@ -1,0 +1,2 @@
+async function main() { const m = new Map<string, number>(); const t = spawn(async () => { await sleep(5); return m.size; }); m.set("a", 1); console.log(await t, m.size); }
+await main();

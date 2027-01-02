@@ -1,0 +1,6 @@
+7716_0.velt:6:22: error: cannot use `s` here: this call may modify `s.obs` through another argument
+  --> 7716_0.velt:6:3: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+7716_0.velt:1:1: error: `main` function not found in the root module
+exit 1

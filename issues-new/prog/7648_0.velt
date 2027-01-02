@@ -1,0 +1,5 @@
+interface Q { n: number; f: { (x: number): number; tag?: string } }
+const o = { n: 1, f: Object.assign((x: number) => x, { tag: "t" }) };
+const c = (o as unknown) as Q;
+c.f.tag = "w";
+console.log(o.f.tag); // Node: w    Velt: t

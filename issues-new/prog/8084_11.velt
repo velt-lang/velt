@@ -1,0 +1,7 @@
+type Must = { n: number; f: () => number };
+function other(v: any): number { const i: Must = v; return i.n; }
+function set(v: any): void { const i = v as Must; i.n = 6; }
+function pass<T>(t: T): void { set(t); }
+const m = { n: 1, f: () => 100, extra: "x" };
+pass(m);
+console.log(m.n);   // Node: 6, Velt: 1

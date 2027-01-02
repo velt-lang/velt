@@ -1,0 +1,2 @@
+8437f.velt:2:15: error: `Object.assign` of an `any` or `unknown` value is not supported yet (#924)
+exit 1

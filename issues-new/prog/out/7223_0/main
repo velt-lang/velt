@@ -1,0 +1,5 @@
+itself, as any: 2.8374 ms, 200
+itself, as string: 2.7571 ms, 200
+a twin, as any: 2.6061 ms, 200
+a twin, as string: 2.6711 ms, 200
+exit 0

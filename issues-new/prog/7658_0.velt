@@ -1,0 +1,5 @@
+interface At { id: string; title?: string }
+const y: At = { id: "2" };
+<p title="t" {...y} />          // Node: <p title="t" id="2">   Velt: <p id="2">
+const x: At = { id: "1", title: "tx" };
+<p {...x} {...y} />             // Node: <p id="2" title="tx">   Velt: <p id="2">

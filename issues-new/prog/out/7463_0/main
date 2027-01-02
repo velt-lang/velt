@@ -1,0 +1,5 @@
+gives string
+gives string
+gives number
+Uncaught TypeError: the value is a Proxy of an object that is no `Date`. Cast it to `Date` where the Proxy is made, give the Proxy a `Date` as its target, or cast it to an object type or an interface
+exit 1

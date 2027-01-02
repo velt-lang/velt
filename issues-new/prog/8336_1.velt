@@ -1,0 +1,11 @@
+function a<Z>(o: { [Q in keyof Z]: Z[Q] }): void {}
+a({ k: 1, l: "z" });                 // Z = Error
+
+type Ref<T> = { value: T };
+function b<Z>(o: { [Q in keyof Z]: Ref<Z[Q]> }): void {}
+b({ k: { value: 1 }, l: { value: "z" } }); // Z = Error
+
+function c<Z extends object>(o: Readonly<Z>): void {}
+c({ k: 1, l: "z" });                 // cannot infer type parameter `Z`
+function d<Z extends object>(o: Partial<Z>): void {}
+d({ k: 1, l: "z" });                 // cannot infer type parameter `Z`

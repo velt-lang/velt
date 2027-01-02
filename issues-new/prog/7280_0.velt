@@ -1,0 +1,13 @@
+class Counted<V> extends Map<string, V> {
+  reads = 0;
+  override get(key: string): V | undefined {
+    this.reads++;
+    if (key === "bad") {
+      throw new RangeError("bad key");
+    }
+    return super.get(key);
+  }
+}
+const m = new Counted<number>();
+m.set("a", 1);
+console.log(m.get("a"), m.reads, Symbol.for("x") === Symbol.for("x"));

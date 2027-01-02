@@ -1,0 +1,2 @@
+7710_0.velt:1:23: error: package `http-server` is not a dependency (add it with `velt add http-server`)
+exit 1

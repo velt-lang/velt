@@ -1,0 +1,8 @@
+7031c.velt:1:15: error: cannot find type `RegExpMatchArray` in this scope
+
+7031c.velt:1:43: error: cannot find type `PromiseLike` in this scope
+
+7031c.velt:1:67: error: cannot find type `ArrayBufferLike` in this scope
+
+7031c.velt:2:18: error: cannot find type `NoInfer` in this scope
+exit 1

@@ -1,0 +1,11 @@
+class Stamp extends Date {
+  override toISOString(): string {
+    return `<${super.toISOString()}>`;
+  }
+}
+console.log(new Stamp(0).toISOString());
+try {
+  console.log(new Date("x").toISOString());
+} catch (e) {
+  console.log((e as Error).message); // Node: Invalid time value
+}

@@ -1,0 +1,5 @@
+const options = JSON.parse('{"ca' + 'use":{"code":7}}') as ErrorOptions;
+const e = new Error("x", options);
+console.log(e);
+const a: any = e;
+console.log(a["ca" + "use"]);

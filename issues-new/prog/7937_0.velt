@@ -1,0 +1,13 @@
+interface P { a: number }
+const made: any = [{ get a(): number { throw new Error("no a"); } }, { a: 2 }];
+const ps = made as P[];
+function first(qs: P[]): number { return qs[0].a; }
+function tell(name: string, run: () => void): void {
+  try { run(); console.log(name, "no error"); } catch (e) { console.log(name, (e as Error).message); }
+}
+tell("here", () => { console.log(ps[0].a); });
+tell("function", () => { console.log(first(ps)); });
+tell("map", () => { console.log(ps.map((p) => p.a).length); });
+tell("find", () => { console.log(ps.find((p) => p.a > 1)); });
+tell("sort", () => { ps.sort((p, q) => p.a - q.a); });
+console.log("end");

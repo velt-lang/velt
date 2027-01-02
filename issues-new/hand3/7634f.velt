@@ -1,0 +1,2 @@
+interface Meta { name?: string; [key: string]: unknown }
+const m: Meta = { name: "a", x: 1 }; const c = structuredClone(m); console.log(c.name);

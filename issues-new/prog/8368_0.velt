@@ -1,0 +1,10 @@
+class Tag {
+  readonly children: string[];
+  constructor(children: string[]) { this.children = children; }
+}
+type Props = { slots?: string; children: string[] };
+function add(p: any): void { (p as Props).slots = "x"; }
+const o: any = { children: ["x"] };
+add(o);
+const tag: any = new Tag(["a"]);
+console.log(tag instanceof Tag, JSON.stringify(o));

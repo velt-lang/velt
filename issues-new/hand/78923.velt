@@ -1,0 +1,7 @@
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+const p: any = JSON.parse(`{"kind":"on","n":1}`);
+const s = p as State;
+p.kind = "off";
+p.n = 2;
+console.log(told(s), s.n);

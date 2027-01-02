@@ -1,0 +1,6 @@
+7634h.velt:2:29: error: no field `name` on type `{  }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+7634h.velt:2:56: error: no field `name` on type `{  }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

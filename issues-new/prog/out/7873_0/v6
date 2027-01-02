@@ -1,0 +1,3 @@
+7873_0.velt:8:21: error: an `Box` at other type arguments can't be a value here yet: the program calls its generic method `or` through interface values
+  = note: the value converts through a wrapper, which doesn't forward the type arguments of a generic method's call yet (#943); keep the interface's type arguments, or convert the class instance itself
+exit 1

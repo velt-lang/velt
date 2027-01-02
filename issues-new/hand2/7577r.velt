@@ -1,0 +1,36 @@
+class Handler {
+  on: (() => number) | null = null;
+}
+
+async function handles(lock: shared<Mutex<Handler[]>>, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    done += lock.with((d) => {
+      const h = new Handler();
+      let n = k - 1;
+      h.on = () => n;
+      n += 1;
+      d[0] = h;
+      return h.on!() === k ? 1 : 0;
+    });
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+async function main(): Promise<void> {
+  const lock = shared(new Mutex([new Handler()]));
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 4; k++) {
+    tasks.push(spawn(handles(lock, k)));
+  }
+  let done = 0;
+  for (const t of tasks) {
+    done += await t;
+  }
+  console.log("done", done);
+}
+
+await main();

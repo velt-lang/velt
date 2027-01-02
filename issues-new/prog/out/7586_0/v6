@@ -1,0 +1,3 @@
+7586_0.velt:10:57: error: mismatched types
+  = note: expected () => f64, found string
+exit 1

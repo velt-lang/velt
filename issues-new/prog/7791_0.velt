@@ -1,0 +1,20 @@
+tests/golden/lang/any_collection_override_throws.velt [debug]: the build failed
+--- stderr ---
+/home/runner/work/velt/velt/std/lang/hooks/any_record.velt:185:7: error: the error type here is not known yet: it is `RangeError`, found through a recursive call
+  = note: add a `throws` clause to the functions in the recursion (`function f(): T throws E`)
+tests/golden/lang/any_collection_override_throws.velt [--release]: leak check: no `rc stats` report on stderr
+tests/golden/lang/any_collection_override_throws.velt [--release]: exit 1 (want 0)
+--- want ---
+get RangeError: get
+has RangeError: has
+set RangeError: set
+delete RangeError: delete
+add RangeError: add
+set has RangeError: has
+new Bag RangeError: set
+new Tags RangeError: add
+spread a,1,x,y
+Reflect.has true
+Reflect.get 1
+Reflect.ownKeys 0
+own true

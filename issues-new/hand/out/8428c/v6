@@ -1,0 +1,6 @@
+8428c.velt:3:41: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+8428c.velt:3:23: error: mismatched types
+  = note: expected () => ((f64) => f64)[], found () => _
+exit 1

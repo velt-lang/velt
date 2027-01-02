@@ -1,0 +1,4 @@
+  const o: any = process.argv.length > 99 ? { b: 1 } : {};
+  o.a = 1;
+  console.log(o.a, JSON.stringify(o));   // Node: 1 {"a":1}
+  

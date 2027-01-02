@@ -1,0 +1,4 @@
+const o: any = { a: 1 };
+for (const k of ["toString", "hasOwnProperty", "constructor", "valueOf"]) { try { console.log(k, typeof o[k]); } catch (e) { console.log(k, "ERR"); } }
+class K { twice(): number { return 2; } }
+const i: any = new K(); const t = ["twice"][0]; try { console.log(typeof i[t]); } catch (e) { console.log("ERR"); }

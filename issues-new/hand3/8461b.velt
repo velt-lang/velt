@@ -1,0 +1,5 @@
+function main() { const list: (() => void)[] = [];
+  function a(): void { const i = list.indexOf(b); if (i >= 0) list.splice(i, 1); }
+  function b(): void { const i = list.indexOf(a); if (i >= 0) list.splice(i, 1); }
+  list.push(a, b); list[0](); console.log(list.length); }
+main();

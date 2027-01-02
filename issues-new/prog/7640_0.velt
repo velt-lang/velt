@@ -1,0 +1,2 @@
+const m = shared(new Mutex<{ n: number }>({ n: 1 }));
+function f(x: any): void { m.with((v) => { /* one of the lines below */ }); }

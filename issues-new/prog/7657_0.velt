@@ -1,0 +1,11 @@
+async function read(body: string): Promise<void> {
+  try {
+    const f = await new Response(body, { headers: { "content-type": "multipart/form-data; boundary=x" } }).formData();
+    console.log([...f].map((e) => JSON.stringify(`${e[0]}=${e[1]}`)).join());
+  } catch (e) {
+    console.log(String(e));
+  }
+}
+const part = (n: string): string => `--x\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n`;
+await read(part("a") + "--x--\r\n");
+await read(part("a") + "1" + part("b") + "2\r\n--x--\r\n");

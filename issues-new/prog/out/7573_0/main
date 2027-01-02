@@ -1,0 +1,4 @@
+7573_0.velt:7:1: error: `cfg` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `v`
+  --> 7573_0.velt:3:11: spawned here
+  = note: change it before the `spawn`, or share the value, `const cfg = shared(new Mutex(…))` changed with `cfg.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+exit 1

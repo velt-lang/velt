@@ -1,0 +1,5 @@
+type W = { id: number; note: string };
+type Row = { id: number };
+function b<S, T>(v: S): T { return v as any as T; }
+const own: W[] = [{ id: 1, note: "a" }];
+console.log(b<W, Row>(own[0]!).id);   // Node: 1, Velt: TypeError

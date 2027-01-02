@@ -1,0 +1,13 @@
+type P = { x: number; y?: number };
+const parsed = (text: string): any => JSON.parse(text);
+const p = parsed(`{"x":1}`) as P;
+p.y = 9; // without this line: x,b
+const o: any = parsed(`{"x":1,"b":2,"c":3}`) as P;
+const seen: string[] = [];
+for (const k in o) {
+  seen.push(k);
+  if (k === "x") {
+    delete o.c;
+  }
+}
+console.log(seen.join(","), "c" in o);

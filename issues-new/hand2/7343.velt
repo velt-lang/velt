@@ -1,0 +1,3 @@
+class A { g(x: number | null = null): string { return `A${x}`; } }
+class B extends A { override g(x: number | null = 3): string { return `B${x}`; } }
+const a: A = new B(); console.log(a.g());

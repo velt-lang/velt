@@ -1,0 +1,3 @@
+7621d.velt:3:18: error: converting an `any` to `Door` is not supported yet (#924): no run-time test for `{ door: "shut"; n: f64 }`
+  = note: test the value first (`typeof`, `instanceof`) and convert it to that member
+exit 1

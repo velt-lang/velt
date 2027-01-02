@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a string (it is null)
+exit 1

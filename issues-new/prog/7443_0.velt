@@ -1,0 +1,9 @@
+function tell<T>(x: T): void {
+  console.log(x, 5);
+}
+function tellUnion(x: string | number): void {
+  console.log(x, 5);
+}
+tell("a %d b");
+tellUnion("a %d b");
+tell<string | number>("a %d b");

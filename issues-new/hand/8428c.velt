@@ -1,0 +1,4 @@
+type Step = (x: number) => number;
+function run<T>(f: () => T): T { return f(); }
+const s: Step[] = run(() => run(() => [(x) => x + 1]));
+console.log(s[0](3));

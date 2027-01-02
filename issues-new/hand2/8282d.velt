@@ -1,0 +1,4 @@
+type P = { a: number };
+const j: any = JSON.parse('{"a":1,"x":"ex","y":2}'); const p = j as P; const pa: any = p; let n = 0;
+for (const k in pa) { n++; if (k === "a") delete pa.y; }
+console.log(n, JSON.stringify(p));

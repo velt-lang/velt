@@ -1,0 +1,6 @@
+const Deep = component<{ depth: number }>((ctx) => {
+    return () => (
+        <div class="level">{ctx.props.depth > 0 ? <Deep depth={ctx.props.depth - 1} /> : <span>end</span>}</div>
+    );
+});
+const html = await renderToString(<Deep depth={100} />);

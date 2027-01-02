@@ -1,0 +1,7 @@
+interface Opt { name?: string; format?: number; extra?: string }
+const how = { format: 2, name: "tinted" };
+function through(v: unknown): string { const o = v as Opt; o.name = "written"; return `${o.format} ${how.name}`; }
+const e = new CustomEvent("x", { detail: how });
+const t = new EventTarget();
+t.addEventListener("x", (ev) => { console.log(through((ev as CustomEvent).detail)); });
+t.dispatchEvent(e);   // Node: 2 written. Velt: 2 tinted

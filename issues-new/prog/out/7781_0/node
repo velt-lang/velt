@@ -1,0 +1,2 @@
+set TypeError: Cannot assign to read only property 'k' of object '#<Object>'
+exit 0

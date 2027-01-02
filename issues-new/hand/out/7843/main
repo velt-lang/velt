@@ -1,0 +1,3 @@
+7843.velt:2:20: error: cannot `delete` a field of class `A`
+  = note: a class's field is an own property of every instance from construction, which Velt has no way to remove: assign it `undefined` instead
+exit 1

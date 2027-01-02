@@ -1,0 +1,9 @@
+interface Mod<T> { default: T; }
+function as2<T>(x: any): Mod<T> { return x as Mod<T>; }
+// Prints 2, then {"default":2}. Node: {"default":2,"k":6}.
+function pick<T>(mod: T | Mod<T>): T {
+  return (mod as Mod<T>).default;
+}
+const u: unknown = { default: 2, k: 6 };
+console.log(pick<unknown>(u));
+console.log(JSON.stringify(as2<unknown>(u)));

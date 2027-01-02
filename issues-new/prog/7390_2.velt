@@ -1,0 +1,10 @@
+import { Box } from "./lib";
+export let cur: Box = new Box(0);
+export let count = 0;
+export let label2 = "l";
+export const last: number[] = [];
+export function init(): void { count = 0; label2 = "l"; last.length = 0; cur = new Box(7); }
+export function setCur(n: number): void { cur.reset(); }
+export function bump(): void { count = 0; }
+export function seen(b: Box, k: number): void { b.n += 0; b.xs = [k]; }
+export function label(): string { return "x" + count; }

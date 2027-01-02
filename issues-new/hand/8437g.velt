@@ -1,0 +1,4 @@
+const o: any = {a:1,b:{c:2}};
+const c = structuredClone(o);
+c.b.c = 5;
+console.log(JSON.stringify(o), JSON.stringify(c));

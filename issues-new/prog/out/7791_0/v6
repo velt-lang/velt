@@ -1,0 +1,34 @@
+7791_0.velt:1:62: error: expected `;`, found `:`
+
+7791_0.velt:3:59: error: expected `;`, found `:`
+
+7791_0.velt:5:66: error: expected `;`, found `:`
+
+7791_0.velt:6:66: error: expected `;`, found `:`
+
+7791_0.velt:8:5: error: expected `;`, found `RangeError`
+
+7791_0.velt:9:5: error: expected `;`, found `RangeError`
+
+7791_0.velt:10:5: error: expected `;`, found `RangeError`
+
+7791_0.velt:11:18: error: expected `;`, found `:`
+
+7791_0.velt:12:5: error: expected `;`, found `RangeError`
+
+7791_0.velt:13:5: error: expected `;`, found `has`
+
+7791_0.velt:14:9: error: expected `;`, found `RangeError`
+
+7791_0.velt:15:10: error: expected `;`, found `RangeError`
+
+7791_0.velt:16:8: error: expected `;`, found `a`
+
+7791_0.velt:17:13: error: expected `;`, found `true`
+
+7791_0.velt:18:13: error: expected `;`, found `1`
+
+7791_0.velt:19:17: error: expected `;`, found `0`
+
+7791_0.velt:20:5: error: expected `;`, found `true`
+exit 1

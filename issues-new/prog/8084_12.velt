@@ -1,0 +1,7 @@
+type I = { n: number };
+const g: any = { n: 4 };
+const c = g as I;
+function use(): number { return c.n; }
+g.n = "x";
+try { console.log(use()); } catch (e) { console.log("caught"); }
+// Node: x, Velt: Uncaught TypeError: the value is not a number (it is a string)

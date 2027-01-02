@@ -1,0 +1,7 @@
+7624_0.velt:6:67: error: cannot use `none` (`never[]`) as `(string | undefined)[]`
+  = note: TypeScript allows this, but other code still sees `none` as `never[]`: storing a `string | undefined` that is not a `never` into it through the `(string | undefined)[]` would break that
+  = note: convert a copy instead: `[...none]` or `none.map((x): string | undefined => x)` (a new `(string | undefined)[]`)
+
+7624_0.velt:6:35: error: mismatched types
+  = note: expected (string | undefined)[], found (string | undefined | string | undefined)[]
+exit 1

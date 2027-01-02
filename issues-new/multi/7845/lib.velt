@@ -1,0 +1,1 @@
+export declare generated("./gen") function make<T>(): string;

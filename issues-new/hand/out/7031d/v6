@@ -1,0 +1,4 @@
+7031d.velt:1:8: error: cannot find type `NodeJS.Timeout` in this scope
+
+7031d.velt:1:101: error: cannot find type `BufferEncoding` in this scope
+exit 1

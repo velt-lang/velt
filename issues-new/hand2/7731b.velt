@@ -1,0 +1,7 @@
+class P { a = 1; }
+async function fn(n: number): Promise<P | null> { return n > 0 ? new P() : null; }
+function as<T>(f: () => T): T { return f(); }
+const v: P | null = as(() => new P() as P | null); console.log(v?.a);
+async function asy<T>(f: () => Promise<T>): Promise<T> { return await f(); }
+async function main() { const w: P | null = await asy(() => fn(0)); console.log(w); }
+await main();

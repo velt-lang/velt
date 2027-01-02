@@ -1,0 +1,6 @@
+7369_0.velt:19:37: error: no field `title` on type `Dir | Doc`
+  = note: `Dir | Doc` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+7369_0.velt:20:26: error: no field `title` on type `Dir | Doc`
+  = note: `Dir | Doc` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

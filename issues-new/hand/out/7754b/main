@@ -1,0 +1,9 @@
+7754b.velt:4:1: error: `s` changes after the handler is installed on the workers, but each worker copied it at the install
+  --> 7754b.velt:2:1: `s` is declared here
+  --> 7754b.velt:4:1: `s.add(…)` changes `s` here, after the install
+  --> 7754b.velt:3:14: the handler is installed on the workers here, and reads `s`
+  = note: Node keeps one copy for the whole process: the code on the workers would see the change
+  = note: help: keep one copy for the process, as Node does: list the file of `s` in `workers.process` in package.velt (requests take turns on it)
+  = note: help: or hold it in a value made for threads: `shared(new Mutex(...))` around what `s` holds
+  = note: help: or, if each worker may keep its own (a cache), list the file in `workers.perWorker` in package.velt
+exit 1

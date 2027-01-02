@@ -1,0 +1,2 @@
+8226_1.velt:2:13: error: cannot find `s` in this scope
+exit 1

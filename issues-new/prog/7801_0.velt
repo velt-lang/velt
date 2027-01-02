@@ -1,0 +1,31 @@
+import { catchPanic } from "velt/task";
+
+async function panics(turns: number): Promise<string> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  const none: string[] = [];
+  return none[turns];
+}
+
+async function one(): Promise<number> {
+  await sleep(1);
+  return 1;
+}
+
+async function work(turns: number): Promise<number> {
+  const [n, t] = await Promise.all([one(), panics(turns)]);
+  return n + t.length;
+}
+
+async function main() {
+  let n = 0;
+  for (let i = 0; i < 400; i++) {
+    try {
+      await catchPanic(() => work(i % 20));
+    } catch (e) {
+      n++;
+    }
+  }
+  console.log(n);
+}

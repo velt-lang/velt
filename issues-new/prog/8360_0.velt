@@ -1,0 +1,11 @@
+class Box<T> {
+  constructor(readonly v: T) {}
+  get json(): string { return JSON.stringify(this.v); }
+}
+const a: any = new Box<number | string>(1);
+console.log(a.json); // 1
+
+class Base { id = 1; }
+class Sub extends Base { name = "s"; }
+const b: any = new Box<Base>(new Sub());
+console.log(b.json); // {"id":1,"name":"s"}

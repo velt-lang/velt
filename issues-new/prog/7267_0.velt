@@ -1,0 +1,16 @@
+class Bad extends Error {}
+class Worse extends Error {}
+type Fn = (n: number) => number;
+const f: Fn = (n) => {
+  if (n > 5) {
+    throw new Worse("worse");
+  }
+  if (n > 1) {
+    throw new Bad("bad");
+  }
+  return n;
+};
+async function later(n: number): Promise<number> {
+  return f(n);
+}
+await later(2).catch((e: unknown) => console.log(String(e)));

@@ -1,0 +1,2 @@
+8071c.velt:2:32: error: field `f` conflicts with the field inherited from `Quiet`
+exit 1

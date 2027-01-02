@@ -1,0 +1,4 @@
+   function f(): void {
+     throw Object.assign(new Error("x"), { code: 1 });
+   }
+   

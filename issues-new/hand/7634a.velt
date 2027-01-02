@@ -1,0 +1,3 @@
+interface Meta { name?: string; [key: string]: unknown }
+function f(m: Readonly<Meta>): unknown { return m.name; }
+console.log(f({ name: "a", x: 1 }));

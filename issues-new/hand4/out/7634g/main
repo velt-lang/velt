@@ -1,0 +1,3 @@
+200
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=900/900
+exit 0

@@ -1,0 +1,4 @@
+7147_1.velt:3:16: error: cannot find class `N` in this scope
+
+7147_1.velt:1:1: error: `main` function not found in the root module
+exit 1

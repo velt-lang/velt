@@ -1,0 +1,6 @@
+function bump<T extends { n: number }>(x: T): string {
+  x.n++;
+  return "w";
+}
+const p = { n: 1, get d() { return this.n * 2; } };
+console.log(bump(p), p.d);

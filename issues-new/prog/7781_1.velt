@@ -1,0 +1,6 @@
+const f: Record<string, number> = { a: 1 };
+Object.defineProperty(f, "k", { value: 5, writable: false, enumerable: false, configurable: false });
+function gone(r: Record<string, number>, k: string): string {
+  try { delete r[k]; return "deleted"; } catch (e) { return String(e); }
+}
+console.log(gone(f, "a"), gone(f, "k"));

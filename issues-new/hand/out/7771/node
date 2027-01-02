@@ -1,0 +1,23 @@
+node:internal/assert:17
+  throw new ERR_INTERNAL_ASSERTION(message);
+        ^
+
+Error [ERR_INTERNAL_ASSERTION]: Maximum call stack size exceeded
+This is caused by either a bug in Node.js or incorrect usage of Node.js internals.
+Please open an issue with this stack trace at https://github.com/nodejs/node/issues
+
+    at Function.fail (node:internal/assert:17:9)
+    at parseTypeScript (node:internal/modules/typescript:74:16)
+    at processTypeScriptCode (node:internal/modules/typescript:133:42)
+    at stripTypeScriptModuleTypes (node:internal/modules/typescript:163:10)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:660:29)
+    at #translate (node:internal/modules/esm/loader:559:20)
+    at afterLoad (node:internal/modules/esm/loader:612:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:617:12)
+    at #createModuleJob (node:internal/modules/esm/loader:640:36)
+    at #getJobFromResolveResult (node:internal/modules/esm/loader:353:34) {
+  code: 'ERR_INTERNAL_ASSERTION'
+}
+
+Node.js v22.24.0
+exit 1

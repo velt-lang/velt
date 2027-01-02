@@ -1,0 +1,24 @@
+const log: string[] = [];
+const xs = new Proxy([1, 2, 3] as any, {
+  get(target: any, key: any): any {
+    log.push(String(key));
+    return target[key];
+  },
+}) as number[];
+function at(a: number[], i: number): number {
+  return a[i];
+}
+console.log(at(xs, 1), log.join(" "));
+const written: string[] = [];
+const ys = new Proxy([3, 1, 2] as any, {
+  set(target: any, key: any, value: any): boolean {
+    written.push(String(key));
+    target[key] = value;
+    return true;
+  },
+}) as number[];
+function down(a: number[]): void {
+  a.sort((x, y) => y - x);
+}
+down(ys);
+console.log(written.join(" "));

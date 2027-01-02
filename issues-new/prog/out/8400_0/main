@@ -1,0 +1,3 @@
+8400_0.velt:6:16: error: mismatched types
+  = note: expected readonly (string | i64 | null)[], found [A, B]
+exit 1

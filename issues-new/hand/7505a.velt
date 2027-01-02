@@ -1,0 +1,4 @@
+const f = (n: number) => { if (n > 1) throw new Error("x"); return n; };
+type R = ReturnType<typeof f>;
+function g(r: R): R { return r; }
+console.log(g(f(1)));

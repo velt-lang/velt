@@ -1,0 +1,7 @@
+interface Part { list?: boolean | null }
+interface Row { a: string; c: Part }
+const raw: any = JSON.parse('[{"a":"x","c":{}},{"a":"y","c":{}}]');
+const c = raw as Row[];
+c[1].c.list = true;
+raw[0] = { a: "z", c: { list: true } };
+console.log(c[0].c.list); // Node: true

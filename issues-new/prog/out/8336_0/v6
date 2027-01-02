@@ -1,0 +1,5 @@
+8336_0.velt:13:14: error: cannot infer type parameter `S` of function `combineReducers`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+8336_0.velt:4:18: error: cannot cast `{  }` as `S`
+exit 1

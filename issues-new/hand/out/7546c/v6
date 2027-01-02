@@ -1,0 +1,2 @@
+7546c.velt:1:76: error: cannot cast `{ n: f64 }` as `{ n: f64; more?: string }`
+exit 1

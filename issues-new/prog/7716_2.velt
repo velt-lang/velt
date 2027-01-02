@@ -1,0 +1,3 @@
+class Bus { on: () => number = () => 0; n = 0; }
+const b = new Bus();
+b.on = () => b.n;

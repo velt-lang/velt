@@ -1,0 +1,4 @@
+8013.velt:1:28: error: cannot find module `velt/path/win32`
+  = note: tried `v6/velt-0.6.0-x86_64-unknown-linux-gnu/std/path/win32.velt`
+  = note: tried `v6/velt-0.6.0-x86_64-unknown-linux-gnu/std/path/win32/index.velt`
+exit 1

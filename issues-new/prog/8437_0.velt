@@ -1,0 +1,5 @@
+  const o: any = { b: 1, c: "two" };
+  const k = "c".slice(process.argv.length * 0);
+  delete o[k];
+  console.log(JSON.stringify(o));   // Node: {"b":1}
+  

@@ -1,0 +1,10 @@
+7116_0.velt:1:63: error: expected `;`, found `:`
+
+7116_0.velt:3:8: error: expected `;`, found `Bad`
+
+7116_0.velt:4:7: error: expected `;`, found `Bad`
+
+7116_0.velt:5:14: error: expected `(`, found `7`
+
+7116_0.velt:20:14: error: expected `(`, found `7`
+exit 1

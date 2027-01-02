@@ -1,0 +1,2 @@
+const f = (): unknown => decodeURIComponent("%");
+try { f(); console.log("no error"); } catch (e) { console.log("caught"); }

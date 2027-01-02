@@ -1,0 +1,4 @@
+interface Box { v: number }
+function w(x: Box, v: number): string { try { x.v = v; return "w"; } catch { return "TE"; } }
+const r: Readonly<Box> = Object.freeze({ v: 1 });
+console.log(w(r as Box, 2), r.v);   // Node: TE 1. Velt: w 2

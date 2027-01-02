@@ -1,0 +1,14 @@
+class L {
+  n: i64 = 0;
+}
+
+class A {
+  readonly m: Mutex<L> = new Mutex(new L());
+  readonly k: i64 = 3;
+}
+
+function f(a: shared<A>): i64 {
+  return a.k;
+}
+
+console.log(f(shared(new A())));

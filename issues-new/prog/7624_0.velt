@@ -1,0 +1,7 @@
+function both<E, A>(a: A, e: E[]): (E | A)[] {
+  return [a, ...e];
+}
+
+const none: never[] = [];
+const l: (string | undefined)[] = both("s" as string | undefined, none);
+console.log(l.length, l[0]);

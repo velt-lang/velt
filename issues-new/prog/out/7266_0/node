@@ -1,0 +1,18 @@
+prog/out/7266_0/p.mts:1
+function deep(n: number): Loader { return n === 0 ? start() : deep(n - 1); }  // start() calls setTimeout
+                                   ^
+
+RangeError: Maximum call stack size exceeded
+    at deep (prog/out/7266_0/p.mts:1:36)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+    at deep (prog/out/7266_0/p.mts:1:63)
+
+Node.js v22.24.0
+e

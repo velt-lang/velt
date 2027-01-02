@@ -1,0 +1,6 @@
+// small_out.velt
+import { hot, type Q } from "./hot";
+
+const q: Q = { x: 0.1, y: 0.2, z: 0.3, w: 0.9273618495495704 };
+const runs: ((n: i64, q: Q) => f64)[] = [hot];
+console.log(runs[0](10000000, q));

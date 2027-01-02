@@ -1,0 +1,5 @@
+import { InstanceRequest, Output } from "velt/generate";
+
+export function written(req: InstanceRequest, out: Output): void {
+  out.line(`return "<" + JSON.stringify(${req.params[0]}) + ">";`);
+}

@@ -1,0 +1,13 @@
+type F = (x: number) => number;
+const inc = (x: number): number => x + 1;
+const twice = (x: number): number => x * 2;
+const pipe = (f: F, g: F): F => (x) => g(f(x));
+const step: F = pipe(inc, twice);
+function run(): void {
+  let sum = 0;
+  for (let i = 0; i < 20000000; i++) {
+    sum += step(i % 7);
+  }
+  console.log(sum);
+}
+run();

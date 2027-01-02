@@ -1,0 +1,8 @@
+class A { x = 1; opt?: number; }
+const o = new A();
+const v = o as unknown as { x: number; opt?: number };
+v.opt = 4;
+v.x = 9;
+delete v.opt;
+console.log(v.opt, "opt" in v, Object.keys(v).join(), JSON.stringify(v));
+console.log(o.opt, o.x, "opt" in o, Object.keys(o).join(), JSON.stringify(o));

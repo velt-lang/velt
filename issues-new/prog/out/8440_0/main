@@ -1,0 +1,4 @@
+8440_0.velt:7:1: warning: this write is lost for the value of type `Opts` that the object was cast to: it is a copy
+  = note: a tuple, a number of another size or a function of other parameters is stored in another way, so the cast makes a new object, where Node keeps the one. Write to the one that is read, or cast the object to a type with the fields it has
+1 5 2
+exit 0

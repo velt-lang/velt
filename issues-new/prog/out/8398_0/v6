@@ -1,0 +1,6 @@
+8398_0.velt:4:33: error: mismatched types
+  = note: expected never, found null
+  = note: make the type nullable: `never | null`
+
+8398_0.velt:1:1: error: `main` function not found in the root module
+exit 1

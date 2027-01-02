@@ -1,0 +1,9 @@
+class Held {}
+struct Placed { readonly id: i32; readonly turn: i32; readonly held: Held | null; }
+type Here = Placed | string | i64 | f64 | boolean | null | undefined;
+type Kid = Here | Here[] | Kid[];
+function copyOf(kids: Kid): i64 { const inside: Kid[] = []; if (Array.isArray(kids)) { for (const c of kids) { inside.push(c); } } return inside.length; }
+function copyIndexed(kids: Kid): i64 { const inside: Kid[] = []; if (Array.isArray(kids)) { for (let i: i64 = 0; i < kids.length; i++) { inside.push(kids[i]); } } return inside.length; }
+function walkOf(kids: Kid): i64 { let n: i64 = 0; if (Array.isArray(kids)) { for (const c of kids) { n += 1; } } return n; }
+const one: Placed = { id: 1, turn: 1, held: null };
+const two: Kid = [one, one];

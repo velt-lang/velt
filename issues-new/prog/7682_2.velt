@@ -1,0 +1,7 @@
+  class A { constructor() { this.f(); } f(): void {} }
+  class B extends A {
+    all: Map<string, number> = new Map<string, number>();
+    override f(): void { console.log(this.all?.size); }
+  }
+  new B();
+  

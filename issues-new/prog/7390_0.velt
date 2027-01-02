@@ -1,0 +1,12 @@
+import { seen, bump } from "./state";
+export class Box {
+  xs: number[] = [1, 2, 3];
+  s: string = "s";
+  next: Box | null = null;
+  f: (k: number) => number = (k) => k;
+  n: number = 0;
+  constructor(n: number) { this.n = n; this.xs = [n, n + 1]; }
+  reset(): void { this.n += 0; const o = this; o.xs = o.xs.slice(1); o.xs.push(5); }
+  touch(k: number): void { this.n += 0; seen(this, k); }
+  sum(): number { this.n += 0; let t = 0; for (const x of this.xs) t += x; return t; }
+}

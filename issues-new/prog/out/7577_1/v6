@@ -1,0 +1,7 @@
+7577_1.velt:2:1: error: cannot find `lock` in this scope
+
+7577_1.velt:2:12: error: type annotations needed for parameter `d`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+7577_1.velt:3:17: error: cannot find class `Ring` in this scope
+exit 1

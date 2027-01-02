@@ -1,0 +1,4 @@
+class H { l: i32[] = []; t: [i32, string] = [1, "a"]; }
+const h = new H(); const w: any = h; w.l = [2.5];
+function t(n: string, f: () => unknown): void { try { console.log(n, f()); } catch (e) { console.log(n, "caught"); } }
+t("json", () => JSON.stringify(h.l)); t("log", () => { console.log(h.l); return 1; }); t("join", () => h.l.join()); t("map", () => h.l.map((x) => x + 1).length); t("indexOf", () => h.l.indexOf(1));

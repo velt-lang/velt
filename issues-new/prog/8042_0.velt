@@ -1,0 +1,4 @@
+const a: any = { n: 1, m(): number { return this.n; } };
+const b: any = { n: 2, sub(): number { return -this.n; } };
+const f = b.sub;
+console.log(f.call(a));

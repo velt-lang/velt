@@ -1,0 +1,8 @@
+function main() {
+  const m = new Mutex<number>(1);
+  const p: any = performance;
+  m.with((v) => {
+    p.clearMarks();
+  });
+}
+main();

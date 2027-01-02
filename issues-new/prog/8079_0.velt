@@ -1,0 +1,20 @@
+interface Labelled { label?: string }
+
+function label(v: any, text: string): string {
+  const seen = v as Labelled;
+  const before = seen.label ?? "none";
+  seen.label = text;
+  return `${before} ${seen.label}`;
+}
+
+class Own { n = 1; }
+const own = new Own();
+console.log("own", label(own, "a"), label(own, "b"));
+const event = new Event("x");
+console.log("event", label(event, "a"), label(event, "b"));
+const map = new Map<string, number>();
+console.log("map", label(map, "a"), label(map, "b"));
+const url = new URL("http://a.b/");
+console.log("url", label(url, "a"), label(url, "b"));
+const blob = new Blob(["a"]);
+console.log("blob", label(blob, "a"), label(blob, "b"));

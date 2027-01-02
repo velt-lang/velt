@@ -1,0 +1,4 @@
+const s = new Set<number>();
+const inst = installOnWorkers(() => s.size);
+s.add(1);
+console.log(await inst.spawnOn(1, async (f) => f()), s.size); // 0 1

@@ -1,0 +1,9 @@
+type Door = { door: "open"; n: number } | { door: "shut"; n: number };
+  const made = { wide: false, n: 4, get door(): "open" | "shut" { return this.wide ? "open" : "shut"; } };
+  const p: any = new Proxy(made as any, { get: (t: any, k: any) => t[k] });
+  const d = p as Door;
+  console.log(d.door);
+  made.wide = true;
+  console.log(d.door);
+  // Node: shut, open   Velt: shut, shut
+  

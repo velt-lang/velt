@@ -1,0 +1,13 @@
+type F = () => number;
+
+function one(): number {
+  const ps: Promise<F>[] = [];
+  ps.push(Promise.resolve(() => ps.length));
+  return ps.length;
+}
+
+function two(): number {
+  const ps: Promise<number>[] = [];
+  ps.push(Promise.resolve(1).then((n) => n + ps.length));
+  return ps.length;
+}

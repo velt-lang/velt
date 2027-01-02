@@ -1,0 +1,2 @@
+7786_0.velt:3:18: error: `performance` can only be used in a call like `console.log(...)`
+exit 1

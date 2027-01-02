@@ -1,0 +1,2 @@
+7781_1.velt:2:31: error: `Object.defineProperty` of a data property on a record needs `enumerable`, `writable` and `configurable` all `true` (a record's entries have them); other attributes are not supported yet
+exit 1

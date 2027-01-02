@@ -1,0 +1,5 @@
+7048d.velt:1:18: error: `Object.groupBy` is not supported yet
+
+7048d.velt:1:38: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

@@ -1,0 +1,2 @@
+async function num(n: number): Promise<number> { await null; return n; }
+console.log(await spawn(num(1) as Promise<unknown>));

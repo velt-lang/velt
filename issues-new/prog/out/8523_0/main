@@ -1,0 +1,9 @@
+8523_0.velt:7:5: error: cannot iterate over a value of type `Kid`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+8523_0.velt:15:5: error: no field `length` on type `Kid`
+  = note: `Kid` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+8523_0.velt:15:5: error: no method named `￿Symbol(arrayEntryAt)` found for type `Kid`
+  = note: `Kid` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

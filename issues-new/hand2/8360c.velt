@@ -1,0 +1,3 @@
+class Box<T> { constructor(readonly v: T) {} json(): string { return JSON.stringify(this.v); } }
+const a: any = new Box<{ a: number | null }>({ a: 1 }); console.log(a.json());
+const b: any = new Box<number[]>([1]); console.log(b.json());

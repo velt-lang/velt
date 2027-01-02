@@ -1,0 +1,4 @@
+7342_1.velt:1:11: error: cannot find `view` in this scope
+
+7342_1.velt:1:20: error: cannot find class `C` in this scope
+exit 1

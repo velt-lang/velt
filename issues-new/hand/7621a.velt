@@ -1,0 +1,7 @@
+type Door = { door: "open"; n: number } | { door: "shut"; n: number };
+  const made = { bad: false, n: 4, get door(): "open" | "shut" { if (this.bad) throw new Error("no door"); return "open"; } };
+  const d = (made as any) as Door;
+  made.bad = true;
+  try { console.log(d.door); } catch (e) { console.log((e as Error).message); }
+  // Node: no door   Velt: open
+  

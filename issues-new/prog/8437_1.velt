@@ -1,0 +1,4 @@
+  let o: any = {};
+  for (const k of ["toString", "constructor"]) o[k] = 1;
+  console.log(JSON.stringify(o));   // Node: {"toString":1,"constructor":1}
+  

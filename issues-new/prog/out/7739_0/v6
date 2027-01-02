@@ -1,0 +1,4 @@
+7739_0.velt:3:17: error: cannot use `m` here: this call may modify it through another argument
+  --> 7739_0.velt:3:3: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

@@ -1,0 +1,6 @@
+8545_0.velt:1:9: error: expected `function`, found `class`
+
+8545_0.velt:2:3: error: constructor overloads are not supported yet: write one constructor whose parameters take every form (`a: string | number`)
+
+8545_0.velt:4:3: error: function implementation is missing or not immediately following the declaration of `draw`
+exit 1

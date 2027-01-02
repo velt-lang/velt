@@ -1,0 +1,9 @@
+import { renderToStringSync } from "velt/jsx";
+
+interface At {
+  id: string;
+}
+const px = new Proxy({ q: 1 }, {});
+console.log(px.q);
+const at = { id: "a", title: "t" } as any as At;
+console.log(renderToStringSync(<p {...at}>x</p>)); // <p id="a">x</p>

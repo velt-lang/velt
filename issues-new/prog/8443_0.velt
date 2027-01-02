@@ -1,0 +1,13 @@
+class Box {
+  name = "b";
+  run(): string { return "run " + this.name; }
+  get value(): () => string { return this.run; }
+  get other(): any { return this.run; }
+}
+type Slot = { other: any };
+function slot(v: any): Slot { return { other: v }; }
+
+const a: any = slot(new Box().value);
+for (const key of ["other"]) {
+  console.log(a[key]?.());
+}

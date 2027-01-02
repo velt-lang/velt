@@ -1,0 +1,5 @@
+import { mark } from "./lib";
+class P { x: number = 1; }
+globalThis.counter = "text";
+const s: string = globalThis.counter;
+console.log(s, new P().x);

@@ -1,0 +1,10 @@
+type P = { a: number; s: string };
+const isP = (x: unknown): x is P => typeof x === "object" && x !== null && "a" in x;
+function sum(x: unknown): number {
+  let t = 0;
+  if (isP(x)) {
+    for (let i = 0; i < 100000; i++) t += x.a;
+  }
+  return t;
+}
+console.log(sum({ a: 2, s: "k" }));

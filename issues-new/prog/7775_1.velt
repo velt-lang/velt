@@ -1,0 +1,129 @@
+// A function whose common way is a test and a return, with a long rest that needs many registers.
+class Shape {
+  drawn: boolean = false;
+  x: number = 1.5;
+  y: number = 2.5;
+}
+
+class Table {
+  slots: i32[] = [];
+  marks: string[] = [];
+  a: number[] = [];
+  b: number[] = [];
+
+  slotOf(shape: Shape, row: i32, seen: i32): i32 {
+    const slot = this.slots[row];
+    if (!shape.drawn) {
+      return slot;
+    }
+    const a0 = this.a[row] * shape.x;
+    const b0 = this.b[row] * shape.y;
+    const c0 = this.a[slot] + shape.x;
+    const d0 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a0}`);
+    this.a[row] = a0 + b0 * c0;
+    this.marks.push(`${slot}:${b0}`);
+    this.b[row] = c0 + d0 * a0;
+    this.marks.push(`${seen}:${c0}`);
+    this.a[slot] = d0 + a0 * b0;
+    this.marks.push(`${row + slot}:${d0}`);
+    this.b[slot] = a0 + b0 + c0 + d0;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    const a1 = this.a[row] * shape.x;
+    const b1 = this.b[row] * shape.y;
+    const c1 = this.a[slot] + shape.x;
+    const d1 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a1}`);
+    this.a[row] = a1 + b1 * c1;
+    this.marks.push(`${slot}:${b1}`);
+    this.b[row] = c1 + d1 * a1;
+    this.marks.push(`${seen}:${c1}`);
+    this.a[slot] = d1 + a1 * b1;
+    this.marks.push(`${row + slot}:${d1}`);
+    this.b[slot] = a1 + b1 + c1 + d1;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    const a2 = this.a[row] * shape.x;
+    const b2 = this.b[row] * shape.y;
+    const c2 = this.a[slot] + shape.x;
+    const d2 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a2}`);
+    this.a[row] = a2 + b2 * c2;
+    this.marks.push(`${slot}:${b2}`);
+    this.b[row] = c2 + d2 * a2;
+    this.marks.push(`${seen}:${c2}`);
+    this.a[slot] = d2 + a2 * b2;
+    this.marks.push(`${row + slot}:${d2}`);
+    this.b[slot] = a2 + b2 + c2 + d2;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    const a3 = this.a[row] * shape.x;
+    const b3 = this.b[row] * shape.y;
+    const c3 = this.a[slot] + shape.x;
+    const d3 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a3}`);
+    this.a[row] = a3 + b3 * c3;
+    this.marks.push(`${slot}:${b3}`);
+    this.b[row] = c3 + d3 * a3;
+    this.marks.push(`${seen}:${c3}`);
+    this.a[slot] = d3 + a3 * b3;
+    this.marks.push(`${row + slot}:${d3}`);
+    this.b[slot] = a3 + b3 + c3 + d3;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    const a4 = this.a[row] * shape.x;
+    const b4 = this.b[row] * shape.y;
+    const c4 = this.a[slot] + shape.x;
+    const d4 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a4}`);
+    this.a[row] = a4 + b4 * c4;
+    this.marks.push(`${slot}:${b4}`);
+    this.b[row] = c4 + d4 * a4;
+    this.marks.push(`${seen}:${c4}`);
+    this.a[slot] = d4 + a4 * b4;
+    this.marks.push(`${row + slot}:${d4}`);
+    this.b[slot] = a4 + b4 + c4 + d4;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    const a5 = this.a[row] * shape.x;
+    const b5 = this.b[row] * shape.y;
+    const c5 = this.a[slot] + shape.x;
+    const d5 = this.b[slot] + shape.y;
+    this.marks.push(`${row}:${a5}`);
+    this.a[row] = a5 + b5 * c5;
+    this.marks.push(`${slot}:${b5}`);
+    this.b[row] = c5 + d5 * a5;
+    this.marks.push(`${seen}:${c5}`);
+    this.a[slot] = d5 + a5 * b5;
+    this.marks.push(`${row + slot}:${d5}`);
+    this.b[slot] = a5 + b5 + c5 + d5;
+    if (this.marks.length > 100) {
+      this.marks = [];
+    }
+    return a0+a1+a2+a3+a4+a5 > d0+d1+d2+d3+d4+d5 ? slot : row;
+  }
+}
+
+const table = new Table();
+const shapes: Shape[] = [];
+for (let i = 0; i < 1000; i++) {
+  table.slots.push(i as i32);
+  table.a.push(1);
+  table.b.push(1);
+  shapes.push(new Shape());
+}
+shapes[7].drawn = process.argv.length > 3;
+const rounds = Number(process.argv[2] ?? "100000");
+let sum = table.slotOf(shapes[7], 7, 1) + table.slotOf(shapes[8], 8, 1);
+for (let r = 0; r < rounds; r++) {
+  for (let i = 0; i < 1000; i++) {
+    sum += table.slotOf(shapes[i], i as i32, r as i32);
+  }
+}
+console.log(sum);

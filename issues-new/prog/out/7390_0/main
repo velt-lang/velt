@@ -1,0 +1,8 @@
+7390_0.velt:1:28: error: cannot find module `./state`
+  = note: tried `state.velt`
+  = note: tried `state.ts`
+  = note: tried `state.tsx`
+  = note: tried `state/index.velt`
+  = note: tried `state/index.ts`
+  = note: tried `state/index.tsx`
+exit 1

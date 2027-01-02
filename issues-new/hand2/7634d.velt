@@ -1,0 +1,3 @@
+interface Meta { name?: string; [key: string]: unknown }
+function main() { const m = new Mutex<Meta[]>([]); const x: Meta = { name: "a" }; m.with((v) => { v.push(x); }); x.name = "b"; console.log(m.with((v) => v[0].name)); }
+main();

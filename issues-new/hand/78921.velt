@@ -1,0 +1,9 @@
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+function f(first: any): void { // or: first: string | number
+  const b: any = { kind: first, n: 1 };
+  const s = b as State;
+  b.kind = "off";
+  console.log(told(s));
+}
+f("on");

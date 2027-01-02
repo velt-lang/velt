@@ -1,0 +1,17 @@
+class Item { constructor(public name: string) {} }
+class List {
+  items: Item[] = [new Item("a"), new Item("b")];
+  seen(i: Item): void {}
+  names(): string {
+    let out = "";
+    for (const i of this.items) { this.seen(i); out += i.name; }
+    return out;
+  }
+}
+class Counted extends List {
+  last: Item | null = null;
+  n = 0;
+  override seen(i: Item): void { this.n++; this.last = i; }
+}
+const c = new Counted();
+console.log(c.names(), c.n, c.last?.name);

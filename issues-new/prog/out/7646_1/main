@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a Cell<number> (it is an object) at 7646_1.velt:4:10
+exit 1

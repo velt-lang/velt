@@ -1,0 +1,5 @@
+const source: any = { v: 1, k: 0 };
+const w: { v: number | string; k: number } = source;
+for (let i = 0; i < 300000; i++) { w.v = i; w.k = w.k + 1; }
+w.v = "end";
+console.log(source.v, source.k);

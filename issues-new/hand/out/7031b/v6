@@ -1,0 +1,4 @@
+7031b.velt:1:29: error: cannot find type `RegExpExecArray` in this scope
+
+7031b.velt:3:11: error: type `PromiseSettledResult` takes 2 type argument(s) but 1 were supplied
+exit 1

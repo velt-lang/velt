@@ -1,0 +1,3 @@
+caught TypeError: reading 'toString' through `any` is not supported for this value yet (#924)
+caught a value without a text
+exit 0

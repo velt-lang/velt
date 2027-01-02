@@ -1,0 +1,1 @@
+error: the value of property `get` is a function not written in the literal, and a method named `get` may use `this`, so it is not supported yet

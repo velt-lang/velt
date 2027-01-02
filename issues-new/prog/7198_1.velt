@@ -1,0 +1,3 @@
+$ velt run ask.velt
+"const face = \"a\";\nface." 25 items
+"const face = \"a\";\nconsole.log(face);\nface." 0 items

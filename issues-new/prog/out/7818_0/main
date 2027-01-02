@@ -1,0 +1,3 @@
+7818_0.velt:2:84: error: `an indexed access type` takes the field names as a string literal type; found `T0`
+  = note: write them like `"id" | "email"`
+exit 1

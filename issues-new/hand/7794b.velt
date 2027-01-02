@@ -1,0 +1,2 @@
+const t = new EventTarget(); let n = 0; const peer: any = t;
+peer.addEventListener("a", (e: Event): void => { n++; }); t.dispatchEvent(new Event("a")); console.log(n);

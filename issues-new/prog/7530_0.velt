@@ -1,0 +1,5 @@
+function tag(): void {}
+const f: any = tag;
+f.k = 1;
+const r: Record<string, number> = f;
+console.log(JSON.stringify({ r }), JSON.stringify([r]), JSON.stringify(r));

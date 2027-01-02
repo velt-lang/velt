@@ -1,0 +1,13 @@
+interface Counted { n: number; s: string; go(): void }
+class Item implements Counted { n = 1; s = "x"; go(): void {} }
+type View = { n: number; s: string };
+function main() {
+  const item = new Item();
+  const held: Counted = item;
+  const view = (held as any) as View;
+  item.n = 5;
+  console.log(view.n);
+  view.n = 7;
+  console.log(item.n);
+}
+const o: any = { z: 1 }; console.log(o.z); main();

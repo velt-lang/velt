@@ -1,0 +1,4 @@
+class Bus { on: (() => void) | null = null; xs: string[] = ["a"]; n = 0; }
+class Box<T> { constructor(public v: T) {} } class H { b: Box<() => void> | null = null; n = 0; }
+function turn(i: number): number { const b = new Bus(); b.n = i; b.on = () => { b.n++; }; b.on(); const h = new H(); h.b = new Box<() => void>(() => { h.n++; }); h.b.v(); return b.n + h.n; }
+let t = 0; for (let i = 0; i < 3000; i++) t += turn(i); console.log(t);

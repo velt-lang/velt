@@ -1,0 +1,4 @@
+7197_0.velt:1:10: error: module `velt/task` has no member `installOnWorkers`
+
+7197_0.velt:9:11: error: cannot find `installOnWorkers` in this scope
+exit 1

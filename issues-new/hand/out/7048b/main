@@ -1,0 +1,4 @@
+7048b.velt:1:9: error: no function `time` in `console`
+
+7048b.velt:1:28: error: no function `timeEnd` in `console`
+exit 1

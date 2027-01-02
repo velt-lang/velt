@@ -1,0 +1,23 @@
+8336_0.velt:2:67: error: `Error` has no field `[ERROR_CAUSE_KIND]` (in an indexed access type)
+  --> 8336_0.velt:13:14: `combineReducers` is instantiated here
+  = note: in `combineReducers` at this instantiation: `S = Error`
+
+8336_0.velt:2:67: error: `Error` has no field `[ERROR_MESSAGE]` (in an indexed access type)
+  --> 8336_0.velt:13:14: `combineReducers` is instantiated here
+  = note: in `combineReducers` at this instantiation: `S = Error`
+
+8336_0.velt:2:67: error: `Error` has no field `[ERROR_NAME]` (in an indexed access type)
+  --> 8336_0.velt:13:14: `combineReducers` is instantiated here
+  = note: in `combineReducers` at this instantiation: `S = Error`
+
+8336_0.velt:2:67: error: `Error` has no field `toString` (in an indexed access type)
+  --> 8336_0.velt:13:14: `combineReducers` is instantiated here
+  = note: in `combineReducers` at this instantiation: `S = Error`
+
+8336_0.velt:13:30: error: mismatched types
+  = note: expected { message: (string, string) => string; "[ERROR_CAUSE_KIND]": (_, string) => _; "[ERROR_MESSAGE]": (_, string) => _; "[ERROR_NAME]": (_, string) => _; cause: (unknown, string) => unknown; name: (string, string) => string; stack: (string | undefined, string) => string | undefined; toString: (_, string) => _ }, found { count: (f64, string) => f64; name: (string, string) => string }
+
+8336_0.velt:14:16: error: expected an instance of class `Error`, found an object literal
+  = note: create it with `new Error(...)`
+
+8336_0.velt:15:15: error: no field `co

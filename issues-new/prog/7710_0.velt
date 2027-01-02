@@ -1,0 +1,11 @@
+import { serve } from "http-server";
+class Box { n = 0; }
+class Fail extends Error { box: Box; constructor(box: Box) { super("fail"); this.box = box; } }
+async function load(b: Box): Promise<void> { throw new Fail(b); }
+function changes(e: unknown): void { if (e instanceof Fail) { e.box.n += 1; } }
+
+const b = new Box();
+await serve({ port: 0 }, async (): Promise<Response> => {
+  try { await load(b); } catch (e) { changes(e); }   // accepted, b.n stays 0; Node: 1 for each request
+  return new Response("ok");
+});

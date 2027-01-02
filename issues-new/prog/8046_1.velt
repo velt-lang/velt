@@ -1,0 +1,6 @@
+const d: any = { get then(): any { throw new RangeError("no then"); } };
+try {
+  await d;
+} catch (e) {
+  console.log("caught", String(e));
+}

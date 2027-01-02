@@ -1,0 +1,3 @@
+7595_0.velt:4:12: error: `KeyWalk<string, shared<Mutex<Topic>>>` is read here without its lock (printed, formatted or converted to `any` through a type parameter)
+  = note: a value holding a lock is read only under it (`with`): pass what a callback returns instead
+exit 1

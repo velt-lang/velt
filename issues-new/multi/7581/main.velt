@@ -1,0 +1,15 @@
+import { written } from "./written";
+
+interface Shown {
+  show(): string;
+}
+class Of<T> implements Shown {
+  constructor(private value: T) {}
+  show(): string {
+    return written<T>(this.value);
+  }
+}
+const all: Shown[] = [new Of({ a: 1, b: ["x", null] }), new Of([1.5, 2]), new Of("é")];
+for (const s of all) {
+  console.log(s.show());
+}

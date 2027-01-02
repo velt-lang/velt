@@ -1,0 +1,16 @@
+type Job = (n: number) => Promise<number>;
+function later(f: () => number): Job {
+  return async (n) => f() + n;
+}
+function begun(f: () => number): Promise<number> {
+  return later(f)(1);
+}
+async function other(): Promise<number> {   // never called
+  return await spawn(later(() => 1)(1));
+}
+async function main() {
+  const v = { n: 1 };
+  await spawn(begun(() => ++v.n));
+  console.log(v.n);   // Node: 2; Velt: 1, debug and --release
+}
+main();

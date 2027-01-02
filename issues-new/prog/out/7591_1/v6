@@ -1,0 +1,6 @@
+7591_1.velt:2:27: error: cannot find type `Mod` in this scope
+
+7591_1.velt:3:18: error: cannot find type `Mod` in this scope
+
+7591_1.velt:7:28: error: cannot find `as2` in this scope
+exit 1

@@ -1,0 +1,9 @@
+const o: any = { v: 1, at: [1, 2] };
+const x = o as { v: number; at: [number, number] };
+x.v = 4;
+console.log(o.v);   // Node: 4, Velt: 1
+
+const p: any = { v: 1, size: "auto" };
+const y = p as { v: number; size: number | "auto" };
+y.v = 4;
+console.log(p.v);   // Node: 4, Velt: 1

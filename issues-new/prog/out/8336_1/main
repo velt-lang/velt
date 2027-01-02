@@ -1,0 +1,27 @@
+8336_1.velt:1:38: error: `Error` has no field `[ERROR_CAUSE_KIND]` (in an indexed access type)
+  --> 8336_1.velt:2:1: `a` is instantiated here
+  = note: in `a` at this instantiation: `Z = Error`
+
+8336_1.velt:5:42: error: `Error` has no field `[ERROR_CAUSE_KIND]` (in an indexed access type)
+  --> 8336_1.velt:6:1: `b` is instantiated here
+  = note: in `b` at this instantiation: `Z = Error`
+
+8336_1.velt:5:42: error: `Error` has no field `[ERROR_MESSAGE]` (in an indexed access type)
+  --> 8336_1.velt:6:1: `b` is instantiated here
+  = note: in `b` at this instantiation: `Z = Error`
+
+8336_1.velt:5:42: error: `Error` has no field `[ERROR_NAME]` (in an indexed access type)
+  --> 8336_1.velt:6:1: `b` is instantiated here
+  = note: in `b` at this instantiation: `Z = Error`
+
+8336_1.velt:5:42: error: `Error` has no field `toString` (in an indexed access type)
+  --> 8336_1.velt:6:1: `b` is instantiated here
+  = note: in `b` at this instantiation: `Z = Error`
+
+8336_1.velt:6:3: error: mismatched types
+  = note: expected { message: { value: string }; "[ERROR_CAUSE_KIND]": { value: _ }; "[ERROR_MESSAGE]": { value: _ }; "[ERROR_NAME]": { value: _ }; cause: { value: unknown }; name: { value: string }; stack: { value: string | undefined }; toString: { value: _ } }, found { k: { value: f64 }; l: { value: string } }
+
+8336_1.velt:9:1: error: cannot infer type parameter `Z` of function `c`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+8336_1.velt:11:1: error: can

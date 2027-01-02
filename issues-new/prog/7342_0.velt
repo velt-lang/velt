@@ -1,0 +1,15 @@
+class C {
+  n = 1;
+  get tag(): string {
+    return "g" + this.n;
+  }
+}
+
+function view<T extends object>(value: T): { n: number; tag?: string } {
+  return value as { n: number; tag?: string };
+}
+
+const c = new C();
+const v = view(c);
+Object.freeze(v);
+console.log(Object.isFrozen(v), Object.isFrozen(c), v.tag);

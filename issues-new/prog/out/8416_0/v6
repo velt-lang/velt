@@ -1,0 +1,8 @@
+8416_0.velt:10:18: error: cannot use `made` (`Model<false | true>`) as `Model<boolean>`
+  = note: TypeScript allows this, but other code still sees `made` as `Model<false | true>`: storing a `boolean` that is not a `false | true` into it through the `Model<boolean>` would break that
+  = note: create a new `Model<boolean>` from its fields instead
+
+8416_0.velt:13:26: error: cannot use `list` (`(false | true)[]`) as `boolean[]`
+  = note: TypeScript allows this, but other code still sees `list` as `(false | true)[]`: storing a `boolean` that is not a `false | true` into it through the `boolean[]` would break that
+  = note: convert a copy instead: `[...list]` or `list.map((x): boolean => x)` (a new `boolean[]`)
+exit 1

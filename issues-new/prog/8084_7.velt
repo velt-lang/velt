@@ -1,0 +1,7 @@
+type W = { id: number; note: string };
+const objects: W[] = [{ id: 1, note: "a" }];
+const rows = objects as any as { id: number }[];
+const row = rows[0]!;
+objects[0]!.id = 7;
+console.log(row.id);               // Node: 7, Velt: 1
+console.log(rows[0] === rows[0]);  // Node: true, Velt: false

@@ -1,0 +1,2 @@
+const v = view(new C());
+console.log(JSON.stringify(v), v.tag);

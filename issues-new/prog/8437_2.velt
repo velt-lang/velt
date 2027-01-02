@@ -1,0 +1,7 @@
+  function fill(t: any): void {
+    t.a = 1;
+  }
+  const o: any = { b: 1 };
+  fill(o);
+  console.log(JSON.stringify(o));   // Node: {"b":1,"a":1}
+  

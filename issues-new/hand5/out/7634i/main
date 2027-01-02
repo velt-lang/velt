@@ -1,0 +1,3 @@
+7634i.velt:1:77: error: `structuredClone` cannot copy a value of type `unknown` (inside `Record<string, unknown>`)
+  = note: what it holds is known only at run time, and JS throws a `DataCloneError` for some values (a function, a promise) and copies a class instance as a plain object; give it a type that says what it holds
+exit 1

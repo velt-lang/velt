@@ -1,0 +1,11 @@
+class Air {
+  n = 1;
+}
+type Opts = { size: number; air?: Air };
+const raw: any = { size: 1, air: new Air() };
+const o: Opts = raw;
+raw.size = 5;
+const seen = o.size;
+o.size = 7;
+o.air!.n = 2;
+console.log(seen, raw.size, raw.air.n);

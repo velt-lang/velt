@@ -1,0 +1,3 @@
+declare class Ext { x: number; }
+function f(e: Ext | null): number { return e ? e.x : 0; }
+console.log(f(null));

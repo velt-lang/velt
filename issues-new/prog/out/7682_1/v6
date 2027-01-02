@@ -1,0 +1,4 @@
+v6/velt-0.6.0-x86_64-unknown-linux-gnu/std/prelude/map.velt:98:3: error: method `set` has a different signature than required by `Named`
+
+7682_1.velt:1:1: error: `main` function not found in the root module
+exit 1

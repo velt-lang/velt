@@ -1,0 +1,22 @@
+function same(a: any, b: any): bool {
+  return a === b;
+}
+
+function alike(a: string, b: string): bool {
+  return a === b;
+}
+
+async function main(): Promise<void> {
+  const text = "some words ".repeat(400000);
+  const twin = "some words ".repeat(400000);
+  for (const [name, b] of [["itself", text], ["a twin", twin]]) {
+    for (const how of ["any", "string"]) {
+      const start = performance.now();
+      let n = 0;
+      for (let i = 0; i < 200; i++) {
+        n += (how === "any" ? same(text, b) : alike(text, b)) ? 1 : 0;
+      }
+      console.log(`${name}, as ${how}: ${((performance.now() - start) / 200.0).toFixed(4)} ms, ${n}`);
+    }
+  }
+}

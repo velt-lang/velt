@@ -1,0 +1,2 @@
+Uncaught TypeError: cannot delete 'opt' of this object: its type always has the property. Assign `undefined` to it where its type allows that, or keep such properties in a `Record` at 7596_0.velt:6:1
+exit 1

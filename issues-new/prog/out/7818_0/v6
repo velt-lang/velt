@@ -1,0 +1,9 @@
+7818_0.velt:2:84: error: `an indexed access type` takes the field names as a string literal type; found `T0`
+  = note: write them like `"id" | "email"`
+
+7818_0.velt:5:51: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor
+
+7818_0.velt:6:53: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor
+exit 1

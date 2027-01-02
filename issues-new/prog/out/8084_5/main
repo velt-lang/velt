@@ -1,0 +1,5 @@
+8084_5.velt:3:1: warning: this write is lost for the object that was cast: the value of type `{ v: f64; at: [f64, f64] }` is a copy of it
+  = note: a tuple, a number of another size or a function of other parameters is stored in another way, so the cast makes a new object, where Node keeps the one. Write to the one that is read, or cast the object to a type with the fields it has
+1
+4
+exit 0

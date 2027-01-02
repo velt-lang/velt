@@ -1,0 +1,10 @@
+type D = { y: number };
+function mk<T extends object>(x: T, h: ProxyHandler<T>): T { return new Proxy(x, h); }
+const v: any = JSON.parse('{"y":1,"s":5}');
+const p: any = mk(v, {
+  get(t: D, k: string | symbol): unknown {
+    console.log({ ...t }); // Node: { y: 1, s: 5 }   Velt: { y: 1 }
+    return Reflect.get(t, k);
+  },
+});
+p.y;

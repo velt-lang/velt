@@ -1,0 +1,16 @@
+type P = [number, number];
+const j: any = [1, 2];
+const q = j as P;
+q[0] = 5;
+function step(ps: P[], k: number): number {
+  let s = 0;
+  for (const p of ps) { p[0] = p[0] + k; p[1] = p[1] * 0.5 + p[0]; s += p[0] - p[1]; }
+  return s;
+}
+function mk(n: number): P[] { const out: P[] = []; for (let i = 0; i < n; i++) out.push([i, i + 1]); return out; }
+const ps = mk(1000);
+let t = 0;
+for (let r = 0; r < 20000; r++) t += step(ps, r % 3);
+for (let r = 0; r < 2000; r++) t += mk(1000)[r % 1000][1];
+console.log(t);
+console.log(j[0], q[1]);

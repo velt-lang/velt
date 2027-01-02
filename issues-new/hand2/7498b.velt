@@ -1,0 +1,1 @@
+const r: Record<string, unknown> = Object.freeze({ a: 1 as unknown }); console.log(Object.isFrozen(r));

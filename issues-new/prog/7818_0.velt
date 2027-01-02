@@ -1,0 +1,7 @@
+type C = { request: string; url: string };
+function member<K extends keyof C>(o: Partial<C>, key: K, receiver: Partial<C>): C[K] | undefined {
+  return Reflect.get(o, key, receiver);
+}
+const outer: Partial<C> = { request: "outer", get url() { return "u:" + this.request; } };
+const nested: Partial<C> = { request: "nested", get url() { return member(outer, "url", this); } };
+console.log(nested.url);

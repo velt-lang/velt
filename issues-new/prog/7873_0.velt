@@ -1,0 +1,11 @@
+class Base { n: number = 1; }
+class Derived extends Base { m: number = 2; }
+interface Box<T> { or<U>(u: U): T | U; }
+function box<T>(x: T): Box<T> {
+  return { or(u) { return x ?? u; } };
+}
+const x = new Derived();
+const b: Box<any> = box(x) as Box<Derived>;
+const y: any = b.or(new Base());
+console.log(y === x, y instanceof Derived, y.n, y.m);
+// type Marker = Base | Derived;

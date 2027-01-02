@@ -1,0 +1,12 @@
+8336_1.velt:2:1: error: cannot infer type parameter `Z` of function `a`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+8336_1.velt:6:1: error: cannot infer type parameter `Z` of function `b`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+8336_1.velt:9:1: error: cannot infer type parameter `Z` of function `c`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+8336_1.velt:11:1: error: cannot infer type parameter `Z` of function `d`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

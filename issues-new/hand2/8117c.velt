@@ -1,0 +1,9 @@
+import { Channel, channel } from "velt/sync";
+type J = { job: () => void };
+async function main(): Promise<void> {
+  let n = 0; const out: Channel<J> = channel(4);
+  async function fan<U extends () => void>(x: U): Promise<void> { await out.send({ job: x }); }
+  const t = spawn((async (c: Channel<J>) => { const g = await c.receive(); if (g != null) g.job(); })(out));
+  await fan(() => { n += 1; }); await t; console.log(n);
+}
+await main();

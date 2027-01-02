@@ -1,0 +1,8 @@
+type User = { name: string; n: number };
+const raw: any = JSON.parse('{"name":"a","n":1}');
+const user = raw as User;
+function set(k: string, v: unknown): void {
+  raw[k] = v;
+}
+set("name", "b");
+console.log(user.name, raw.name); // Node: b b, Velt: a b

@@ -1,0 +1,10 @@
+type H = (n: number) => number;
+const g: unknown = (n: string) => n.length;
+const f = g as H;
+try {
+  console.log(f(1));
+} catch (e) {
+  console.log("caught", e instanceof TypeError);
+}
+console.log("on");
+// Velt: panic: TypeError: the value is not a string (it is a number)

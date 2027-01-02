@@ -1,0 +1,16 @@
+7390_1.velt:1:21: error: cannot find module `./lib`
+  = note: tried `lib.velt`
+  = note: tried `lib.ts`
+  = note: tried `lib.tsx`
+  = note: tried `lib/index.velt`
+  = note: tried `lib/index.ts`
+  = note: tried `lib/index.tsx`
+
+7390_1.velt:2:29: error: cannot find module `./state`
+  = note: tried `state.velt`
+  = note: tried `state.ts`
+  = note: tried `state.tsx`
+  = note: tried `state/index.velt`
+  = note: tried `state/index.ts`
+  = note: tried `state/index.tsx`
+exit 1

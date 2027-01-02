@@ -1,0 +1,2 @@
+const r: Record<string, any> = {}; const opts: { a?: number; b: number } = { a: undefined, b: 1 };
+Object.assign(r, opts); console.log(Object.keys(r).join());

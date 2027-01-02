@@ -1,0 +1,4 @@
+7441_1.velt:1:11: error: cannot find `cap` in this scope
+
+7441_1.velt:2:1: error: cannot find `d` in this scope
+exit 1

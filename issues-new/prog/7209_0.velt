@@ -1,0 +1,6 @@
+interface I { next(): I | null; id: number }
+class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
+const p = new P();
+const r = new P();
+// version 1: p.q = r; r.q = p; console.log(p.next()?.next()?.id);
+// version 2: console.log(p.next() === null, r.id);

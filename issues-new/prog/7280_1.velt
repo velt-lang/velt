@@ -1,0 +1,2 @@
+std/lang/symbol/registry.velt:85:19: error: this function throws `RangeError`, but the function type it is used as does not allow throwing
+  = note: it is used as `(Map<string, symbol>) => symbol`

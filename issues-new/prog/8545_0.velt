@@ -1,0 +1,9 @@
+declare class Chart {
+  constructor(id: string);
+  readonly id: string;
+  draw(values: number[]): void;
+  static version: string;
+}
+function use(c: Chart): void {
+  c.draw([1, 2]);
+}

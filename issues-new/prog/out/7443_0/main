@@ -1,0 +1,4 @@
+a %d b 5
+a 5 b
+a %d b 5
+exit 0

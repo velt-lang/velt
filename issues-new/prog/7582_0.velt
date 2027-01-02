@@ -1,0 +1,19 @@
+class C {
+  n = 0;
+  d = async (x: number): Promise<number> => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+async function run(f: (x: number) => Promise<number>): Promise<number> {
+  await f(1);
+  return await f(1);
+}
+
+async function main(): Promise<void> {
+  const c = new C();
+  console.log(await spawn(run(c.d)), c.n);
+}
+
+await main();

@@ -1,0 +1,2 @@
+Uncaught TypeError: Invalid URL: http://bücher.example/ü at 8372_0.velt:1:13
+exit 1

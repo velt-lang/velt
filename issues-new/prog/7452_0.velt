@@ -1,0 +1,7 @@
+const f = (): string => "abc".repeat(-1);
+try {
+  f();
+} catch (e) {
+  console.log("caught");      // Node
+}
+// Velt: panic: RangeError: Invalid count value: -1

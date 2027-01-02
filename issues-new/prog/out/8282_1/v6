@@ -1,0 +1,5 @@
+8282_1.velt:1:51: error: cannot find type `P` in this scope
+
+8282_1.velt:1:11: error: cannot infer type parameter `T` of `JSON.parse`
+  = note: Velt has no `any`: name the type the JSON must have (the data is checked against it): `JSON.parse<User[]>(text)`, or annotate the variable: `const users: User[] = JSON.parse(text)`
+exit 1

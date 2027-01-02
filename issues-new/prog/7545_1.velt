@@ -1,0 +1,1 @@
+const o: any = { a: 1, [Symbol.toStringTag]: "Lit" }; // Velt: "the property name … is not supported in an object type"

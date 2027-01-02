@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not an object { n: number; f(k: number): number } (it is an object)
+exit 1

@@ -1,0 +1,6 @@
+let n = 0;
+const add: (i: number) => void = (i) => { n += i; };
+type P = { on?: (i: number) => void | Promise<void> };
+function use(p: P, i: number) { p.on?.(i); }
+for (let i = 0; i < 1000; i++) use({ on: add }, i);
+console.log(n);

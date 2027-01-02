@@ -1,0 +1,5 @@
+const a: { v: number; zz?: number } = { v: 1 };
+Object.defineProperty(a, "zz", { value: 7 });
+const b: any = a;
+try { b.zz = 5; console.log("written", b.zz); } catch (e) { console.log("caught", e instanceof TypeError); }
+try { a.zz = 6; console.log("written", a.zz); } catch (e) { console.log("caught", e instanceof TypeError); }

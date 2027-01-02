@@ -1,0 +1,4 @@
+RangeError
+a
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=20/20
+exit 0

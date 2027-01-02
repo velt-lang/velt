@@ -1,0 +1,5 @@
+interface Use { rss?: number; extra?: string }
+const use: unknown = process.memoryUsage();
+const u = use as Use;
+u.extra = "added";
+console.log((use as { extra?: string }).extra);   // Node: added. Velt: undefined

@@ -1,0 +1,3 @@
+interface L { label?: string; size: number }
+function label(v: any, t: string): string { const s = v as L; const b = s.label ?? "none"; s.label = t; return `${b} ${s.label} ${s.size}`; }
+const m = new Map<string, number>(); console.log(label(m, "a"), label(m, "b"));

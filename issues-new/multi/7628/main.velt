@@ -1,0 +1,31 @@
+import { thrower } from "./e_lib";
+
+function caught(): Error {
+  try {
+    thrower("a");
+  } catch (e) {
+    return e;
+  }
+  return new Error("x");
+}
+
+class R {
+  err: Error = caught();
+}
+
+function main() {
+  const errs: Error[] = [caught()];
+  const u: unknown[] = errs;
+  console.log(typeof u[0]); // Node: string, Velt: object
+
+  const r: any = new R();
+  console.log(typeof r.err); // Node: string, Velt: object
+
+  const list: any = [caught(), 1];
+  console.log(typeof list[0]); // Node: string, Velt: object
+
+  const m: any = new Map<string, Error>([["k", caught()]]);
+  console.log(typeof m.get("k")); // Node: string, Velt: object
+}
+
+main();

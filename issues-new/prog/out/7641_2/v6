@@ -1,0 +1,3 @@
+7641_2.velt:10:15: error: converting an `any` to `Shape` is not supported yet (#924): no run-time test for `{ kind: "b"; s: string }`
+  = note: test the value first (`typeof`, `instanceof`) and convert it to that member
+exit 1

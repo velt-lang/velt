@@ -1,0 +1,12 @@
+const z: Record<string, unknown> = { a: 1 };
+(z as any)[Symbol.toStringTag] = "Zed";
+function text<T>(x: T): string { return `${x}`; }
+const m: (Record<string, unknown> | string)[] = [z, "s"];
+console.log(text(z));        // Velt: [object Object]
+console.log(m.join());       // Velt: [object Object],s
+console.log(String(m[0]));   // Velt: [object Object]
+
+class K { [Symbol.toStringTag] = "KK"; }
+class L { v = 2; }
+console.log(text(new K()));                 // Velt: [object Object]
+console.log([new K(), new L()].join());     // Velt: [object Object],[object Object]

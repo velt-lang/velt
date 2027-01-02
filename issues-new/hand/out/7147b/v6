@@ -1,0 +1,7 @@
+7147b.velt:1:10: error: module `velt/task` has no member `installOnWorkers`
+
+7147b.velt:4:11: error: cannot find `installOnWorkers` in this scope
+
+7147b.velt:6:39: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

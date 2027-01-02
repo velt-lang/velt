@@ -1,0 +1,2 @@
+8295.velt:1:23: error: no method named `normalize` found for type `string`
+exit 1

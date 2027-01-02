@@ -1,0 +1,6 @@
+8141_0.velt:4:24: error: duplicate field `b` in object literal
+
+8141_0.velt:5:20: error: duplicate field `b` in object literal
+
+8141_0.velt:6:29: error: duplicate field `b` in object literal
+exit 1

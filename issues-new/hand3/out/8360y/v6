@@ -1,0 +1,9 @@
+8360y.velt:1:50: error: `Object.assign` cannot add `a` to a `{  }`: adding a field its type doesn't declare is not supported yet
+  = note: Velt objects have the fields their type declares; declare `a` in the target's type (`a?: T` if it may be absent)
+
+8360y.velt:1:50: error: `Object.assign` cannot add `b` to a `{  }`: adding a field its type doesn't declare is not supported yet
+  = note: Velt objects have the fields their type declares; declare `b` in the target's type (`b?: T` if it may be absent)
+
+8360y.velt:1:46: error: mismatched types
+  = note: expected Record<string, any>, found {  }
+exit 1

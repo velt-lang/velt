@@ -1,0 +1,17 @@
+const kept: (() => number)[] = [];
+lock.with((d) => {
+  const r = new Ring();
+  let n = 0;
+  r.me = r;
+  r.on = () => {
+    n += 1;
+    return n;
+  };
+  kept.push(() => {
+    n += 10;
+    return n;
+  });
+  d.ring = r;
+});
+// Later, while another task may use or free `d.ring` under the lock:
+kept[0]();

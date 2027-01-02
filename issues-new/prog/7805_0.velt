@@ -1,0 +1,3 @@
+type Id = <T>(x: T) => T;
+const id: Id = (x) => x;
+const n: number = [id];  // expected f64, found <T>(T) => T[]

@@ -1,0 +1,12 @@
+const p: any = new Proxy(new Date(0), {});
+const said = (f: () => unknown): string => {
+  try {
+    return `gives ${typeof f()}`;
+  } catch (e) {
+    return `${e}`;
+  }
+};
+console.log(said(() => `${p}`));
+console.log(said(() => p + "!"));
+console.log(said(() => p.getTime()));
+console.log(said(() => +p));

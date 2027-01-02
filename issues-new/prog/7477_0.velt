@@ -1,0 +1,19 @@
+class Node {
+  parent: Node | null = null;
+  kids: Node[] = [];
+  f: (() => number) | null = null;   // always null here
+  constructor(public v: number) {}
+}
+class Box { root: Node | null = null; n = 0; }
+const m = shared(new Mutex(new Box()));
+for (let i = 0; i < 400000; i++) {
+  m.with((x) => {
+    const a = new Node(i);
+    const b = new Node(i);
+    a.kids.push(b);
+    b.parent = a;
+    x.root = a;
+    x.n++;
+  });
+}
+console.log(m.with((b) => b.n));

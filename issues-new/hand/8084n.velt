@@ -1,0 +1,3 @@
+type L = { a: number };
+const src: any = { a: 1, t: [1, 2] as [number, number] };
+const s = src as { a: number; t: [number, number] }; src.a = 9; console.log(s.a);

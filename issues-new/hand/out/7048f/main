@@ -1,0 +1,4 @@
+7048f.velt:1:19: error: no method named `substr` found for type `string`
+
+7048f.velt:1:39: error: no method named `isWellFormed` found for type `string`
+exit 1

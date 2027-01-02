@@ -1,0 +1,10 @@
+function seen(k: number): boolean {
+  function a(): unknown {
+    return k > 9 ? k : b;
+  }
+  function b(): unknown {
+    return k > 9 ? k : a;
+  }
+  return a() === b;
+}
+console.log(seen(1));

@@ -1,0 +1,5 @@
+type Style = { gap: number; padding: number; color: string };
+
+function row(i: number): Row {
+  return { id: i, style: { gap: 8, padding: 4, color: "#333" } };
+}

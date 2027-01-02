@@ -1,0 +1,3 @@
+type Asked<T> = [T] extends [string] ? null : undefined;
+function none<T>(): any { return undefined as Asked<T>; }
+console.log(none<string>() === undefined, none<string>(), none<number>());

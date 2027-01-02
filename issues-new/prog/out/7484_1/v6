@@ -1,0 +1,12 @@
+7484_1.velt:1:12: error: expected `;`, found `:`
+
+7484_1.velt:1:61: error: expected `(`, found `type`
+
+7484_1.velt:2:236: error: expected `(`, found `interface`
+
+7484_1.velt:2:251: error: expected `{`, found `,`
+
+7484_1.velt:2:269: error: expected `=`, found `,`
+
+7484_1.velt:2:287: error: expected `{`, found `subclasses`
+exit 1

@@ -1,0 +1,3 @@
+  interface Sized { get(k: string): number | undefined; readonly size: number; }
+  class Own extends Map<string, number> implements Sized {}
+  

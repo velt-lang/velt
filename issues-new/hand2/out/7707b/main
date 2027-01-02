@@ -1,0 +1,3 @@
+caught
+Uncaught TypeError: cannot delete 'f' of this object: its type always has the property. Assign `undefined` to it where its type allows that, or keep such properties in a `Record` at 7707b.velt:3:13
+exit 1

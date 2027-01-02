@@ -1,0 +1,10 @@
+7103b.velt:5:23: error: value of type `{ b: f64 } | undefined` may be undefined
+  = note: use `?.b` or check `!= null` first
+
+7103b.velt:6:19: error: no method named `push` found for type `f64[] | undefined`
+  = note: a `Record` read is `V | undefined`, since the key may be missing (TypeScript types it `V`): use `?.push(...)`, or keep the value you store: `(r[k] ??= []).push(...)`
+
+7103b.velt:7:11: error: cannot index a value of type `f64[] | undefined`
+
+7103b.velt:8:11: error: cannot index a value of type `Record<string, f64> | undefined`
+exit 1

@@ -1,0 +1,8 @@
+interface Ctx { props: any; emit(name: string): void }
+class Host {
+  go(c: Ctx): string { c.emit("go"); return `${c.props.t}`; }
+}
+const said: string[] = [];
+const o = { props: { t: "V" }, emit: (n: string) => { said.push(n); } };
+const h: any = new Host();
+console.log(h.go(o), said);

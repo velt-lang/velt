@@ -1,0 +1,5 @@
+type G<T> = { on: (s: T) => void };
+function mk<T>(f: (s: T) => void): G<T> { return { on: f }; }
+
+let n = 0;
+await out.send(mk<string>((s) => { n += 1; })); // `out` is a channel: accepted by check

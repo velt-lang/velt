@@ -1,0 +1,4 @@
+7682_0.velt:2:9: error: `Own` must have a field `size: f64` to implement `Sized`
+
+7682_0.velt:1:1: error: `main` function not found in the root module
+exit 1

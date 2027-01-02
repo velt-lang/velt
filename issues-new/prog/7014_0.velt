@@ -1,0 +1,3 @@
+class A { static k(): string { return "A"; } }
+class B extends A { static override k(): string { return "B"; } }
+console.log(B.k(), A.k());

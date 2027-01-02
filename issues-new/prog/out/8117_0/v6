@@ -1,0 +1,2 @@
+8117_0.velt:5:7: error: cannot find `out` in this scope
+exit 1

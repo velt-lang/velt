@@ -1,0 +1,6 @@
+
+thread 'velt-compile' (26548) panicked at crates/velt_vir/src/refusing.rs:41:5:
+ICE: no impl of interface for type `{ n: f64; get d(): f64 }`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  = note: while lowering `bump`, at 7563_0.velt:2:3
+exit 101

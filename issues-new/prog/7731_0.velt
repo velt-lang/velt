@@ -1,0 +1,13 @@
+class P {
+  a = 1;
+}
+async function fn(n: number): Promise<P | null> {
+  return n > 0 ? new P() : null;
+}
+async function as<T>(f: () => Promise<T>): Promise<T> {
+  return await f();
+}
+const v: P | null = await as(() => fn(3));
+// error: mismatched types
+//   expected Promise<P>, found Promise<P | null>
+console.log(v?.a);

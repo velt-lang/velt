@@ -1,0 +1,9 @@
+7266_0.velt:1:27: error: cannot find type `Loader` in this scope
+
+7266_0.velt:2:14: error: type annotation needed for `loader`: a closure in its initializer uses it
+  = note: write its type, e.g. `const loader: T = …`
+
+7266_0.velt:1:53: error: cannot find `start` in this scope
+
+7266_0.velt:1:1: error: `main` function not found in the root module
+exit 1

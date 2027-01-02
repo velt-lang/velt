@@ -1,0 +1,6 @@
+const map: any = new Proxy(new Map<string, number>([["a", 1]]), {});
+try {
+  console.log(map.get("a"));
+} catch (e) {
+  console.log((e as Error).message);
+}

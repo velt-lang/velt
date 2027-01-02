@@ -1,0 +1,4 @@
+7634d.velt:2:114: error: `x` is still used after `with` stored it in the locked value, which got a copy
+  --> 7634d.velt:2:106: stored here as a copy: other threads use the value, and the original stays outside
+  = note: changes to `x` from here on do not reach the locked value; use it through the lock (`m.with((v) => …)`), or store `x.clone()` to make the copy explicit
+exit 1

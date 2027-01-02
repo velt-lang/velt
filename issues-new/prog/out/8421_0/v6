@@ -1,0 +1,2 @@
+8421_0.velt:1:37: error: the property name "__proto__" is not supported: in JavaScript it sets the object's prototype and creates no property
+exit 1

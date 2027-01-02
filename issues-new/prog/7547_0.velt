@@ -1,0 +1,6 @@
+interface C { list: number[]; name: string; o?: string }
+const c: C = { list: [], name: "a" };
+const d: C = { ...c, name: "b" };
+d.o = "n";
+function mk(): C { const r = { list: [1, 2], name: "q", o: "w" }; return r; }
+console.log(mk().name);   // Node: q

@@ -1,0 +1,20 @@
+interface Small {
+  a?: number;
+}
+const source: any = {
+  k0: 0,
+  get bad(): number {
+    throw new Error("boom");
+  },
+};
+const s = source as Small;
+try {
+  console.log(JSON.stringify(s));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(JSON.stringify(source));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

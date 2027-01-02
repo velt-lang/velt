@@ -1,0 +1,10 @@
+import { renderToStringSync } from "velt/jsx";
+interface At { id: string; title?: string }
+const y: At = { id: "2" };
+console.log(renderToStringSync(<p title="t" {...y} />));
+const x: At = { id: "1", title: "tx" };
+console.log(renderToStringSync(<p {...x} {...y} />));
+const log: string[] = [];
+function m(n: string): At { log.push(n); return { id: n }; }
+renderToStringSync(<p title={(log.push("t"), "t")} {...m("a")} />);
+console.log(log.join());

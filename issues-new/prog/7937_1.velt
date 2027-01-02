@@ -1,0 +1,13 @@
+const mixed: any = [1, "two", 3];
+const xs = mixed as number[];
+function at(ys: number[], i: number): number { return ys[i]; }
+function tell(name: string, run: () => void): void {
+  try { run(); console.log(name, "no error"); } catch (e) { console.log(name, e instanceof TypeError); }
+}
+tell("here", () => { console.log(xs[1]); });
+tell("function", () => { console.log(at(xs, 1)); });
+tell("map", () => { console.log(xs.map((x) => x + 1).length); });
+tell("reduce", () => { console.log(xs.reduce((a, b) => a + b, 0)); });
+tell("indexOf", () => { console.log(xs.indexOf(3)); });
+tell("sort", () => { xs.sort((a, b) => a - b); });
+console.log("end");

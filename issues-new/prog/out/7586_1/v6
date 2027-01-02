@@ -1,0 +1,4 @@
+7586_1.velt:1:12: error: expected `;`, found `value`
+
+7586_1.velt:1:54: error: expected `(`, found `written`
+exit 1

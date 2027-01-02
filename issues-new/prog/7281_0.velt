@@ -1,0 +1,6 @@
+interface S<T> { value: T }
+function make<T>(o: S<T>): S<T> { return o; }
+type C = S<any>;
+const big: any = { value: 1, x: 2 };
+const o = make(big as C);
+console.log(JSON.stringify(o));

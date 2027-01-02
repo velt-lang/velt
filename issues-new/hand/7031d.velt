@@ -1,0 +1,1 @@
+let t: NodeJS.Timeout | null = null; t = setTimeout(() => {}, 1); console.log(t !== null); const e: BufferEncoding = "utf8"; console.log(e);

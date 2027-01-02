@@ -1,0 +1,13 @@
+// maker.velt
+export function make(s: (n: number) => number, o: { by?: number } = {}): (n: number) => number {
+  return (n) => s(n);
+}
+
+// part.velt
+import { make } from "./maker";
+export function used(): number { return 1; }
+export const unused = make((n) => { console.log("MARKER"); return n; });
+
+// main.velt
+import { used } from "./part";
+console.log(used());

@@ -1,0 +1,3 @@
+class Item { n = 0; } class Db { items: Item[] = []; }
+function main() { const m = shared(new Mutex(new Db())); m.with((v) => { const it = new Item(); v.items.push(it); it.n = 9; }); console.log(m.with((v) => v.items[0].n)); }
+main();

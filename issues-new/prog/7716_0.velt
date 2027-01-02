@@ -1,0 +1,9 @@
+interface Ob { next(v: number): void; }
+class Sub { obs: Ob[] = []; n = 0; }
+
+function round(): number {
+  const s = new Sub();
+  s.obs.push({ next: (v) => { s.n += v; } });
+  for (const o of s.obs) o.next(2);
+  return s.n;
+}

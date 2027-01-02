@@ -1,0 +1,9 @@
+interface Config { list: readonly number[]; name: string }
+const a: Config = Object.freeze({ list: [1, 2], name: "n" });
+try {
+  a.name = "x";
+  console.log("written", a.name);
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(Object.isFrozen(a));

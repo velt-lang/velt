@@ -1,0 +1,4 @@
+7376a.velt:4:17: error: `cfg` is changed after the install that gave each worker a copy of it: the workers go on with the old `v`
+  --> 7376a.velt:3:14: installed on the workers here
+  = note: change it before the install, or share the value, `const cfg = shared(new Mutex(…))` changed with `cfg.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+exit 1

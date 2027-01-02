@@ -1,0 +1,2 @@
+interface Meta { name?: string; [key: string]: unknown }
+const q: Required<Meta> = { name: "c" }; console.log(q.name);

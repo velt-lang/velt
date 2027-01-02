@@ -1,0 +1,5 @@
+  class K { on(l: (x: number) => void throws unknown): void throws unknown { l(1); } }
+  let n = 0; const k: any = new K();
+  k.on(() => { n++; });
+  console.log(n);
+  

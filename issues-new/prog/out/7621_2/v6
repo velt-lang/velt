@@ -1,0 +1,2 @@
+7621_2.velt:3:18: error: cannot find type `Door` in this scope
+exit 1

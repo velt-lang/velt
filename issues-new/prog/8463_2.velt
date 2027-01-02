@@ -1,0 +1,10 @@
+async function main(): Promise<void> {
+  const o = { rows: [{ v: 1 }, { v: 2 }] };
+  await spawn(async () => {
+    o.rows.forEach((r) => {
+      r.v += 1;
+    });
+  });
+  console.log(o.rows[0].v);
+}
+main();

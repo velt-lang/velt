@@ -1,0 +1,8 @@
+7634b.velt:2:21: error: `Meta` has no field `name` (in `Pick`)
+
+7634b.velt:3:28: error: no field `name` on type `{  }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+7634b.velt:3:55: error: no field `name` on type `{  }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

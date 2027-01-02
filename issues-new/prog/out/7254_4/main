@@ -1,0 +1,6 @@
+fn f_4cj5wd(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+  let c: u32 = u32(a.x);
+  return vec4<f32>(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u), f32(c >> 24u)) / 255.0f;
+}
+
+exit 0

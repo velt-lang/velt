@@ -1,0 +1,7 @@
+fn f_4wzfh6(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+  let x: f32 = 1.0f - clamp(a.x, 0.0f, 1.0f);
+  let t: f32 = pow(abs(x), 5.0f);
+  return vec4<f32>(select(t, -t, x < 0.0f));
+}
+
+exit 0

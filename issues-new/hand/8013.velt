@@ -1,0 +1,2 @@
+import { isAbsolute } from "velt/path/win32";
+console.log(isAbsolute('C:\\a'));

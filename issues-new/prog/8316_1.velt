@@ -1,0 +1,9 @@
+function main() {
+  const held: any = { f: (x: number, ...more: number[]): number => x + more.length };
+  const g = held.f as <T>(x: T) => T;
+  let m: (x: number) => number = (x) => x;
+  m = g;
+  const list: ((x: number, y: number) => number)[] = [m];
+  console.log(list[0](1, 7)); // Node: 2. Velt: 1
+}
+main();

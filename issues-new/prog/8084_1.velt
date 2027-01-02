@@ -1,0 +1,5 @@
+class H { first(l: { n: number }[]): number { return l[0]!.n; } }
+const h: any = new H();
+const bad: any = { n: "x" };
+try { console.log(h.first([bad])); } catch (e) { console.log("caught"); }
+// Node: x, Velt: Uncaught TypeError: the value is not a number (it is a string)

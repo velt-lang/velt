@@ -1,0 +1,6 @@
+import { gpu, gpuCode, vec4f, Vec4f } from "velt/gpu";
+@gpu
+function f(a: Vec4f, b: Vec4f): Vec4f {
+  return vec4f(1.0 / Math.sqrt(a.x));
+}
+console.log(gpuCode(f).text);

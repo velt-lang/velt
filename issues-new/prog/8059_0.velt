@@ -1,0 +1,31 @@
+type Got = { is: "some"; names: readonly string[] } | { is: "none" };
+
+const ended: i64[] = [];
+
+class Counts {
+  [Symbol.dispose](): void {
+    ended.push(1);
+  }
+}
+
+class Odd {
+  is: "some" = "some";
+  names: readonly string[] = [];
+  readonly counts: Counts = new Counts();
+}
+
+function make(names: string): Got {
+  return names === "" ? { is: "none" } : { is: "some", names: names.split(",") };
+}
+
+function from(x: any): Got {
+  return x as Got;
+}
+
+const lock = new Mutex<string[]>([]);
+lock.with((all) => {
+  const got = make("a,b");
+  all.push(got.is);
+});
+const odd: any = new Odd();
+console.log(from(odd).is, ended.length);

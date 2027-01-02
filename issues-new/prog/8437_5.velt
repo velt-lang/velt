@@ -1,0 +1,7 @@
+  const o: any = {};
+  Object.assign(o, { a: 1 });           // `Object.assign` of an `any` or `unknown` value is not supported yet (#924)
+  const c = structuredClone(o);         // `structuredClone` cannot copy a value of type `any`
+  const k = "a".slice(process.argv.length * 0);
+  Object.defineProperty(o, k, { value: 1, enumerable: true, writable: true, configurable: true });
+  // `Object.defineProperty` of an `object` or `any` value with a key known only at run time is not supported yet
+  

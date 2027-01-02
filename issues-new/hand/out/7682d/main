@@ -1,0 +1,2 @@
+7682d.velt:2:9: error: `Own` must have a field `size: f64` to implement `Sized`
+exit 1

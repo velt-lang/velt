@@ -1,0 +1,10 @@
+7229_0.velt:1:38: error: module `velt/gpu` has no member `vec3u`
+
+7229_0.velt:5:10: error: no overload of `vec3f` matches this call
+  = note: overload 1 of 4: function `vec3f` takes 3 arguments but 1 argument was supplied
+  = note: overload 2 of 4: cannot find `vec3u` in this scope
+  = note: overload 3 of 4: function `vec3f` takes 2 arguments but 1 argument was supplied
+  = note: overload 4 of 4: cannot find `vec3u` in this scope
+
+7229_0.velt:5:16: error: cannot find `vec3u` in this scope
+exit 1

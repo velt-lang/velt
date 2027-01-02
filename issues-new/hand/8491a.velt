@@ -1,0 +1,5 @@
+const S = Symbol("s");
+const src = { [S]: 1, a: 2 };
+const r: Record<string, any> = {};
+Object.assign(r, src);
+console.log(JSON.stringify(r), (r as any)[S]);

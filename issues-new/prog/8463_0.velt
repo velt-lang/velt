@@ -1,0 +1,15 @@
+class Shelf {
+  rows = [{ v: 1 }, { v: 2 }];
+  go(): void {
+    const rows = this.rows.slice();
+    rows[0].v = 9;
+  }
+}
+async function main(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.go();
+  });
+  console.log(s.rows[0].v);
+}
+main();

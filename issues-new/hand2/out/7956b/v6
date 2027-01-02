@@ -1,0 +1,2 @@
+panic: TypeError: the value is not a (arg0: number) => number (it is a function)
+exit 101

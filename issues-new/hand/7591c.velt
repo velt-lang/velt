@@ -1,0 +1,5 @@
+interface Mod<T> { default: T; }
+function as2<T>(x: any): Mod<T> { return x as Mod<T>; }
+// Stops: TypeError: the value is not an object { default: unknown } (it is an object)
+const u: any = { default: 2, k: 6 };
+console.log(JSON.stringify(as2<unknown>(u)));

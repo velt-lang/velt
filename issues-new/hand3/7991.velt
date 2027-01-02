@@ -1,0 +1,3 @@
+type Row = { name: string; n: number };
+const r = JSON.parse('{ "name": "x", "n": "text" }') as Row;
+try { console.log(r.n + 1); } catch (e) { console.log("caught", (e as Error).message); }

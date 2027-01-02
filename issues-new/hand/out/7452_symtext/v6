@@ -1,0 +1,2 @@
+panic: TypeError: Cannot convert a Symbol value to a string at 7452_symtext.velt:1:27
+exit 101

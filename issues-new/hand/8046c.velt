@@ -1,0 +1,2 @@
+const p: any = new Proxy({ a: 1 } as any, { get(t: any, k: any): any { return t[k]; } });
+console.log(p.a); try { console.log(`${p}`); } catch (e) { console.log("caught"); }

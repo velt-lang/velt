@@ -1,0 +1,2 @@
+7342b.velt:2:81: error: cannot cast `T` as `{ n: f64; tag?: string }`
+exit 1

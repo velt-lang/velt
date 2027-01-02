@@ -1,0 +1,4 @@
+7956_0.velt:1:54: error: `this` in an object-literal method is supported only where the literal implements an interface or has no expected type
+  = note: TypeScript allows this (`this` is the object the method is called on); here the method is stored as a plain function, which has no object to use as `this`
+  = note: declare the expected type as an interface (`interface T { m(): R }`), or use the object's variable instead of `this`
+exit 1

@@ -1,0 +1,7 @@
+interface Box<T> { or<U>(u: U): T | number; }
+function box<T>(x: T): Box<T> {
+  return { or(u) { return x ?? 3; } };
+}
+const b: Box<any> = box("z") as Box<string>;
+console.log(b.or(4));
+// type Marker = number | string;

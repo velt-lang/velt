@@ -1,0 +1,2 @@
+import { make } from "./lib";
+console.log(make<number>());

@@ -1,0 +1,5 @@
+const old: any = { n: 7, f(k: number): number { return this.n * k; } };
+const p: any = { n: 2, f: null };
+p.f = old.f;
+console.log(p.f(3)); // JavaScript: 6
+// Velt: TypeError: the value is not an object { n: number; f(k: number): number } (it is an object)

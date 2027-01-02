@@ -1,0 +1,2 @@
+class Box<T> { constructor(readonly v: T) {} json(): string { return JSON.stringify(this.v); } }
+const a: any = new Box<Map<string, number>>(new Map()); console.log(a.json());

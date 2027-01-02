@@ -1,0 +1,3 @@
+class Cfg { text: string; constructor(t: string) { this.text = t; } load(): any { return JSON.parse(this.text); } }
+function run(): string { const c = new Cfg('{"a":null}').load(); return c.a.b.toString(); }
+try { run(); } catch (e) { console.log("caught", (e as Error).message); }

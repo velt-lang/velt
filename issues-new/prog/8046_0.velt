@@ -1,0 +1,15 @@
+const p: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any): any {
+    return typeof k === "symbol" ? undefined : t[k];
+  },
+});
+try {
+  console.log(`${p}`);
+} catch (e) {
+  console.log("caught", String(e));
+}
+try {
+  throw p;
+} catch (e) {
+  console.log("caught", e.message);
+}

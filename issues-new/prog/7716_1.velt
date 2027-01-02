@@ -1,0 +1,14 @@
+interface Fire { fire(n: number): void; }
+class Bus { on: (n: number) => void = () => {}; n = 0; }
+class K implements Fire {
+  constructor(public b: Bus) {}
+  fire(n: number): void { this.b.n += n; }
+}
+
+function round(): number {
+  const b = new Bus();
+  const k: Fire = new K(b);
+  b.on = (n) => k.fire(n);
+  b.on(1);
+  return b.n;
+}

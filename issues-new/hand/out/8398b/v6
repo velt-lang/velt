@@ -1,0 +1,4 @@
+8398b.velt:4:33: error: mismatched types
+  = note: expected never, found null
+  = note: make the type nullable: `never | null`
+exit 1

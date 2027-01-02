@@ -1,0 +1,11 @@
+m.with((d) => {
+  const x = new Node(i);
+  x.parent = d.root;
+  d.all.push(x);
+  d.root = x;
+  if (d.all.length > 20) {
+    d.all.splice(0, 10);
+    d.root = d.all[0]!;
+    d.root.parent = null;
+  }
+});

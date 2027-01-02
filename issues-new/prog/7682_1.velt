@@ -1,0 +1,3 @@
+  interface Named { set(k: "a" | "b", v: number): unknown; }
+  class Own extends Map<string, number> implements Named {}
+  

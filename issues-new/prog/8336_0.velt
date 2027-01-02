@@ -1,0 +1,15 @@
+type Reducer<S> = (state: S, action: string) => S;
+function combineReducers<S>(reducers: { [K in keyof S]: Reducer<S[K]> }): Reducer<S> {
+  return (state: S, action: string): S => {
+    const next = {} as S;
+    for (const k in reducers) {
+      next[k] = reducers[k](state[k], action);
+    }
+    return next;
+  };
+}
+const count = (n: number, a: string): number => (a === "add" ? n + 1 : n);
+const name = (s: string, a: string): string => s + a[0];
+const root = combineReducers({ count, name });
+const s = root({ count: 1, name: "x" }, "add");
+console.log(s.count, s.name);

@@ -1,0 +1,10 @@
+class Bus { on: () => void = () => {}; n = 0; }
+function turn(i: number): number {
+  const b = new Bus();
+  b.n = i;
+  b.on = () => { b.n++; };
+  return b.n;
+}
+let t = 0;
+for (let i = 0; i < 3000; i++) t += turn(i);
+console.log(t);

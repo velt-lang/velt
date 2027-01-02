@@ -1,0 +1,2 @@
+7762_0.velt:3:9: error: the constructor of `Error` takes 0 to 1 arguments but 2 arguments were supplied
+exit 1

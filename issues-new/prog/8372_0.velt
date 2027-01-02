@@ -1,0 +1,2 @@
+console.log(new URL("http://bücher.example/ü").href); // Node: http://xn--bcher-kva.example/%C3%BC
+console.log(new URL("http://EXAMPLE.test/").host);    // as here: example.test

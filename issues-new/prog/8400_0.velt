@@ -1,0 +1,10 @@
+type Part = string | i64 | null;
+function count(parts: readonly Part[]): i64 {
+  return parts.length;
+}
+function countOf<A extends Part, B extends Part>(key: [A, B]): i64 {
+  return count(key);
+}
+const pair: [string, i64] = ["user", 7];
+console.log(count(pair));
+console.log(countOf(pair));

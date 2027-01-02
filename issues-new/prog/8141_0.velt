@@ -1,0 +1,8 @@
+const base = { a: 1 };
+const KEY = "b";
+const SAME = "b";
+const x = { [KEY]: 1, [SAME]: 2 };
+const y = { b: 1, [KEY]: 2 };
+const z = { ...base, b: 1, [KEY]: 2 };
+console.log(JSON.stringify(x), JSON.stringify(y), JSON.stringify(z));
+// Node: {"b":2} {"b":2} {"a":1,"b":2}

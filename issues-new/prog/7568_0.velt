@@ -1,0 +1,3 @@
+s.held = g; // s is an any, g has more fields than the field's type
+g.id = 41;
+console.log(s.held.id); // 41

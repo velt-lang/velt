@@ -1,0 +1,10 @@
+type P<G> = { value: G };
+
+function others<G>(value: unknown): string {
+  const p = value as P<G>;
+  const { value: first, ...rest } = p;
+  return JSON.stringify(rest) + String(first);
+}
+
+const o = { value: 1, extra: 7 };
+console.log(others<number>(o));

@@ -1,0 +1,3 @@
+undefined false x {"x":9}
+undefined 9 false x {"x":9}
+exit 0

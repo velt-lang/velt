@@ -1,0 +1,4 @@
+7254_3.velt:1:44: error: cannot find module `velt/gpu`
+  = note: tried `v6/velt-0.6.0-x86_64-unknown-linux-gnu/std/gpu.velt`
+  = note: tried `v6/velt-0.6.0-x86_64-unknown-linux-gnu/std/gpu/index.velt`
+exit 1

@@ -1,0 +1,8 @@
+7892_3.velt:1:16: error: `JSON.parse` into `any` is not supported yet (#924)
+  = note: TypeScript gives an `any` holding whatever the text has; Velt decodes into a type and checks the data against it
+  = note: name the type the JSON must have: `JSON.parse(text) as User`, `JSON.parse<User>(text)` or `const u: User = JSON.parse(text)`, or use `JSON.parseValue(text)` (a `JsonValue`) for data of unknown shape
+
+7892_3.velt:2:16: error: cannot find type `State` in this scope
+
+7892_3.velt:5:13: error: cannot find `told` in this scope
+exit 1

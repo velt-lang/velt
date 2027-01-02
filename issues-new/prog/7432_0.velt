@@ -1,0 +1,14 @@
+import { swappedFiles, swaps } from "velt/dev";
+
+let seen = 0;
+
+// In the program's own loop, which `onSwap` has woken:
+function look(): void {
+  const now = swaps();
+  if (now !== seen) {
+    for (const f of swappedFiles(seen)) {
+      console.log(f.path, f.hash, f.swap); // src/buttons.velt 9f2c... 3
+    }
+    seen = now;
+  }
+}

@@ -1,0 +1,8 @@
+interface In<T> { readonly v: T }
+interface Box<T> { inner(): In<T> }
+class Input { n = 1; }
+class El extends Input { m = 2; }
+class B<T> implements Box<T> { constructor(private x: T) {} inner(): In<T> { return { v: this.x }; } }
+const b: Box<El> = new B<El>(new El());
+const w: Box<Input> = b;
+console.log(w.inner().v.n);

@@ -1,0 +1,4 @@
+8489a.velt:7:23: error: mismatched types
+  = note: expected Box<Input>, found Box<El>
+  = note: `Box<El>` does not declare `implements Box<Input>`
+exit 1

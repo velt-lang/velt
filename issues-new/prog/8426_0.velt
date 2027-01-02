@@ -1,0 +1,8 @@
+async function main() {
+  const soon = sleep(1);
+  const end = Date.now() + 20;
+  while (Date.now() < end) {}
+  console.log("first line");
+  await soon;
+  while (true) {}
+}

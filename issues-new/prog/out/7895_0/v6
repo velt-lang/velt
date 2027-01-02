@@ -1,0 +1,7 @@
+7895_0.velt:31:9: error: `await` needs a promise, found `any`
+  = note: only `Promise<T>` values (async calls, `spawn`, `sleep`, ...) can be awaited
+
+7895_0.velt:33:5: error: this function throws `RangeError`, but the function type it is used as does not allow throwing
+  = note: it is used as `(i64) => Promise<i64>`
+  = note: catch the error inside the function, or write the function type with `throws RangeError`
+exit 1

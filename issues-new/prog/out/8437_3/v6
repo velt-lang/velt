@@ -1,0 +1,5 @@
+8437_3.velt:1:45: error: a value of type `{ b: f64 }` converts to `{  }` by copying its fields, and this program prints an `any`: Node would show the original object's fields, in its order
+  --> 8437_3.velt:3:15: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{  }` made from a `{ b: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `(x) => ({  })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `{ b: f64 }`
+exit 1

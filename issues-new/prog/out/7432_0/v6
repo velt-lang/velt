@@ -1,0 +1,10 @@
+7432_0.velt:1:10: error: module `velt/dev` has no member `swappedFiles`
+
+7432_0.velt:1:24: error: module `velt/dev` has no member `swaps`
+
+7432_0.velt:7:15: error: cannot find `swaps` in this scope
+
+7432_0.velt:9:21: error: cannot find `swappedFiles` in this scope
+
+7432_0.velt:1:1: error: `main` function not found in the root module
+exit 1

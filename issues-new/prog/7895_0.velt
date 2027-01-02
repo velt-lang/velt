@@ -1,0 +1,41 @@
+class Slot {
+  cause: any = null; // called `other` the program is accepted
+}
+
+type Elsewhere<In, T> = (input: In) => T | Promise<T> throws Error;
+
+class Work<In, T> {
+  readonly #run: Elsewhere<In, T>;
+  constructor(run: Elsewhere<In, T>) {
+    this.#run = run;
+  }
+  start(input: In): Promise<T> {
+    return spawn(there<In, T>(this.#run, input));
+  }
+}
+
+async function there<In, T>(run: Elsewhere<In, T>, input: In): Promise<T> {
+  return await run(input);
+}
+
+function background<In, T>(run: Elsewhere<In, T>): Work<In, T> {
+  return new Work<In, T>(run);
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const slot = new Slot();
+  slot.cause = async () => {
+    count += 1;
+  };
+  await slot.cause();
+  const work = background<i64, i64>(async (n) => {
+    throw new RangeError(`held ${n}`);
+  });
+  try {
+    console.log(await work.start(1));
+  } catch (e) {
+    console.log(`${e}`, count);
+  }
+}
+await main();

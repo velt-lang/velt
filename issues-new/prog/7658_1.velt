@@ -1,0 +1,4 @@
+const log: string[] = [];
+function m(n: string): At { log.push(n); return { id: n }; }
+<p title={(log.push("t"), "t")} {...m("a")} />
+console.log(log.join());        // Node: t,a   Velt: a

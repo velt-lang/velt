@@ -1,0 +1,8 @@
+7658_1.velt:3:25: error: expected `)`, found `,`
+
+7658_1.velt:3:31: error: unexpected `}`
+
+7658_1.velt:3:34: error: expected expression, found `...`
+
+7658_1.velt:3:45: error: expected expression, found `/>`
+exit 1

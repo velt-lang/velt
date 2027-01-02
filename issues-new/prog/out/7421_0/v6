@@ -1,0 +1,5 @@
+
+thread 'velt-sema' (19972) panicked at crates/velt_sema/src/utility_types.rs:306:29:
+ICE: adt
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit 101

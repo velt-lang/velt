@@ -1,0 +1,5 @@
+
+thread 'velt-compile' (23298) panicked at crates/velt_vir/src/refusing.rs:41:5:
+ICE: type parameter #1 has no argument
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit 101

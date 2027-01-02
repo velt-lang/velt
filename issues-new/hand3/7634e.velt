@@ -1,0 +1,3 @@
+interface Meta { name?: string; [key: string]: unknown }
+const m: Meta = { name: "a", x: 1 }; const r: Required<Pick<Meta, "name">> = { name: "q" }; const o: Omit<Meta, "name"> = { z: 1 };
+console.log(r.name, o.z); const c = structuredClone({ n: 1 } as { n: number }); console.log(c.n);

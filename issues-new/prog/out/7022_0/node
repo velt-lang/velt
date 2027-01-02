@@ -1,0 +1,2 @@
+Method Map.prototype.entries called on incompatible receiver #<Map>
+exit 0

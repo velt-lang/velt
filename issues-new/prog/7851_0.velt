@@ -1,0 +1,11 @@
+function pick(d: number) {
+  if (d === 0) {
+    return { k: 1, n: 0 };
+  }
+  let kept = d;
+  return { get k() { return kept; }, set k(v: number) { kept = v; }, n: 1 };
+}
+const v = pick(1);
+v.k = 7; // cannot assign `k` of a union value
+console.log(Object.keys(v)); // `Object.keys` lists the keys of an object, …
+const copy = { ...v }; // cannot spread a value of type …

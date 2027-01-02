@@ -1,0 +1,2 @@
+panic: TypeError: `for...of` through `any` iterates arrays, strings, Maps and Sets; this value is none, which is not supported yet (#924) at 7022_1.velt:7:17
+exit 101

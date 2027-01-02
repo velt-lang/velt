@@ -1,0 +1,9 @@
+type P = { a: number; b: number };
+const p: P = { a: 1, b: 2 };
+const o: any = p;
+try {
+  delete o.a;
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(o);

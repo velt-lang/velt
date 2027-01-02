@@ -1,0 +1,3 @@
+7035_0.velt:6:43: error: an `unknown` value must be narrowed before use
+  = note: test it with `typeof`, `instanceof` or `=== null` first, or convert it with `as T` (checked at run time)
+exit 1

@@ -1,0 +1,10 @@
+7048a.velt:1:9: error: no function `dir` in `console`
+
+7048a.velt:1:32: error: no function `count` in `console`
+
+7048a.velt:1:49: error: no function `count` in `console`
+
+7048a.velt:1:69: error: no function `countReset` in `console`
+
+7048a.velt:1:91: error: no function `count` in `console`
+exit 1

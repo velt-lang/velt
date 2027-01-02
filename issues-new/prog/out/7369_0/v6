@@ -1,0 +1,4 @@
+7369_0.velt:15:10: error: cannot infer the type of field `docs` from its initializer; write `docs: T = ...`
+
+7369_0.velt:16:11: error: cannot infer the type of field `first` from its initializer; write `first: T = ...`
+exit 1

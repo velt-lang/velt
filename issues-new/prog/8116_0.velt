@@ -1,0 +1,3 @@
+class Task { run(): void {} }
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+const a: HasRun<Task> = "yes";   // tsc takes it, Velt: "no"

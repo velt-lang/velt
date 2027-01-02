@@ -1,0 +1,2 @@
+velt debug-cells: captured variable `n` was used by two tasks: it belongs to task 1 (on worker 0), and task 2 (on worker 0) used it too. A closure that assigns a variable it captured was shared with another task or HTTP request instead of copied, so both would change the variable (and its reference count) at the same time. Keep one value every task shares in `shared(...)` instead (a `shared(new Mutex(...))` for anything but a 64-bit integer).
+exit 134

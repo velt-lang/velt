@@ -1,0 +1,31 @@
+interface Base {}
+interface Context<El = any, P extends Record<string, any> = {}, E extends Record<string, any> = {}, R = any, S = {}> extends Base {
+  forwarded?: any;
+}
+type View = () => any;
+type Setup<P extends Record<string, any> = {}, E extends Record<string, any> = {}, R = any, S = {}> =
+  (ctx: Context<any, P, E, R, S>) => View;
+type Strip<T> = {};
+type Factory<C extends Record<string, any>, R, S> = ((props: any) => any) & {
+  setup: Setup<Strip<C>, C, R, S>;
+  events: C;
+  ref: R;
+  slots: S;
+};
+const known = new Map<Function, { name?: string; setup: Setup<any, any, any, any> }>();
+export function wrap<T extends Record<string, any>>(target: T): T {
+  return new Proxy(target, {});
+}
+export function component<C extends Record<string, any> = {}, R = any, S = any>(
+  setup: (ctx: Context<any, Strip<C>, C, R, S>) => View,
+  name?: string,
+): Factory<C, R, S> {
+  const f = function (props: any) { return null; } as unknown as Factory<C, R, S>;
+  f.setup = setup as Setup<Strip<C>, C, R, S>;
+  f.events = null as any;
+  f.ref = null as any;
+  f.slots = null as any;
+  known.set(f, { name, setup: setup as unknown as Setup<any, any, any, any> });
+  return f;
+}
+console.log(typeof component);

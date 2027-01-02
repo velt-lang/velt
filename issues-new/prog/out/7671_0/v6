@@ -1,0 +1,2 @@
+7671_0.velt:1:27: error: package `lib` is not a dependency (add it with `velt add lib`)
+exit 1

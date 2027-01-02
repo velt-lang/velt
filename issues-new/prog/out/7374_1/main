@@ -1,0 +1,4 @@
+7374_1.velt:1:12: error: expected `;`, found `of`
+
+7374_1.velt:2:72: error: expected `;`, found `await`
+exit 1

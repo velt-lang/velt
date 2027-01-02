@@ -1,0 +1,5 @@
+caught Cannot read properties of undefined (reading 'b')
+caught Cannot read properties of undefined (reading 'push')
+caught Cannot set properties of undefined (setting '0')
+caught Cannot set properties of undefined (setting 'b')
+exit 0

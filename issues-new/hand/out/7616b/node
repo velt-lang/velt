@@ -1,0 +1,8 @@
+keys TypeError: Cannot convert undefined or null to object
+values TypeError: Cannot convert undefined or null to object
+entries TypeError: Cannot convert undefined or null to object
+delete TypeError: Cannot convert undefined or null to object
+in TypeError: Cannot use 'in' operator to search for 'a' in 5
+of5 TypeError: five is not iterable
+ofnull TypeError: z is not iterable
+exit 0

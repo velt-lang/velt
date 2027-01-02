@@ -1,0 +1,34 @@
+// Asks `velt lsp` what completes `face.` at the end of two texts, with nothing but std.
+import { spawn as start } from "velt/process/child";
+import { utf8Length } from "velt/encoding";
+
+function framed(body: string): string {
+  return `Content-Length: ${utf8Length(body)}\r\n\r\n${body}`;
+}
+
+async function count(text: string): Promise<void> {
+  const uri = "file:///tmp/small/main.velt";
+  const line = text.split("\n").length - 1;
+  const server = start("velt", ["lsp"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const send = async (body: string) => {
+    await server.write(framed(body));
+  };
+  await send('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}');
+  await send('{"jsonrpc":"2.0","method":"initialized","params":{}}');
+  await send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"${uri}","languageId":"velt","version":1,"text":${JSON.stringify(text)}}}}`);
+  await send(`{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"${uri}"},"position":{"line":${line},"character":5}}}`);
+  await send('{"jsonrpc":"2.0","id":3,"method":"shutdown"}');
+  await send('{"jsonrpc":"2.0","method":"exit"}');
+  let all = "";
+  for (let piece = await server.readStdout(); piece !== ""; piece = await server.readStdout()) {
+    all += piece;
+  }
+  await server.wait();
+  server.close();
+  console.log(JSON.stringify(text), all.split('"label":').length - 1, "items");
+}
+
+async function main() {
+  await count('const face = "a";\nface.');
+  await count('const face = "a";\nconsole.log(face);\nface.');
+}

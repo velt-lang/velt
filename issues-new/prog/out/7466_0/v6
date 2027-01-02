@@ -1,0 +1,3 @@
+7466_0.velt:6:39: error: `Object.entries` needs a `Record`, found `T`
+  = note: they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`
+exit 1

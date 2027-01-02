@@ -1,0 +1,2 @@
+panic: TypeError: Cannot assign to read only property 'k' of object '#<Object>' at 7781_0.velt:4:9
+exit 101

@@ -1,0 +1,6 @@
+import { InstanceRequest, Output } from "velt/generate";
+export function make(req: InstanceRequest, out: Output): void {
+  out.line(`const all: Record<string, f64> = Object.create(null);`);
+  out.line(`all["a"] = 1;`);
+  out.line(`return Object.keys(all).join();`);
+}

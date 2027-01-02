@@ -1,0 +1,4 @@
+7374_0.velt:2:25: error: use of moved value `<promise>`
+  --> 7374_0.velt:2:25: the promise moved here
+  = note: a promise passed to a spawned call moves to the new task; to await it here too, pass the task another holder of it: `const q = <promise>;` and `spawn(f(q))`
+exit 1

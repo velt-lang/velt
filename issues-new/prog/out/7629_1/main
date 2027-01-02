@@ -1,0 +1,7 @@
+7629_1.velt:2:26: error: `Object.assign` onto a value of a built-in type (`Error`) is not supported yet: the target must be an object, a class instance or a `Record`
+
+7629_1.velt:2:12: error: only an `Error` can be thrown, not a `_`
+  = note: write `throw new Error(...)`, or a class of your own that extends `Error`
+
+7629_1.velt:1:1: error: `main` function not found in the root module
+exit 1

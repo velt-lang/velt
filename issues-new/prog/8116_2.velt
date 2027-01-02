@@ -1,0 +1,2 @@
+function call<T extends () => void>(f: T): void { f(); }
+call<() => string>(() => "text");   // tsc takes it, Velt refuses it

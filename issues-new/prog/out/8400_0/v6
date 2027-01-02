@@ -1,0 +1,6 @@
+8400_0.velt:6:16: error: mismatched types
+  = note: expected (string | i64 | null)[], found [A, B]
+
+8400_0.velt:9:19: error: mismatched types
+  = note: expected (string | i64 | null)[], found [string, i64]
+exit 1

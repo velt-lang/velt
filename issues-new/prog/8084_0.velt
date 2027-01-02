@@ -1,0 +1,4 @@
+const o: any = { n: 1, f: (a: number) => a + 1 };
+const x = o as { n: number; f: (a: i32) => i32 };
+x.n = 5;
+console.log(o.n);   // Node: 5, Velt: 1

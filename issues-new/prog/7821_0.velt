@@ -1,0 +1,16 @@
+class Item {
+  n = 0;
+}
+class Db {
+  items: Item[] = [];
+}
+function main() {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    it.n = 9;
+  });
+  console.log(m.with((v) => v.items[0].n));
+}
+main();

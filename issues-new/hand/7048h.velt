@@ -1,0 +1,2 @@
+class E extends Error { constructor(m: string) { super(m); Error.captureStackTrace(this, E); } }
+console.log(new E("x").message);

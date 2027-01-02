@@ -1,0 +1,21 @@
+class H {
+  l: i32[] = [];
+}
+const h = new H();
+const w: any = h;
+w.l = [2.5];
+
+function first(xs: i32[]): i32 {
+  return xs[0];
+}
+
+try {
+  console.log(h.l[0]);
+} catch (e) {
+  console.log((e as Error).message); // the number written through `any` doesn't fit the type i32
+}
+try {
+  console.log(first(h.l)); // ends the program
+} catch (e) {
+  console.log("not reached");
+}

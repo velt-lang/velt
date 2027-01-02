@@ -1,0 +1,5 @@
+function set<T, K extends keyof T>(x: T, k: K, v: T[K]): string {
+  try { x[k] = v; return "w"; } catch { return "TE"; }
+}
+const a = Object.freeze({ n: 1, s: "a" });
+console.log(set(a, "n", 2), a.n);   // Node: TE 1. Velt: w 2

@@ -1,0 +1,5 @@
+7498_0.velt:2:33: error: an `Object.freeze` result where a `Config` is expected is not supported yet: its fields could be written there
+  = note: Node throws a `TypeError` when a frozen object's field is written, which Velt checks while compiling: pass it where a `Readonly<T>` is expected
+
+7498_0.velt:9:20: error: `Object.isFrozen` is not supported yet
+exit 1

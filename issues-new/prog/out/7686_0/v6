@@ -1,0 +1,8 @@
+7686_0.velt:7:35: error: cannot modify `this` while a `for...of` loop iterates over `this.items`
+  --> 7686_0.velt:7:21: the loop borrows the array here
+  = note: the loop points into `this.items` until it ends; collect the changes and apply them after the loop, or loop over indexes (`for (let i = 0; i < this.items.length; i++)`)
+
+7686_0.velt:7:45: error: cannot use `i` here: this call may modify `this` through another argument
+  --> 7686_0.velt:7:35: may be modified through this argument
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

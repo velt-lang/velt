@@ -1,0 +1,6 @@
+
+thread 'velt-compile' (19947) panicked at crates/velt_vir/src/refusing.rs:41:5:
+ICE: Mutex<T> must be a struct `{ lock, value }`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  = note: while lowering `mk`, at 7268_0.velt:3:24
+exit 101

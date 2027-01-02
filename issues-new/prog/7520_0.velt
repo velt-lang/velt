@@ -1,0 +1,21 @@
+import { catchPanic } from "velt/task";
+
+async function main(): Promise<void> {
+  let caught = 0;
+  for (let i = 0; i < 21; i++) {
+    try {
+      await catchPanic(async () => {
+        const list = [1];
+        const run = async (n: number): Promise<number> => {
+          await null;
+          return list[n + 5]!;
+        };
+        return await spawn(run(1));
+      });
+    } catch (e) {
+      caught++;
+    }
+  }
+  console.log(caught);
+}
+await main();

@@ -1,0 +1,34 @@
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const DIGIT = /[0-9]/;
+
+function hexInside(s: string): boolean {
+  return /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s);
+}
+function hexOfModule(s: string): boolean {
+  return HEX.test(s);
+}
+function digitInside(s: string): boolean {
+  return /[0-9]/.test(s);
+}
+function digitOfModule(s: string): boolean {
+  return DIGIT.test(s);
+}
+
+/** Microseconds a call, the best of ten rounds. */
+function each(f: (s: string) => boolean): number {
+  let best = Infinity;
+  let hits = 0;
+  for (let round = 0; round < 10; round++) {
+    const begun = performance.now();
+    for (let i = 0; i < 2000; i++) {
+      hits += f(i % 2 === 0 ? "#a0b1c2" : "#no") ? 1 : 0;
+    }
+    best = Math.min(best, (performance.now() - begun) / 2.0);
+  }
+  return hits > 0 ? best : -1;
+}
+
+console.log(`a colour, in the function: ${each(hexInside).toFixed(2)}`);
+console.log(`a colour, of the module:   ${each(hexOfModule).toFixed(2)}`);
+console.log(`a digit, in the function:  ${each(digitInside).toFixed(2)}`);
+console.log(`a digit, of the module:    ${each(digitOfModule).toFixed(2)}`);

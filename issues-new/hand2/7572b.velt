@@ -1,0 +1,3 @@
+class D { n = 1; f: () => number = () => 0; [Symbol.dispose](): void { console.log("disposed"); } }
+function go(): () => number { using d = new D(); d.f = () => d.n; return d.f; }
+console.log(go()());

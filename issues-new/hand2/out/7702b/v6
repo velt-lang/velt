@@ -1,0 +1,7 @@
+json [2.5]
+[ 2.5 ]
+log 1
+join 2.5
+map 1
+indexOf -1
+exit 0

@@ -1,0 +1,5 @@
+class Item { n = 0; }
+function moved(m: Mutex<number[]>, keep: Item[]) {
+  const it = new Item(); keep.push(it);
+  m.with((v) => { const u = it; u.n = 9; v.push(u.n); });
+}

@@ -1,0 +1,5 @@
+const src: { a?: number; b: number } = { b: 1 };
+src.a = undefined;
+const r: Record<string, any> = {};
+Object.assign(r, src);
+console.log(JSON.stringify(r), "a" in r);

@@ -1,0 +1,6 @@
+class T { private n = 1; get v(): number { return this.n; } set v(x: number) { if (x < 0) { throw new Error("neg"); } this.n = x; } }
+const t = new T();
+const m = t as unknown as { v: number };
+m.v = 9;
+console.log(m.v, t.v);
+const q: any = { a: 1 }; console.log(q.a);

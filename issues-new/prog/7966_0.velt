@@ -1,0 +1,11 @@
+type Row = { name: string; n: number };
+const x: any = JSON.parse('{ "name": "x", "n": "text" }');
+const r = x as Row;
+r.name = "new";
+try {
+  console.log(r.n + 1);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+// JavaScript: text1
+// Velt: panic: TypeError: the value is not a number (it is a string)

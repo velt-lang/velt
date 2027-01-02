@@ -1,0 +1,3 @@
+Error: b2
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=95/95
+exit 0

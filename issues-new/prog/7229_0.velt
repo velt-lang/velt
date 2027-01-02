@@ -1,0 +1,8 @@
+import { gpu, gpuCode, Vec3f, vec3f, vec3u } from "velt/gpu";
+
+@gpu
+function arrow(h: u32): Vec3f {
+  return vec3f(vec3u(h, h >> 10, h >> 20) & 1023) * 0.0019550342 - 1.0;
+}
+
+console.log(gpuCode(arrow).text);

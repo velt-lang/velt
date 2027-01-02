@@ -1,0 +1,4 @@
+then s
+null
+Error: a
+exit 0

@@ -1,0 +1,6 @@
+type Choice = { value: string } | { reason: number };
+function show(): void {
+    const c: { item: Choice } = { item: { value: "kept" } };
+    if ("value" in c.item) console.log(c.item.value.toUpperCase());
+}
+show();

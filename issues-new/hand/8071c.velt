@@ -1,0 +1,3 @@
+interface Quiet { f: () => void }
+interface Loud extends Quiet { f: () => string }
+const l: Loud = { f: () => "x" }; console.log(l.f());

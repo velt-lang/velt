@@ -1,0 +1,2 @@
+class Counted<V> extends Map<string, V> { override get(k: string): V | undefined { if (k === "bad") throw new RangeError("bad key"); return super.get(k); } }
+const m = new Counted<number>(); m.set("a", 1); try { m.get("bad"); } catch (e) { console.log((e as Error).message); } console.log(m.get("a"), Symbol.for("x") === Symbol.for("x"));

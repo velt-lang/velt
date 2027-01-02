@@ -1,0 +1,3 @@
+const r: any = JSON.parse('{"a":1}');
+Object.defineProperty(r, "hid", { value: 7, enumerable: false, configurable: true, writable: true });
+console.log(r.hid, "hid" in r);   // Node: 7 true, Velt: undefined false

@@ -1,0 +1,6 @@
+const bare: Record<string, number> = Object.create(null);
+try {
+  console.log([bare].join("-"));
+} catch (e) {
+  console.log((e as Error).message);
+}

@@ -1,0 +1,6 @@
+import { InstanceRequest, Output } from "velt/generate";
+export function make(req: InstanceRequest, out: Output): void {
+  const s = "someLongNameHere_is_a_name".replace(/[A-Z]/g, (m) => "_" + m.toLowerCase());
+  const t = s.split(/_+/).length;
+  out.line(`return "${s} ${t}";`);
+}

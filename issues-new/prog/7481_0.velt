@@ -1,0 +1,15 @@
+class L {
+  constructor(private out: () => void) {}
+  *it(): Generator<number> {
+    try {
+      yield 1;
+    } finally {
+      this.out();
+    }
+  }
+}
+let s = 0;
+for (const x of new L(() => {}).it()) {
+  s += x;
+}
+console.log(s);

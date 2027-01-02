@@ -1,0 +1,5 @@
+let gets = 0;
+const h: any = { get(t: any, k: any): any { gets++; return t[k]; } };
+const xs = new Proxy([1, 2, 3], h) as any as number[];
+xs[1] = 5;
+console.log(gets);

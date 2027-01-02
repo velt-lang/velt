@@ -1,0 +1,4 @@
+function opts<S extends object>(o: { init: Partial<S> }, d: S): S {
+  return { ...d, ...o.init };
+}
+console.log(opts({ init: { k: 2 } }, { k: 1, z: true }));

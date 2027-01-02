@@ -1,0 +1,3 @@
+interface Meta { name?: string; [key: string]: unknown }
+function f(): number { const m: Meta = { name: "a" }; m.self = m; return Object.keys(m).length; }
+let t = 0; for (let i = 0; i < 100; i++) t += f(); console.log(t);

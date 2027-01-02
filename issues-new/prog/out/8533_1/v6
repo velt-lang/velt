@@ -1,0 +1,2 @@
+8533_1.velt:2:10: error: cannot infer the type of field `rows` from its initializer; write `rows: T = ...`
+exit 1

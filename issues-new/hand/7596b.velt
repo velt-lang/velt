@@ -1,0 +1,2 @@
+class A { f?: number = 1; }
+const c = new A(); delete c.f; console.log(c.f);

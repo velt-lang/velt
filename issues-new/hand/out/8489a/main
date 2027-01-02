@@ -1,0 +1,2 @@
+8489a.velt:7:23: error: internal limit: cannot convert `In<El>` to `In<Input>` in an interface adapter
+exit 1

@@ -1,0 +1,7 @@
+slotOf(shape: Shape, row: i32, seen: i32): i32 {
+  const slot = this.slots[row];
+  if (!shape.drawn) {
+    return slot;          // nearly every call ends here
+  }
+  // ... a long rest: arithmetic, template strings, array stores
+}

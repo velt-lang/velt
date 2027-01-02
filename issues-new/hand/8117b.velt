@@ -1,0 +1,11 @@
+import { Channel, channel } from "velt/sync";
+type G<T> = { on: (s: T) => void };
+function mk<T>(f: (s: T) => void): G<T> { return { on: f }; }
+async function main(): Promise<void> {
+  let n = 0;
+  const out: Channel<G<string>> = channel(4);
+  const t = spawn((async (c: Channel<G<string>>) => { const g = await c.receive(); if (g != null) g.on("x"); })(out));
+  await out.send(mk<string>((s) => { n += 1; }));
+  await t; console.log(n);
+}
+await main();

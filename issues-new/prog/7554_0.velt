@@ -1,0 +1,5 @@
+import { Add } from "velt/ops";
+import { vec2f, Vec2f } from "velt/gpu";
+function quarter(f: f32): Vec2f throws never { return vec2f(f, f) / 4.0; }
+function sum<T extends Add<T, T>>(a: T, b: T): T { return a + b; }
+console.log(sum(6, 3), quarter(1).x, (BigInt(6) / BigInt(3)).toString());

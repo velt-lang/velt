@@ -1,0 +1,2 @@
+7048g.velt:1:20: error: cannot find `crypto` in this scope
+exit 1

@@ -1,0 +1,9 @@
+type List = { v: number; next: List | null };
+class H { list: List | null = null; }
+const h = new H();
+const w: any = h;
+function attempt(f: () => void): void { try { f(); } catch (e) { console.log((e as Error).message); } }
+let l: any = { v: 5, next: null };
+for (let i = 1; i < 1000; i++) l = { v: i, next: l };
+attempt(() => { w.list = l; });
+console.log(h.list!.next!.v);

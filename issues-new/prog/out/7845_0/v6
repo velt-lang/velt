@@ -1,0 +1,4 @@
+7845_0.velt:1:8: error: expected `;`, found `reach`
+
+7845_0.velt:2:1: error: expected `(`, found end of file
+exit 1

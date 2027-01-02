@@ -1,0 +1,5 @@
+type D<T> = { __model?: T };
+type In<P> = P extends { __model?: infer T } ? T : never;
+const s: In<D<string>> = "x";            
+const a: In<D<string | null>> = null;    
+console.log(s, a);

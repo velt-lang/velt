@@ -1,0 +1,6 @@
+function fail(): void {
+  throw new Error("lost");
+}
+const t = new EventTarget();
+t.addEventListener("x", () => fail());
+t.dispatchEvent(new Event("x"));

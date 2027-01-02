@@ -1,0 +1,4 @@
+$ velt check cause.velt
+cause.velt:29:5: error: this async closure modifies captured `count`, so it must stay on the task that created it
+  --> cause.velt:13:12: but it is stored in a `Promise<T1, RangeError>`, which reaches `spawn` here
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `count` as a parameter instead, or share it with `shared`: `const count = shared(...)` and `count.add(1)` / `count.set(v)`

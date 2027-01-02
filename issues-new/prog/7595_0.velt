@@ -1,0 +1,5 @@
+class Topic { n = 0; }
+const held = new Map<string, shared<Mutex<Topic>>>();
+for (const k of held.keys()) { console.log(k); }
+const it = held.keys();
+console.log(it.next().done);

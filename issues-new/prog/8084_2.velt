@@ -1,0 +1,5 @@
+class H { row: { n: number } = { n: 0 }; }
+const h: any = new H();
+const o: any = { get n() { throw new Error("mine"); } };
+try { h.row = o; console.log("written"); } catch (e) { console.log("caught"); }
+// Node: written, Velt: Uncaught Error: mine

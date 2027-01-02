@@ -1,0 +1,4 @@
+bad key
+1 true
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=14/14
+exit 0

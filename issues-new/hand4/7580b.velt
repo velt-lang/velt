@@ -1,0 +1,2 @@
+const p: any = new Proxy({ a: 1 }, { deleteProperty: (t: any, k: string | symbol): boolean => { throw new RangeError("del"); }, get: (t: any, k: string | symbol): any => { throw new SyntaxError("get"); } });
+try { delete p.a; } catch (e) { console.log((e as Error).name); } console.log(Object.keys(p).join());

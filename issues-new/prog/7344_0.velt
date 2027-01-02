@@ -1,0 +1,24 @@
+const ages = new Map<i64, i64>();
+for (let i = 0; i < 1000; i++) {
+  ages.set(i, i);
+}
+function sum(): i64 {
+  let all: i64 = 0;
+  for (const [k, v] of ages) {
+    all += k + v;
+  }
+  return all;
+}
+
+const start = performance.now();
+let all: i64 = 0;
+for (let i = 0; i < 5000; i++) {
+  all += sum();
+}
+console.log(`${all}, ${(performance.now() - start).toFixed(0)} ms`);
+
+// Elsewhere, and of no concern to the loop:
+const some: any = 1;
+if (Array.isArray(some)) {
+  console.log((some as [i64, i64])[0]);
+}

@@ -1,0 +1,2 @@
+7595_0.velt:5:16: error: no method named `next` found for type `string[]`
+exit 1

@@ -1,0 +1,18 @@
+import { Channel, channel } from "velt/sync";
+
+interface Counter { next: number }
+
+async function reader(c: Channel<Counter>): Promise<void> {
+  const x = await c.receive();
+  if (x != null) { console.log(x.next); }
+}
+
+async function main() {
+  let n = 0;
+  const ch: Channel<Counter> = channel(4);
+  const t = spawn(reader(ch));
+  const counter: Counter = { get next(): number { n++; return n; } };
+  await ch.send(counter);
+  await t;
+}
+main();

@@ -1,0 +1,4 @@
+class Store { name = "a"; on: (() => void) | null = null; }
+const s = shared(new RwLock<Store>(new Store()));
+function nm(): string { return s.read((x) => x.name); }
+console.log(s.read((x) => x.name + nm()));

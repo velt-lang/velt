@@ -1,0 +1,5 @@
+type L = { name: string; label?: string };
+function mark(v: any): string { const s = v as L; s.label = "x"; return s.label; }
+function pass<T>(t: T): string { return mark(t); }
+const o = { name: "g" };
+console.log(pass(o), JSON.stringify(o));   // Node: x {"name":"g","label":"x"}, Velt: x {"name":"g"}

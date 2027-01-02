@@ -1,0 +1,12 @@
+class Res {
+  n = 1;
+  [Symbol.dispose](): void { console.log("disposed"); }
+}
+const keep: Array<() => number> = [];
+function go(): void {
+  using r = new Res();
+  keep.push(() => r.n);
+  r.n = 9;
+}
+go();
+console.log(keep[0]());

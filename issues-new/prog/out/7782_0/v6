@@ -1,0 +1,7 @@
+7782_0.velt:1:60: error: cannot find type `ErrorOptions` in this scope
+
+7782_0.velt:1:17: error: cannot infer type parameter `T` of `JSON.parse`
+  = note: Velt has no `any`: name the type the JSON must have (the data is checked against it): `JSON.parse<User[]>(text)`, or annotate the variable: `const users: User[] = JSON.parse(text)`
+
+7782_0.velt:2:11: error: the constructor of `Error` takes 0 to 1 arguments but 2 arguments were supplied
+exit 1

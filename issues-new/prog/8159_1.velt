@@ -1,0 +1,4 @@
+  import { P, make, LIMIT } from "./lib";
+  const p: P = make();
+  console.log(p.size, LIMIT);
+  
