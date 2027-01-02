@@ -1,0 +1,339 @@
+// check: no leaks
+// A `with` callback that stores a captured object into the locked value and changes it under another
+// name: the value has the change too, whichever came first, and in the order the callback does
+// them (a loop, `finally`, a function that does both). The object is held nowhere else here,
+// but in the cases marked `held`, which change it before they store it: there the program's object
+// has the change as well.
+class Item {
+  n = 0;
+  next: Item | null = null;
+}
+
+class Box {
+  constructor(public it: Item) {}
+}
+
+class Db {
+  items: Item[] = [];
+  boxes: Box[] = [];
+  last: Item | null = null;
+  any: any = null;
+}
+
+interface Sink {
+  take(d: Db, x: Item): void;
+}
+
+class Pusher implements Sink {
+  take(d: Db, x: Item): void {
+    d.items.push(x);
+  }
+}
+
+class Changer implements Sink {
+  take(d: Db, x: Item): void {
+    d.items.push(x);
+    x.n = 9;
+  }
+}
+
+function add(d: Db, x: Item): void {
+  d.items.push(x);
+}
+
+function touch(x: Item): void {
+  x.n = 9;
+}
+
+function addAndTouch(d: Db, x: Item): void {
+  d.items.push(x);
+  x.n = 9;
+}
+
+function same(x: Item): Item {
+  return x;
+}
+
+function inside(m: Mutex<Db>): string {
+  return m.with((v) => {
+    const all = [...v.items, ...v.boxes.map((b) => b.it)];
+    if (v.last != null) {
+      all.push(v.last);
+    }
+    return all.map((x) => x.n + (x.next?.n ?? 0)).join();
+  });
+}
+
+function case0(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    v.items.push(u);
+    u.n = 9;
+  });
+  console.log("push, change", inside(m));
+}
+
+function case1(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    v.items.push(it);
+    u.n = 9;
+  });
+  console.log("push it, change u", inside(m));
+}
+
+function case2(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    v.items.push(u);
+    touch(u);
+  });
+  console.log("push, function changes", inside(m));
+}
+
+function case3(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    add(v, u);
+    u.n = 9;
+  });
+  console.log("function stores, change", inside(m));
+}
+
+function case4(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    addAndTouch(v, u);
+  });
+  console.log("function stores and changes", inside(m));
+}
+
+function case5(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const sink: Sink = new Pusher();
+  m.with((v) => {
+    const u = it;
+    sink.take(v, u);
+    u.n = 9;
+  });
+  console.log("method of an interface stores, change", inside(m));
+}
+
+function case6(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const changer: Sink = new Changer();
+  m.with((v) => {
+    const u = it;
+    changer.take(v, u);
+  });
+  console.log("method of an interface stores and changes", inside(m));
+}
+
+function case7(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    v.last = u;
+    u.n = 9;
+  });
+  console.log("field, change", inside(m));
+}
+
+function case8(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    const b = new Box(u);
+    v.boxes.push(b);
+    u.n = 9;
+  });
+  console.log("in an object, change", inside(m));
+}
+
+function case9(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const b = new Box(it);
+    v.boxes.push(b);
+    b.it.n = 9;
+  });
+  console.log("in an object, change through it", inside(m));
+}
+
+function case10(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const list = [it];
+    v.items.push(...list);
+    list[0].n = 9;
+  });
+  console.log("in an array, change", inside(m));
+}
+
+function case11(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(same(it));
+    same(it).n = 9;
+  });
+  console.log("through a result, change", inside(m));
+}
+
+function case12(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    for (let i = 0; i < 2; i++) {
+      if (i == 1) {
+        u.n = 9;
+      } else {
+        v.items.push(u);
+      }
+    }
+  });
+  console.log("loop, change after", inside(m));
+}
+
+function case13(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    for (let i = 0; i < 2; i++) {
+      if (i == 1) {
+        u.n = 9;
+      }
+      if (i == 0) {
+        v.items.push(u);
+      }
+    }
+  });
+  console.log("loop, change before in the text", inside(m));
+}
+
+function case14(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    try {
+      v.items.push(u);
+    } finally {
+      u.n = 9;
+    }
+  });
+  console.log("finally", inside(m));
+}
+
+function case15(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    u.next = new Item();
+    v.items.push(u);
+    u.next!.n = 9;
+  });
+  console.log("a part changed after", inside(m));
+}
+
+function case16(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    const u = it;
+    u.n = 9;
+    v.items.push(u);
+  });
+  console.log("change, push, held", keep[0].n, inside(m));
+}
+
+function case17(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    const u = it;
+    touch(u);
+    v.items.push(u);
+  });
+  console.log("function changes, push, held", keep[0].n, inside(m));
+}
+
+function case18(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    for (const x of [it]) {
+      x.n = 9;
+    }
+    v.items.push(it);
+  });
+  console.log("change in a loop, push after, held", keep[0].n, inside(m));
+}
+
+function case19(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    const u = it;
+    u.n = 9;
+    v.boxes.push(new Box(u));
+  });
+  console.log("change, in an object, held", keep[0].n, inside(m));
+}
+
+function case20(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    const u = it;
+    u.n = 9;
+    v.last = u;
+  });
+  console.log("change, field, held", keep[0].n, inside(m));
+}
+
+case0();
+case1();
+case2();
+case3();
+case4();
+case5();
+case6();
+case7();
+case8();
+case9();
+case10();
+case11();
+case12();
+case13();
+case14();
+case15();
+case16();
+case17();
+case18();
+case19();
+case20();
