@@ -344,6 +344,15 @@ pub(super) fn bind_hidden(cx: &mut Ctx, m: usize, name: &ast::Ident, it: Item) {
     cx.scopes[m].items.insert(name.name.clone(), it);
 }
 
+/// What the item named `name` is bound under in its module. The function made of the top-level
+/// statements goes by a name no source can spell: a `main` the program doesn't declare is not found.
+pub(crate) fn item_key(name: &ast::Ident) -> &str {
+    match velt_syntax::is_script_main(name) {
+        true => velt_syntax::SCRIPT_MAIN,
+        false => &name.name,
+    }
+}
+
 fn bind(cx: &mut Ctx, m: usize, item: &ast::Item, name: &ast::Ident, it: Item) {
     if split_meanings(cx, m, item, name, it) {
         return;
@@ -390,7 +399,7 @@ fn bind(cx: &mut Ctx, m: usize, item: &ast::Item, name: &ast::Ident, it: Item) {
         cx.error(d);
         return;
     }
-    cx.scopes[m].items.insert(name.name.clone(), it);
+    cx.scopes[m].items.insert(item_key(name).to_string(), it);
     if item.exported {
         cx.scopes[m].exports.insert(name.name.clone());
     }

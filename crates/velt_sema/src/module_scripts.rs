@@ -14,6 +14,7 @@
 use velt_common::Diagnostic;
 use velt_syntax::ast;
 
+use crate::collect::item_key;
 use crate::ctx::{Ctx, Item};
 use crate::defs::{BodyState, DefInfo, GlobalInfo, GlobalSrc};
 use crate::hir::{self, Callee, DefId, ExprKind as E};
@@ -70,7 +71,7 @@ pub(crate) fn declare(cx: &mut Ctx) {
 fn declare_one(cx: &mut Ctx, m: usize, script: &ast::FnDecl) {
     {
         let span = script.sig.span;
-        let Some(Item::Def(f)) = cx.scopes[m].items.get(&script.sig.name.name).copied() else {
+        let Some(Item::Def(f)) = cx.scopes[m].items.get(item_key(&script.sig.name)).copied() else {
             return;
         };
         let Some(DefInfo::Fn(info)) = cx.info.get(f.0 as usize) else {

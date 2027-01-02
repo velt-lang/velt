@@ -78,6 +78,7 @@ fn golden_m1_files_parse() {
                 | "setter_without_type.velt"
                 | "super_not_the_class.velt"
                 | "field_definite_places.velt"
+                | "declare_system_function.velt"
         ) {
             continue;
         }
