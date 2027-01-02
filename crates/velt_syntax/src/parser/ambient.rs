@@ -114,6 +114,7 @@ mod tests {
             plain_ts: true,
             tsx: false,
             defines: Some(&defines),
+            for_js: false,
         };
         let parsed = parse_with(FileId(0), SRC, &opts);
         assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);

@@ -416,6 +416,7 @@ fn run_from<'m>(
             continue 'check;
         }
         if recovered || cx.diags.iter().any(|d| d.is_error()) {
+            crate::collect::jsx_written::say_once(&mut cx);
             // Checked again with what some error asks for, whose errors are reported only when
             // the first check had them too (`crate::body::kept_literals`).
             let next = retries.next(&mut cx);

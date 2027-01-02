@@ -1,0 +1,70 @@
+// A runtime whose JSX is a value, a tree, and whose components may take its output as well: what
+// they add is shown before what they give (docs/internals/contracts/jsx.md, `jsxComponent`).
+import { Out } from "./core";
+
+export class Tree extends Out {
+  parts: string[] = [];
+
+  add(text: string): void {
+    this.parts.push(text);
+  }
+  text(): string {
+    return this.parts.join("");
+  }
+}
+
+export type Element = Tree;
+export type Child = Tree | Tree[] | string | number | boolean | null;
+export type AttrValue = string | number | undefined;
+export type IntrinsicElements = { row: { n?: number; children?: Child } };
+export type ElementChildrenAttribute = { children: Child };
+
+function put(tree: Tree, c: Child): void {
+  if (c instanceof Tree) {
+    tree.add(c.text());
+  } else if (Array.isArray(c)) {
+    for (const one of c) {
+      tree.add(one.text());
+    }
+  } else if (typeof c === "string" || typeof c === "number") {
+    tree.add(`${c}`);
+  }
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Tree {
+  const tree = new Tree();
+  tree.add(`${tag}[${names.map((n, i) => `${n}=${values[i]} `).join("")}`);
+  for (const c of children) {
+    put(tree, c);
+  }
+  tree.add("]");
+  return tree;
+}
+
+export function Fragment(children: Child[], key: string | null): Tree {
+  const tree = new Tree();
+  for (const c of children) {
+    put(tree, c);
+  }
+  return tree;
+}
+
+export function jsxComponent<P, R>(
+  component: (props: P, out: Tree) => R,
+  props: P,
+  key: string | null,
+  name: string,
+): Tree {
+  const tree = new Tree();
+  const given: unknown = component(props, tree);
+  if (given instanceof Tree) {
+    tree.add(given.text());
+  }
+  return tree;
+}

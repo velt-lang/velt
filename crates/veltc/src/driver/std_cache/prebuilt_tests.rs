@@ -478,3 +478,48 @@ fn a_finder_at_work_goes_to_one_check() {
     };
     assert_eq!([looked(), looked()], [true, false]);
 }
+
+/// A library is kept while its modules are what it was linked from: a module found later says nothing of it, and one
+/// that is another or that isn't found any more does.
+#[test]
+fn a_library_has_its_modules_while_they_are_as_it_was_linked() {
+    let found = |hook: &str, text: &str| {
+        let hook = prebuilt::of_symbol(hook).unwrap();
+        let f = Found {
+            object: PathBuf::new(),
+            entries: vec![],
+            files: vec![
+                format!("file {text} 1 2\tstd/a.velt"),
+                "file same\tstd/b.velt".into(),
+            ],
+            tls: vec![],
+            statics: vec![],
+            held: vec![],
+            shipped: false,
+            _pinned: None,
+        };
+        let object = prebuilt::object_of(HOOKS[hook].module_entry, false);
+        (object, Arc::new(f))
+    };
+    // (The executor's object serves this one of another module.)
+    let [one, other] = ["velt_hook_program_thread", "velt_hook_string_trim"];
+    assert_eq!(found(one, "was").0, prebuilt::EXECUTOR);
+    let library = jit::HookLibrary {
+        key: String::new(),
+        file: PathBuf::new(),
+        symbols: vec![one.into()],
+        entries: vec![
+            "file was\tstd/a.velt".into(),
+            "file same 3 4\tstd/b.velt".into(),
+        ],
+    };
+    let has = |found: &[(&'static str, Arc<Found>)]| {
+        let has = library.still_has(&found.to_vec())?;
+        Some(has.iter().map(|(m, _)| *m).collect::<Vec<_>>())
+    };
+    let (was, more) = (found(one, "was"), found(other, "was"));
+    assert_eq!(has(std::slice::from_ref(&was)), Some(vec![was.0]));
+    assert_eq!(has(&[more.clone(), was.clone()]), Some(vec![was.0]));
+    assert_eq!(has(&[more.clone(), found(one, "now")]), None);
+    assert_eq!(has(&[more]), None);
+}

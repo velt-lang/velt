@@ -130,6 +130,20 @@ impl Ctx<'_> {
         self.view_at(u)
     }
 
+    /// The view type of union type `u` when this round made a view of its family and none before did.
+    pub(crate) fn union_view_first_made(&mut self, u: TyId) -> Option<TyId> {
+        if self.union_views.made.is_empty() {
+            return None;
+        }
+        let (d, _) = self.union_def(u)?;
+        let key = self.family_key(d)?;
+        let v = &self.union_views;
+        if v.assumed.contains(&key) || !v.made.contains(&key) {
+            return None;
+        }
+        self.view_at(u).map(|(_, _, view)| view)
+    }
+
     /// The view of union type `u` at its arguments, whatever it may be made from.
     pub(crate) fn view_at(&mut self, u: TyId) -> Option<(DefId, u32, TyId)> {
         let (d, args) = self.union_def(u)?;
