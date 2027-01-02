@@ -96,6 +96,16 @@ fn traps_that_throw_cost_a_check_by_units_no_round_more() {
     assert!(units <= whole, "{units} rounds, {whole} whole");
 }
 
+/// A function of std that gives a type what a call through `any` throws (a `catch` around `String(value)`)
+/// is checked with the program from the start where such calls throw in it: std's unit knows of less, and the
+/// whole program was checked again to widen it.
+#[test]
+fn a_catch_of_std_around_a_call_through_any_costs_no_round() {
+    let program = include_str!("../../../tests/golden/lang/any_call_fn_argument_with_trap.velt");
+    let (whole, units) = both(program, "");
+    assert_eq!(units, whole);
+}
+
 /// A program that writes to records and puts a type parameter's value into an `any`.
 const RECORDS: &str = r#"function write(r: Record<string, number>): void {
   r["a"] = 1;
