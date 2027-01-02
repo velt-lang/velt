@@ -240,6 +240,9 @@ impl Cx<'_> {
         // What `any_entries` asks, and nothing of how a value is held.
         take!(
             any_members,
+            any_indexes,
+            any_calls,
+            any_applies,
             any_writes,
             any_try_writes,
             any_has,
