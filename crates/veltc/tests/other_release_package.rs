@@ -7,7 +7,7 @@ mod velt_cli;
 
 use std::path::Path;
 
-/// Where our packages are released (the text of vpm `with_std::REPOSITORY`); [`velt`] fetches it from a directory of the test's.
+/// Where our packages are released (the text of vpm `other_release::REPOSITORY`); [`velt`] fetches it from a directory of the test's.
 const OURS: &str = "https://github.com/velt-lang/velt";
 
 const GOOD: &str = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";

@@ -13,7 +13,7 @@ pub(crate) fn flavor(kind: KitKind) -> &'static str {
     match kind {
         KitKind::WindowsMsvc => "link",
         KitKind::LinuxGnu | KitKind::LinuxMusl => "gnu",
-        KitKind::MacOs => "darwin",
+        KitKind::MacOs | KitKind::Ios => "darwin",
     }
 }
 
@@ -24,6 +24,7 @@ pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
         KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit)),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
         KitKind::MacOs => Ok(macho_args(req, kit)),
+        KitKind::Ios => Err("a program for iOS is linked by Xcode".into()),
     }
 }
 

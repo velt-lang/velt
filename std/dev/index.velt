@@ -1,7 +1,11 @@
 // velt/dev: what a program run by `velt dev` (hot reload, https://veltlang.com/docs/book/hot-reload/) can take part
 // in: the graceful stop before its next version starts, which servers join so that no request
-// in flight is cut off, and word of the functions swapped while it runs. https://veltlang.com/docs/std/dev/.
+// in flight is cut off, word of the functions swapped while it runs,
+// and the script of a page that it sends. https://veltlang.com/docs/std/dev/.
 
 export { drained, joinStop } from "velt/dev/stop";
 export { outdated } from "velt/dev/outdated";
+export { onScript, script, scriptChange } from "velt/dev/script";
+export { ScriptChange } from "velt/dev/script_change";
+export { ScriptModule } from "velt/dev/script_module";
 export { onSwap, swaps } from "velt/dev/swaps";

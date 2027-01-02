@@ -363,8 +363,9 @@ export function release(key: usize): void {
     ring.free(r);
     hookCall("sched_keep_alive_release");
   }
-  // SAFETY: the closure moved in at `register`, a function value of 16 bytes, taken once: a
-  // function value's drop doesn't depend on its signature (velt_vir glue/drop.rs `drop_closure`).
+  // SAFETY: the closure moved in at `register`, a function value of 16 bytes, taken once. It is
+  // only dropped, which doesn't depend on its signature (velt_vir glue/drop.rs `drop_closure`);
+  // what calls it is made for its own type (velt_vir `lower/c_callback.rs`).
   const closure = unsafe { slotTake<() => void>(s + 16) };
   dropValue(closure);
   lockTable();

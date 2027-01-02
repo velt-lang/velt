@@ -1,0 +1,102 @@
+// A program that makes a proxy of one object, in a function that may never run, appends to its
+// string builders all the same: the builder in a field, one a class hands out, one in a list.
+abstract class Out {
+  abstract writes(read: () => any): number;
+}
+
+class Page extends Out {
+  html: StringBuilder = new StringBuilder(64);
+  all: StringBuilder[] = [new StringBuilder(), new StringBuilder()];
+  writes(read: () => any): number {
+    return 0;
+  }
+  readonly byName: Map<string, StringBuilder> = new Map([["x", new StringBuilder()]]);
+  text(s: string): void {
+    this.byName.get("x")!.append(s);
+    this.html.append(s);
+    this.html.appendNumber(1.5);
+    this.all[1].append(s);
+    this.all[1].appendCodePoint(33);
+  }
+}
+
+/** Texts of its own, added to in place: a private one, and one that a subclass adds to. */
+class Texts extends Out {
+  private own: string = "";
+  #hidden: string = "";
+  protected kept: string = "";
+  writes(read: () => any): number {
+    return this.own.length;
+  }
+  add(s: string): void {
+    this.own += s;
+    this.#hidden += s + s;
+  }
+  get all(): string {
+    return `${this.own} ${this.#hidden} ${this.kept}`;
+  }
+}
+
+class More extends Texts {
+  more(s: string): void {
+    this.kept += s;
+    this.kept += this.kept;
+  }
+}
+
+class Reads<T> {
+  private readonly out: Out;
+  private readonly read: any;
+  constructor(read: any, out: Out) {
+    this.read = read;
+    this.out = out;
+  }
+  get value(): T {
+    this.out.writes(() => this.read());
+    return this.read() as T;
+  }
+}
+
+function propsOf<P>(given: any, out: Out): P {
+  if (typeof given.model !== "function") {
+    return given as P;
+  }
+  const model = new Reads<string>(given.model, out);
+  const read: any = new Proxy(given, {
+    get: (of: any, name: string | symbol): any => name === "model" ? model : of[name],
+  });
+  return read as P;
+}
+
+type Late = { late: boolean };
+type Model = { late: boolean; model: Reads<string> };
+
+function main() {
+  const out = new Page();
+  const plain = propsOf<Late>({ late: true }, out);
+  out.text("a");
+  const texts = new More();
+  const second = propsOf<Late>({ late: false }, texts);
+  texts.add("b");
+  texts.add("c");
+  texts.more("d");
+  console.log(second.late, texts.all, out.byName.get("x")!.toString());
+  console.log(
+    plain.late,
+    out.html.length,
+    out.html.toString(),
+    out.all[1].take(),
+    out.all[1].length,
+  );
+  const proxied = propsOf<Model>({ late: false, model: () => "read" }, out);
+  out.text(proxied.model.value);
+  const { html } = out;
+  html.append("!");
+  console.log(
+    proxied.late,
+    out.html.take(),
+    out.html.length,
+    out.all[1].toString(),
+    out.all[0].length,
+  );
+}
