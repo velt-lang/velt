@@ -20,6 +20,9 @@ export const RETRY_IDEMPOTENT: i64 = 1;
 /// The server did not process the request (RFC 9113 §8.7: REFUSED_STREAM, a GOAWAY's streams
 /// above its last one, a request never sent): sent again whatever its method.
 export const RETRY_ALWAYS: i64 = 2;
+/// The server chose HTTP/1.1, so the request was never sent: it goes out on an HTTP/1.1 connection
+/// of its own.
+export const RETRY_HTTP1: i64 = 3;
 
 /// A message to a request.
 export struct H2Event {
