@@ -1,0 +1,34 @@
+// The same in a program with a proxy, whose operations go through its traps.
+class Mine extends Error {}
+const made: any = new Proxy({ a: 1, b: 2 }, {});
+
+function keys(o: any): number throws Mine {
+  if (o === 0) throw new Mine("none");
+  return Object.keys(o).length + Object.values(o).length + Reflect.ownKeys(o).length;
+}
+function spread(o: any): any throws Mine {
+  if (o === 0) throw new Mine("none");
+  return { ...o, c: 3 };
+}
+function rest(o: any): any throws Mine {
+  if (o === 0) throw new Mine("none");
+  const { a, ...others } = o;
+  return others;
+}
+function names(o: any): string throws Mine {
+  if (o === 0) throw new Mine("none");
+  let all = "";
+  for (const k in o) all += k;
+  return all + String(Object.entries(o)) + String(Object.getPrototypeOf(o) === null);
+}
+for (const o of [made, { a: 1, b: 2 }]) {
+  console.log(keys(o), spread(o), rest(o), names(o));
+}
+for (const f of [keys, rest]) {
+  try {
+    f(null);
+    console.log("no error");
+  } catch (e) {
+    console.log(e instanceof TypeError, e instanceof Mine);
+  }
+}

@@ -78,6 +78,8 @@ impl FnCx<'_, '_> {
         let mut all = vec![self.expr(v, None, Want::Borrow), key, text];
         all.extend(sep.map(|s| self.expr(s, Some(any), Want::Move)));
         self.note_any_call();
+        // A list is joined nearly always: no clause has to name what an object's own `join` throws.
+        self.cx.hidden_throws.insert(span);
         let called = self.any_call_op(Intrinsic::AnyCall, all, any, span);
         let kind = H::If {
             cond: Box::new(list),

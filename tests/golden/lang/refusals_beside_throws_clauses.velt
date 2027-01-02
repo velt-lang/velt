@@ -1,0 +1,59 @@
+// What a value held as `any` is refused for is no error that a written `throws` clause has to name: no
+// type says it, and the function calls none that throws. A `catch` of its caller takes it, as in Node.
+class Mine extends Error {}
+
+function attempt(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError, e instanceof Mine);
+  }
+}
+
+function named(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  console.log(o.constructor.name);
+}
+
+function rest(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  const { a, ...rest } = o;
+  console.log(a, rest);
+}
+
+function proto(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  console.log(Object.getPrototypeOf(o) !== null);
+}
+
+function own(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  console.log(Reflect.ownKeys(o).length);
+}
+
+function total(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  let n = 0;
+  for (const x of o) n += x;
+  console.log(n);
+}
+
+function joined(o: any): void throws Mine {
+  if (o === 0) throw new Mine("none");
+  console.log(o.join("-"));
+}
+
+named({ a: 1 });
+attempt("named", () => named(null));
+rest({ a: 1, b: 2 });
+attempt("rest", () => rest(null));
+proto({ a: 1 });
+attempt("proto", () => proto(null));
+own({ a: 1 });
+attempt("own", () => own(5));
+total([1, 2]);
+attempt("total", () => total(5));
+joined([1, 2]);
+attempt("joined", () => joined({}));
+attempt("mine", () => named(0));
