@@ -228,6 +228,28 @@ pub(super) fn names_much(check_only: bool, text: &str) -> bool {
     text.contains("new RegExp") || !check_only && json() || has_regex(text.as_bytes())
 }
 
+/// Does the `text` have what takes the build of a small program over [`FEW_FOR_BUILD`]? One of functions,
+/// classes and strings looks at some 150 functions of std whole, arrays and texts with a value in them bring
+/// it to 300, and each of these beyond: a `Map` (350 to 420), tasks, JSON, a value of any type (830).
+pub(super) fn names_some(text: &str) -> bool {
+    const SOME: [&str; 13] = [
+        "new Map",
+        "new Set",
+        "Map<",
+        "Set<",
+        ": any",
+        "as any",
+        "<any",
+        ": unknown",
+        "as unknown",
+        "async ",
+        "await ",
+        "Promise",
+        "JSON",
+    ];
+    SOME.iter().any(|word| text.contains(word))
+}
+
 fn has_regex(text: &[u8]) -> bool {
     text.iter().enumerate().any(|(i, &b)| {
         let starts = || {
