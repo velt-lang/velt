@@ -98,6 +98,38 @@ pub(super) fn compare_record(
     (diags.len() == before).then(|| recorded.clone())
 }
 
+/// Whether the record of fetched `package` is there and says nothing of `library` for `zig_target`: its
+/// author's machine could not read the headers of a phone's system.
+pub(super) fn has_none(package: &GraphPackage, library: &str, zig_target: &str) -> bool {
+    let record = CHeaders::read(&package.root);
+    matches!(record, Ok(Some(record)) if record.library(zig_target, library).is_none())
+}
+
+/// What a build for the phone's system `target` says of it: the package works, unchecked.
+pub(super) fn not_checked_for(
+    package: &GraphPackage,
+    library: &str,
+    target: &str,
+    at: Span,
+) -> Diagnostic {
+    let name = &package.name;
+    Diagnostic::warning(
+        format!(
+            "package `{name}`'s declarations of C library `{library}` were not checked against its headers for {target}"
+        ),
+        at,
+    )
+    .with_note(author_s_machine(target))
+}
+
+/// Who makes the entry for the phone's system `target`, and where.
+pub(super) fn author_s_machine(target: &str) -> String {
+    format!(
+        "its author publishes it once more from {}, which has the headers of {target}",
+        super::clang::machine(target)
+    )
+}
+
 /// Compare the headers of a fetched package with those its author's check read (`recorded`,
 /// the headers `of` a library or the constants, as messages say). A git checkout has them all,
 /// so one missing is an error. A registry archive ships `native/` only for a package that

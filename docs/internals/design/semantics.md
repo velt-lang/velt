@@ -371,8 +371,8 @@ that is the only remaining user (`makeCounter`) keeps a plain copy. A local asyn
 capture, lives in a cell, and each call shares its captured objects. Variables captured by async
 closures that may run on other threads keep their own copies: assigning one after the capture is
 an error, and so is writing a field of the object it holds. Elsewhere such a write needs no cell:
-the closure and the function refer to the one object. A `using` variable keeps its cell, so that
-its block's end holds the only other reference. What an installed function, or one a task calls
+the closure and the function refer to the one object. A `using` variable keeps its cell, where
+its block's end leaves the object it disposed of. What an installed function, or one a task calls
 through a `const`, captured is checked by where the change is made
 (`ownership/local_async/spawned/handed_over`): a change certain to be missed is an error.
 

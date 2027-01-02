@@ -1,0 +1,11 @@
+written written written 2 written
+9,9,9,9,9,9,9,9
+true Cannot assign to read only property '2' of object '[object Array]'
+true Cannot assign to read only property '2' of object '[object Array]'
+true Cannot assign to read only property '6' of object '[object Array]'
+written
+true Cannot assign to read only property '0' of object '[object Array]'
+0 Cannot assign to read only property '0' of object '[object Array]'
+Cannot assign to read only property '0' of object '[object Array]'
+1,2,3,4,5,6,7,8 written 0,0,0,0,9,9,9,9
+7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7
