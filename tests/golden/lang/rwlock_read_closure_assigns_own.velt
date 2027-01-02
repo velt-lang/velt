@@ -315,6 +315,27 @@ function run(k: string, st: Store, s2: Store): number {
         const r = f() + f();
         return r;
       });
+    case "frameassigns":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        const fs: (() => number)[] = [];
+        fs.push(() => b.id);
+        const n = fs.length;
+        b = g.nodes[1];
+        b = g.nodes[2];
+        return n + b.id;
+      });
+    case "namesitself":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        let e: (n: number) => number = (n) => n;
+        e = (n) => n == 0 ? b.id : e(n - 1);
+        const a = e(2);
+        b = g.nodes[3];
+        const s = a + e(2);
+        e = (n) => n;
+        return s;
+      });
     case "gen":
       return st.read((g) => {
         let n = 0;
@@ -471,6 +492,8 @@ async function main() {
     "named",
     "namedout",
     "escape",
+    "frameassigns",
+    "namesitself",
     "gen",
     "second",
     "secondvar",

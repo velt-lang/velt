@@ -15,9 +15,10 @@ use velt_sema::hir::{
     self, Callee, DefId, Expr, ExprKind as E, LocalId, StmtKind as S, TyId, UseMode,
 };
 
-use super::frozen::place_root;
 use super::takes_out::strip;
 use super::whole::Whole;
+use super::{cfunc, LkMode, Work};
+use crate::vir::{FuncId, Operand};
 
 impl super::FnLower<'_, '_> {
     /// Does closure `def` change a variable it captured, where the value may reach a lock-set
@@ -33,6 +34,40 @@ impl super::FnLower<'_, '_> {
         found.into_iter().any(|l| self.caller_capture(l))
     }
 
+    /// The code of `def`, a closure of this one's recursive group (itself, often) called here:
+    /// in `Work::ReadOwn` code it is the callback's own code as this one is, which tells the
+    /// caller's variables it changes.
+    pub(super) fn sibling_code(&mut self, def: DefId) -> FuncId {
+        let work = Work::Fn(def, self.targs.clone());
+        let own = self.own_captures
+            && self.mode == LkMode::Read
+            && self.cx.closure_parent(def).is_some()
+            && self.runs_as_callers(def);
+        match own {
+            true => self.cx.func_read_own(work, self.own_deep),
+            false => self.cx.func(work),
+        }
+    }
+
+    /// The same for its value, which may be called anywhere, as `closure_value` picks it.
+    pub(super) fn sibling_value_code(&mut self, def: DefId) -> Operand {
+        let work = Work::Fn(def, self.targs.clone());
+        let f = self.cx.fn_def(def);
+        let asks = self.mode == LkMode::Checked || self.own_captures;
+        if !asks || f.is_async || f.is_generator || !self.cx.has_lock_set() {
+            return cfunc(self.cx.func(work));
+        }
+        if !self.runs_as_callers(def) {
+            return cfunc(self.cx.func(work));
+        }
+        let caller = cfunc(self.cx.func(Work::ByMode(Box::new(work.clone()))));
+        if self.own_captures {
+            return caller;
+        }
+        let reader = cfunc(self.cx.func(work));
+        self.code_by_mode(reader, caller)
+    }
+
     /// The variables of this function that closure `def` changes so.
     fn variables_changed(&mut self, def: DefId) -> Vec<LocalId> {
         let hir = self.cx.hir;
@@ -42,33 +77,76 @@ impl super::FnLower<'_, '_> {
         let roots = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
         let found = scan(hir, &f.body.block, roots);
         let mut out = vec![];
-        for (l, t, by) in found {
+        for (l, t, how) in found {
+            if out.contains(&l) {
+                continue;
+            }
             let t = self.sub(t);
-            if !out.contains(&l)
-                && self.cx.reaches_lock_set(t)
-                && by.is_none_or(|(d, i)| changes_param(hir, d, i, &mut FxHashSet::default()))
-            {
+            let counts = match how {
+                How::Assigned => self.cx.reaches_lock_set(t),
+                How::Passed(d, i) => {
+                    self.cx.reaches_lock_set(t)
+                        && changes_param(hir, d, i, &mut FxHashSet::default())
+                }
+                How::Given(ts) => self.array_counts(t, &ts),
+            };
+            if counts {
                 out.push(l);
             }
         }
         out
     }
+
+    /// Does an array of type `ty` given values of types `ts` (`xs.push(v)`) need the counts of
+    /// the code holding it: read mode changes no array of the lock set it did not make, and holds
+    /// a lock-set object uncounted, also in a new object (`xs.push(new Box(item))`)? A closure
+    /// kept is left to takes_out.rs `runs_own`.
+    fn array_counts(&mut self, ty: TyId, ts: &[TyId]) -> bool {
+        self.cx.lock_counted(ty)
+            || ts.iter().any(|&t| {
+                let t = self.sub(t);
+                self.cx.reaches_lock_set(t) && !self.fn_value_type(t)
+            })
+    }
 }
 
-/// One change of a variable, whole or a part: the variable, the type of what is changed, and the
-/// function with the parameter it is given to, when whether that one changes it decides.
-type Change = (LocalId, TyId, Option<(DefId, usize)>);
+/// One change of a variable, whole or a part: the variable and the type of what is changed.
+type Change = (LocalId, TyId, How);
+
+enum How {
+    /// Given another value.
+    Assigned,
+    /// Passed as a parameter of a function, which may change it.
+    Passed(DefId, usize),
+    /// An array changed by a call given values of these types, without what was taken out of
+    /// one before.
+    Given(Vec<TyId>),
+}
 
 /// What `body` changes of the variables `roots` names (a local of `body` → the variable).
 fn scan(hir: Whole<'_>, body: &hir::Block, roots: FxHashMap<LocalId, LocalId>) -> Vec<Change> {
     let mut s = Scan {
         hir,
         bound: FxHashSet::default(),
+        taken: FxHashSet::default(),
         roots,
         found: vec![],
     };
     s.block(body);
     s.found
+}
+
+/// Is the place `e` used to change it (`xs` in `xs.push(v)`)?
+fn changed_in_place(e: &Expr) -> bool {
+    let mode = match &e.kind {
+        E::Local(_, m)
+        | E::Field { mode: m, .. }
+        | E::Index { mode: m, .. }
+        | E::UnwrapSome(_, m)
+        | E::UnwrapVariant { mode: m, .. } => m,
+        _ => return false,
+    };
+    *mode == UseMode::BorrowMut
 }
 
 /// The variables pattern `p` binds.
@@ -110,7 +188,10 @@ fn changes_param(
         &f.body.block,
         FxHashMap::from_iter([(p.local, p.local)]),
     );
-    (found.into_iter()).any(|(_, _, by)| by.is_none_or(|(d, i)| changes_param(hir, d, i, seen)))
+    (found.into_iter()).any(|(_, _, how)| match how {
+        How::Passed(d, i) => changes_param(hir, d, i, seen),
+        How::Assigned | How::Given(_) => true,
+    })
 }
 
 struct Scan<'h> {
@@ -119,6 +200,8 @@ struct Scan<'h> {
     /// The locals of `roots` the body bound to a part of one: giving such a local itself another
     /// value changes nothing of the variable's.
     bound: FxHashSet<LocalId>,
+    /// The locals the body bound to what a call took out of an array of a variable's.
+    taken: FxHashSet<LocalId>,
     found: Vec<Change>,
 }
 
@@ -134,6 +217,9 @@ impl Scan<'_> {
                 if let Some(e) = init {
                     self.expr(e);
                     self.bind_to(*local, e);
+                    if self.takes(e) {
+                        self.taken.insert(*local);
+                    }
                 }
             }
             S::LetPat { pat, init, .. } => {
@@ -199,31 +285,7 @@ impl Scan<'_> {
                 }
                 return;
             }
-            E::Local(_, UseMode::BorrowMut)
-            | E::Field {
-                mode: UseMode::BorrowMut,
-                ..
-            }
-            | E::Index {
-                mode: UseMode::BorrowMut,
-                ..
-            }
-            | E::UnwrapSome(_, UseMode::BorrowMut) => {
-                if let Some(&root) = self.root(e) {
-                    self.found.push((root, e.ty, None));
-                }
-            }
-            E::Call {
-                callee: Callee::Def(d, _),
-                args,
-            } => {
-                // An object is passed as it is, whoever changes it.
-                for (i, a) in args.iter().enumerate() {
-                    if let Some(&root) = self.root(strip(a)) {
-                        self.found.push((root, a.ty, Some((*d, i))));
-                    }
-                }
-            }
+            E::Call { callee, args } => self.call(callee, args),
             _ => {}
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
@@ -237,15 +299,65 @@ impl Scan<'_> {
     }
 
     fn bind_to(&mut self, l: LocalId, e: &Expr) {
-        if let Some(&root) = self.root(strip(e)) {
+        if let Some(&root) = self.root(e) {
             self.roots.insert(l, root);
             self.bound.insert(l);
         }
     }
 
+    /// Note what a call of `callee` may change of the variables `args` names.
+    fn call(&mut self, callee: &Callee, args: &[Expr]) {
+        for (i, a) in args.iter().enumerate() {
+            let Some(&root) = self.root(a) else {
+                continue;
+            };
+            let how = match (callee, changed_in_place(a)) {
+                (_, true) if i == 0 && self.array(a.ty) => {
+                    let given = args[1..].iter().filter(|v| !self.was_taken(v));
+                    How::Given(given.map(|v| v.ty).collect())
+                }
+                // An object is passed as it is, whoever changes it.
+                (Callee::Def(d, _), _) => How::Passed(*d, i),
+                _ => continue,
+            };
+            self.found.push((root, a.ty, how));
+        }
+    }
+
+    fn array(&self, ty: TyId) -> bool {
+        matches!(self.hir.types().kind(ty), hir::TyKind::Array(_))
+    }
+
+    /// Is `e` a call changing an array of a variable's, whose result is what it took out?
+    fn takes(&self, e: &Expr) -> bool {
+        match &strip(e).kind {
+            E::Call { args, .. } => args
+                .first()
+                .is_some_and(|a| changed_in_place(a) && self.array(a.ty) && self.root(a).is_some()),
+            _ => false,
+        }
+    }
+
+    fn was_taken(&self, e: &Expr) -> bool {
+        let e = strip(e);
+        matches!(&e.kind, E::Local(l, _) if self.taken.contains(l)) || self.takes(e)
+    }
+
     /// The variable the place `e` is, or is a part of.
     fn root(&self, e: &Expr) -> Option<&LocalId> {
-        self.roots.get(&place_root(e)?)
+        let mut e = strip(e);
+        loop {
+            e = strip(match &e.kind {
+                E::Local(l, _) => return self.roots.get(l),
+                E::Field { base, .. }
+                | E::Index { base, .. }
+                | E::UnwrapSome(base, _)
+                | E::UnwrapVariant { expr: base, .. }
+                | E::Downcast(base)
+                | E::Upcast(base) => base,
+                _ => return None,
+            });
+        }
     }
 
     /// Note that the place `place` is given another value.
@@ -256,7 +368,7 @@ impl Scan<'_> {
             }
         }
         if let Some(&root) = self.root(place) {
-            self.found.push((root, place.ty, None));
+            self.found.push((root, place.ty, How::Assigned));
         }
     }
 }

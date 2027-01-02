@@ -158,10 +158,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         #[cfg(test)]
         let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
         let code = match adapter {
-            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
-            None => Work::Fn(def, targs.clone()),
+            Some(e) => {
+                let thunk = Work::Thunk(ThunkKind::Closure(e), def, targs.clone());
+                cfunc(self.cx.func(thunk))
+            }
+            None => self.sibling_value_code(def),
         };
-        let code = cfunc(self.cx.func(code));
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
@@ -294,16 +296,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             && self.cx.has_lock_set()
             // What the `Checked` code runs right it keeps, without asking the mode each call.
             && self.runs_own(def);
-        // A closure made outside read mode that gives a variable it captured another value: a
-        // `read` callback may call it, and the variable is counted by the counts outside read
-        // mode there too. Code whose mode is asked makes one of either.
+        // A closure made outside read mode that changes what it captured: a `read` callback may
+        // call it, and that is counted by the counts outside read mode there too. Code whose mode is asked makes one of either.
         let by_caller = !read_callback
             && mode == LkMode::Checked
             && self.mode != LkMode::Read
             && !f.is_async
             && !f.is_generator
             && self.cx.has_lock_set()
-            && self.changes_captured(def);
+            && self.runs_as_callers(def);
         // A generic closure (glue/generic_slots.rs) is only called through its interface
         // value's table, which instantiates its code: the value has none of its own.
         let generic = f.generics as usize > targs.len();

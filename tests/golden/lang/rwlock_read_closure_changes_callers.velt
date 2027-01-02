@@ -160,6 +160,10 @@ function hand(f: () => void): () => void {
   return f;
 }
 
+function add<T>(o: T[], v: T) {
+  o.push(v);
+}
+
 function poke(o: Last) {
   o.last = o.c;
 }
@@ -1372,6 +1376,101 @@ function run(k: string, st: Store, s2: Store): number {
       h();
       return b.id + q.length;
     }
+    case "pushwrapped": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q: Hold[] = [];
+      const h = () => {
+        const w = new Hold();
+        w.n = c;
+        q.push(w);
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return q.length + q[0].n!.id;
+    }
+    case "pushrecord": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q: { n: Node }[] = [];
+      const h = () => {
+        q.push({ n: c });
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return q.length + q[0].n.id;
+    }
+    case "pushgeneric": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q: (Node | null)[] = [];
+      const h = () => {
+        add(q, c);
+        add(q, null);
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return q.length + q[0]!.id;
+    }
+    case "popdropped": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q: (Node | null)[] = [c, c, c, c];
+      const h = () => {
+        q.pop();
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return q.length;
+    }
+    case "setadd": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q = new Set<Node>();
+      const h = () => {
+        q.add(c);
+        q.delete(c);
+        q.add(c);
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return q.size;
+    }
+    case "keepsclosure": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const fs: (() => number)[] = [];
+      const h = () => {
+        fs.push(() => c.id);
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return fs.length + fs[0]();
+    }
     case "innerread": {
       const c = new Node(7);
       let b = new Node(9);
@@ -1492,6 +1591,12 @@ async function main() {
     "listof",
     "listofclosure",
     "shiftclosure",
+    "pushwrapped",
+    "pushrecord",
+    "pushgeneric",
+    "popdropped",
+    "setadd",
+    "keepsclosure",
     "innerread",
   ];
   let sum = 0;

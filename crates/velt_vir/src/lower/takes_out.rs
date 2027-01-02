@@ -43,12 +43,27 @@ impl super::FnLower<'_, '_> {
         }
         let hir = self.cx.hir;
         runs_own(hir, def, |from, t| {
-            let plain = matches!(
-                self.cx.kind(t),
-                hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
-            );
-            plain || from.is_some_and(|l| self.caller_capture(l)) && self.never_lock_set(t)
+            self.scalar(t) || from.is_some_and(|l| self.caller_capture(l)) && self.never_lock_set(t)
         })
+    }
+
+    /// The same of closure `def` that code outside read mode makes, in a `read` callback that
+    /// calls it: all it captured is the caller's.
+    pub(super) fn runs_as_callers(&mut self, def: DefId) -> bool {
+        if self.changes_captured(def) {
+            return true;
+        }
+        let hir = self.cx.hir;
+        runs_own(hir, def, |from, t| {
+            self.scalar(t) || from.is_some() && self.never_lock_set(t)
+        })
+    }
+
+    fn scalar(&self, t: hir::TyId) -> bool {
+        matches!(
+            self.cx.kind(t),
+            hir::TyKind::Int(_) | hir::TyKind::Float(_) | hir::TyKind::Bool | hir::TyKind::Str
+        )
     }
 
     /// Can a value of `ty` not be a lock-set object itself: an object of a counted class

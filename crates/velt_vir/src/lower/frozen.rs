@@ -266,6 +266,19 @@ impl FnLower<'_, '_> {
             | K::UnwrapVariant { expr: base, .. }
             | K::Downcast(base)
             | K::Upcast(base) => self.own_place_root(base),
+            // `o.a!.n`: the object `o.a` holds, or a panic.
+            K::Match { scrutinee, arms } => {
+                let held = arms.iter().all(|a| {
+                    let t = self.sub(a.body.ty);
+                    self.cx.is_never(t)
+                        || matches!(a.body.kind, K::Local(l, _) if super::caller_aliases::binds(&a.pat, l))
+                });
+                let t = self.sub(e.ty);
+                match held && self.cx.ty(t) == Ty::Ptr {
+                    true => self.own_place_root(super::takes_out::strip(scrutinee)),
+                    false => None,
+                }
+            }
             _ => None,
         }
     }

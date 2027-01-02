@@ -82,5 +82,11 @@ outerclosure 14 14 0
 listof 23 23 0
 listofclosure 23 23 0
 shiftclosure 10 10 0
+pushwrapped 10 10 0
+pushrecord 10 10 0
+pushgeneric 13 13 0
+popdropped 1 1 0
+setadd 1 1 0
+keepsclosure 10 10 0
 innerread 19 19 0
 readers with another sum: 0 objects changed: 0
