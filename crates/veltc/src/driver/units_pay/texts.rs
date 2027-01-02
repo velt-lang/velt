@@ -39,6 +39,12 @@ impl Texts {
         self.all().any(|t| bodies::names_much(check_only, t))
     }
 
+    /// Does one of them have more than the smallest programs ([`bodies::names_some`])? Not for one whose errors
+    /// have a getter, which the unit can't serve.
+    pub(super) fn name_some(&self) -> bool {
+        self.all().any(|t| bodies::names_some(t)) && !self.all().any(|t| t.contains("get message("))
+    }
+
     /// Does one of them ask objects of any type what they have (`OwnUses::reflects`)?
     pub(super) fn reflect(&self) -> bool {
         let has = |t: &String| {
