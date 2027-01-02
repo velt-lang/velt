@@ -148,11 +148,16 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
         inits.insert(d, facts);
     }
     giving.extend(variables_giving(cx, from));
+    let mut lost = vec![];
     for init in giving {
         for a in crate::ownership::kept_of_initializer(cx, &init) {
             keep_for_fn(cx, a);
+            if cx.for_fns.off && !changes(cx, a) {
+                lost.push((a, init.span));
+            }
         }
     }
+    warn_lost(cx, lost);
     let fns = reachable_fns(cx, &inits);
     // Who reads each global, and who calls or creates each function: a constant or a function
     // that reads changing state makes its readers and callers read it too.
@@ -193,6 +198,36 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
         }
     }
     unkeep_unread(cx);
+}
+
+/// Warns of the constants an initializer gives to a function that keeps them, which this check makes
+/// again at each use all the same ([`retry`]: kept, one would be module state where the program reads
+/// it under a lock): what is changed through the one that was given is lost for the others. Not of an
+/// object no code of the program writes a field of.
+fn warn_lost(cx: &mut Ctx, lost: Vec<(DefId, velt_common::Span)>) {
+    if lost.is_empty() {
+        return;
+    }
+    let written = crate::assigned_fields::assigned_objects(cx);
+    for (d, at) in lost {
+        let Some((ty, name)) = cx.global(d).map(|g| (g.ty, g.name.clone())) else {
+            continue;
+        };
+        let writes = match cx.ty.kind(ty) {
+            hir::TyKind::Adt(a, _) => written.contains(a),
+            _ => true,
+        };
+        if !writes {
+            continue;
+        }
+        let d = velt_common::Diagnostic::warning(
+            format!("a change through the `{name}` given on here is lost for the rest of the program"),
+            at,
+        )
+        .with_note(format!("`{name}` is a module constant that code under a lock reads, so each use makes it anew, and what is given on is an object of its own"))
+        .with_note(format!("read what the lock's callback needs of `{name}` before it, or make both in `main`"));
+        cx.error(d);
+    }
 }
 
 /// The initializers of the module-level `let`s and changeable statics from definition `from` on in

@@ -1,0 +1,41 @@
+// A module constant given to a function that keeps it, in a program that reads it under a lock: it
+// can't be module state there, so it is made again at each use, and a change through the one given on
+// is lost (Node prints 2). That is said as a warning. Nothing is said of one that no code changes.
+type State = { count: number };
+type Options = { step: number };
+
+class Service {
+  state: State;
+
+  constructor(state: State) {
+    this.state = state;
+  }
+
+  hit(): void {
+    this.state.count++;
+  }
+}
+
+class Steps {
+  options: Options;
+
+  constructor(options: Options) {
+    this.options = options;
+  }
+}
+
+const config: State = { count: 0 };
+const service = new Service(config);
+const options: Options = { step: 3 };
+const steps = new Steps(options);
+const lock = new RwLock({ n: 1 });
+
+function main(): void {
+  service.hit();
+  console.log(lock.read((v) => v.n + config.count));
+  console.log(
+    lock.read((v) => v.n + options.step),
+    steps.options.step,
+  );
+}
+main();
