@@ -1,6 +1,5 @@
-// `Object.assign` that copies `undefined` into a symbol-keyed field that can't hold it stops,
-// naming the key as `Symbol(desc)` (#2196): a `panic(...)` message known when compiling, which
-// shows no U+FFFF.
+// `Object.assign` that copies `undefined` into a symbol-keyed field that can't hold it is a
+// `TypeError`, naming the key as `Symbol(desc)` (#2196), without U+FFFF.
 const S = Symbol("count");
 
 interface T {

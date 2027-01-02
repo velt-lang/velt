@@ -1,0 +1,22 @@
+// `Object.assign` copies a field that is set to `undefined` into a place that can hold it: a value
+// of a `Record<string, any>`, a field of type `any` (#8491).
+type Part = { a?: number; b: number };
+const part: Part = { b: 1 };
+part.a = undefined;
+const r: Record<string, any> = {};
+Object.assign(r, part);
+console.log(Object.keys(r).join(), r.a, "a" in r, JSON.stringify(r));
+const u: Record<string, unknown> = { a: 5 };
+Object.assign(u, part);
+console.log(Object.keys(u).join(), u.a, "a" in u);
+const absent: Part = { b: 2 };
+const kept: Record<string, any> = { a: 5 };
+Object.assign(kept, absent);
+console.log(kept.a, kept.b);
+class Box {
+  a: any = 1;
+  b = 0;
+}
+const box = new Box();
+Object.assign(box, part);
+console.log(box.a, box.b);
