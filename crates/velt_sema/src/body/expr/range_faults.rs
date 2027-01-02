@@ -13,6 +13,9 @@ use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, TyId, TyKind};
 use crate::range_literals::literals;
 
+#[path = "range_faults_overridden.rs"]
+mod overridden;
+
 /// The runtime faults a `try` body may raise, which its `catch` is typed for.
 #[derive(Clone, Copy)]
 pub(crate) struct Faults {

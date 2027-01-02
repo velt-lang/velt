@@ -38,7 +38,7 @@ impl FnCx<'_, '_> {
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);
         self.note_range_fault(&h);
-        h
+        self.overridden_fault(h)
     }
 
     /// Checks a chain of calls link by link (`s.trim().trim()…`), each inside the check of the next: its
