@@ -122,6 +122,15 @@ impl FnLower<'_, '_> {
         self.call_dispose(this, ty);
         if self.cx.is_lock(ty) {
             self.lock_set_gone(place, ty);
+            // The last holder of a lock has what lies behind it, as one that took it.
+            self.cell_check_locked(true);
+        }
+    }
+
+    /// The parts of the struct or tuple `ty` are dropped ([`Self::before_parts_drop`]).
+    pub(super) fn after_parts_drop(&mut self, ty: TyId) {
+        if self.cx.is_lock(ty) {
+            self.cell_check_locked(false);
         }
     }
 
@@ -169,6 +178,7 @@ impl FnLower<'_, '_> {
                         self.drop_part(fp, ty, i as u32, t);
                     }
                 }
+                self.after_parts_drop(ty);
             }
             TyKind::Option(e, _) => self.drop_option(place, ty, e),
             TyKind::Array(e) => self.drop_array(place, e),

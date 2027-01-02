@@ -17,6 +17,8 @@ macro_rules! with_cell_hooks {
             sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
             /// `(on)`: a call whose promise goes to another task is being made (1), or no more (0).
             sched_cell_handing => lang_hooks_sched_cells, "schedCellHanding", sig((u8) -> void), lowered, prebuilt;
+            /// `(on)`: this thread took a lock whose callback it runs (1), or is about to release it (0).
+            sched_cell_locked => lang_hooks_sched_cells, "schedCellLocked", sig((u8) -> void), lowered, prebuilt;
         }
     };
 }
