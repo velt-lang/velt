@@ -7,6 +7,7 @@
 //! old runtime functions', an address passed as a `usize`.
 
 mod as_caller;
+mod stored_as;
 mod whose;
 pub(super) use as_caller::AsCaller;
 pub(super) use whose::Whose;
