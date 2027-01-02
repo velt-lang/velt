@@ -11,11 +11,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{any_element, is_element, Into, Touch, ELEMENT};
-use super::{unshared, Whose};
+use super::touched::{is_element, is_unnumbered, Into, Touch, ELEMENT};
+use super::Whose;
 
 mod build;
 mod later;
@@ -72,8 +72,14 @@ pub(super) struct Part {
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// It gives it that (`r.n = r.n`).
+    itself: bool,
     /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one.
     pub each: bool,
+    /// It is found by the name of a part, a copy or a method that gives an element: an error only where the same
+    /// place is read as it is written there ([`Flow::after`]), else a warning; and no other change counts as set
+    /// back by it.
+    pub added: bool,
     /// How many steps into the value it is made: to one of its own fields or elements, one.
     levels: usize,
     /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
@@ -90,9 +96,9 @@ pub(super) struct Spawned<'a> {
     pub whole: bool,
     /// The change is made before the call returns; else by the time the task was awaited.
     pub early: bool,
-    /// The element at this place of `fields` is one that isn't told apart (`ANY_ELEMENT`).
-    pub element: Option<&'a (usize, String)>,
-    /// Only a read of the whole array counts then, or one of the same number.
+    /// Of a change that is [`Part::added`]: the fields as they are written, with the numbers of elements.
+    pub written: Option<&'a [String]>,
+    /// Only a read that is written the same counts then.
     pub sure: bool,
 }
 
@@ -160,14 +166,14 @@ pub(super) struct Flow {
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// The `const`s that are a copy of an array, with the same elements (`const rows = c.rows.slice()`).
     copies: FxHashMap<LocalId, (Whose, Vec<String>)>,
-    /// Those that have them in the same order.
-    ordered: FxHashSet<LocalId>,
+    /// The names of parts in a pattern's place (`const r = c.rows[0]`), which others than this check don't follow.
+    by_name: FxHashSet<LocalId>,
     /// The names of elements read through one that has no name (`for (const r of c.rows.slice())`).
     of_copies: FxHashSet<LocalId>,
-    /// The number that the first element of a place read or changed at a span has, if that is written there.
-    numbers: FxHashMap<Span, String>,
     /// Where a method of an array is called on it: what it reads of that isn't known.
     receivers: FxHashSet<Node>,
+    /// The fields of the place in an array that is read or changed at a span, with the numbers written there.
+    paths: FxHashMap<Span, Vec<String>>,
     /// The changes and calls of what `find` gives, which may be nothing.
     found: FxHashSet<Span>,
     /// The names of elements in a loop over an array.
@@ -214,11 +220,11 @@ impl Flow {
         let fields = s.fields;
         let mut reads = vec![];
         for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
-            let other = |x| match self.reads_it(r, x) {
-                Some(it) => !it,
-                None => s.sure,
+            let counts = |w| match s.sure {
+                true => self.reads_as(r, w),
+                false => !self.reads_other(r, w),
             };
-            if s.element.is_some_and(other) {
+            if !s.written.is_none_or(counts) {
                 continue;
             }
             if r.touch(fields, ask).reads {
@@ -233,18 +239,22 @@ impl Flow {
         })
     }
 
-    /// Does `r` read the element that is at the place `at` of its fields: the whole array, or the one of the
-    /// same number? `None`: that isn't told.
-    fn reads_it(&self, r: &Access, (at, element): &(usize, String)) -> Option<bool> {
-        if r.into.is_some() {
-            return None;
-        }
-        if r.fields.len() <= *at {
-            return (!self.receivers.contains(&r.at)).then_some(true);
-        }
-        let first = r.fields.iter().position(|f| is_element(f)) == Some(*at);
-        let number = self.numbers.get(&r.span).filter(|_| first)?;
-        (*element != any_element(None)).then(|| any_element(Some(number.clone())) == *element)
+    /// Does `r` read the place `written`, as it is written there: the same fields, and elements of the same
+    /// numbers?
+    fn reads_as(&self, r: &Access, written: &[String]) -> bool {
+        let path = self.paths.get(&r.span).unwrap_or(&r.fields);
+        let known = r.into.is_none() && !self.receivers.contains(&r.at);
+        known && path == written && !written.iter().any(|f| is_unnumbered(f))
+    }
+
+    /// Does `r` read another element than the one `written` is in, by their numbers?
+    fn reads_other(&self, r: &Access, written: &[String]) -> bool {
+        let Some(path) = self.paths.get(&r.span) else {
+            return false;
+        };
+        let differ = path.iter().zip(written).find(|(a, b)| a != b);
+        let told = |f: &String| is_element(f) && !is_unnumbered(f);
+        meet(path, &r.fields) && differ.is_some_and(|(a, b)| told(a) && told(b))
     }
 
     /// Every change the body may make to a part of its parameter or capture `l`; `ask`: those of a
@@ -257,15 +267,19 @@ impl Flow {
             let from = self.from(v, *w, &a.fields);
             if let Some(fields) = from.or_else(|| self.by_copy(v, (*w, a), levels)) {
                 let of = self.newness(*w, a.at, levels);
+                let added = self.is_added(*w, &fields);
+                let itself = self.itself.contains(&a.span);
                 found.push(Part {
                     fields,
-                    sure: !self.itself.contains(&a.span)
-                        && self.runs(a.at)
+                    sure: self.runs(a.at)
                         && of != New::Itself
+                        && !(added && itself)
                         && self.steady(*w, false),
                     adds: *adds,
                     same: self.same.contains(&a.span),
+                    itself,
                     each: self.by_loop(*w) || self.found.contains(&a.span),
+                    added,
                     levels,
                     held: of == New::Holder,
                 });
@@ -282,19 +296,23 @@ impl Flow {
                 let each = self.each.contains(&a.at);
                 let sure = (a.method || each) && self.runs(a.at) && self.steady(*w, each);
                 let unnamed = self.unnamed.contains(&a.span);
+                let added = self.is_added(*w, &p);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
                     let of = self.newness(*w, a.at, levels);
                     let held = x.held || of == New::Holder;
                     // What a new value holds may be new too: a program that runs such a method by an
                     // unnamed call isn't refused for what may be right.
-                    let sure = sure && x.sure && of != New::Itself && !(unnamed && x.held);
+                    let changes = x.sure && !(x.itself && (each || added));
+                    let sure = sure && changes && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
                         sure,
                         adds: x.adds,
                         same: x.same,
+                        itself: x.itself,
                         each: x.each || each || self.by_loop(*w) || self.found.contains(&a.span),
+                        added: x.added || added,
                         levels,
                         held,
                     });
@@ -604,6 +622,18 @@ pub(super) fn meet(a: &[String], b: &[String]) -> bool {
     a.iter().zip(b).all(same)
 }
 
+/// `e` without the share made of it.
+pub(super) fn unshared(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => unshared(&args[0]),
+        E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
+        _ => e,
+    }
+}
+
 /// The value place `e` is, or is a part of, and the fields on the way, [`ELEMENT`] for an element.
 pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     match &unshared(e).kind {
@@ -614,9 +644,9 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             fields.push(member(cx, base.ty, *index));
             Some((v, fields))
         }
-        E::Index { base, index, .. } => {
+        E::Index { base, .. } => {
             let Some((v, mut fields)) = place(cx, base) else {
-                return build::of_copy(cx, base, index);
+                return build::of_copy(cx, base);
             };
             fields.push(ELEMENT.to_string());
             Some((v, fields))

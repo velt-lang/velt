@@ -1,6 +1,6 @@
 // A task may change what a new array holds where that is new too, or put other elements into a copy of an
 // array: nothing of the program's own changes, and it goes on using it. Where the elements are the same
-// ones, lang/errors/spawn_changes_copied_elements.
+// ones, lang/spawn_changes_copied_elements.
 class Table {
   rows = [
     { v: 1, list: [1] },

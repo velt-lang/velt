@@ -223,14 +223,15 @@ fn add_object_changes(cx: &mut Ctx) {
             // plain `f` that gives a promise runs here in `spawn(f())`.)
             let along = !is_async && cx.ty.promise_payload(info.ret).is_none();
             let ask_all = crossed.contains(&c) && along;
-            let more: Vec<(LocalId, String)> = (f.captures.iter().enumerate().take(64))
-                .filter(|(i, _)| known & (1 << i) != 0 || ask_all)
-                .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
-                .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
+            let more: Vec<(LocalId, String, bool)> = (f.captures.iter().enumerate().take(64))
+                .map(|(i, k)| (k.inner, known & (1 << i) != 0))
+                .filter(|(_, known)| *known || ask_all)
+                .map(|(l, known)| (l, f.body.locals[l.0 as usize].name.clone(), known))
+                .filter(|(_, name, _)| own.iter().all(|(n, _)| n != name))
                 .collect();
             let span = f.span;
-            for (l, name) in more {
-                if !crossed.contains(&c) || changes_capture(cx, c, l, &mut ask) {
+            for (l, name, known) in more {
+                if !crossed.contains(&c) || changes_capture(cx, c, (l, known), &mut ask) {
                     own.push((name, span));
                 }
             }
@@ -252,8 +253,14 @@ struct Crossed {
 }
 
 /// Does closure `c` change what its capture `l` is? Where that isn't known, as it is changed by a name that is
-/// given another value too, no: the program runs, with a warning at the change.
-fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>) -> bool {
+/// given another value too, no: the program runs, with a warning at the change. So it does where the capture
+/// isn't `known` as one it may change.
+fn changes_capture(
+    cx: &mut Ctx,
+    c: DefId,
+    (l, known): (LocalId, bool),
+    ask: &mut Option<Crossed>,
+) -> bool {
     let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
         return false;
     };
@@ -277,7 +284,7 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     let Some((_, span, _, via, _)) = ask.whole.change(cx, &f, &roots, named) else {
         return false;
     };
-    if ask.certain.changes(cx, &f, &roots, named) {
+    if known && ask.certain.changes(cx, &f, &roots, named) {
         return true;
     }
     // (`spawn(f())` runs a plain `f` here, which gives the promise of an async one: nothing it has crosses.)

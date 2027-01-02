@@ -1,0 +1,17 @@
+spawn_changes_copied_elements.velt:79:5: warning: the spawned task may change `v` of `copied` (through `copied.copied(…)`), and `copied` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:84:5: warning: the spawned task may change `v` of `filtered` (through `filtered.copied(…)`), and `filtered` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:89:5: warning: the spawned task may change `v` of `named` (through `named.named(…)`), and `named` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:94:5: warning: the spawned task may change `v` of `at` (through `at.named(…)`), and `at` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:99:5: warning: the spawned task may change `v` of `inner` (through `inner.inner(…)`), and `inner` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:104:5: warning: the spawned task may change `v` of `second` (through `second.second(…)`), and `second` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:114:5: warning: the spawned task may change `n` of `same` (through `same.as_it_was(…)`), and `same` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:119:5: warning: the spawned task may change `n` of `back` (through `back.back(…)`), and `back` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:127:5: warning: the spawned task may change `v` of `slice` (through `slice.slice(…)`), and `slice` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:132:5: warning: the spawned task may change `v` of `spread` (through `spread.spread(…)`), and `spread` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:137:5: warning: the spawned task may change `v` of `sorted` (through `sorted.sorted(…)`), and `sorted` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:142:5: warning: the spawned task may change `list` of `named` (through `named.named(…)`), and `named` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:147:5: warning: the spawned task may change `v` of `part` (through `part.part(…)`), and `part` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:153:5: warning: the spawned task may change `v` of a value reached from `here`, and `here` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:158:5: warning: the spawned task may change `v` of a value reached from `at`, and `at` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:164:5: warning: the spawned task may change `v` of a value reached from `whole`, and `whole` is used after the `spawn`: such a change is lost
+spawn_changes_copied_elements.velt:175:5: warning: the spawned task may change `v` of `literal` (through `literal.…(…)`), and `literal` is used after the `spawn`: such a change is lost

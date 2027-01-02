@@ -1,0 +1,82 @@
+// A task changes a part of the program's value by a name for it (`const r = this.rows[1]; r.v += 3;`), and
+// the program reads the same place, written the same: the change is lost, an error. Where the program reads
+// something that holds it, or another element may be meant, lang/spawn_copied_elements_each. What is refused
+// without such a name stays so beside one: a copy whose element is changed puts no list back.
+class Row {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+class Table {
+  rows = [new Row(1), new Row(2)];
+  part = { n: 1, list: [1] };
+  element(): void {
+    const r = this.rows[1];
+    r.v += 3;
+  }
+  named(): void {
+    const part = this.part;
+    part.n += 1;
+  }
+  pushes(): void {
+    const list = this.part.list;
+    list.push(3);
+  }
+  emptied(): void {
+    const rows = this.rows.slice();
+    this.rows = [];
+    rows[0].v = 9;
+  }
+  shifted(): void {
+    const rows = this.rows.slice();
+    this.rows.shift();
+    rows[0].v = 9;
+  }
+  pushed(): void {
+    this.rows.push(new Row(5));
+    for (const r of this.rows.slice()) {
+      r.v = 9;
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const element = new Table();
+  await spawn(async () => {
+    element.element();
+  });
+  console.log(element.rows[1].v);
+  const named = new Table();
+  await spawn(async () => {
+    named.named();
+  });
+  console.log(named.part.n);
+  const pushes = new Table();
+  await spawn(async () => {
+    pushes.pushes();
+  });
+  console.log(JSON.stringify(pushes.part.list));
+  const at = new Table();
+  await spawn(async () => {
+    at.rows.at(0)!.v += 9;
+  });
+  console.log(at.rows[0].v);
+  const emptied = new Table();
+  await spawn(async () => {
+    emptied.emptied();
+  });
+  console.log(JSON.stringify(emptied.rows));
+  const shifted = new Table();
+  await spawn(async () => {
+    shifted.shifted();
+  });
+  console.log(JSON.stringify(shifted.rows));
+  const pushed = new Table();
+  await spawn(async () => {
+    pushed.pushed();
+  });
+  console.log(JSON.stringify(pushed.rows));
+}
+
+main();

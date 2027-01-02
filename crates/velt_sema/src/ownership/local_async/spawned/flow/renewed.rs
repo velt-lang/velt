@@ -11,7 +11,7 @@ use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_value;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as S};
 
-use super::super::touched::{any_element, is_any, Given, ANY_ELEMENT};
+use super::super::touched::{any_element, is_any, Given};
 use super::super::unshared;
 use super::{Access, Flow, Node, Walk, Whose, START};
 
@@ -81,15 +81,9 @@ impl Flow {
     }
 
     /// Local `l` is declared as a copy of the array `of`, with the same elements.
-    pub(super) fn copies(
-        &mut self,
-        l: LocalId,
-        (of, ordered): ((Whose, Vec<String>), bool),
-        at: Option<Node>,
-    ) {
+    pub(super) fn copies(&mut self, l: LocalId, of: (Whose, Vec<String>), at: Option<Node>) {
         if at.is_some() {
             self.copies.insert(l, of);
-            self.ordered.extend(ordered.then_some(l));
         }
     }
 
@@ -115,11 +109,7 @@ impl Flow {
                 Some(part) => part,
                 None => {
                     if let Some(f) = out.first_mut() {
-                        *f = match (self.ordered.contains(&x), is_any(f)) {
-                            (true, true) => std::mem::take(f),
-                            (true, false) => any_element(self.numbers.get(&a.span).cloned()),
-                            (false, _) => ANY_ELEMENT.to_string(),
-                        };
+                        *f = any_element(None);
                     }
                     (self.copies.get(&x)).filter(|_| levels > 1 && self.keeps_elements(x))?
                 }
@@ -145,6 +135,32 @@ impl Flow {
             }
         }
         same || !asked
+    }
+
+    /// Is the part `fields` of a value found by the name of a part (`const r = xs[0];`), a copy or a method that
+    /// gives an element ([`Part::added`])? `w`: what it is changed by.
+    pub(super) fn is_added(&self, mut w: Whose, fields: &[String]) -> bool {
+        for _ in 0..8 {
+            let Whose::Local(x) = w else { break };
+            if self.by_name.contains(&x) || self.of_copies.contains(&x) {
+                return true;
+            }
+            match self.parts.get(&x).or_else(|| self.copies.get(&x)) {
+                Some((of, _)) if !self.copies.contains_key(&x) => w = *of,
+                Some(_) => return true,
+                None => break,
+            }
+        }
+        fields.iter().any(|f| is_any(f))
+    }
+
+    /// The place that is read or changed at `span` is written as `fields`.
+    pub(super) fn writes_path(&mut self, span: Span, fields: Vec<String>) {
+        let same = self.paths.entry(span).or_insert_with(|| fields.clone()) == &fields;
+        if !same {
+            // Of two at one span none is told.
+            self.paths.insert(span, vec![]);
+        }
     }
 
     /// Is `w` changed in a loop over a copy of an array, which runs where that has an element?

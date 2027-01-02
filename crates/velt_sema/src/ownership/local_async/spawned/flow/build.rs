@@ -19,7 +19,6 @@ use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 mod copied;
-use copied::named_element;
 pub(super) use copied::{asserted, element_by, of_copy};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -266,12 +265,10 @@ impl Build<'_, '_> {
                     // `const x = c.part;`
                     Some(of) if matches!(pat.kind, PatKind::Binding(..)) => {
                         self.value(init);
-                        let of = (of.0, named_element(self.cx, of.1, init));
                         if let (PatKind::Binding(l, _), true) =
                             (&pat.kind, object(self.cx, init.ty))
                         {
-                            self.flow.names(*l, of, self.cur);
-                            self.named_part(*l, init);
+                            self.names_part(*l, init, of);
                         }
                     }
                     Some((v, fields)) if by_name(pat) => {

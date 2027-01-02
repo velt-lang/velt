@@ -11,11 +11,11 @@ use crate::hir::{
 use crate::ownership::local_async::changes::in_library;
 
 use super::super::super::touched::{
-    any_element, element, element_params, given, is_element, object, Given, ELEMENT,
+    any_element, element, element_params, given, is_any, object, Given, ELEMENT,
 };
 use super::super::super::{unshared, Whose};
-use super::super::place;
 use super::super::same::by_name;
+use super::super::{member, place};
 use super::Build;
 
 /// std's methods of an array that give a new one of the same elements.
@@ -36,32 +36,25 @@ pub(super) fn method<'c>(cx: &'c Ctx, callee: &Callee) -> Option<&'c str> {
 
 /// The array whose elements the new array `e` has: of `xs.slice()`, `xs.filter(…)`, `[...xs]`. Not where
 /// they are values of their own (a declared `struct`), or numbers and the like.
-/// And whether it has them in the same order.
-pub(super) fn source(cx: &Ctx, e: &Expr) -> Option<((Whose, Vec<String>), bool)> {
+pub(super) fn source(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     let e = unshared(e);
     if !holds_objects(cx, e) {
         return None;
     }
-    let (from, ordered) = match &e.kind {
+    let from = match &e.kind {
         E::Call { callee, args } => {
             let name = method(cx, callee)?;
-            let from = args.first().filter(|_| COPIES.contains(&name))?;
-            let start = args
-                .get(1)
-                .is_none_or(|a| number(a).is_some_and(|n| n == "0"));
-            (from, name == "slice" && start)
+            args.first().filter(|_| COPIES.contains(&name))?
         }
-        E::Block(b) => (spread_alone(b)?, true),
+        E::Block(b) => spread_alone(b)?,
         _ => return None,
     };
     if from.ty != e.ty {
         return None;
     }
-    match place(cx, from) {
-        Some(of) => Some((of, ordered)),
-        None => source(cx, from).map(|(of, x)| (of, x && ordered)),
-    }
+    place(cx, from).or_else(|| source(cx, from))
 }
+
 /// `xs`, where block `b` is `[...xs]`: a new array that each element of `xs` is pushed onto, and nothing else
 /// is. `xs` may have a name of its own first.
 fn spread_alone(b: &Block) -> Option<&Expr> {
@@ -92,10 +85,10 @@ fn spread_alone(b: &Block) -> Option<&Expr> {
     }
 }
 
-/// The element that `xs.slice()[0]` is of `xs`, where `e` is the copy.
-pub(in super::super) fn of_copy(cx: &Ctx, e: &Expr, index: &Expr) -> Option<(Whose, Vec<String>)> {
-    let ((v, mut fields), ordered) = source(cx, e)?;
-    fields.push(any_element(number(index).filter(|_| ordered)));
+/// The element that `xs.slice()[0]` is of `xs`, where `e` is the copy: which one isn't told.
+pub(in super::super) fn of_copy(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+    let (v, mut fields) = source(cx, e)?;
+    fields.push(any_element(None));
     Some((v, fields))
 }
 
@@ -106,40 +99,41 @@ pub(in super::super) fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<Str
     };
     let of = args.first().filter(|a| holds_objects(cx, a))?;
     let m = method(cx, callee).filter(|m| *m == "at" || FINDS.contains(m))?;
-    let ((v, mut fields), ordered) = match place(cx, of) {
-        Some(of) => (of, true),
-        None => source(cx, of)?,
-    };
-    let index = args.get(1).filter(|_| m == "at" && ordered);
+    let itself = written(cx, of);
+    let index = args.get(1).filter(|_| m == "at" && itself.is_some());
+    let (v, mut fields) = itself.or_else(|| source(cx, of))?;
     fields.push(any_element(index.and_then(number)));
     Some((v, fields))
 }
 
-/// The number that index `e` is written as.
+/// The number that index `e` is written as. Not one from the end (`xs.at(-1)`).
 fn number(e: &Expr) -> Option<String> {
-    match &unshared(e).kind {
-        E::Cast(x) => number(x),
-        E::Lit(Lit::Int(n)) => Some(n.to_string()),
-        E::Lit(Lit::Float(n)) => Some(n.to_string()),
-        _ => None,
-    }
+    let n = match &unshared(e).kind {
+        E::Cast(x) => return number(x),
+        E::Lit(Lit::Int(n)) => n.to_string(),
+        E::Lit(Lit::Float(n)) => n.to_string(),
+        _ => return None,
+    };
+    (!n.starts_with('-')).then_some(n)
 }
 
-/// The number of the first element on the way to place `e`.
-fn first_number(cx: &Ctx, e: &Expr) -> Option<String> {
+/// [`place`] of `e`, with the number of each element on the way, where it is written there.
+fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     match &unshared(e).kind {
-        E::Index { base, index, .. } => match place(cx, base) {
-            Some((_, fields)) if fields.iter().any(|f| is_element(f)) => first_number(cx, base),
-            _ => number(index),
-        },
-        E::Field { base, .. } => first_number(cx, base),
-        E::UnwrapSome(x, _) | E::Downcast(x) => first_number(cx, x),
-        E::Match { .. } => first_number(cx, asserted(e)?),
-        E::Call { callee, args } if method(cx, callee) == Some("at") => match args.as_slice() {
-            [of, index] => first_number(cx, of).or_else(|| number(index)),
-            _ => None,
-        },
-        _ => None,
+        E::Field { base, index, .. } => {
+            let (v, mut fields) = written(cx, base)?;
+            fields.push(member(cx, base.ty, *index));
+            Some((v, fields))
+        }
+        E::Index { base, index, .. } => {
+            let Some((v, mut fields)) = written(cx, base) else {
+                return of_copy(cx, base);
+            };
+            fields.push(any_element(number(index)));
+            Some((v, fields))
+        }
+        E::UnwrapSome(x, _) | E::Downcast(x) => written(cx, x),
+        _ => place(cx, e),
     }
 }
 
@@ -180,15 +174,6 @@ fn holds_objects(cx: &Ctx, e: &Expr) -> bool {
     }
 }
 
-/// `fields` of place `e`, a part that gets a name of its own, as ones of an element that isn't told from others.
-pub(super) fn named_element(cx: &Ctx, mut fields: Vec<String>, e: &Expr) -> Vec<String> {
-    let mut first = first_number(cx, e);
-    for f in fields.iter_mut().filter(|f| *f == ELEMENT) {
-        *f = any_element(first.take());
-    }
-    fields
-}
-
 /// Is place `e` in what `find` gives, which may be nothing?
 fn finds(cx: &Ctx, e: &Expr) -> bool {
     match &unshared(e).kind {
@@ -202,15 +187,23 @@ fn finds(cx: &Ctx, e: &Expr) -> bool {
 }
 
 impl Build<'_, '_> {
-    /// Notes of the place `e` that is read, changed or called on here which element it is in, and whether `find`
-    /// gives that.
+    /// Notes of the place `e` that is read, changed or called on here how it is written, and whether `find` gives
+    /// what it is in.
     pub(super) fn looks_up(&mut self, e: &Expr) {
-        if let Some(n) = first_number(self.cx, e) {
-            self.flow.numbers.insert(self.span, n);
+        if let Some((_, fields)) = written(self.cx, e).filter(|x| x.1.iter().any(|f| is_any(f))) {
+            self.flow.writes_path(self.span, fields);
         }
         if finds(self.cx, e) {
             self.flow.found.insert(self.span);
         }
+    }
+
+    /// `const l = e;`, with `at` the place `e` is: a name for that.
+    pub(super) fn names_part(&mut self, l: LocalId, e: &Expr, at: (Whose, Vec<String>)) {
+        let of = written(self.cx, e).unwrap_or(at);
+        self.flow.names(l, of, self.cur);
+        self.flow.by_name.insert(l);
+        self.named_part(l, e);
     }
 
     /// Notes that local `l` is a name for the part `e`.
@@ -239,7 +232,7 @@ impl Build<'_, '_> {
         let Some(of) = of.filter(|_| at.is_some()) else {
             self.expr(iter);
             if let (Some((v, mut fields)), PatKind::Binding(l, _)) =
-                (source(self.cx, iter).map(|x| x.0), &binding.kind)
+                (source(self.cx, iter), &binding.kind)
             {
                 fields.push(ELEMENT.to_string());
                 self.flow.names(*l, (v, fields), self.cur);
@@ -274,7 +267,7 @@ impl Build<'_, '_> {
         if i > 0 || !matches!(given(self.cx, callee, args, i), Given::Elements) {
             return;
         }
-        if let Some((v, mut fields)) = args.first().and_then(|a| source(self.cx, a)).map(|x| x.0) {
+        if let Some((v, mut fields)) = args.first().and_then(|a| source(self.cx, a)) {
             fields.push(ELEMENT.to_string());
             self.elements(callee, args, (v, fields));
         }

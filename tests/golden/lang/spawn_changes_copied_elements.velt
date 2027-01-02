@@ -1,0 +1,181 @@
+// A copy of an array has the same elements: a change a task makes to one is lost. A warning, and the program
+// runs, as another element may be read than is changed: in the second part it is, and nothing is lost there.
+class Table {
+  rows = [
+    { v: 1, list: [1] },
+    { v: 2, list: [1] },
+  ];
+  slice(): void {
+    const rows = this.rows.slice();
+    rows[0].v = 9;
+  }
+  spread(): void {
+    const rows = [...this.rows];
+    rows[1].v += 5;
+  }
+  sorted(): void {
+    const rows = this.rows.toSorted((a, b) => b.v - a.v);
+    rows[0].v = 9;
+  }
+  named(): void {
+    const rows = this.rows.slice();
+    const r = rows[1];
+    r.list.push(3);
+  }
+  part(): void {
+    const r = this.rows[1];
+    r.v = 3;
+  }
+}
+
+class Row {
+  v: number;
+  w: number;
+  kids = [{ v: 1 }, { v: 2 }];
+  constructor(v: number, w: number) {
+    this.v = v;
+    this.w = w;
+  }
+}
+class Rows {
+  rows = [new Row(1, 0), new Row(2, 1)];
+  part = { n: 1 };
+  copied(): void {
+    const rows = this.rows.slice();
+    rows[0].v = 9;
+  }
+  named(): void {
+    const r = this.rows[0];
+    r.v += 8;
+  }
+  inner(): void {
+    const r = this.rows[0];
+    r.kids[1].v = 9;
+  }
+  second(): void {
+    const kids = this.rows[1].kids.slice();
+    kids[0].v = 9;
+  }
+  restored(): void {
+    this.rows[1].v = 7;
+    this.rows.forEach((r) => {
+      r.v = r.w + 1;
+    });
+  }
+  as_it_was(): void {
+    const part = this.part;
+    part.n = 1;
+  }
+  back(): void {
+    const part = this.part;
+    part.n += 1;
+    part.n += -1;
+  }
+}
+
+async function right(): Promise<void> {
+  const copied = new Rows();
+  await spawn(async () => {
+    copied.copied();
+  });
+  console.log("slice", copied.rows.slice(1)[0].v, copied.rows.toReversed()[0].v);
+  const filtered = new Rows();
+  await spawn(async () => {
+    filtered.copied();
+  });
+  console.log("filter", filtered.rows.filter((r) => r.w === 1)[0].v);
+  const named = new Rows();
+  await spawn(async () => {
+    named.named();
+  });
+  console.log("sorted", named.rows.toSorted((a, b) => b.w - a.w)[0].v);
+  const at = new Rows();
+  await spawn(async () => {
+    at.named();
+  });
+  console.log("at", at.rows.slice(1).at(0)!.v);
+  const inner = new Rows();
+  await spawn(async () => {
+    inner.inner();
+  });
+  console.log("inner", inner.rows[0].kids[0].v);
+  const second = new Rows();
+  await spawn(async () => {
+    second.second();
+  });
+  console.log("second", JSON.stringify(second.rows[0].kids));
+  const restored = new Rows();
+  await spawn(async () => {
+    restored.restored();
+  });
+  console.log("restored", restored.rows[1].v);
+  const same = new Rows();
+  await spawn(async () => {
+    same.as_it_was();
+  });
+  console.log("same", same.part.n);
+  const back = new Rows();
+  await spawn(async () => {
+    back.back();
+  });
+  console.log("back", back.part.n);
+}
+
+async function main(): Promise<void> {
+  const slice = new Table();
+  await spawn(async () => {
+    slice.slice();
+  });
+  console.log(JSON.stringify(slice.rows));
+  const spread = new Table();
+  await spawn(async () => {
+    spread.spread();
+  });
+  console.log(JSON.stringify(spread.rows));
+  const sorted = new Table();
+  await spawn(async () => {
+    sorted.sorted();
+  });
+  console.log(JSON.stringify(sorted.rows));
+  const named = new Table();
+  await spawn(async () => {
+    named.named();
+  });
+  console.log(JSON.stringify(named.rows));
+  const part = new Table();
+  await spawn(async () => {
+    part.part();
+  });
+  console.log(JSON.stringify(part.rows));
+  const here = new Table();
+  await spawn(async () => {
+    const rows = [...here.rows];
+    rows[0].v = 9;
+  });
+  console.log(here.rows[0].v);
+  const at = new Table();
+  await spawn(async () => {
+    at.rows.at(0)!.v = 9;
+  });
+  console.log(at.rows[0].v);
+  const whole = new Table();
+  await spawn(async () => {
+    const i = whole.rows.length - 1;
+    whole.rows.slice()[i].v = 9;
+  });
+  console.log(JSON.stringify(whole.rows));
+  const literal = {
+    rows: [{ v: 1 }],
+    go(): void {
+      const rows = [...this.rows];
+      rows[0].v = 9;
+    },
+  };
+  await spawn(async () => {
+    literal.go();
+  });
+  console.log(literal.rows[0].v);
+  await right();
+}
+
+main();

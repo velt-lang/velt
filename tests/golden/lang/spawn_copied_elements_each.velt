@@ -1,6 +1,7 @@
 // A task changes each element of an array of the program's by `forEach`, `map` or in a loop over a copy, or one
 // of which it isn't told whether it is the one that is read: a warning, as the array may have none, and the
-// change be one of another. Where nothing is left open, lang/errors/spawn_changes_copied_elements.
+// change be one of another. Through a copy, lang/spawn_changes_copied_elements; where the same place is read,
+// lang/errors/spawn_changes_named_part.
 class Table {
   rows = [
     { v: 1, list: [1] },

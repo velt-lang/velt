@@ -5,7 +5,7 @@ use velt_common::Span;
 
 use crate::hir::{DefId, LocalId};
 
-use super::super::touched::{is_any, Into, ELEMENT};
+use super::super::touched::{is_added, Into, ELEMENT};
 use super::super::Whose;
 use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
 
@@ -24,11 +24,6 @@ pub(in super::super) struct Later {
     pub span: Span,
 }
 
-/// Is it told which element `fields` are in?
-fn told(fields: &[String]) -> bool {
-    !fields.iter().any(|f| is_any(f))
-}
-
 impl Flow {
     /// The changes of `v`; `ask`: the parts a method is certain to change.
     pub fn changes_of(
@@ -40,7 +35,7 @@ impl Flow {
         for (w, a, adds) in &self.stores {
             if let Some(fields) = self
                 .from(v, *w, &a.fields)
-                .filter(|f| told(f) && !self.by_loop(*w))
+                .filter(|f| !self.is_added(*w, f))
             {
                 let (at, method, span) = (a.at, a.method, a.span);
                 out.push(Later {
@@ -59,10 +54,10 @@ impl Flow {
                 let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
                     continue;
                 };
-                if !told(&p) {
+                if self.is_added(*w, &p) {
                     continue;
                 }
-                for (more, same) in ask(into).into_iter().filter(|x| told(&x.0)) {
+                for (more, same) in ask(into).into_iter().filter(|x| !is_added(&x.0)) {
                     out.push(Later {
                         at: a.at,
                         fields: p.iter().cloned().chain(more).collect(),

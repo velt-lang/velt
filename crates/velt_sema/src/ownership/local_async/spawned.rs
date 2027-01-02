@@ -25,9 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, TyId, TyKind,
-};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, TyId, TyKind};
 use crate::ownership::local_closures::walk;
 
 use super::change_messages::{text, written_call};
@@ -53,9 +51,9 @@ mod touched;
 mod uses;
 
 use body::{module_part, Called, CallsOf, Handing, InitOf, Spawns, Used};
-use flow::Spawned;
+use flow::{unshared, Spawned};
 use report::report;
-use touched::{container, element, Touched};
+use touched::{as_added, container, element, is_added, is_element, Touched};
 use uses::{part_of, Uses};
 
 pub(crate) use handed_over::check_changes_after_handover;
@@ -320,12 +318,14 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         let mut used = None;
         let mut parts = vec![];
         for p in &x.parts {
+            let added = is_added(p);
+            let p = &p[usize::from(added)..];
             let by_type = part_of(cx, &x, ty, p);
             let Some((mut changed, whole)) = by_type.or_else(|| uses.named_part(cx, &x, ty, p))
             else {
                 continue;
             };
-            let any = changed.told_apart();
+            let written = changed.written();
             // Given by another name, the value may not be `root`'s any more.
             let named = x.given.as_ref().is_some_and(|(g, _)| *g == x.root);
             let moved = |w: Whose| matches!(w, Whose::Local(l) if uses.reassigned(l));
@@ -343,12 +343,14 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 fields: &changed.fields,
                 whole,
                 early: x.early,
-                element: any.as_ref(),
+                written: added.then_some(written.as_slice()),
                 sure: !touched.each,
             };
-            touched.left |= s.sure && any.is_some();
+            touched.left |= s.sure && added;
             let mut how = uses.after(x.root, s, &mut |i, rest| touched.of(cx, i, rest));
-            if let (None, Whose::Local(l), None) = (how, x.root, &any) {
+            // (Of an element another may be read there.)
+            let asks = !added || !s.sure && !written.iter().any(|f| is_element(f));
+            if let (None, Whose::Local(l), true) = (how, x.root, asks) {
                 if uses.through(cx, &f, l, (s, &changed), (memo, touched)) {
                     how = Some(Used::Through);
                 }
@@ -357,12 +359,16 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 used = Some((how, changed));
                 break;
             }
+            // An error is only where the body itself reads it: its callers are told in the second pass.
+            if added && s.sure {
+                continue;
+            }
             let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
             if !uses.set_after(x.root, at, &changed.fields, ask) {
-                if let Some((i, was)) = any {
-                    changed.fields[i] = was;
-                }
-                parts.push(changed.fields);
+                parts.push(match added {
+                    true => as_added(written),
+                    false => changed.fields,
+                });
             }
         }
         if let Some((how, changed)) = used {
@@ -772,18 +778,6 @@ impl Search<'_, '_, '_> {
 
     fn names(&self) -> Vec<String> {
         self.f.body.locals.iter().map(|l| l.name.clone()).collect()
-    }
-}
-
-/// `e` without the share made of it.
-fn unshared(e: &Expr) -> &Expr {
-    match &e.kind {
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Share),
-            args,
-        } if args.len() == 1 => unshared(&args[0]),
-        E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
-        _ => e,
     }
 }
 

@@ -1,0 +1,7 @@
+spawn_changes_named_part.velt:47:5: error: the spawned task changes `v` of `element` (through `element.element(…)`), and `element` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:52:5: error: the spawned task changes `n` of `named` (through `named.named(…)`), and `named` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:57:5: error: the spawned task changes `list` of `pushes` (through `pushes.pushes(…)`), and `pushes` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:62:5: error: the spawned task changes `v` of a value reached from `at`, and `at` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:67:5: error: the spawned task changes `rows` of `emptied` (through `emptied.emptied(…)`), and `emptied` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:72:5: error: the spawned task changes `rows` of `shifted` (through `shifted.shifted(…)`), and `shifted` is used after the `spawn`: the change is lost
+spawn_changes_named_part.velt:77:5: error: the spawned task changes `rows` of `pushed` (through `pushed.pushed(…)`), and `pushed` is used after the `spawn`: the change is lost

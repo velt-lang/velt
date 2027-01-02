@@ -123,7 +123,7 @@ fn check_owners(
                             fields: &[],
                             whole: true,
                             early: true,
-                            element: None,
+                            written: None,
                             sure: false,
                         };
                         lit.body.locals[k.inner.0 as usize].name == *name
