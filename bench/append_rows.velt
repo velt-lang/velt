@@ -109,6 +109,35 @@ function literals(rounds: number): number {
   return n;
 }
 
+/** `rounds` short texts of four pieces, two of them not ASCII, which stay in their values. */
+function shortWide(rounds: number): number {
+  const list = ["abc", "é", "def", "éö"];
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = "";
+    for (let i = 0; i < 4; i++) {
+      s += list[i];
+    }
+    n += s.length;
+  }
+  return n;
+}
+
+/** `rounds` builders with room for all: ASCII, a piece that is not (short or not), and ASCII again. */
+function firstWide(long: boolean, rounds: number): number {
+  const ascii = "abcdefghijklmnopqr";
+  const list = [ascii, long ? "abcdefghijklmnopqrstuvwxyz éö" : "éö", ascii];
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    const s = new StringBuilder(100);
+    for (let i = 0; i < 3; i++) {
+      s.append(list[i]);
+    }
+    n += s.toString().length;
+  }
+  return n;
+}
+
 function main() {
   const row = process.argv[2] ?? "";
   const rows: Record<string, () => number> = {
@@ -123,6 +152,9 @@ function main() {
     built_wide_100: () => built(100, true, 20000),
     added_wide_10: () => added(10, true, 20000),
     short_inline: () => short(1000000),
+    short_wide: () => shortWide(300000),
+    first_wide_short: () => firstWide(false, 200000),
+    first_wide_long: () => firstWide(true, 200000),
     short_literals: () => literals(600000),
     first_18: () => first(18, 0, 1500000),
     first_108: () => first(108, 0, 1500000),

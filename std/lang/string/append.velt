@@ -97,6 +97,28 @@ export function appendWide(s: Mut<string>, t: string, n: usize, units: usize): v
   writeUnique(s, data, len, strWord1(s), strWord2(s), at, n, units);
 }
 
+/**
+ * `append` of a piece `t` that is not ASCII, `n` bytes long, into the unique ASCII buffer of `s`, which has
+ * room: its first such text, which joins nothing (ASCII ends in no surrogate) and lies outside the buffer.
+ */
+@noInline
+export function appendFirstWide(s: Mut<string>, t: string, n: usize): void {
+  const tw2 = strWord2(t);
+  const inl = (tw2 & INLINE) != 0;
+  const units = inl ? ((tw2 >> 48) & 0xff) as usize : (strWord1(t) >> 32) as usize;
+  const lone = inl ? (tw2 & INLINE_LONE) == 0 ? 0 : loneOf(t) : wideLone(strWord0(t), tw2);
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  const data = strWord0(s) as usize;
+  const len = (w1 & 0xffffffff) as usize;
+  const moved = addHeader(data, w2 as usize, len, w2 as usize);
+  if (lone != 0) {
+    // A new header's count is 0: the piece's own is the buffer's.
+    setLoneField(moved, lone);
+  }
+  writeUnique(s, moved, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, units);
+}
+
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
 @noInline
 export function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
