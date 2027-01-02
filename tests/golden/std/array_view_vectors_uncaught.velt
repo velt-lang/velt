@@ -1,0 +1,8 @@
+// What a view's element throws where a vector is read, caught by nobody: the line that reads the vector (#7696).
+import { f32x4 } from "velt/simd";
+function first(a: f32[]): f32 {
+  return f32x4.loadPartial(a, 0).lane(0);
+}
+const held: any = ["x", 2, 3, 4];
+console.log(first([5.0]));
+console.log(first(held as f32[]));

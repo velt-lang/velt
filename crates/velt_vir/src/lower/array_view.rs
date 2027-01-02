@@ -258,14 +258,14 @@ impl FnLower<'_, '_> {
     }
 
     /// Is what an empty array of the view type `t` needs one call, that of `part`? Not where a `catch` of
-    /// this function takes a `TypeError` of it or an error of the view's code goes on from here (the call
-    /// gives none back), nor in code shared by element types.
+    /// this function takes a `TypeError` of it, nor in code shared by element types; and an element's is not
+    /// where an error of the view's code goes on from here (its range error would with it).
     pub(super) fn view_called(&mut self, part: ViewPart, t: TyId) -> bool {
         let e = self.elem_ty(t);
         !self.in_view_glue
             && !self.cx.is_ph(e)
             && !(self.user_body && self.cast_error_caught())
-            && !self.view_part_throws(part, e)
+            && !(matches!(part, ViewPart::Elem(_)) && self.view_part_throws(part, e))
     }
 
     /// Whether the header at `hdr`, whose data pointer is `d`, is a view's: a view's header is

@@ -239,12 +239,12 @@ fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
             );
         }
     }
-    // The write-back, before the next store: a call of std's, which may refuse a value (then the error
-    // goes on from here, so it isn't in the glue that accesses share).
+    // The write-back, before the next store: in the glue that accesses share, which gives back the error
+    // where a value is refused.
     let rest = &exec[call + 1..];
     let next = rest.iter().position(|l| l.contains(EXTERN));
     let between = rest[..next.unwrap_or(rest.len())].join("\n");
-    assert_eq!(calls(&between, "arrayViewFlush_T"), 1, "{between}");
+    assert_eq!(calls(&between, "viewflushthrows"), 1, "{between}");
 }
 
 #[test]
@@ -259,3 +259,45 @@ fn a_standard_library_class_has_no_any_glue_for_its_private_methods() {
         .count();
     assert_eq!(views, 0, "`i64[]` is a view type");
 }
+
+/// A vector's read of an array that may be a view asks by the header's length and calls out for a view,
+/// also where what the view's code throws goes on to the caller (#7696): a test of the view written out
+/// there, with its call, makes a loop over plain arrays keep its vectors in memory.
+#[test]
+fn a_vector_s_read_calls_out_for_a_view_where_that_may_throw() {
+    let vir = vir_of(VECTORS);
+    let load: Vec<&str> = (vir.split("\nfn#"))
+        .filter(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains("f32x4") && l.contains("loadPartial"))
+        })
+        .collect();
+    assert_eq!(load.len(), 1, "no single `loadPartial` in the VIR");
+    let said = |name: &str| {
+        load[0]
+            .lines()
+            .filter(|l| l.contains("call fn#") && l.contains(name))
+            .count()
+    };
+    assert!(said("viewwholethrows") > 0, "{}", load[0]);
+    assert_eq!(
+        said(velt_common::std_hook_name!(array_view_sync)),
+        0,
+        "{}",
+        load[0]
+    );
+}
+
+/// The program of [`a_vector_s_read_calls_out_for_a_view_where_that_may_throw`].
+const VECTORS: &str = "import { f32x4 } from \"velt/simd\";
+function first(a: f32[]): f32 {
+  return f32x4.loadPartial(a, 0).lane(0);
+}
+const held: any = [1, 2, 3, 4];
+try {
+  console.log(first(held as f32[]), first([5.0, 6.0]));
+} catch (e) {
+  console.log(\"caught\");
+}
+";

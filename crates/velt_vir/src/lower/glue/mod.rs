@@ -255,7 +255,7 @@ pub(crate) enum Glue {
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
     /// What an array of a view type needs where it is a view, or empty (array_view/past.rs).
-    View(ViewPart),
+    View(ViewPart, bool),
     ProxyGet,
     /// `ProxyGet` that gives back what the trap throws (proxy_routed.rs).
     ProxyGetTry,
@@ -457,7 +457,7 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
-            Glue::View(part) => part.sig(),
+            Glue::View(part, throws) => part.sig(throws),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool, Ptr], Ptr),
@@ -599,7 +599,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
-            Glue::View(part) => lw.view_glue(part, &args, ty),
+            Glue::View(part, throws) => lw.view_glue((part, throws), &args, ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::SpreadFields | Glue::SpreadTake => {
                 lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);
@@ -710,11 +710,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
                 | Glue::ReportMain
-                | Glue::View(_)
+                | Glue::View(..)
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
-            f.keeps_registers = matches!(g, Glue::View(_));
+            f.keeps_registers = matches!(g, Glue::View(..));
         }
         f
     }
