@@ -1,0 +1,51 @@
+// velt-cli (internal): the packages of a project and the tools they bring, as the last install left them.
+// Nothing is installed, fetched, built or run to know them: a mistyped command and `velt --help` ask too.
+
+import { execSync } from "velt/process/child";
+import { VpmError } from "vpm";
+import { compilerPath } from "../toolchain/compiler";
+
+/** A program of a package for its users' command line (`tools` of its `package.velt`). */
+export type PackageTool = { entry: string; description?: string };
+
+/** A package a project has. */
+export type ProjectPackage = {
+  name: string;
+  version: string;
+  dir: string;
+  /** The project names it in its `dependencies` or `devDependencies` (`dev`). */
+  direct: bool;
+  dev: bool;
+  /** The packages that depend on it. */
+  through: string[];
+  tools: Record<string, PackageTool>;
+};
+
+/** A project, the version of its compiler and its packages. */
+export type ProjectPackages = { project: string; version: string; packages: ProjectPackage[] };
+
+/** What the package at `root` has, or null when its packages aren't installed as they are written. */
+export function projectPackages(root: string): ProjectPackages | null throws VpmError {
+  const path = compilerPath();
+  let out = "";
+  try {
+    const ran = execSync(path, ["packages"], { cwd: root });
+    if (!ran.ok) {
+      throw new VpmError(ran.stderr.trim().replace(/^error: /, ""));
+    }
+    out = ran.stdout;
+  } catch (e) {
+    throw new VpmError((e as Error).message);
+  }
+  try {
+    return JSON.parse<ProjectPackages | null>(out);
+  } catch (e) {
+    throw new VpmError(
+      `\`${path}\` does not say what the project has (are \`velt\` and \`veltc\` from one toolchain?)`,
+    );
+  }
+}
+
+/** Said where a project's tools aren't known. */
+export const NOT_INSTALLED: string =
+  "the packages of this project aren't installed as they are written, so their tools aren't known: run `velt install`";

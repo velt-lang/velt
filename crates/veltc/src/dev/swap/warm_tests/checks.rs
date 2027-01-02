@@ -366,9 +366,10 @@ function main() {
     series(src, &[("console.log(\"x\");", "also(o);")]);
 }
 
-/// A type an `any` is converted to counts as any class under a lock, for the whole program: an edit far
-/// from the lock that converts one, or that calls a generic function doing it, makes the callback one to
-/// refuse; one that calls it with another type doesn't.
+/// A type an `any` is converted to counts under a lock as any class the program makes dynamic, for the whole
+/// program: an edit far from the lock that converts one, or that calls a generic function doing it, makes the
+/// callback one to refuse; one that calls it with another type doesn't, nor does any of them in a program
+/// that makes no `Handle` dynamic.
 #[test]
 fn a_type_an_any_is_converted_to_is_asked_of_every_lock() {
     let src = "let calls = 0;
@@ -383,11 +384,11 @@ function far(x: any): void { console.log(typeof x); }
 function main() {
   const q = shared(new Mutex<Waiting>(new Waiting()));
   far({ x: 1, y: 2, from: 3 });
-  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+  const held: any = new Handle();
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof held, calls);
   console.log(relay<Range>({ from: 1 }).from, seen({ from: 2 }));
 }
 ";
-    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let edits = [
         (
             "if ((x as Point).x > 5) return; console.log(typeof x);",
@@ -406,14 +407,25 @@ function main() {
             false,
         ),
     ];
-    let mut told = vec![];
-    for (to, _) in edits {
-        let edited = src.replacen("console.log(typeof x);", to, 1);
-        told.push(d.reload(&[("main.velt", &edited)]));
-        d.reload(&[("main.velt", src)]);
-    }
+    let all_told = |src: &str| -> Vec<Reload> {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        let mut told = vec![];
+        for (to, _) in edits {
+            let edited = src.replacen("console.log(typeof x);", to, 1);
+            told.push(d.reload(&[("main.velt", &edited)]));
+            d.reload(&[("main.velt", src)]);
+        }
+        told
+    };
     let by_the_lock =
         |r: &Reload| matches!(r, Reload::Refused(why) if why.contains("may use module state"));
+    let free = src.replace(
+        "const held: any = new Handle()",
+        "const held = new Handle()",
+    );
+    let told = all_told(&free);
+    assert!(!told.iter().any(by_the_lock), "{told:?}");
+    let told = all_told(src);
     let as_expected = (told.iter().zip(edits)).all(|(r, (_, refused))| match refused {
         true => by_the_lock(r),
         false => matches!(r, Reload::Warm),
@@ -447,7 +459,8 @@ function main() {
   bound(new R(), { from: 1 });
   relay<Range>(new R(), { from: 1 });
   still<Point>(new R(), { from: 1 });
-  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+  const held: any = new Handle();
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof held, calls);
   console.log(seen({ from: 2 }));
 }
 ";
@@ -502,7 +515,8 @@ function main() {
   const a = new Set<Range>();
   const b = new Set<Point>();
   far(a, b, new Like<Range>(), b);
-  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+  const held: any = new Handle();
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof held, calls);
 }
 ";
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");

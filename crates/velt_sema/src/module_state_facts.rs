@@ -8,6 +8,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::any_uses::{note_any_uses, AnyUses, GivenFns, SeenAs};
+use super::finer::Finer;
 use super::locked_props;
 use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
@@ -125,21 +126,22 @@ pub(super) struct Scanned {
     pub(super) seen_as: SeenAs,
 }
 
+type Found = (Scanned, locked_props::Dispatch);
+
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
 /// read here. std's stage keeps its facts for the app's. `None` when there is nothing to check: no
 /// callback and no function C calls.
-pub(super) fn scan(cx: &mut Ctx) -> Option<(Scanned, locked_props::Dispatch)> {
-    scan_of(cx, false)
+pub(super) fn scan(cx: &mut Ctx) -> Option<Found> {
+    scan_of(cx, false, None)
 }
 
 /// [`scan`] of a check that asks for the facts themselves.
 pub(super) fn scan_all(cx: &mut Ctx) -> Scanned {
-    let scanned = scan_of(cx, true).map(|(scanned, _)| scanned);
-    scanned.expect("ICE: facts asked for were left out")
+    (scan_of(cx, true, None).expect("ICE: facts asked for were left out")).0
 }
 
-/// [`scan`]; `every`: also when there is nothing to check.
-fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch)> {
+/// [`scan`]; `every`: also when there is nothing to check; `finer`: by what it knows too.
+pub(super) fn scan_of(cx: &mut Ctx, every: bool, finer: Option<&Finer>) -> Option<Found> {
     let app = cx.units_stage == Stage::App;
     let mut facts: FxHashMap<DefId, Facts> = FxHashMap::default();
     let (mut callbacks, mut init_callbacks) = match app {
@@ -250,13 +252,10 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
     }
     if app {
         // The unit's: one of its functions checked again for the program has its facts already.
-        for (d, f) in StateFacts::of_program(cx) {
-            facts.entry(d).or_insert(f);
-        }
+        StateFacts::of_program(cx).for_each(|(d, f)| _ = facts.entry(d).or_insert(f));
     }
-    let of_unit = of_std.then(|| given.clone());
-    let seen_as = note_any_uses(cx, &hidden, (uses, given), &mut facts);
-    if let Some(given) = of_unit {
+    // Before what an `any` may run is noted: the program's check notes it again, by its own classes.
+    if of_std {
         let by_def = (0..cx.info.len()).map(|i| facts.get(&DefId(i as u32)).cloned());
         cx.unit_sums.state_facts = StateFacts {
             facts: by_def.collect::<Vec<_>>().into(),
@@ -264,9 +263,10 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
             init_callbacks: init_callbacks.clone(),
             withs: withs.clone(),
             uses: of_packages,
-            given,
+            given: given.clone(),
         };
     }
+    let seen_as = note_any_uses(cx, (&hidden, finer), (uses, given), &mut facts);
     callbacks.extend(init_callbacks);
     let state = super::has_state(cx);
     let dispatch = locked_props::Dispatch::new(cx);

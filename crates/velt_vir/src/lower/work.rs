@@ -154,9 +154,8 @@ pub(super) enum Work {
     /// `(state, visit, ctx)`: the trace glue of a generator instance's state, in a program with
     /// weak references (async_fn/gen_trace.rs).
     GenTrace(DefId, Vec<TyId>),
-    /// `(state: ptr)`: the initializer of module state slots `from..to` (module_state.rs):
-    /// the state's own (`0..deferred`), or the root file's slots its `main` initializes.
-    ModuleInit(u32, u32),
+    /// `(state: ptr)`: the initializer of some of the module state's slots (module_state.rs).
+    ModuleInit(super::module_state::Slots),
     /// `(state: ptr)`: the initializer of one module state slot, in a program for `velt dev`
     /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
     /// (module_state.rs, std's module_blocks.velt `takeOver`).

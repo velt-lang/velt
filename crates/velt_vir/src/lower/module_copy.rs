@@ -19,9 +19,10 @@ impl FnLower<'_, '_> {
     /// `addressCall3` passes its arguments (`n` too: on wasm32 a call by address of another type
     /// traps).
     pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
-        let slots = (cx.hir.module_state())
-            .map(|m| m.slots.clone())
-            .unwrap_or_default();
+        let slots: Vec<(u32, hir::DefId)> = (cx.hir.module_state()).map_or(vec![], |m| {
+            let order = m.in_order().into_iter();
+            order.map(|i| (i, m.slots[i as usize])).collect()
+        });
         let mut lw = FnLower::bare(cx, vec![]);
         let dst = lw.new_local(Ty::Ptr, Some("dst".into()));
         let src = lw.new_local(Ty::Ptr, Some("src".into()));
@@ -33,8 +34,7 @@ impl FnLower<'_, '_> {
         let n = Rvalue::Cast(Operand::Copy(Place::local(n_word)), Ty::U64);
         let n = lw.rvalue_temp(Ty::U64, n);
         lw.push_scope(ScopeKind::Block);
-        let copied: Vec<(u32, hir::DefId)> = (slots.into_iter().enumerate())
-            .map(|(i, d)| (i as u32, d))
+        let copied: Vec<(u32, hir::DefId)> = (slots.into_iter())
             .filter(|&(i, d)| lw.cx.weak_global(d).is_none() && !lw.cx.process_slot(i))
             .filter(|&(i, _)| !lw.cx.left_out(i))
             .collect();
@@ -48,7 +48,11 @@ impl FnLower<'_, '_> {
             // An object two slots reach, or one that reaches itself, is found in the transfer's map
             // (`Cx::copied_across`): these types cross here, whatever the program's tasks are given.
             lw.cx.note_transfer(gty);
-            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
+            let below = Rvalue::Binary(
+                vir::BinOp::Lt,
+                cint(i128::from(lw.cx.state_key(i)), Ty::U64),
+                n.clone(),
+            );
             let below = lw.rvalue_temp(Ty::Bool, below);
             let (copy, next) = (lw.new_block(), lw.new_block());
             lw.branch(below, copy, next);
@@ -92,7 +96,11 @@ impl FnLower<'_, '_> {
             _ => super::ice("module state is not a tuple"),
         };
         for &(i, _) in copied {
-            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
+            let below = Rvalue::Binary(
+                vir::BinOp::Lt,
+                cint(i128::from(self.cx.state_key(i)), Ty::U64),
+                n.clone(),
+            );
             let below = self.rvalue_temp(Ty::Bool, below);
             let (one, next) = (self.new_block(), self.new_block());
             self.branch(below, one, next);

@@ -57,9 +57,20 @@ pub enum Emit {
     Llvm,
     /// Object file only.
     Obj,
+    /// Shared library, which a host starts and calls.
+    Lib,
+    /// The same as an archive, which the host links into itself.
+    StaticLib,
     /// Linked executable.
     #[default]
     Exe,
+}
+
+impl Emit {
+    /// A library, of either kind: a host starts the program.
+    pub fn library(self) -> bool {
+        matches!(self, Emit::Lib | Emit::StaticLib)
+    }
 }
 
 /// Arguments shared by `build` and `run`.
@@ -67,6 +78,9 @@ pub enum Emit {
 pub struct BuildArgs {
     /// Root file; `None` → the package around the current directory.
     pub input: Option<PathBuf>,
+    /// The root file belongs to a package that the one around the current directory depends on, and is
+    /// built as that one's program ([`internal::Question::Tool`]).
+    pub tool: bool,
     /// `-o`.
     pub output: Option<PathBuf>,
     /// `--release`.
