@@ -3,6 +3,9 @@
 //! lower/pattern/in_place.rs). The check: the VIR of the function with the pattern counts no
 //! more than that of a twin which reads the same fields by name.
 
+//!
+//! Nor is an array literal made that a pattern takes apart at once.
+
 mod no_window;
 mod test_dir;
 
@@ -66,6 +69,41 @@ fn copies(v: &str, name: &str) -> usize {
     lines
         .filter(|l| l.contains(" _Gshare_") || l.contains(" _Gdrop_"))
         .count()
+}
+
+/// An array literal that a pattern takes apart at once is no array: nothing else sees it. Also one of
+/// number literals alone, or of texts.
+#[test]
+fn a_literal_taken_apart_is_not_made() {
+    let src = "function numbers(n: number): number {
+  let [a, b] = [0.0, 0.5];
+  for (let i = 0; i < n; i++) { a += 1.5; b += a; }
+  return a + b;
+}
+function texts(n: number): string {
+  const [a, , c] = [\"first\", \"second\", \"third\"];
+  return n > 1 ? a : c;
+}
+function kept(n: number): number {
+  const all = [0.0, 0.5];
+  const [a, b] = all;
+  all.push(n);
+  return a + b + all.length;
+}
+console.log(numbers(3), numbers(4), texts(1), texts(2), kept(1), kept(2));
+";
+    let v = vir(src);
+    let made = |name: &str| {
+        let body = v
+            .lines()
+            .skip_while(|l| !(l.starts_with("fn#") && l.contains(name)))
+            .take_while(|l| *l != "}")
+            .collect::<Vec<_>>();
+        assert!(!body.is_empty(), "no function {name} in:\n{v}");
+        body.iter().filter(|l| l.contains("alloc")).count()
+    };
+    assert_eq!((made("7numbers"), made("5texts")), (0, 0), "{v}");
+    assert!(made("4kept") > 0, "the test sees no array: {v}");
 }
 
 #[test]

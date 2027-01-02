@@ -2,7 +2,8 @@
 //! = a < b ? [a, b] : [b, a]`, #5569): nothing else sees the array, so the checked literals become
 //! tuples, whose elements are taken apart without a block to allocate and free. Each element
 //! keeps the array's element type, so the program is checked as if this were not here.
-//! `literal_patterns` does the same for one literal.
+//! So does one literal of literals of one type (`let [x, y] = [0, 0]`), which has their type already;
+//! `literal_patterns` takes any other apart before it is checked.
 //!
 //! Only literals of one length, at least as long as the pattern, and a pattern without a rest.
 
@@ -43,13 +44,15 @@ fn as_tuples(h: Expr, ty: TyId) -> Expr {
 }
 
 impl FnCx<'_, '_> {
-    /// `init`, taken apart by `pattern`, as a tuple where it is a conditional of array literals
+    /// `init`, taken apart by `pattern`, as a tuple where it is an array literal or a conditional of some
     /// (module docs); any other as it is.
     pub(in crate::body) fn branches_as_tuple(&mut self, init: Expr, pattern: &Pattern) -> Expr {
         let P::Array { elems, rest: None } = &pattern.kind else {
             return init;
         };
-        let (H::If { .. }, Some(elem)) = (&init.kind, self.cx.ty.array_elem(init.ty)) else {
+        let (H::If { .. } | H::ArrayLit(_), Some(elem)) =
+            (&init.kind, self.cx.ty.array_elem(init.ty))
+        else {
             return init;
         };
         match literals_len(&init) {

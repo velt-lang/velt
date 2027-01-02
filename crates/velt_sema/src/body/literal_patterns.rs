@@ -11,7 +11,7 @@
 //!
 //! Only a literal without spreads or holes, at least as long as the pattern, and a pattern
 //! without a rest; `[…] as const` counts as the literal. A literal of literals of one type
-//! (`[10, 20]`) already has their type and is taken apart as an array.
+//! (`[10, 20]`) already has their type and is taken apart as it is (`pattern_tuples`).
 //!
 //! A pattern taking apart an `any` (`const [a, b] = v`, `const { p, q = 1 } = v`) reads each
 //! element or property through the `any` (`v[0]`, `v.p`), each an `any`, as TypeScript types
@@ -56,7 +56,7 @@ fn literal_elems(e: &Expr) -> Option<Cow<'_, [Expr]>> {
 }
 
 /// Are `items` literals of one type (`[10, 20]`, `["a", "b"]`)? Their element type is
-/// already that type, so the pattern takes the array apart as before.
+/// already that type, so the pattern takes the literal apart as it is (`pattern_tuples`).
 fn same_kind_literals(items: &[Expr]) -> bool {
     let kind = |x: &Expr| match &x.kind {
         E::Lit(ast::Lit::Int { suffix: None, .. } | ast::Lit::Float { suffix: None, .. }) => {

@@ -1,0 +1,61 @@
+// Array literals of literals of one type that a pattern takes apart at once: no array is made of them, and
+// the variables are as with one.
+function numbers(n: number): string {
+  let [a, b] = [0.5, 1];
+  for (let i = 0; i < n; i++) {
+    a += 1.5;
+    b += a;
+  }
+  return `${a} ${b}`;
+}
+function texts(): string {
+  let [x, , z = "default"] = ["first", "second", "third"];
+  x += "!";
+  return `${x} ${z} ${typeof x}`;
+}
+function flags(): boolean {
+  const [yes, no] = [true, false];
+  return yes && !no;
+}
+function fewer(): number {
+  const [only] = [1, 2, 3];
+  return only;
+}
+function rest(): string {
+  const [head, ...tail] = [1, 2, 3];
+  tail.push(head);
+  return tail.join();
+}
+function inLoop(): string {
+  const out: number[] = [];
+  for (let [i, j] = [0, 10]; i < j; i += 3, j--) out.push(i * j);
+  for (const k of [1, 2]) {
+    let [p, q] = [1, 2];
+    p += k;
+    q *= p;
+    out.push(q);
+  }
+  return out.join();
+}
+function swapped(): string {
+  let [a, b] = [1, 2];
+  [a, b] = [b, a];
+  const later = () => a * 10 + b;
+  [a, b] = [7, 8];
+  return `${a} ${b} ${later()}`;
+}
+function kept(): string {
+  const all = [1, 2];
+  const [a, b] = all;
+  all[0] = 9;
+  return `${a} ${b} ${all.join()}`;
+}
+function nested(): number {
+  const [[a, b], [c]] = [
+    [1, 2],
+    [3, 4],
+  ];
+  return a + b * c;
+}
+console.log(numbers(3), texts(), flags(), fewer(), rest());
+console.log(inLoop(), swapped(), kept(), nested());
