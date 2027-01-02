@@ -82,8 +82,6 @@ pub(crate) struct Kept<'m> {
     noted: Noted,
     /// The functions used as values: lowered.
     values: Vec<DefId>,
-    /// Std's functions that were checked and never run, of whose answers nobody was told (`patch::modes_of`).
-    silent: Vec<DefId>,
     /// By function outside every other: what others can read of it and its closures, visited in the
     /// finished surroundings ([`answers`]).
     own: FxHashMap<DefId, u64>,
@@ -346,7 +344,6 @@ impl<'m> Kept<'m> {
             kept_fns: cx.kept_fns.clone(),
             noted,
             values: values(cx),
-            silent: vec![],
             own: FxHashMap::default(),
             shared: Shared::default(),
             readers: FxHashMap::default(),
@@ -363,8 +360,6 @@ impl<'m> Kept<'m> {
             .filter(|d| cx.defs[d.0 as usize].is_some())
             .collect();
         put_back(cx, &kept.noted.lowered, &FxHashSet::default());
-        let silent = |d: &&DefId| crate::body::lazy_std::never_runs(cx, **d);
-        kept.silent = fns.iter().filter(silent).copied().collect();
         kept.shared = shared_params(cx, &fns);
         for d in fns {
             if cx.kept_fns.parents.contains_key(&d) {
@@ -481,9 +476,6 @@ impl<'m> Kept<'m> {
         }
         if surroundings(cx, self.from) != self.surroundings {
             return Err("other types or implementations");
-        }
-        if (self.silent.iter()).any(|d| !crate::body::lazy_std::never_runs(cx, *d)) {
-            return Err("code of std runs that never did");
         }
         let early = Functions {
             defs: std::mem::replace(&mut cx.defs, self.after.defs.clone()),
