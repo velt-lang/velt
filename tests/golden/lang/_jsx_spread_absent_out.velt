@@ -1,0 +1,25 @@
+/** @jsxImportSource ./_jsx_write/out */
+// The elements of `jsx_spread_absent_key` that are written to an output.
+import { view } from "./_jsx_write/out/index";
+
+interface At {
+  id: string;
+  title?: string;
+}
+
+function Line(p: { a: At; b: At; word: string }) {
+  return (
+    <p title={p.word + "!"} {...p.a} {...p.b}>
+      {p.word}
+    </p>
+  );
+}
+
+export function page(): void {
+  const without: At = { id: "without" };
+  const has: At = { id: "has", title: "has one" };
+  const empty: At = { id: "empty", title: undefined };
+  console.log(view((out) => <Line a={without} b={without} word="own" />));
+  console.log(view((out) => <Line a={has} b={without} word="own" />));
+  console.log(view((out) => <Line a={has} b={empty} word="own" />));
+}

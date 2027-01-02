@@ -1,0 +1,36 @@
+<p title="t" id="without"></p>
+<p title="t0" id="without"></p>
+<p id="without" title="a title, long enough for the heap"></p>
+<p title="a title, long enough for the heap" id="has"></p>
+<p id="empty"></p>
+<p id="empty"></p>
+<p id="without" title="a title, long enough for the heap"></p>
+<p title="last" id="without"></p>
+<my-tag title="t" id="without" n="1"></my-tag>
+<p title="tb" id="c"></p>
+t,a,b,c
+<p title="replaced" id="a"></p>
+t,a
+<i title="m" id="i"></i>
+<i title="m" id="without"></i>
+<i title="a title, long enough for the heap" id="has"></i>
+<b hidden tabindex="1"></b>
+<b tabindex="1"></b>
+<b hidden></b>
+<b hidden tabindex="2"></b>
+<div title="t" data-any="x" data-keys="any+count+id+onPick+title">1 1 own 1</div>
+<div title="all of them, a long title" data-any="1" data-keys="any+count+id+onPick+title">2 7 all 7</div>
+<div data-any="undefined" data-keys="any+count+id+onPick+title">3 1 </div>
+<div title="all of them, a long title" data-any="1" data-keys="any+count+id+onPick+title">4 7 all 7</div>
+<div data-any="undefined" data-keys="any+count+id+onPick+title">5 7 </div>
+<div title="all of them, a long title" data-any="1" data-keys="any+count+onPick+title"> 3 after 3</div>
+<div title="made: 0" data-any="undefined" data-keys="count+id+title">6 4 </div>
+t,n,s,id
+<ul title="5.0">1.0,2.0</ul>
+<ul title="6.0">1.0,2.0</ul>
+<p title="own!" id="without">own</p>
+<p title="has one" id="without">own</p>
+<p id="empty">own</p>
+<p title="own!" class="without">own</p>
+<p title="has one" class="without">own</p>
+<p class="empty">own</p>
