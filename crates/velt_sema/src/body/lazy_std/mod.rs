@@ -223,6 +223,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_delete_one_or_throw),
     velt_common::std_hook!(record_delete_caught),
     velt_common::std_hook!(record_extend_caught),
+    velt_common::std_hook!(record_set_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
