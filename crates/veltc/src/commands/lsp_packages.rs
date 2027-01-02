@@ -54,7 +54,7 @@ pub(crate) fn load_options<'a>(
         edit_room: None,
         parsed: Default::default(),
         stop_above: None,
-        counts: None,
+        apart: None,
         for_js: false,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),

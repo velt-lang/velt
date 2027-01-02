@@ -67,6 +67,9 @@ pub enum Emit {
 pub struct BuildArgs {
     /// Root file; `None` → the package around the current directory.
     pub input: Option<PathBuf>,
+    /// The root file belongs to a package that the one around the current directory depends on, and is
+    /// built as that one's program ([`internal::Question::Tool`]).
+    pub tool: bool,
     /// `-o`.
     pub output: Option<PathBuf>,
     /// `--release`.
