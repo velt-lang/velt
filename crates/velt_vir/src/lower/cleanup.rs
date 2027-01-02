@@ -58,6 +58,27 @@ pub(super) struct Pads {
     pub(super) dropping: Vec<LocalId>,
 }
 
+/// What a frame owns outside its scopes ([`Pads::take_outside`]).
+pub(super) struct Outside {
+    popped: Vec<DropEntry>,
+    awaited: Option<Awaited>,
+}
+
+impl Pads {
+    /// Takes what the frame owns outside the scopes, for code that runs after all of it is dropped.
+    pub(super) fn take_outside(&mut self) -> Outside {
+        Outside {
+            popped: std::mem::take(&mut self.popped),
+            awaited: self.awaited.take(),
+        }
+    }
+
+    pub(super) fn put_outside(&mut self, outside: Outside) {
+        self.popped = outside.popped;
+        self.awaited = outside.awaited;
+    }
+}
+
 /// What the program's lowering knows of cleanup pads (`Cx::unwinding`).
 #[derive(Default)]
 pub(super) struct Unwinding {
