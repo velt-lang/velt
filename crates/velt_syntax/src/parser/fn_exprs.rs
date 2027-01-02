@@ -81,13 +81,15 @@ impl<'a> Parser<'a> {
             return Ok(ExprKind::Function(Box::new(f)));
         }
         let type_params = self.parse_generic_params()?;
+        let queries = self.queries;
         let mut params = self.parse_arrow_params()?;
         let this_param = self.this_param.take();
-        let (ret, throws) = if self.eat(Tok::Colon) {
+        let (mut ret, throws) = if self.eat(Tok::Colon) {
             (Some(self.parse_ret_type()?), self.parse_throws_clause()?)
         } else {
             (None, None)
         };
+        self.answer_arrow(queries, &mut params, &mut ret);
         let body = self.parse_body_of(false)?;
         if !name.name.is_empty() {
             let span = self.span_from(lo);

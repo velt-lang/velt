@@ -179,6 +179,30 @@ pub fn default_dir(input: &Path) -> PathBuf {
     root.join(relative)
 }
 
+/// Where `velt run <file>` without `-o` puts the program of a file that is in no package and in
+/// another directory than the current one: `target/velt/run-<hash of its directory>/<stem>`. Every
+/// such file builds below the current directory, and two `main.velt` of two directories, run one
+/// after the other or at once, are two programs. `None` for any other file: [`default_dir`] keeps
+/// those apart.
+pub fn run_output(input: &Path, target: &str) -> Option<PathBuf> {
+    let dir = input.parent().filter(|d| !d.as_os_str().is_empty())?;
+    if vpm::manifest::find_package_root(dir).is_some() {
+        return None;
+    }
+    // By the real paths: one of the two may go through a link (macOS's `/var` is `/private/var`).
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| vpm::relpath::absolute(p));
+    let dir = real(dir);
+    if dir == real(Path::new(".")) {
+        return None;
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&dir, &mut hash);
+    let of_dir = format!("run-{:016x}", std::hash::Hasher::finish(&hash));
+    let plain = OutputPaths::new(input, None, Emit::Exe, target).executable;
+    let name = plain.file_name()?;
+    Some(plain.with_file_name(of_dir).join(name))
+}
+
 /// Link `objects` into `paths.executable` (nothing to do when its link stamp matches).
 pub(super) fn link_stage(
     sess: &mut Session,
@@ -322,6 +346,53 @@ mod tests {
             paths("hello.velt", None, Emit::Obj, LINUX).1,
             dir.join("hello.o")
         );
+    }
+
+    #[test]
+    fn files_of_two_directories_run_as_two_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |d: &str, file: &str, target: &str| {
+            let dir = dir.path().join(d);
+            std::fs::create_dir_all(&dir).unwrap();
+            run_output(&dir.join(file), target)
+        };
+        let a = of("a", "main.velt", LINUX).unwrap();
+        assert_eq!(a.file_name().unwrap(), "main");
+        assert!(a.starts_with("target/velt"));
+        assert_ne!(Some(&a), of("b", "main.velt", LINUX).as_ref());
+        assert_eq!(Some(&a), of("a", "main.velt", LINUX).as_ref());
+        assert_eq!(a.parent(), of("a", "x.velt", LINUX).unwrap().parent());
+        let wasm = of("a", "main.velt", "wasm32-wasip1").unwrap();
+        assert_eq!(wasm, a.with_extension("wasm"));
+        assert_eq!(
+            of("a", "a.b.velt", WIN).unwrap().file_name().unwrap(),
+            "a.b.exe"
+        );
+        // One in the current directory, or in a package, has a place of its own already.
+        assert_eq!(run_output(Path::new("main.velt"), LINUX), None);
+        assert_eq!(run_output(Path::new("./main.velt"), LINUX), None);
+        std::fs::write(dir.path().join("package.velt"), "").unwrap();
+        assert_eq!(of("a", "main.velt", LINUX), None);
+    }
+
+    /// A temporary directory on macOS is named `/var/…`, and the current one is `/private/var/…` then.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_current_directory_is_the_current_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = |name: &str, to: &Path| {
+            let at = dir.path().join(name);
+            std::os::unix::fs::symlink(to, &at).unwrap();
+            run_output(&at.join("main.velt"), LINUX)
+        };
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        let a = run_output(&dir.path().join("a/main.velt"), LINUX);
+        assert!(a.is_some());
+        assert_eq!(link("other", &dir.path().join("a")), a);
+        // (The tests run in a package, whose files have another place.)
+        let package = vpm::manifest::find_package_root(Path::new(".")).is_some();
+        assert!(!package, "the test needs a directory in no package");
+        assert_eq!(link("here", &std::env::current_dir().unwrap()), None);
     }
 
     #[test]

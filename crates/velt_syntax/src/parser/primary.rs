@@ -638,12 +638,14 @@ impl<'a> Parser<'a> {
         is_async: bool,
     ) -> PResult<ObjectProp> {
         let type_params = self.parse_generic_params()?;
+        let queries = self.queries;
         let mut params = self.parse_arrow_params()?;
-        let (ret, throws) = if self.eat(Tok::Colon) {
+        let (mut ret, throws) = if self.eat(Tok::Colon) {
             (Some(self.parse_ret_type()?), self.parse_throws_clause()?)
         } else {
             (None, None)
         };
+        self.answer_arrow(queries, &mut params, &mut ret);
         let body = self.parse_body_of(false)?;
         self.method_this_arrow_param(lo, &mut params, &body);
         let span = self.span_from(lo);
