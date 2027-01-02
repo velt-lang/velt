@@ -1,0 +1,21 @@
+// What the workers run calls the package's hook, and that a function that changes what it captured: each
+// worker would change its own, so it is refused.
+import { installOnWorkers } from "velt/task";
+import { runHook, setHook } from "lib";
+
+async function main() {
+  let count = 0;
+  const step = (n: number): void => {
+    count += n;
+  };
+  setHook(() => {
+    step(2);
+  });
+  const inst = installOnWorkers((): void => {
+    runHook();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();
