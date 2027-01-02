@@ -2,8 +2,7 @@
 // a string held as `any`, loaded with the methods themselves (std/prelude/global/locale_case.velt),
 // which are not in every program. `locales` is a string, an array whose first element is one, or
 // anything else, which Node reads as no locales (a number, `undefined`). As the other methods
-// called through `any`, a hook doesn't throw: Node's RangeError or TypeError is a panic with the
-// same text, found before any mapping.
+// called through `any`, a hook throws Node's RangeError or TypeError, found before any mapping.
 
 import { anyArg } from "./any_methods";
 import { anyString } from "./any_text";
@@ -13,7 +12,7 @@ import { CASE_DEFAULT, TAG_INCORRECT, tagCode, tagError } from "velt/lang/string
 /** The first of the locales `l` as a tag, or `undefined` for none. */
 function tagOf(l: any): string | undefined {
   if (l === null) {
-    panic("TypeError: Cannot convert undefined or null to object");
+    throw new TypeError("Cannot convert undefined or null to object");
   }
   if (typeof l === "string") {
     return anyString(l, "");
@@ -23,14 +22,14 @@ function tagOf(l: any): string | undefined {
     if (typeof first === "string") {
       return anyString(first, "");
     }
-    panic("TypeError: Language ID should be string or object.");
+    throw new TypeError("Language ID should be string or object.");
   }
   return undefined;
 }
 
 /**
- * The case language of the tag `tag` (none: the default); a tag Node refuses is a panic with its
- * RangeError, before any mapping, so the hooks throw nothing.
+ * The case language of the tag `tag` (none: the default); a tag Node refuses is its
+ * RangeError, before any mapping.
  */
 function languageOf(tag: string | undefined): u32 {
   if (tag === undefined) {
@@ -38,7 +37,7 @@ function languageOf(tag: string | undefined): u32 {
   }
   const code = tagCode(tag);
   if (code >= TAG_INCORRECT) {
-    panic(`RangeError: ${tagError(code, tag)}`);
+    throw new RangeError(tagError(code, tag));
   }
   return code;
 }
