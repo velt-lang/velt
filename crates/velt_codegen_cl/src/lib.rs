@@ -107,6 +107,10 @@ pub struct CodegenOptions {
     /// `--cpu` (`baseline`, `x86-64-v2`, `native`, an LLVM CPU name; see `cpu`); `None`: the
     /// default, [`DEFAULT_X86_CPU`] on x86_64 (`native` when `target` is empty or `native`).
     pub cpu: Option<String>,
+    /// The object goes into a shared library that another program loads (`velt build --emit
+    /// lib`): thread-local values by TLS descriptors, as room for `initialexec` ones is there
+    /// only at a program's start (the LLVM backend alone).
+    pub library: bool,
 }
 
 /// CONTRACT: emit a relocatable object file (COFF / Mach-O / ELF per target) for the program.

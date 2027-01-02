@@ -48,6 +48,8 @@ macro_rules! with_fields {
             any_number
             contexts
             any_applies
+            any_calls
+            any_indexes
             set_fns
             any_call_keys
             any_write_keys
@@ -88,6 +90,10 @@ macro_rules! with_fields {
             alloc_sites
             gen_frames
             frozen_arrays
+            list_any_write
+            list_writes
+            writes_asked
+            list_cuts
             never_fns
         }
     };

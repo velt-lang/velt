@@ -1,0 +1,162 @@
+// Values of classes put into an `any` where the program makes objects of only some of them: a class
+// nobody makes has no `any` table (its helpers are not in the program), and one that is made
+// anywhere, before or after the code that holds it, by a subclass, by generic code or by a closure
+// called through an `any`, reads, calls and prints as in Node.
+class Never {
+  n: number = 1;
+  name: string = "never";
+  tags: string[] = [];
+  who(): string {
+    return this.name;
+  }
+}
+
+class Made {
+  m: number = 2;
+  label: string = "made";
+  twice(): number {
+    return this.m * 2;
+  }
+}
+
+class Base {
+  n: number = 1;
+  who(): string {
+    return "base";
+  }
+}
+
+class Sub extends Base {
+  extra: string = "x";
+  override who(): string {
+    return "sub";
+  }
+}
+
+class Quiet extends Base {
+  override who(): string {
+    return "quiet";
+  }
+}
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  get(): T {
+    return this.v;
+  }
+}
+
+class Pair<A, B> extends Box<A> {
+  w: B;
+  constructor(a: A, b: B) {
+    super(a);
+    this.w = b;
+  }
+}
+
+class Late {
+  at: number = 3;
+}
+
+class Inner {
+  id: number = 7;
+}
+
+class Outer {
+  inner: Inner = new Inner();
+}
+
+const nevers = new Map<string, Never>();
+
+function lookup(k: string): any {
+  return nevers.get(k);
+}
+
+function pick(k: number): Never | Made | null {
+  return k > 0 ? new Made() : null;
+}
+
+const all: any[] = [];
+
+// Holds a `Made` before its own code makes one.
+function fill(old: Made[]): void {
+  for (const o of old) {
+    all.push(o);
+  }
+  old.push(new Made());
+}
+
+function hold(b: Base): any {
+  return b;
+}
+
+function quiet(q: Quiet): any {
+  return q;
+}
+
+function make<T>(v: T): Box<T> {
+  return new Box<T>(v);
+}
+
+function pair<A, B>(a: A, b: B): Box<A> {
+  return new Pair<A, B>(a, b);
+}
+
+function boxed<T>(b: Box<T>): any {
+  return b;
+}
+
+function late(l: Late): any {
+  return l;
+}
+
+function innerOf(o: Outer): any {
+  return o.inner;
+}
+
+const makers: Record<string, () => any> = {
+  late: () => new Late(),
+  outer: () => new Outer(),
+};
+
+function main(): void {
+  const none: any = lookup("a");
+  console.log(none === undefined, none?.name, typeof quiet);
+
+  const one: any = pick(1);
+  const nothing: any = pick(0);
+  console.log(one.m, one.label, one.twice(), one instanceof Made, one instanceof Never, nothing);
+
+  const old: Made[] = [];
+  fill(old);
+  fill(old);
+  console.log(all.length, all[0].m, all[0].twice(), all[0] instanceof Made, Object.keys(all[0]));
+  all[0].m = 5;
+  console.log(old[0].m, JSON.stringify(all[0]), all[0] === old[0]);
+
+  const s: any = hold(new Sub());
+  console.log(s.n, s.who(), s.extra, s instanceof Base, s instanceof Sub, s instanceof Quiet);
+  console.log(JSON.stringify(s), Object.keys(s), s.constructor === Sub);
+
+  const boxes: any[] = [
+    boxed(make(1)),
+    boxed(make("s")),
+    boxed(make(new Made())),
+    boxed(make([1, 2, 3])),
+    boxed(pair(true, "w")),
+    boxed(pair(new Sub(), 7)),
+  ];
+  for (const b of boxes) {
+    console.log(JSON.stringify(b), b.get(), b instanceof Box, b instanceof Pair, Object.keys(b));
+  }
+
+  const l: any = makers["late"]();
+  console.log(l.at, l instanceof Late, late(l as Late).at, { ...l }.at);
+  const o: any = makers["outer"]();
+  console.log(innerOf(o as Outer).id, o.inner.id, JSON.stringify(o), o.inner instanceof Inner);
+}
+
+main();

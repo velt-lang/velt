@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use velt_sema::hir::{self, Def, Defs};
 
+use super::std_uses::{ONE_WORKER, SPAWNS};
 use super::traced::TracedSeed;
 use super::wanted::BETWEEN;
 use super::{Counted, CountedSeed};
@@ -44,14 +45,15 @@ const BUILT_IN: [&str; 32] = [
 
 /// Is `key` a name that lowering notes for itself, of no `stdUsed`? No check says whether a program
 /// has use for it, so none is in a start. Nor is the one the check says of every program anew
-/// ([`WRAPS`]).
+/// ([`WRAPS`]), nor what only the next version of a running program asks for ([`ONE_WORKER`]).
 fn is_lowerings(key: &str) -> bool {
     use crate::lower::{
         any_member::ANY_INDEX, any_receiver::SOME, any_symbol_fields::ASKED, async_fn::ask::ASKS,
         thrown_value::WRAPS,
     };
     let name = key.strip_prefix('\u{1}');
-    name.is_some_and(|n| [ANY_INDEX, SOME, ASKS, WRAPS].contains(&n) || n.starts_with(ASKED))
+    let own = [ANY_INDEX, SOME, ASKS, WRAPS, ONE_WORKER];
+    name.is_some_and(|n| own.contains(&n) || n.starts_with(ASKED))
 }
 
 /// Names `ty`, a type, or `fn`, `Promise` and the like of types, none but std's definitions and those of
@@ -141,6 +143,18 @@ impl CountedSeed {
         let asked = self.any_call_keys.iter().filter(|k| !is_lowerings(k));
         let mut names = asked.filter_map(|k| k.strip_prefix('\u{1}'));
         names.all(uses)
+    }
+
+    /// This starter as one for `program`. Whether that spawns is its own: the programs the compiler makes
+    /// up all do, to call the package's async functions, and a program that doesn't is lowered without
+    /// the other workers' code.
+    pub fn for_program(mut self, program: &hir::Program) -> CountedSeed {
+        let spawns = |key: &String| key.strip_prefix('\u{1}') == Some(SPAWNS);
+        let spawned = program.std_noted.iter().any(|n| n == SPAWNS);
+        if !spawned && self.any_call_keys.iter().any(spawns) {
+            self.any_call_keys.retain(|k| !spawns(k));
+        }
+        self
     }
 
     /// Whether a starter for `package` is one for `program`: it uses no more of the package than all of

@@ -17,20 +17,21 @@ use crate::CodegenResult;
 /// The definitions (`define`) or declarations of the program's thread-local globals, in the
 /// order of their names: the order of the program's externs moves when an edit adds code
 /// anywhere (a new subclass of `Error`), and a unit's text must not move with it (#2943).
-pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
+pub(crate) fn tls_globals(program: &vir::Program, define: bool, library: bool) -> String {
     let mut out = String::new();
+    let model = if library { "" } else { "(initialexec)" };
     for (sym, call) in by_symbol(program) {
         let (bits, align) = (call.bits(), call.bits() / 8);
         let _ = if define {
             writeln!(
                 out,
-                "@{sym} = hidden thread_local(initialexec) global i{bits} {}, align {align}",
+                "@{sym} = hidden thread_local{model} global i{bits} {}, align {align}",
                 signed(call.init(), bits)
             )
         } else {
             writeln!(
                 out,
-                "@{sym} = external hidden thread_local(initialexec) global i{bits}, align {align}"
+                "@{sym} = external hidden thread_local{model} global i{bits}, align {align}"
             )
         };
     }
@@ -50,7 +51,18 @@ pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
 ///
 /// `velt_stack_low` beside them is the guard's of the threads' stacks (`llc/stack_guard.rs`).
 /// Beside them, for all threads, the size of the memory (`growth.rs`).
-pub(crate) fn thread_blocks(program: &vir::Program) -> String {
+///
+/// The unit that defines `velt_main` defines them (`define`) and the others declare what they use:
+/// the linker exports each by its name, and a program has one of each.
+pub(crate) fn thread_blocks(program: &vir::Program, define: bool) -> String {
+    if !define {
+        return format!(
+            "@{BASE} = external addrspace(1) global i32\n\
+             @{LOW} = external addrspace(1) global i32\n\
+             @{} = external global i32, align 4\n\n",
+            super::growth::PAGES
+        );
+    }
     let values: Vec<String> = (by_symbol(program).values())
         .map(|c| format!("i64 {}", signed(c.init(), 64)))
         .collect();
@@ -201,8 +213,8 @@ mod tests {
             init: 1,
         };
         for define in [false, true] {
-            let one = super::tls_globals(&program(&[a, b, c]), define);
-            let other = super::tls_globals(&program(&[c, a, b]), define);
+            let one = super::tls_globals(&program(&[a, b, c]), define, false);
+            let other = super::tls_globals(&program(&[c, a, b]), define, false);
             assert_eq!(one, other);
             let names: Vec<&str> = one.lines().filter_map(|l| l.split(' ').next()).collect();
             assert_eq!(names, ["@velt_tls_data_3", "@velt_tls_data_7", ""], "{one}");
@@ -214,7 +226,8 @@ mod tests {
     #[test]
     fn a_threads_block_has_every_value() {
         let get = |id, init| TlsCall::Get { id, bits: 64, init };
-        let ir = super::thread_blocks(&program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]));
+        let program = program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]);
+        let ir = super::thread_blocks(&program, true);
         assert!(
             ir.contains("<{ i64 16, [2 x i64] [i64 -1, i64 5] }>"),
             "{ir}"

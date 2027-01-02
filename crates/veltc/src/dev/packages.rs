@@ -41,6 +41,17 @@ fn now(root: &Path, locked: bool, target: &str) -> Option<vpm::PackageGraph> {
     Some(project.graph)
 }
 
+/// The manifests of the packages of `graph` that can be edited here, the program's own among them: a
+/// dependency by its path, another workspace member. What one says counts for the program as its own does (its
+/// `define`, its dependencies), and a fetched one is written once.
+pub(crate) fn edited_manifests(graph: Option<&vpm::PackageGraph>) -> Vec<PathBuf> {
+    (graph.into_iter().flat_map(|g| g.packages()))
+        .filter(|p| !p.fetched)
+        .map(|p| p.root.join(MANIFEST_FILE))
+        .filter(|f| f.is_file())
+        .collect()
+}
+
 /// The package manifest and lockfile, when the program is in a package.
 pub(super) fn manifest_files(input: Option<&Path>) -> Vec<PathBuf> {
     let start = input

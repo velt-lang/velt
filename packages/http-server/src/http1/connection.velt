@@ -22,6 +22,7 @@ import { HeadParts } from "./head_parts";
 import { Parser } from "./parser";
 import { Http1Request } from "./request";
 import { Http1Response } from "./response";
+import { giveBuffers, newSpares, Spares, takeBuffers } from "./spare";
 
 /// How long a connection waits for its next request by default (Node's `keepAliveTimeout`).
 export const IDLE_MS: number = 5000;
@@ -29,11 +30,6 @@ export const IDLE_MS: number = 5000;
 /// `requestTimeout`).
 export const HEADERS_MS: number = 60000;
 export const REQUEST_MS: number = 300000;
-/// How long a connection waits for its next request before its empty buffers may go back to the
-/// allocator, and how far ahead the timer of its waits is armed while it holds them: they go
-/// between `RELEASE_MS` and `CHECK_MS` after its last request.
-const RELEASE_MS: i64 = 1000;
-const CHECK_MS: i64 = 2500;
 
 /// The time limits of a request, and what watches the server's WebSockets.
 export struct Limits {
@@ -49,8 +45,27 @@ export struct Limits {
   /// worker (`shared`: one copy, not one per connection task).
   parts: shared<HeadParts>;
   classes: shared<u8[]>;
+  /// The buffers that the connections of one worker hand each other (`acceptOn`).
+  spares: Spares;
   /// Whether the server said already that a client started with HTTP/2 (`sayHttp2`).
   told: shared<Atomic<bool>>;
+}
+
+/// `l` with spare buffers of its own, for the connections of one worker. (Not `{ ...l, spares }`, for
+/// which the whole package would be checked anew in each program's first build.)
+export function withSpares(l: Limits): Limits {
+  return {
+    headMs: l.headMs,
+    requestMs: l.requestMs,
+    writeMs: l.writeMs,
+    maxHeaders: l.maxHeaders,
+    connections: l.connections,
+    webSockets: l.webSockets,
+    parts: l.parts,
+    classes: l.classes,
+    spares: newSpares(),
+    told: l.told,
+  } as Limits;
 }
 
 /// How a client that speaks HTTP/2 from the start begins (RFC 9113 §3.4). A method may begin with
@@ -132,6 +147,9 @@ export async function connection<H extends Http2>(
     };
     try {
       while (open) {
+        if (parser.lent == null) {
+          takeBuffers(limits.spares, parser, res.out);
+        }
         const n = ready ? 1 : parser.readFrom(conn);
         ready = false;
         if (n == null) {
@@ -144,35 +162,14 @@ export async function connection<H extends Http2>(
           if (headStart >= 0 && headStart + limits.headMs < deadline) {
             deadline = headStart + limits.headMs;
           }
-          // A buffer with nothing left in it goes back to the allocator once the connection was
-          // quiet for `RELEASE_MS`, and its next request takes one again. Not at once: a busy
-          // connection would give its buffers back and take them again for every request. Nor on
-          // a timer of its own: the one timer of the connection's waits is armed no further than
-          // `CHECK_MS` ahead, and whenever it fires during a wait that was quiet for long enough,
-          // the buffers go. A busy connection re-arms it every `CHECK_MS`, as it re-arms it for
-          // the idle timeout anyway; a quiet one gives its buffers back within `CHECK_MS`.
-          let wake = deadline;
-          if ((parser.canIdle() || res.out.canIdle()) && waitStart + CHECK_MS < deadline) {
-            wake = waitStart + CHECK_MS;
-          }
+          // Buffers with nothing left in them go to the worker's next request, whichever connection
+          // that is of: one that waits holds none.
+          giveBuffers(limits.spares, parser, req.head, res.out);
           // `waits.readable`, written out: a wake polls the socket's wait directly.
-          const armed = waits.armedFor(wake, stopped);
-          let input = armed != null && (await conn.readableWithin(-1, armed));
-          if (
-            input ||
-            wake == deadline ||
-            stopped.aborted ||
-            (Date.now() as i64) - waitStart < RELEASE_MS
-          ) {
-            // Input, or a timer that fired too early for the buffers to go: wait on, until
-            // `wake` at the latest.
-            input = input || (await waits.slow(conn, wake, stopped));
-          }
-          if (!input && wake < deadline && !stopped.aborted) {
-            parser.idle(req.head);
-            res.out.idle();
-            input = await waits.readable(conn, deadline, stopped);
-          }
+          const armed = waits.armedFor(deadline, stopped);
+          const input =
+            (armed != null && (await conn.readableWithin(-1, armed))) ||
+            (await waits.slow(conn, deadline, stopped));
           if (!input) {
             if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
               res.begin(false, true);
