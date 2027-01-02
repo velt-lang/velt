@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
             None => vec![],
         };
         // Each initializer numbers its locals from 0.
-        self.init_lent.clear();
+        self.forget_locals();
         let v = self.consume(&g.init);
         // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
         // starts zeroed, a null slot.
@@ -94,6 +94,29 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         self.pop_scope();
         filled
+    }
+
+    /// What is known of the locals of the initializer before says nothing about those of the next one,
+    /// which have the same numbers: everything kept by a local's number is forgotten. (What is kept of
+    /// a whole body, its `changed` variables and the like, an initializer has none of. Its `info` is
+    /// written anew where a local is declared.)
+    fn forget_locals(&mut self) {
+        self.init_lent.clear();
+        self.frozen.clear();
+        self.ref_bindings.clear();
+        self.refers.clear();
+        self.known_fns.clear();
+        self.made_here.clear();
+        self.str_datas.clear();
+        self.closure_written.clear();
+        self.const_closures.clear();
+        self.direct_siblings.clear();
+        self.caller_bound.clear();
+        self.kept_now.clear();
+        self.rest_took.clear();
+        self.named_again.clear();
+        self.spread_vars.clear();
+        self.origins.clear();
     }
 
     /// `(state: ptr)`: [`Self::init_slot`] of slot `i` alone (`Work::ModuleSlot`).
