@@ -87,6 +87,26 @@ fn damaged_values_fail_to_decode() {
     assert!(!r.done(), "a u16 past its range");
 }
 
+/// A type table whose option is of a type past its own place is refused, not looked up.
+#[test]
+fn an_option_of_a_type_past_the_table_fails_to_decode() {
+    use crate::hir::{Nothing, TyKind};
+    let decodes = |of: Option<TyId>| {
+        let mut types = crate::types::Types::new();
+        if let Some(of) = of {
+            types.table.twin(TyKind::Option(of, Nothing::Null));
+        }
+        let mut w = Writer::new();
+        types.enc(&mut w);
+        let (bytes, files) = w.finish();
+        let mut r = Reader::new(&bytes, &files);
+        let _: crate::types::Types = Codec::dec(&mut r);
+        r.done()
+    };
+    assert!(decodes(None));
+    assert!(!decodes(Some(TyId(9999))));
+}
+
 /// A reference to an AST node is stored once however often it is written, without a function's
 /// body, and comes back as a node of the reader's arena.
 #[test]

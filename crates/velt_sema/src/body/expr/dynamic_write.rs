@@ -93,7 +93,8 @@ impl FnCx<'_, '_> {
                 as_value,
             );
         }
-        let key = match &strip(target).kind {
+        let by_symbol = self.symbol_target(target);
+        let key = match &strip(by_symbol.as_ref().unwrap_or(target)).kind {
             ast::ExprKind::Member { prop, .. } => {
                 self.note_dynamic_write(&prop.name, prop.span);
                 let ty = self.cx.ty.str_;
@@ -476,8 +477,7 @@ impl FnCx<'_, '_> {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
-            // A well-known symbol (`[Symbol.iterator]`) names a member without a proxy: no record
-            // keeps one in its table of symbol keys (#5353).
+            // One that names a method (`[Symbol.iterator]`) names a member without a proxy (#5353).
             if !self.uses_proxy() && !own_symbol_key(&name_of(&k)) {
                 return Ok(WriteKey::Str(k));
             }
@@ -654,11 +654,19 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Is `name` the member name of a program's own or registered symbol (`Symbol("d")`,
-/// `Symbol.for("k")`), which a record keeps in its table of symbol keys, not a well-known one
-/// (`[Symbol.iterator]`)?
+/// Is `name` the member name of a symbol by which an `any` is asked for a value a record keeps in its
+/// table of symbol keys: a program's own or registered one (`Symbol("d")`, `Symbol.for("k")`), or a
+/// well-known one that says something of an object (`Symbol.toStringTag`)? Not one that names a method
+/// (`Symbol.iterator`, `Symbol.toPrimitive`, `Symbol.replace`): a call of it, and std, go by the text.
 pub(super) fn own_symbol_key(name: &str) -> bool {
     !name.starts_with("[Symbol.")
+        || matches!(
+            name,
+            "[Symbol.toStringTag]"
+                | "[Symbol.isConcatSpreadable]"
+                | "[Symbol.species]"
+                | "[Symbol.unscopables]"
+        )
 }
 
 /// The string of a key literal made from a symbol's member name.

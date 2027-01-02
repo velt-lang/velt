@@ -38,6 +38,12 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         let t = self.trial_type(object)?;
         let dynamic = self.cx.dynamic(t)?;
+        let symbol = match key {
+            super::record::RecordKey::Name(p) => self.symbol_member(p),
+            _ => None,
+        };
+        let by_symbol = symbol.as_ref().map(super::record::RecordKey::Index);
+        let key = by_symbol.as_ref().unwrap_or(key);
         if dynamic == crate::any::Dynamic::Unknown {
             self.unknown_use_error(object.span);
             return Some(self.error_expr(span));
