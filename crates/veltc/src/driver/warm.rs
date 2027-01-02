@@ -22,8 +22,9 @@ use super::{
 /// The "function" of a file whose code is what it was: only its lines are others (comments, blank lines).
 pub const PLACES: &str = "";
 
-/// Before the name of a function that wasn't there.
-pub const MORE: &str = velt_sema::MORE;
+/// Before the name of a definition that wasn't there, and of one that is there no more.
+pub const MORE: char = velt_sema::MORE;
+pub const GONE: char = velt_sema::GONE;
 
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
 /// function with its file ([`PLACES`] too), or why the edit needs the cold front end.

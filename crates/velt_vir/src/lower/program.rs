@@ -19,8 +19,7 @@ use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticDa
 const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
-    /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
-    /// interned) and the counted types `boxing`.
+    /// A pass over `hir` with its type table `types`, which earlier passes add to, and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             rejecting: Default::default(),
@@ -43,6 +42,9 @@ impl<'h> Cx<'h> {
             nothing_carrier: None,
             fn_views: None,
             walked: None,
+            counts_more: false,
+            known_types: 0,
+            extra_order: Default::default(),
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
             lazy_tuples: std::cell::OnceCell::new(),
@@ -138,6 +140,7 @@ impl<'h> Cx<'h> {
             reached_were: vec![],
             writes_were: None,
             captured_types: None,
+            rings: Default::default(),
             key_orders: None,
             fn_writes: None,
             prelude_error: None,
@@ -246,9 +249,8 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered:
-    /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
-    /// queued on demand by `func`, so unused functions are never lowered.
+    /// Queue the user entry (`velt_main` is queued once everything it reaches is lowered: `lower_program`). All else
+    /// (callees, instances, glue, thunks, vtables) is queued on demand by `func`: unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
         for fact in self.hir.entry_facts() {
             self.note_std_use(fact);
@@ -315,8 +317,7 @@ impl<'h> Cx<'h> {
         (program, wrong)
     }
 
-    /// Every function asked for is built: one asked for after the queue was empty for good is an
-    /// internal error, which says what it is.
+    /// Every function asked for is built: one asked for after the queue was empty for good is an internal error.
     fn assert_all_built(&self) {
         let Some(i) = self.funcs.iter().position(Option::is_none) else {
             return;

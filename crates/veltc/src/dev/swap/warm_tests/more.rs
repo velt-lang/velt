@@ -104,9 +104,17 @@ fn series(src: &str, place: &str, (more, n): (&str, &str), edit: (&str, &str)) -
 /// Constants, interfaces and type aliases, alone and with each other.
 #[test]
 fn constants_and_types_more_are_warm() {
-    let maker =
-        "function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => f(p); }\n";
-    let src = SRC.replacen("const SIZES", &format!("{maker}const SIZES"), 1);
+    // (As a library of components does it: the props are held as `any`, and seen as another type.)
+    let maker = "type Inside = { slots?: number };
+function inside(x: any): number { const i = x as Inside; i.slots = 1; return i.slots; }
+function made<P>(f: (p: P) => number): (p: P) => number {
+  return (p: P) => { const tag: any = p; return f(p) + (tag.slots !== undefined ? inside(tag) : 0); };
+}
+const First = made<{ first: number }>((p) => p.first);
+";
+    let src = SRC
+        .replacen("const SIZES", &format!("{maker}const SIZES"), 1)
+        .replace("log(two,", "log(two, First({ first: 1 }),");
     let mut cold = vec![];
     for (more, n, edit) in [
         ("const MOST = 40;", "MOST", ("40", "41")),
@@ -120,54 +128,50 @@ fn constants_and_types_more_are_warm() {
         ("interface Props { n: number; by?: number }\nconst Count = made<Props>((p) => p.n + (p.by ?? 1));", "Count({ n: 2, by: 3 })", ("p.n + ", "p.n - ")),
     ] {
         for place in ["let seen", "function main"] {
-            for why in series(&src, place, (more, n), edit) {
-                cold.push(format!("{more} before {place}: {why}"));
+            let found = series(&src, place, (more, n), edit);
+            // (Its props were the one type whose objects `made` gives to an `any`: with them goes what those answer.)
+            let goes = ["gone: the edit changes the program's extra keys"];
+            if more.contains("made<Props>") && found == goes {
+                continue;
             }
+            cold.extend(found.iter().map(|why| format!("{more} before {place}: {why}")));
         }
     }
     assert!(cold.is_empty(), "{cold:#?}");
 }
 
-/// In a program that views objects as other types a new type, or a constant that a call makes, may add a view:
-/// refused before anything is checked. Functions and other constants are taken.
+/// In a program that views objects as other types.
 #[test]
-fn one_that_may_add_views_is_refused_at_once() {
+fn one_more_beside_views_is_warm() {
     let src = "type P = { a: number; b: string }; type V = { a: number };
 function view(p: P): number { const v = p as unknown as V; v.a = 5; return p.a; }
 function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => f(p); }
 function main() { const two = view({ a: 1, b: \"b\" }); console.log(two); }
 ";
-    for (more, call, at_once) in [
+    for (more, call) in [
         (
             "interface Props { n: number }\nconst Count = made<Props>((p) => p.n);",
             "Count({ n: 2 })",
-            true,
         ),
         (
             "const Count = made<{ n: number }>((p) => p.n);",
             "Count({ n: 2 })",
-            true,
         ),
-        ("type Side = { left: number };", "3", true),
-        ("const MOST = 40;", "MOST", false),
-        ("const triple = (n: number) => n * 3;", "triple(3)", false),
-        (
-            "function triple(n: number) { return n * 3; }",
-            "triple(3)",
-            false,
-        ),
+        ("type Side = { left: number };", "3"),
+        ("const MOST = 40;", "MOST"),
+        ("const triple = (n: number) => n * 3;", "triple(3)"),
+        ("function triple(n: number) { return n * 3; }", "triple(3)"),
     ] {
         let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
         let next = src
             .replacen("function main", &format!("{more}\nfunction main"), 1)
             .replace("log(two", &format!("log({call}, two"));
         let out = d.reload(&[("main.velt", &next)]);
-        match &out {
-            Reload::Refused(why) if at_once => {
-                assert!(why.contains("may add views of objects"), "{more}: {why}");
-            }
-            _ => assert!(matches!(out, Reload::Warm) && !at_once, "{more}: {out:?}"),
-        }
+        assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
+        // (A call of one that may run code of its own changes what is said of `main`.)
+        let whole = d.whole.as_deref();
+        let of_main = Some("the edit changes the interface of main");
+        assert!(whole.is_none() || whole == of_main, "{more}: {whole:?}");
     }
 }
 
@@ -241,6 +245,74 @@ fn what_one_says_outside_its_code_is_no_literal() {
         let out = d.reload(&[("main.velt", &with(more, call))]);
         // (One whose type is another is everyone's to know: cold too.)
         assert!(taken || !matches!(out, Reload::Warm), "{more}: {out:?}");
+    }
+}
+
+/// One that the kept check has is taken out, with its use, put back, edited and taken out again.
+#[test]
+fn one_that_was_there_is_taken_out_warm() {
+    let maker = "function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => { const tag: any = p; return f(p) + (tag.k === 1 ? 1 : 0); }; }\n";
+    let mut cold = vec![];
+    for (more, n, edit) in [
+        ("function wide(n: number): number { return n * 2; }", "wide(3)", ("n * 2", "n * 3")),
+        ("function each(n: number): number[] { return SIZES.map((s) => { if (s > 8) throw new Error(\"e\"); return s * n; }); }", "each(3).length", ("s * n", "s + n")),
+        ("const MOST = 40;", "MOST", ("40", "41")),
+        ("const NAMES = [\"a\", \"b\"];", "NAMES.length", ("\"b\"", "\"b\", \"c\"")),
+        ("interface Props { n: number }\nconst Count = made<Props>((p) => p.n + 1);", "Count({ n: 2 })", ("p.n + 1", "p.n + 2")),
+        ("type Side = \"left\" | \"right\";\nfunction at0(s: Side) { return s === \"left\" ? 0 : 1; }", "at0(\"left\")", ("? 0", "? 2")),
+    ] {
+        let without = SRC.replacen("const SIZES", &format!("{maker}const SIZES"), 1);
+        let with = without
+            .replacen("let seen", &format!("{more}\nlet seen"), 1)
+            .replace("log(two,", &format!("log(two, {n},"));
+        let unused = with.replace(&format!("log(two, {n},"), "log(two,");
+        let edited = with.replacen(edit.0, edit.1, 1);
+        assert!(edited != with && unused != with);
+        let mut d = Differential::start(&[("main.velt", &with)]).expect("the program builds");
+        for (what, text) in [
+            ("gone", &without),
+            ("back", &with),
+            ("gone again", &without),
+            ("back edited", &edited),
+            ("unused", &unused),
+            ("gone at last", &without),
+        ] {
+            if let Reload::Refused(why) = d.reload(&[("main.velt", text)]) {
+                cold.push(format!("{more}: {what}: {why}"));
+            }
+        }
+    }
+    assert!(cold.is_empty(), "{cold:#?}");
+}
+
+/// One that is gone and still named, by its file or another, is the cold front end's to report.
+#[test]
+fn one_that_is_gone_and_still_named_is_cold() {
+    let side = "export function a(n: number): number { return n; }\nexport function b(): number { return 2; }\n";
+    let main = "import { a, b } from \"./side\";\nfunction main() { console.log(a(1), b()); }\n";
+    let gone = side.lines().next().expect("a line");
+    let mut d = Differential::start(&[("main.velt", main), ("side.velt", side)]).expect("builds");
+    let fewer = main.replace("{ a, b }", "{ a }").replace(", b()", "");
+    let out = d.reload(&[("main.velt", &fewer), ("side.velt", gone)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        d.reload(&[("main.velt", main), ("side.velt", gone)])
+    }));
+    assert!(!matches!(out, Ok(Reload::Warm)), "{out:?}");
+}
+
+/// What a file keeps to itself no other can name, whatever it imports of it.
+#[test]
+fn one_of_a_files_own_is_taken_out_warm() {
+    let side = "export function a(n: number): number { return n; }\nfunction own(n: number): number { return n + 1; }\n";
+    let main = "import * as side from \"./side\";\nfunction main() { console.log(side.a(1)); }\n";
+    let first = side.lines().next().expect("a line");
+    for (own, warm) in [("function own", true), ("export function own", false)] {
+        let side = side.replace("function own", own);
+        let mut d =
+            Differential::start(&[("main.velt", main), ("side.velt", &side)]).expect("builds");
+        let out = d.reload(&[("side.velt", first)]);
+        assert_eq!(matches!(out, Reload::Warm), warm, "{own}: {out:?}");
     }
 }
 
@@ -369,6 +441,31 @@ function main() { console.log(shown(1), 0); }
             assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
         }
     }
+}
+
+/// The text of a list of a type parameter's values asks whether the program has an interface: one more is no other answer,
+/// the first one is.
+#[test]
+fn an_interface_more_is_checked_from_the_kept_check_where_there_was_one() {
+    let src = "function shown<T>(xs: T[]): string { return `${xs}`; }
+function main() { console.log(shown([1, 2]), 0); }
+";
+    let one = format!("interface One {{ a: number; }}\n{src}");
+    let more = |src: &str| {
+        let used = src.replace(", 0); }", ", sum({ x: 1, y: 2 })); }");
+        used + "interface Two { x: number; y: number; }\nfunction sum(t: Two): number { return t.x + t.y; }\n"
+    };
+    let mut d = Differential::start(&[("main.velt", &one)]).expect("the program builds");
+    for text in [&more(&one), &one, &more(&one)] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &more(src))]);
+    assert!(
+        matches!(&out, Reload::Refused(why) if why.contains("a type that code asked about")),
+        "{out:?}"
+    );
 }
 
 /// What one alone reached of std goes with it, used before or not: code that is kept may call it.

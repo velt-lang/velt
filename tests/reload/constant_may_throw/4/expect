@@ -1,0 +1,4 @@
+action: swap
+get /pair: 2,2
+jit get /add: n=3
+exe get /add: n=1

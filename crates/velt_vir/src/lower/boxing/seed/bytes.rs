@@ -203,6 +203,8 @@ impl CountedSeed {
             unseeded_flags,
             keeping,
             slots,
+            sources,
+            tagged,
             lists,
             known,
             shapes,
@@ -222,6 +224,8 @@ impl CountedSeed {
         ] {
             texts(out, s.iter());
         }
+        texts(out, sources.iter());
+        texts(out, tagged.iter());
         for f in [own_flags, unseeded_flags, asks] {
             flags(out, f);
         }
@@ -291,6 +295,8 @@ impl CountedSeed {
             modules: read_set(c)?,
             keeping: read_set(c)?,
             slots: read_set(c)?,
+            sources: c.list(Chunks::text)?,
+            tagged: c.list(Chunks::text)?,
             flags: c.list(read_flag)?,
             unseeded_flags: c.list(read_flag)?,
             asks: c.list(read_flag)?,

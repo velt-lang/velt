@@ -38,7 +38,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         record_fills,           // "flags"
         fn_shapes: _,           // Per function, through its span (`Hashing::function`).
         module_state,           // "module state"
-        type_ops,               // "type tables"
+        type_ops,               // "deferred types"
         any_impl,               // "implementations"
         unknown,                // "implementations"
         object,                 // "implementations"
@@ -80,7 +80,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         entry_facts: _,
         live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
         any_fn_views, // "dynamic members"
-        object_views, // "dynamic members"
+        object_views, // "object views"
         generated,    // "generated instances"
         decorators,   // "decorators"
         c_exports,    // "decorators"
@@ -90,13 +90,13 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         arrow_defaults: _, // Per function (`Hashing::function`).
         fn_wrappers: _, // Per function.
         added_keys,   // "dynamic members"
-        extra_keys,   // "type tables"
-        whole_copies, // "type tables"
-        extra_sources, // "type tables"
+        extra_keys,   // "extra keys"
+        whole_copies, // "extra keys"
+        extra_sources, // "extra keys"
         any_rejecting, // "type tables"
         // Read by what can throw alone, whose answers a kept lowering compares (velt_vir `can_throw`).
         any_held: _,
-        source_members, // "type tables"
+        source_members, // "extra keys"
         symbol_members, // "type tables"
     } = h.p;
     let mut declarations = Parts::new("declarations");
@@ -176,11 +176,13 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         shapes.add(&[h.name(*d)], ("union", h.tys(ts)));
     }
     shapes.all("template", h.names(union_templates.values().copied()));
-    let mut tables = Parts::new("type tables");
+    // (What one reduces to goes by the type alone.)
+    let mut ops = Parts::new(super::DEFERRED);
     for (a, b) in type_ops {
         let names = h.names_in(&[*a]);
-        tables.add(&names, (h.ty(*a), h.ty(*b)));
+        ops.add(&names, (h.ty(*a), h.ty(*b)));
     }
+    let mut tables = Parts::new("type tables");
     // The orders keys are listed in, by type name: those the literals write them in say no more.
     let agreed = crate::key_order::of_program(h.p, key_orders);
     let mut orders = Parts::new(super::KEY_ORDERS);
@@ -189,17 +191,20 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     }
     orders.all("each its own", h.names(agreed.each_its_own()));
     // The object types whose objects keep the keys their type lacks: one more field each.
-    tables.all("extra", h.names(extra_keys.iter().copied()));
-    tables.all("whole", h.names(whole_copies.keys().copied()));
-    // (Whose promises have the layout of one that rejects, the second.)
-    for (which, types) in [("source", extra_sources), ("rejects", any_rejecting)] {
-        for &t in types {
-            let names = h.names_in(&[t]);
-            tables.add(&names, (which, h.ty(t)));
-        }
+    let mut extra = Parts::new(super::EXTRA_KEYS);
+    extra.all("extra", h.names(extra_keys.iter().copied()));
+    extra.all("whole", h.names(whole_copies.keys().copied()));
+    for &t in extra_sources {
+        let names = h.names_in(&[t]);
+        extra.add(&names, h.ty(t));
+    }
+    // (Whose promises have the layout of one that rejects.)
+    for &t in any_rejecting {
+        let names = h.names_in(&[t]);
+        tables.add(&names, h.ty(t));
     }
     for &(d, this) in source_members {
-        tables.add(&[h.name(d)], ("member", this));
+        extra.add(&[h.name(d)], ("member", this));
     }
     for (n, d) in symbol_members {
         tables.add(&[h.name(*d)], ("symbol", n));
@@ -260,31 +265,41 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     methods.sort_unstable();
     dynamic.all("free", h.names(arg_free_generic_fns.iter().copied()));
     dynamic.all("view", h.names(any_fn_views.iter().copied()));
-    let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
-        .map(|&(s, t)| (h.ty(s), h.ty(t)))
-        .collect();
-    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
-    let unkept: Vec<(u64, u64)> = (object_views.unkept.iter())
-        .map(|&(s, t)| (h.ty(s), h.ty(t)))
-        .collect();
-    let extended = h.sorted_names(object_views.extended.iter().copied());
-    let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
-        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
-        .collect();
-    let walked: Vec<(u64, u64, &(String, u32))> = (object_views.walked.iter())
-        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
-        .collect();
-    let proxied: Vec<(u64, &String)> = (object_views.proxied_tags.iter())
-        .map(|(t, f)| (h.ty(*t), f))
-        .collect();
-    let views = (
-        objects,
-        (tested, walked, proxied),
-        (uncopied, unkept),
-        extended,
-    );
+    // Each view of an object by the types it is of; of types that name none it is the program's.
+    let mut views: Vec<(Vec<hir::TyId>, u64)> = vec![];
+    for (which, pairs) in [
+        ("pair", &object_views.pairs),
+        ("unkept", &object_views.unkept),
+    ] {
+        for &(s, t) in pairs {
+            views.push((vec![s, t], finish((which, h.ty(s), h.ty(t)))));
+        }
+    }
+    for &t in &object_views.uncopied {
+        views.push((vec![t], finish(("uncopied", h.ty(t)))));
+    }
+    for (s, t, field) in &object_views.tested {
+        views.push((vec![*s, *t], finish(("tested", h.ty(*s), h.ty(*t), field))));
+    }
+    for (s, t, field) in &object_views.walked {
+        views.push((vec![*s, *t], finish(("walked", h.ty(*s), h.ty(*t), field))));
+    }
+    for (t, field) in &object_views.proxied_tags {
+        views.push((vec![*t], finish(("proxied", h.ty(*t), field))));
+    }
+    let mut unnamed = vec![];
+    let mut viewed = Parts::new(super::VIEWS);
+    for (types, says) in views {
+        match h.names_in(&types) {
+            names if names.is_empty() => unnamed.push(says),
+            names => viewed.add(&names, says),
+        }
+    }
+    unnamed.sort_unstable();
+    viewed.whole(unnamed);
+    viewed.all("extended", h.names(object_views.extended.iter().copied()));
     dynamic.made((calls, read_first, methods));
-    dynamic.whole((array_methods_open, views, added_keys));
+    dynamic.whole((array_methods_open, added_keys));
 
     let mut decorated = Parts::new("decorators");
     for (target, uses) in decorators {
@@ -342,7 +357,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         declarations.done(),
         marks.done(),
         implementations.done(),
+        ops.done(),
         tables.done(),
+        extra.done(),
         shapes.done(),
         orders.done(),
         whole("counted types", finish(counted)),
@@ -351,6 +368,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         whole(super::REACHED_STD, finish(reached)),
         whole("generated instances", unordered(generated)),
         dynamic.done(),
+        viewed.done(),
         decorated.done(),
         flags.done(),
     ]
