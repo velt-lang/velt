@@ -15,14 +15,13 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId};
 use velt_sema::interface::Summary;
 
 use super::boxing::told::News;
 use super::can_throw::Reached;
 use super::std_defs::StdDefs;
 use super::whole::Whole;
-use super::work_defs::work_def;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;
@@ -43,6 +42,8 @@ mod askers;
 
 #[path = "kept_impls.rs"]
 mod impls;
+#[path = "kept_views.rs"]
+mod views;
 
 #[path = "kept_changes.rs"]
 mod changes;
@@ -281,6 +282,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.known_types = cx.types.len();
         cx.types.add_after(&program.types);
         cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
@@ -296,7 +298,12 @@ impl KeptLowering {
         cx.name_numbers = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
+        cx.anon.forget_ops();
         cx.hook_externs = std::cell::OnceCell::new();
+        // Before anything is asked of them.
+        if (self.hir.as_deref()).is_some_and(|old| old.defs.len() < program.defs.len()) {
+            cx.count_new();
+        }
         let there = (self.hir.as_deref()).map_or(vec![], |old| cx.there_now(old));
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
@@ -344,6 +351,15 @@ impl KeptLowering {
                 let slots = cx.needed_slots();
                 if self.seed.slots != slots {
                     self.seed.slots = slots;
+                }
+                if std::mem::take(&mut cx.counts_more) {
+                    let now = cx.boxing.clone();
+                    let now = cx.seed(&now);
+                    self.seed.count_as(now);
+                }
+                let [sources, tagged] = cx.extra_names();
+                if self.seed.sources != sources || self.seed.tagged != tagged {
+                    (self.seed.sources, self.seed.tagged) = (sources, tagged);
                 }
                 // A closure in an edited file can be lowered in place. Its new code
                 // must still agree with callers and captures from the running version.
@@ -448,7 +464,9 @@ impl Cx<'_> {
                 }
             }
             let p = self.hir.program(between);
-            if let Some(of) = before.other_answers(&now, p, again, &shared, &reached) {
+            if let Some(of) =
+                before.other_answers(&now, (p, &mut self.types), again, &shared, &reached)
+            {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed
@@ -522,10 +540,15 @@ impl Cx<'_> {
         // when they were lowered: answered again, and compared below.
         let same_callees = self.read_again(old, again, moved)?;
         let more = match old {
-            Some(old) => self.more_impls(old)?,
+            Some(old) => {
+                let impls = self.more_impls(old)?.into_iter().map(About::Impls);
+                let impls: Vec<About> = impls.collect();
+                [impls, self.other_views(old)?, self.other_extras(old)?].concat()
+            }
             None => vec![],
         };
-        let asked = self.forget_answers(files, literals, same_callees, more);
+        let had = old.map_or(usize::MAX, |old| old.defs.len());
+        let asked = self.forget_answers(files, literals, same_callees, (more, had));
         self.built_log = Some(vec![]);
         self.need_loud_slots();
         for (id, work) in &redo {
@@ -558,7 +581,9 @@ impl Cx<'_> {
         }
         let readers = self.same_answers(asked)?;
         self.build_readers_again(readers)?;
-        let others = self.reached_otherwise(more_state);
+        let others = self.askers_of_held(&told)?;
+        self.build_readers_again(others)?;
+        let others = self.reached_otherwise(more_state || self.told_of_reach(&told));
         self.build_readers_again(others)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
@@ -584,6 +609,7 @@ impl Cx<'_> {
         }
         if !as_counted {
             let mut next = self.close_boxing();
+            next = self.grown(next)?;
             if next.looks_into_others(&self.boxing) {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
@@ -630,80 +656,6 @@ impl Cx<'_> {
             return Err(format!("lowering reports: {}", d.message));
         }
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
-    }
-
-    /// The definition `work` builds an instance or a part of: a function, or the module-level variable
-    /// whose initializer it is.
-    fn built_of(&self, work: &Work) -> Option<DefId> {
-        match work {
-            Work::ModuleSlot(i) => {
-                let state = self.hir.module_state().filter(|m| !m.is_gone(*i))?;
-                state.slots.get(*i as usize).copied()
-            }
-            Work::Constant(d) => Some(*d),
-            w => work_def(w),
-        }
-    }
-
-    /// Lowers the functions `readers`, whose bodies the edit left alone, again with the answers as they
-    /// are now. Not one with a state of its own (async, a generator), which others have too.
-    fn build_readers_again(&mut self, readers: Vec<vir::FuncId>) -> Result<(), String> {
-        if readers.is_empty() {
-            return Ok(());
-        }
-        let wanted: FxHashSet<vir::FuncId> = readers.into_iter().collect();
-        let mut again = vec![];
-        for (work, &id) in self.work_map.iter().filter(|(_, id)| wanted.contains(id)) {
-            let plain = |d: DefId| match self.hir.def(d) {
-                hir::Def::Fn(f) => !f.is_async && !f.is_generator,
-                _ => true,
-            };
-            // What was lowered of one that is gone stays, as values of it do.
-            let gone = |d| matches!(self.hir.def(d), hir::Def::Absent);
-            if self.built_of(work).is_some_and(gone) {
-                continue;
-            }
-            let glue = matches!(work, Work::Glue(..) | Work::EnvTrace(..));
-            if !glue && !self.built_of(work).is_some_and(plain) {
-                return Err("the edit changes what an async function's callee stores".into());
-            }
-            again.push((id, work.clone()));
-        }
-        again.sort_by_key(|(id, _)| id.0);
-        for (id, _) in &again {
-            self.funcs[id.0 as usize] = None;
-            self.building.remove(id);
-        }
-        for (id, work) in &again {
-            self.build_now(*id, work);
-        }
-        self.drain_splice();
-        self.build_iface_glues();
-        Ok(())
-    }
-
-    /// The trace glue of a function value looks into the closures that `next` has of its type, one more or fewer
-    /// (glue/trace_env.rs): lowered again, with the collector's table, which names them too.
-    fn trace_again(&mut self, next: &super::boxing::Boxing) -> Result<(), String> {
-        let others = self.boxing.look_into(next);
-        self.refs.closures.clear();
-        let asked: Vec<TyId> = (self.readers.keys())
-            .filter_map(|about| match about {
-                About::Traced(t) => Some(*t),
-                _ => None,
-            })
-            .collect();
-        let mut again = FxHashSet::default();
-        for t in asked {
-            if self.cycle_key(t).is_some_and(|k| others.contains(&k)) {
-                let readers = self.readers.get(&About::Traced(t)).into_iter().flatten();
-                again.extend(readers.flatten());
-            }
-        }
-        self.build_readers_again(again.into_iter().collect())?;
-        self.cycle_table_fill();
-        self.drain_splice();
-        Ok(())
     }
 
     /// A function lowered since there were `before` whose symbol one before it has: a part of std that was taken
