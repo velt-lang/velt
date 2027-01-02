@@ -16,11 +16,12 @@ use crate::types::children;
 #[path = "demand_growth.rs"]
 mod growth;
 pub(crate) use growth::depth;
-use growth::grows;
+use growth::{grows, Lineage, Step};
 #[path = "demand_kept.rs"]
 pub(crate) mod kept_calls;
 #[path = "demand_unit.rs"]
 pub(crate) mod of_unit;
+use of_unit::MethodArgs;
 
 /// A concrete instance of a generated function, with the span of the first call reaching it.
 pub(crate) type Instance = (DefId, Vec<TyId>, Span);
@@ -43,6 +44,8 @@ pub(crate) struct Walked {
     /// The calls of generic interface methods in generic functions at type arguments that name the
     /// function's: followed to its callers ([`propagate`]), they give more of `margs`.
     open: FxHashMap<DefId, Vec<(String, Vec<TyId>)>>,
+    /// What made those of `margs` that `open` gave.
+    lineage: Lineage,
     /// The last result, and how many definitions there were then: the same while there are.
     found: Option<(usize, Vec<Instance>)>,
     /// Every call that reaches each instance, in the order found (the first is the
@@ -208,7 +211,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
                     propagate(
                         cx,
                         &uses,
-                        &mut vec![],
+                        (&mut vec![], &mut Lineage::default()),
                         &FxHashMap::default(),
                         &generated,
                         &mut sites,
@@ -252,7 +255,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         walked.uses.extend(new);
         let mut sites = FxHashMap::default();
         let (mut found, method_needs, needs) = crate::timings::pass("demand::propagate", || {
-            let (uses, margs) = (&walked.uses, &mut walked.margs);
+            let (uses, margs) = (&walked.uses, (&mut walked.margs, &mut walked.lineage));
             propagate(cx, uses, margs, &walked.open, &generated, &mut sites)
         });
         if full {
@@ -524,6 +527,10 @@ fn add_params(to: &mut Vec<u32>, params: &[u32]) -> bool {
     to.len() > n
 }
 
+/// A need found on a visit: of what, at which type arguments, by which call, under which guards, and
+/// the list and the step that made it, of a list of type arguments.
+type Required = (DefId, Vec<TyId>, Span, u64, Option<(MethodArgs, Step)>);
+
 /// The instances each unit needs in terms of its type parameters, with their guard bits.
 type Needs = FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>>;
 
@@ -531,7 +538,7 @@ type Needs = FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>>;
 fn propagate(
     cx: &mut Ctx,
     uses: &[(DefId, crate::inst_sites::Uses)],
-    margs: &mut Vec<(String, Vec<TyId>)>,
+    (margs, lineage): (&mut Vec<MethodArgs>, &mut Lineage),
     open: &FxHashMap<DefId, Vec<(String, Vec<TyId>)>>,
     generated: &FxHashSet<DefId>,
     sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
@@ -563,23 +570,30 @@ fn propagate(
         let at = names.iter().position(|n| n == k).unwrap_or(0);
         DefId(u32::MAX - at as u32)
     };
+    let is_name = |g: DefId| names.get((u32::MAX - g.0) as usize).is_some();
+    // The functions that read `margs`.
+    let readers: Vec<usize> = (uses.iter().enumerate())
+        .filter(|(_, (_, u))| !u.closures.is_empty() || !u.dyn_calls.is_empty())
+        .map(|(i, _)| i)
+        .collect();
     while let Some(i) = rounds.pop() {
         velt_common::give_up::point();
         let (f, u) = &uses[i];
-        let mut reqs: Vec<(DefId, Vec<TyId>, Span, u64)> = vec![];
+        // With what made it, of a list (`lineage`).
+        let mut reqs: Vec<Required> = vec![];
         for (k, args) in open.get(f).into_iter().flatten() {
-            reqs.push((number(k), args.clone(), Span::DUMMY, 0));
+            reqs.push((number(k), args.clone(), Span::DUMMY, 0, None));
         }
         for ((d, targs, span), site) in u.calls() {
             if generated.contains(d) {
-                reqs.push((*d, targs.clone(), *span, site));
+                reqs.push((*d, targs.clone(), *span, site, None));
             }
             for (g, gt, need) in needs.get(d).into_iter().flatten() {
                 let Some(bits) = crate::inst_sites::carry_guard(cx, *need, targs, site) else {
                     continue;
                 };
                 let gt = gt.iter().map(|t| cx.subst(*t, targs)).collect();
-                reqs.push((*g, gt, *span, bits));
+                reqs.push((*g, gt, *span, bits, None));
             }
         }
         for c in &u.closures {
@@ -591,19 +605,20 @@ fn propagate(
             let outer = params_around(cx, *f);
             let own = (cx.fn_info(*c).generics.names.len()).saturating_sub(outer);
             if own == 0 {
-                reqs.extend(of_c.iter().map(|(g, gt, n)| (*g, gt.clone(), at, *n)));
+                reqs.extend(of_c.iter().map(|(g, gt, n)| (*g, gt.clone(), at, *n, None)));
                 continue;
             }
             generic_closures = true;
             let params = (0..outer as u32).map(|k| cx.ty.intern(TyKind::Param(k)));
             let params: Vec<TyId> = params.collect();
-            for (_, a) in
+            for (k, a) in
                 (margs.iter()).filter(|(k, a)| k == crate::generic_fns::CALL && a.len() == own)
             {
                 let args = [&params[..], a].concat();
                 for (g, gt, need) in of_c {
+                    let from = is_name(*g).then(|| ((k.clone(), a.clone()), (*c, *g, gt.clone())));
                     let gt = gt.iter().map(|t| cx.subst(*t, &args)).collect();
-                    reqs.push((*g, gt, at, *need));
+                    reqs.push((*g, gt, at, *need, from));
                 }
             }
         }
@@ -617,32 +632,37 @@ fn propagate(
                 .names
                 .len()
                 .saturating_sub(args.len());
-            let lists: Vec<Vec<TyId>> = match own {
-                0 => vec![args.clone()],
+            let lists: Vec<(Vec<TyId>, Option<MethodArgs>)> = match own {
+                0 => vec![(args.clone(), None)],
                 n => {
                     let full = cx.fn_info(*m).name.clone();
                     let name = full.rsplit(['.', ':']).next().unwrap_or(&full).to_string();
                     (margs.iter())
                         .filter(|(k, a)| *k == name && a.len() == n)
-                        .map(|(_, a)| [args.clone(), a.clone()].concat())
+                        .map(|(k, a)| {
+                            let of = (k.clone(), a.clone());
+                            ([args.clone(), a.clone()].concat(), Some(of))
+                        })
                         .collect()
                 }
             };
             for (g, gt, need) in needs.get(m).into_iter().flatten() {
-                for args in &lists {
+                for (args, of) in &lists {
                     let Some(bits) = crate::inst_sites::carry_guard(cx, *need, args, 0) else {
                         continue;
                     };
+                    let step = (*m, *g, gt.clone());
+                    let from = of.clone().filter(|_| is_name(*g)).map(|of| (of, step));
                     let gt: Option<Vec<TyId>> =
                         gt.iter().map(|t| instantiate(cx, *t, args)).collect();
                     if let Some(gt) = gt {
-                        reqs.push((*g, gt, *span, bits));
+                        reqs.push((*g, gt, *span, bits, from));
                     }
                 }
             }
         }
         let mut grew = false;
-        for (g, gt, span, bits) in reqs {
+        for (g, gt, span, bits, from) in reqs {
             // Growing generic recursion (`f<T[]>` in `f<T>`) has endless instances, which
             // `instantiation_cycles` reports after this ran (`super::phase`): carried no deeper.
             // So has a type whose fields never end, which `expansive_types` reports.
@@ -657,9 +677,9 @@ fn propagate(
                 }
             } else if let Some(k) = names.get((u32::MAX - g.0) as usize) {
                 let m = (k.clone(), gt);
-                if !margs.contains(&m) {
+                if !margs.contains(&m) && lineage.takes(cx, &m, from) {
                     margs.push(m);
-                    rounds.all_again(uses.len());
+                    rounds.again(&readers);
                 }
             } else {
                 let at = sites.entry((g, gt.clone())).or_default();

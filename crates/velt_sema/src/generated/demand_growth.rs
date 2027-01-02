@@ -2,6 +2,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::MethodArgs;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::types::children;
@@ -49,6 +50,56 @@ pub(super) fn grows(
     }
     finite.extend(seen);
     false
+}
+
+/// How many levels of parts `t` has, an object type's fields among them; a type met again adds none. For a
+/// type without a parameter that [`grows`] said ends.
+fn levels(cx: &mut Ctx, t: TyId) -> u32 {
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let (mut level, mut deep) = (vec![t], 0);
+    while !level.is_empty() {
+        let mut next = vec![];
+        for t in level {
+            if seen.insert(t) {
+                next.extend(parts(cx, t));
+            }
+        }
+        (level, deep) = (next, deep + 1);
+    }
+    deep
+}
+
+/// What made the lists of type arguments that no call writes: a call of a generic method in a generic
+/// function at a type made of its parameter gives a list for each that the function has, and so that one
+/// may give the next. By list, the steps on its way that went deeper.
+#[derive(Clone, Default)]
+pub(crate) struct Lineage(FxHashMap<MethodArgs, FxHashSet<Step>>);
+
+/// A need of a function or closure: what it needs, and at which type arguments.
+pub(super) type Step = (DefId, DefId, Vec<TyId>);
+
+impl Lineage {
+    /// Is `list`, which `step` made of the list `of`, followed too? Not where the same step went deeper
+    /// before on the way to `of`: that is a recursion that grows, whose lists have no end
+    /// (`instantiation_cycles` reports it after this).
+    pub(super) fn takes(
+        &mut self,
+        cx: &mut Ctx,
+        list: &MethodArgs,
+        from: Option<(MethodArgs, Step)>,
+    ) -> bool {
+        let Some((of, step)) = from else {
+            self.0.entry(list.clone()).or_default();
+            return true;
+        };
+        let mut steps = self.0.get(&of).cloned().unwrap_or_default();
+        let deep = |cx: &mut Ctx, l: &MethodArgs| l.1.iter().map(|t| levels(cx, *t)).max();
+        if deep(cx, list) > deep(cx, &of) && !steps.insert(step) {
+            return false;
+        }
+        self.0.insert(list.clone(), steps);
+        true
+    }
 }
 
 /// Is one of `types` an instance of a type whose fields never end?
