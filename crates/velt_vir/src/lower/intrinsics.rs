@@ -388,6 +388,11 @@ impl FnLower<'_, '_> {
                 if one && hir::panic_throws(args) && self.throw_made_type_error(a) {
                     return unit();
                 }
+                // A check of `Proxy`'s, whose error goes to the program's code that uses the proxy.
+                let of_proxy = one && !self.user_body && hir::failed_proxy_check(a);
+                if of_proxy && self.refusing_an_any(|lw| lw.throw_made_type_error(a)) {
+                    return unit();
+                }
                 if self.panic_template(a) {
                     return unit();
                 }

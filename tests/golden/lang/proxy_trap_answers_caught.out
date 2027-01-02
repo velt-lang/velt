@@ -1,0 +1,20 @@
+twice, spread: true 'ownKeys' on proxy: trap returned duplicate entries
+twice, rest: true 'ownKeys' on proxy: trap returned duplicate entries
+twice, keys: true 'ownKeys' on proxy: trap returned duplicate entries
+twice, JSON: true 'ownKeys' on proxy: trap returned duplicate entries
+no list, spread: true CreateListFromArrayLike called on non-object
+no list, rest: true CreateListFromArrayLike called on non-object
+no list, keys: true CreateListFromArrayLike called on non-object
+no list, JSON: true CreateListFromArrayLike called on non-object
+a number, spread: true 1 is not a valid property name
+a number, rest: true 1 is not a valid property name
+a number, keys: true 1 is not a valid property name
+a number, JSON: true 1 is not a valid property name
+fixed, spread: true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+fixed, rest: true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'l' which is either non-existent or configurable in the proxy target
+fixed, keys: true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+fixed, JSON: true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+define: true 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'a' which is either non-existent or configurable in the proxy target
+keys of a number: true Reflect.ownKeys called on non-object
+finally
+caught TypeError

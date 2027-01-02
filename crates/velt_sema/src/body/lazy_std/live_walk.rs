@@ -406,7 +406,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(I::Panic),
             args,
-        } if w.program && ty.table.one_error.is_some() && hir::panic_throws(args) => {
+        } if ty.table.one_error.is_some()
+            && hir::panic_throws(args)
+            && (w.program || args.first().is_some_and(hir::failed_proxy_check)) =>
+        {
             w.asserts = true;
         }
         E::Call {

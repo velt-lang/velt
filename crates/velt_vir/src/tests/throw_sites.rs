@@ -452,13 +452,13 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "intrinsics.rs",
         "intrinsic",
         ".throw_made_type_error(",
-        Scan("panic_throws"),
+        Scan("panic_leaves"),
     ),
     (
         "intrinsics.rs",
         "intrinsic",
         ".throw_type_error(",
-        Scan("panic_throws"),
+        Scan("panic_leaves"),
     ),
     ("js_string.rs", "push_any_text", ".emit_fault(", TEXT),
     (
