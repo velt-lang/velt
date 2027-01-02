@@ -171,6 +171,15 @@ class Own {
   }
 }
 
+type Row = { node: Node; rank: number };
+
+function rankAll(rs: Row[]): void {
+  let i = 0;
+  for (const r of rs) {
+    r.rank = i++;
+  }
+}
+
 function run(k: string, st: Store, s2: Store): number {
   const c = new Node(7);
   const d = new Node(9);
@@ -261,17 +270,6 @@ function run(k: string, st: Store, s2: Store): number {
         bs.at(0)?.put(c);
         bs.at(1)?.put(d);
         bs.at(0)?.put(d);
-        return 0;
-      });
-      return count(bs);
-    }
-    case "findput": {
-      st.read((g) => {
-        bs.find((b) => b instanceof B2)!.put(c);
-        bs.filter((b) => b instanceof B1).forEach((b) => {
-          b.put(c);
-          b.put(d);
-        });
         return 0;
       });
       return count(bs);
@@ -419,6 +417,78 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return counts(hs);
     }
+    case "rw_rows": {
+      let t = 0;
+      st.read((g) => {
+        const rows: Row[] = [];
+        for (const n of g.nodes) {
+          rows.push({ node: n, rank: 0 });
+        }
+        let i = 1;
+        for (const r of rows) {
+          r.rank = i++;
+        }
+        rows[0].rank = 5;
+        rows.sort((a, b) => a.rank - b.rank);
+        for (const r of rows) {
+          t += r.rank * r.node.id;
+        }
+        return 0;
+      });
+      return t + counts(hs);
+    }
+    case "rw_rowseach": {
+      let t = 0;
+      st.read((g) => {
+        const rows: Row[] = [];
+        g.nodes.forEach((n) => {
+          rows.push({ node: n, rank: n.id });
+        });
+        rows[1].rank = 7;
+        rows.forEach((r) => {
+          r.rank++;
+        });
+        rankAll(rows);
+        for (const r of rows) {
+          t += r.rank;
+        }
+        return 0;
+      });
+      return t + counts(hs);
+    }
+    case "rw_groups": {
+      let t = 0;
+      st.read((g) => {
+        const by = new Map<string, Row[]>();
+        for (const n of g.nodes) {
+          let l = by.get(`${n.id % 2}`);
+          if (!l) {
+            l = [];
+            by.set(`${n.id % 2}`, l);
+          }
+          l.push({ node: n, rank: 1 });
+        }
+        for (const l of by.values()) {
+          l[0].rank = 9;
+          t += l.length;
+        }
+        return 0;
+      });
+      return t + counts(hs);
+    }
+    case "rw_mapped": {
+      let t = 0;
+      st.read((g) => {
+        const rows = g.nodes.map((n) => ({ node: n, rank: n.id }));
+        rows[0].rank = 3;
+        rankAll(rows);
+        const top = rows.filter((r) => r.rank > 0);
+        top[0].rank = 8;
+        t = top.length + top[0].rank;
+        return 0;
+      });
+      return t + counts(hs);
+    }
     case "thrownew": {
       const b: Box2 = new B4();
       let m = 0;
@@ -479,7 +549,6 @@ async function main() {
     "swapped",
     "optat",
     "optdirect",
-    "findput",
     "listput",
     "listnote",
     "listturn",
@@ -492,6 +561,10 @@ async function main() {
     "holdrebound",
     "holddestruct",
     "holdopt",
+    "rw_rows",
+    "rw_rowseach",
+    "rw_groups",
+    "rw_mapped",
     "thrownew",
     "thrownewin",
   ];

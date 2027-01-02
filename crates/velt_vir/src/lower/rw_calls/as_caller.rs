@@ -61,6 +61,12 @@ impl FnLower<'_, '_> {
         ret: TyId,
         slot: Option<u32>,
     ) -> bool {
+        // Such code may give a closure one of its own, and any part of it: readers take turns where the
+        // closure changes that.
+        self.read_info.gives_next = match self.gives(args) {
+            Some(Whose::Callers) => Some(Whose::Either),
+            w => w,
+        };
         match self.mode {
             LkMode::Read if self.own_captures => {}
             // The code changing the caller's containers counts as the caller already; a function
@@ -86,7 +92,7 @@ impl FnLower<'_, '_> {
             };
             if self.callers_value(a) {
                 callers |= changes(self);
-            } else if self.unknown_outside(a) && changes(self) {
+            } else if changes(self) && self.changed_mixes(a) {
                 self.cx.facts.reads_mixed.set();
                 return false;
             } else if self.lends_function(a)
@@ -170,6 +176,9 @@ impl FnLower<'_, '_> {
         };
         let t = self.sub(base.ty);
         if !self.outside_lock(t) {
+            if self.stops_at(base) {
+                self.cx.facts.reads_mixed.set();
+            }
             return false;
         }
         if self.unknown_outside(base) {
@@ -211,6 +220,19 @@ impl FnLower<'_, '_> {
             .collect()
     }
 
+    /// Does closure `def` change one of its parameters that is of the lock set?
+    fn changes_told_params(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        let own = f.params.iter().skip(f.captures.len());
+        let params: Vec<_> = own.map(|p| (p.local, p.ty)).collect();
+        let told = params.into_iter().filter(|&(_, t)| {
+            let t = self.sub(t);
+            self.lock_ref(t).is_some()
+        });
+        let told = told.map(|(l, _)| (l, l)).collect();
+        !self.variables_changed_in(f, told).is_empty()
+    }
+
     /// Those of the closure being built, where a call that gives it only what the code outside
     /// every read holds made it (`list.forEach((x) => …)` on the caller's list).
     pub(in crate::lower) fn callers_params(&mut self, f: &hir::FnDef) -> Vec<LocalId> {
@@ -240,7 +262,8 @@ impl FnLower<'_, '_> {
         }
         let gives = self.read_info.gives;
         let changed = gives.is_some() && self.changes_params(def);
-        if changed && gives == Some(Whose::Unknown) || self.closure_mixes(def) {
+        let stops = gives.is_some_and(|w| w != Whose::Unknown) && self.changes_told_params(def);
+        if stops || changed && gives != Some(Whose::Callers) || self.closure_mixes(def) {
             self.cx.facts.reads_mixed.set();
         }
         let given = changed && gives == Some(Whose::Callers);

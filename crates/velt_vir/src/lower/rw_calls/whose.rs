@@ -9,6 +9,9 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, TyKind};
 
+use crate::lower::frozen::place_root;
+use crate::lower::module_state::walk_block_all;
+use crate::lower::takes_out::Gives;
 use crate::lower::{takes_out, FnLower, LkMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,13 +20,34 @@ pub(in crate::lower) enum Whose {
     Callers,
     /// The reader's own, or the store's.
     Readers,
+    /// The caller's or not, by what the program does.
+    Either,
+    /// Not told by what the callback says, and nothing in it speaks for the caller's.
     Unknown,
+}
+
+impl Whose {
+    /// May it be the caller's, by what the callback says?
+    fn may_be_callers(self) -> bool {
+        matches!(self, Whose::Callers | Whose::Either)
+    }
+
+    /// As one that isn't wholly so any more.
+    fn unsure(self) -> Whose {
+        match self.may_be_callers() {
+            true => Whose::Either,
+            false => Whose::Unknown,
+        }
+    }
 }
 
 /// Of one of two values. `None`: a value that holds nothing (`null`).
 fn either(a: Option<Whose>, b: Option<Whose>) -> Option<Whose> {
     match (a, b) {
-        (Some(a), Some(b)) if a != b => Some(Whose::Unknown),
+        (Some(a), Some(b)) if a != b => Some(match a.may_be_callers() || b.may_be_callers() {
+            true => Whose::Either,
+            false => Whose::Unknown,
+        }),
         (a, b) => a.or(b),
     }
 }
@@ -35,6 +59,8 @@ const STEPS: u32 = 64;
 #[derive(Default)]
 struct Asked {
     locals: FxHashSet<(LocalId, bool)>,
+    /// Those `whose_put` was asked of.
+    put: FxHashSet<LocalId>,
     steps: u32,
 }
 
@@ -51,7 +77,46 @@ impl FnLower<'_, '_> {
     /// Is `e` an object outside the lock set that the callback can't tell whose it is?
     pub(in crate::lower) fn unknown_outside(&mut self, e: &hir::Expr) -> bool {
         let t = self.sub(e.ty);
-        self.own_captures && self.untold(t) && self.whose(e) == Whose::Unknown
+        self.own_captures
+            && self.untold(t)
+            && matches!(self.whose(e), Whose::Unknown | Whose::Either)
+    }
+
+    /// Would a reader that changes `e`, an object of type `ty`, change what is the caller's: free too early what it
+    /// points at, where it doesn't say whose it is, or stop the program, where it does?
+    fn takes_turns(&mut self, e: &hir::Expr, ty: hir::TyId) -> bool {
+        match self.whose(e) {
+            Whose::Callers | Whose::Either => {
+                self.cx.reaches_lock_set(ty) || self.cx.is_dynamic(ty)
+            }
+            Whose::Unknown => self.untold(ty),
+            Whose::Readers => false,
+        }
+    }
+
+    /// Is `e` an object of the lock set, found by no variable of the caller's itself (`m.get(k)!`), that may
+    /// be the caller's? A reader that changes it stops the program.
+    pub(in crate::lower) fn stops_at(&mut self, e: &hir::Expr) -> bool {
+        let t = self.sub(e.ty);
+        self.own_captures
+            && self.mode == LkMode::Read
+            && self.lock_ref(t).is_some()
+            && !self.captured_root(e)
+            && self.whose(takes_out::strip(e)).may_be_callers()
+    }
+
+    /// Code that isn't the callback's changes `a` or something in it: may that be the caller's, and not all of
+    /// `a` is (a new object that holds one)?
+    pub(in crate::lower) fn changed_mixes(&mut self, a: &hir::Expr) -> bool {
+        let t = self.sub(a.ty);
+        if !self.own_captures || self.mode != LkMode::Read || self.captured_root(a) {
+            return false;
+        }
+        if self.callers_value(a) {
+            return self.lock_ref(t).is_some();
+        }
+        let of = self.whose_any(std::slice::from_ref(a), &mut Asked::default());
+        of.is_some_and(|w| w.may_be_callers() || w == Whose::Unknown && self.untold(t))
     }
 
     /// May a value of type `ty` be an object that doesn't tell at run time who made it?
@@ -105,45 +170,25 @@ impl FnLower<'_, '_> {
                 .iter()
                 .fold(None, |w, a| either(w, self.whose_at(&a.body, part, asked))),
             // A new object is the reader's; what it was made of stays whose it was.
-            K::New { args: xs, .. } => match part {
-                true => self.whose_all(xs, false, asked).map(|w| match w {
-                    Whose::Readers => w,
-                    _ => Whose::Unknown,
-                }),
-                false => Some(Whose::Readers),
-            },
+            K::New { args: xs, .. } if part => {
+                let of = self.whose_any(xs, asked);
+                of.map(|w| if w == Whose::Readers { w } else { w.unsure() })
+            }
             K::AdtLit { fields: xs, .. }
             | K::Variant { args: xs, .. }
             | K::ArrayLit(xs)
-            | K::Tuple(xs) => match part {
-                true => self.whose_all(xs, false, asked),
-                false => Some(Whose::Readers),
-            },
+            | K::Tuple(xs)
+                if part =>
+            {
+                self.whose_any(xs, asked)
+            }
+            K::New { .. } | K::AdtLit { .. } | K::Variant { .. } | K::ArrayLit(_) | K::Tuple(_) => {
+                Some(Whose::Readers)
+            }
             // Called, it may give what it captured.
             K::Closure(d) if part => self.whose_captured(*d, asked),
             K::Closure(_) | K::FnRef(..) => Some(Whose::Readers),
-            // What a function returns is of what it was given, or new.
-            K::Call { callee, args } => {
-                let given = self.whose_all(args, true, asked);
-                let through = match callee {
-                    Callee::Def(..) | Callee::Intrinsic(_) | Callee::ParamMethod { .. } => None,
-                    Callee::Indirect(f) => self.whose_at(f, true, asked),
-                    Callee::Virtual { .. } | Callee::Dyn { .. } => given,
-                };
-                // A new object is the reader's, and nothing says so later.
-                let made = match callee {
-                    Callee::Intrinsic(Intrinsic::Clone) => return Some(Whose::Readers),
-                    Callee::Def(d, _) => self.cx.changes_arg(*d, takes_out::MAKES),
-                    _ => false,
-                };
-                let made = made || args.iter().any(|a| self.lends_function(a));
-                match (through, given) {
-                    (_, Some(Whose::Callers)) if made => Some(Whose::Unknown),
-                    (Some(Whose::Readers) | None, _) => given.or(Some(Whose::Readers)),
-                    // It may make a new object there, or have one of the other kind.
-                    _ => Some(Whose::Unknown),
-                }
-            }
+            K::Call { callee, args } => self.whose_result(callee, args, part, asked),
             _ => Some(Whose::Unknown),
         }
     }
@@ -218,14 +263,57 @@ impl FnLower<'_, '_> {
         false
     }
 
-    fn whose_all(&mut self, xs: &[hir::Expr], part: bool, asked: &mut Asked) -> Option<Whose> {
+    /// Of any of `xs` or of what is in them, at any depth.
+    fn whose_any(&mut self, xs: &[hir::Expr], asked: &mut Asked) -> Option<Whose> {
         let mut all = None;
         for x in xs {
             if !self.gives_none_of_value(x) {
-                all = either(all, self.whose_at(x, part, asked));
+                all = either(all, self.whose_at(x, false, asked));
+                all = either(all, self.whose_at(x, true, asked));
             }
         }
         all
+    }
+
+    /// Of what a call of `callee` with `args` gives back: the caller's only where that is proved. A
+    /// function may give back a new object, or one of what it was given, and nothing says so later.
+    fn whose_result(
+        &mut self,
+        callee: &Callee,
+        args: &[hir::Expr],
+        part: bool,
+        asked: &mut Asked,
+    ) -> Option<Whose> {
+        let given = self.whose_any(args, asked);
+        let gives = match callee {
+            Callee::Def(d, _) => self.cx.gives(*d),
+            Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayTake) => Gives::Element,
+            // The same value, named once more.
+            Callee::Intrinsic(Intrinsic::Share) => {
+                return self.whose_at(args.first()?, part, asked)
+            }
+            Callee::Intrinsic(Intrinsic::Clone) => return Some(Whose::Readers),
+            _ => Gives::Unknown,
+        };
+        let proved = match gives {
+            Gives::Element => self.whose_at(args.first()?, true, asked),
+            Gives::Elements if part => given,
+            Gives::Elements => Some(Whose::Readers),
+            // (Its own function may give another.)
+            Gives::Parameter if !args.iter().any(|a| self.lends_function(a)) => given,
+            _ => None,
+        };
+        if proved.is_some() {
+            return proved;
+        }
+        let through = match callee {
+            Callee::Indirect(f) => self.whose_at(f, true, asked),
+            _ => None,
+        };
+        Some(match either(through, given) {
+            Some(Whose::Readers) | None => Whose::Readers,
+            Some(w) => w.unsure(),
+        })
     }
 
     /// Of a variable that isn't the caller's as a whole: of each value it is given.
@@ -247,7 +335,70 @@ impl FnLower<'_, '_> {
         }
         // What was put into it since (`xs.push(mine[0])`).
         if part && self.body_changes(l) {
+            let put = self.whose_put(l, asked);
+            return Some(match either(all, put) {
+                Some(w) if w != Whose::Readers => w.unsure(),
+                _ => Whose::Readers,
+            });
+        }
+        all
+    }
+
+    /// Of what the callback may have put into what its variable `l` holds: what it assigns to a part of it,
+    /// what it gives a call beside it, and the same of each variable that names a part of it. Not known
+    /// where it is in another object, or a closure has it that isn't given to a call right there.
+    fn whose_put(&mut self, l: LocalId, asked: &mut Asked) -> Option<Whose> {
+        if !asked.put.insert(l) {
+            return None;
+        }
+        let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
             return Some(Whose::Unknown);
+        };
+        let of_l = |e: &hir::Expr| place_root(takes_out::strip(e)) == Some(l);
+        let hir = self.cx.hir;
+        let has_l = |d: DefId| match hir.def(d) {
+            hir::Def::Fn(f) => f.captures.iter().any(|c| c.outer == l),
+            _ => false,
+        };
+        let (mut put, mut lent, mut kept, mut named) = (vec![], vec![], vec![], false);
+        walk_block_all(&f.body.block, &mut |e| match &e.kind {
+            K::Assign { place, value } if !matches!(place.kind, K::Local(..)) && of_l(place) => {
+                put.push((**value).clone());
+            }
+            K::Call { args, .. } => {
+                let closure = |a: &hir::Expr| match a.kind {
+                    K::Closure(d) if has_l(d) => Some(d),
+                    _ => None,
+                };
+                let lends: Vec<DefId> = args.iter().filter_map(closure).collect();
+                if !lends.is_empty() || args.iter().any(of_l) {
+                    let beside = args.iter().filter(|a| !of_l(a) && closure(a).is_none());
+                    put.extend(beside.cloned());
+                }
+                lent.extend(lends);
+            }
+            K::Closure(d) if has_l(*d) => kept.push(*d),
+            K::AdtLit { fields: xs, .. }
+            | K::New { args: xs, .. }
+            | K::Variant { args: xs, .. }
+            | K::ArrayLit(xs)
+            | K::Tuple(xs) => named |= xs.iter().any(of_l),
+            _ => {}
+        });
+        if named || kept.iter().any(|d| !lent.contains(d)) {
+            return Some(Whose::Unknown);
+        }
+        let mut all = self.whose_any(&put, asked);
+        for d in lent {
+            for c in &self.cx.fn_def(d).captures {
+                if c.outer != l {
+                    let e = self.variable(c.outer);
+                    all = either(all, self.whose_any(&[e], asked));
+                }
+            }
+        }
+        for v in self.aliases_of(l) {
+            all = either(all, self.whose_put(v, asked));
         }
         all
     }
@@ -265,7 +416,7 @@ impl FnLower<'_, '_> {
                 Some(hir::Def::Fn(f)) => f.captures.iter().any(|o| o.inner == c.outer),
                 _ => true,
             };
-            if !captured && self.untold(t) && self.whose(&e) != Whose::Readers {
+            if !captured && (self.takes_turns(&e, t) || self.changed_mixes(&e)) {
                 own.push(c.outer);
             }
         }
@@ -291,15 +442,18 @@ impl FnLower<'_, '_> {
         };
         let steps = self.cx.fn_def(def).is_generator || self.cx.is_generator_obj(ret);
         let lends = args.iter().any(|a| self.lends_function(a));
+        // A container of std changes what it holds itself, not what is in that.
+        let deep = !self.cx.fn_def(def).name.starts_with("std/");
         let changes = (args.iter().enumerate()).any(|(i, a)| {
-            let may = match steps || lends {
-                true => {
-                    let t = self.sub(a.ty);
-                    self.untold(t) && self.whose(a) != Whose::Readers
-                }
-                false => self.unknown_outside(a),
-            };
-            may && self.cx.changes_arg(def, (before + i) as u32)
+            if !self.cx.changes_arg(def, (before + i) as u32) {
+                return false;
+            }
+            let t = self.sub(a.ty);
+            match steps || lends {
+                true => self.untold(t) && self.whose(a) != Whose::Readers,
+                false if deep => self.changed_mixes(a),
+                false => self.unknown_outside(a) || self.stops_at(a),
+            }
         });
         if changes {
             self.cx.facts.reads_mixed.set();
@@ -316,10 +470,9 @@ impl FnLower<'_, '_> {
             return None;
         }
         let mut all = None;
-        for a in args {
-            if !matches!(a.kind, K::Closure(_)) && !self.gives_none_of_value(a) {
-                all = either(all, self.whose_at(a, true, &mut Asked::default()));
-            }
+        for a in args.iter().filter(|a| !matches!(a.kind, K::Closure(_))) {
+            let of = self.whose_any(std::slice::from_ref(a), &mut Asked::default());
+            all = either(all, of);
         }
         all.filter(|&w| w != Whose::Readers)
     }

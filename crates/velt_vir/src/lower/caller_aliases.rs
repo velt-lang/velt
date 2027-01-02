@@ -36,6 +36,8 @@ pub(super) struct ReadInfo<'h> {
     /// The arguments being lowered are of a call that may give a closure among them what the code
     /// outside every read holds (rw_calls/whose.rs `gives`).
     pub(super) gives: Option<Whose>,
+    /// The same of the next call through a pointer, whose code isn't known.
+    pub(super) gives_next: Option<Whose>,
 }
 
 /// What `caller_alias` and `call_alias` found in a `read` callback's body, once asked.
@@ -92,6 +94,16 @@ impl<'h> FnLower<'_, 'h> {
             .aliases
             .as_ref()
             .is_some_and(|a| a.places.contains(&l))
+    }
+
+    /// The variables this `read` callback gives what `l` holds, or a part of it.
+    pub(super) fn aliases_of(&mut self, l: LocalId) -> Vec<LocalId> {
+        self.caller_alias(l);
+        let given = self.read_info.aliases.as_ref().map(|a| &a.given);
+        let names = given.into_iter().flatten().filter(|&&(v, e, _)| {
+            v != l && place_root(super::takes_out::strip(unshared(e))) == Some(l)
+        });
+        names.map(|&(v, ..)| v).collect()
     }
 
     /// What a variable of this `read` callback is given: each value, and whether the variable gets a
@@ -181,7 +193,7 @@ fn gives_one(hir: Whole<'_>, def: hir::DefId, l: LocalId) -> bool {
 
 /// What `caller_alias` looks at in a body.
 #[derive(Default)]
-struct Bindings<'h> {
+pub(super) struct Bindings<'h> {
     captures: FxHashSet<LocalId>,
     /// Its parameters that are the caller's (`callers_params`).
     params: FxHashSet<LocalId>,
@@ -192,10 +204,12 @@ struct Bindings<'h> {
     /// Variables given a value more than once (assigned, or bound twice), or bound to no place.
     changed: FxHashSet<LocalId>,
     /// Variables assigned.
-    assigned: FxHashSet<LocalId>,
+    pub(super) assigned: FxHashSet<LocalId>,
     /// The closures it makes, which may assign what they capture.
-    closures: Vec<hir::DefId>,
-    given: Given<'h>,
+    pub(super) closures: Vec<hir::DefId>,
+    pub(super) given: Given<'h>,
+    /// What it returns.
+    pub(super) returns: Vec<&'h hir::Expr>,
 }
 
 impl<'h> Bindings<'h> {
@@ -285,6 +299,12 @@ impl<'h> Bindings<'h> {
 }
 
 impl<'h> Bindings<'h> {
+    /// `block` of a function's body, whose value it returns.
+    pub(super) fn body(&mut self, b: &'h hir::Block) {
+        self.block(b);
+        self.returns.extend(b.value.as_deref());
+    }
+
     fn block(&mut self, b: &'h hir::Block) {
         b.stmts.iter().for_each(|s| self.stmt(s));
         if let Some(e) = &b.value {
@@ -309,7 +329,11 @@ impl<'h> Bindings<'h> {
                 }
                 self.expr(init);
             }
-            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::Expr(init) => self.expr(init),
+            S::Return(Some(init)) => {
+                self.returns.push(init);
+                self.expr(init);
+            }
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);

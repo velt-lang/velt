@@ -318,8 +318,11 @@ impl FnLower<'_, '_> {
         let caller = std::mem::take(&mut self.read_info.as_caller) && given.is_none();
         let kept = std::mem::take(&mut self.kept_drops);
         let outer = std::mem::replace(&mut self.read_info.args_for_caller, caller);
+        let gives = std::mem::take(&mut self.read_info.gives_next);
+        let gives = std::mem::replace(&mut self.read_info.gives, gives);
         let (argv, params) = self.borrow_args(args, arg_modes, receiver_mut, given.as_mut());
         self.read_info.args_for_caller = outer;
+        self.read_info.gives = gives;
         if asks && !self.dead() {
             self.pass_to(target.clone());
         }

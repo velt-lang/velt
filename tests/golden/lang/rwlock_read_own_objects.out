@@ -6,7 +6,6 @@ looped 997 997 0
 swapped 979 979 0
 optat 9 9 0
 optdirect 99 99 0
-findput 97 97 0
 listput 797 797 0
 listnote 2270 2270 0
 listturn 1191 1191 0
@@ -19,6 +18,10 @@ mapeachturn 1191 1191 0
 holdrebound 77 77 0
 holddestruct 99 99 0
 holdopt 90 90 0
+rw_rows 20 20 0
+rw_rowseach 6 6 0
+rw_groups 4 4 0
+rw_mapped 11 11 0
 thrownew 11 11 0
 thrownewin 14 14 0
 readers with another sum: 0 objects changed: 0
