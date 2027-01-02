@@ -327,6 +327,7 @@ pub struct Session {
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
+    pub whole_panics: bool, // `velt_sema::CheckOptions`
     /// Run no source generator: what would need one is an error ([`BuildOptions::no_generators`]).
     pub no_generators: bool,
     /// The errors source generators gave (also in `diagnostics`): what they reported, and their

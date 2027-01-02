@@ -230,6 +230,7 @@ table! {
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_str_order => "lang/hooks/str_order",
     lang_hooks_panic => "lang/hooks/panic",
+    lang_hooks_panic_parts => "lang/hooks/panic_parts",
     lang_hooks_string => "lang/hooks/string",
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
@@ -430,10 +431,8 @@ table! {
 /// The path below the std root of the table entry named `name` (`"lang_proxy"` →
 /// `"lang/proxy"`), for code that reads the macros' uses as text.
 pub fn rel(name: &str) -> Option<&'static str> {
-    ENTRIES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, rel)| *rel)
+    let (_, rel) = ENTRIES.iter().find(|(n, _)| *n == name)?;
+    Some(rel)
 }
 
 /// The canonical module path of table entry `name`: `std_module!(lang_proxy)` is

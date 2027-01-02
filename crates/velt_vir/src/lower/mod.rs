@@ -283,6 +283,7 @@ mod numbering;
 mod operand;
 mod ops;
 mod option_text;
+mod panic_parts;
 mod param_any;
 mod param_attrs;
 mod part_copies;

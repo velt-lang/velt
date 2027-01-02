@@ -81,8 +81,9 @@ pub(crate) struct Ctx<'m> {
     pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
-    pub library: bool, // the program is a library (`CheckOptions::library`)
-    pub wasm32: bool,  // the target is wasm32 (`CheckOptions::wasm32`)
+    pub library: bool,      // the program is a library (`CheckOptions::library`)
+    pub wasm32: bool,       // the target is wasm32 (`CheckOptions::wasm32`)
+    pub whole_panics: bool, // `CheckOptions::whole_panics`
     /// Each module's scope: by units, std's unit's are decoded on first use (`DefTable`), so a
     /// program pays for the scopes of the std modules it reads.
     pub scopes: DefTable<ModuleScope>,

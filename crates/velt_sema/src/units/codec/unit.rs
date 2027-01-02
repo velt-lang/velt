@@ -152,7 +152,8 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, library, wasm32, import_targets, unit_imports, loads, std_known, rules,
+        modules, root, units, library, wasm32, whole_panics, import_targets, unit_imports, loads, std_known,
+        rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
