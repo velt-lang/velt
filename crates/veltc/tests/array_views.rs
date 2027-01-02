@@ -301,3 +301,31 @@ try {
   console.log(\"caught\");
 }
 ";
+
+/// A vector read in a loop (#7696): the copy of the loop for a plain array reads it in place and calls
+/// no function of std, so nothing in it may write memory and the array's header stays in registers.
+#[test]
+fn a_loop_of_vectors_over_a_plain_array_has_no_call_for_a_view() {
+    let vir = vir_of(VECTOR_LOOP);
+    let sum: Vec<&str> = (vir.split("\nfn#"))
+        .filter(|f| f.lines().next().is_some_and(|l| l.contains("sum(")))
+        .collect();
+    assert_eq!(sum.len(), 1, "no single `sum` in the VIR:\n{vir}");
+    let of = |what: &str| sum[0].lines().filter(|l| l.contains(what)).count();
+    // The loop kept for a view and its copy.
+    assert_eq!(of("call extern#"), 2 * 4 + 1, "{}", sum[0]);
+    assert_eq!(of("velt_simd_f32x4_load("), 2, "{}", sum[0]);
+    // The view's and the range error's, both in the first.
+    assert_eq!(of("loadPartial"), 2, "{}", sum[0]);
+}
+
+/// The program of [`a_loop_of_vectors_over_a_plain_array_has_no_call_for_a_view`].
+const VECTOR_LOOP: &str = "import { f32x4 } from \"velt/simd\";
+function sum(a: f32[], n: usize): f32 {
+  let s = f32x4.splat(0.0);
+  for (let i: usize = 0; i < n; i++) s = s.add(f32x4.loadPartial(a, i));
+  return s.lane(0);
+}
+const held: any = [1, 2, 3, 4];
+console.log(sum(held as f32[], 2), sum([5.0, 6.0], 1));
+";
