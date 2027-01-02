@@ -256,6 +256,11 @@ impl Rounds {
         Some(self.at)
     }
 
+    /// Every one of the `n` functions is visited again: what they all read has changed.
+    pub(crate) fn all_again(&mut self, n: usize) {
+        self.next.extend(0..n);
+    }
+
     /// The function at `reader` reads `d`'s requirements too (a dependency found during a
     /// visit: `inst_sites::resolve_param_calls`).
     pub(crate) fn read(&mut self, reader: usize, d: DefId) {
