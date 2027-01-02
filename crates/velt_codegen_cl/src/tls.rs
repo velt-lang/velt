@@ -157,7 +157,7 @@ const NO_KEY: ir::TrapCode = ir::TrapCode::unwrap_user(1);
 /// The operating system's thread-key functions, imported.
 struct OsKeys {
     windows: bool,
-    /// A key is 32 bits: everywhere but macOS.
+    /// A key is 32 bits: everywhere but on Apple's systems.
     narrow: bool,
     create: FuncId,
     delete: FuncId,
@@ -168,10 +168,7 @@ struct OsKeys {
 impl OsKeys {
     fn declare<M: Module>(module: &mut M, cc: CallConv, windows: bool) -> CodegenResult<OsKeys> {
         let i64_ = AbiParam::new(types::I64);
-        let narrow = !matches!(
-            module.isa().triple().operating_system,
-            OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_)
-        );
+        let narrow = !crate::isa::is_apple(module.isa().triple().operating_system);
         let i32_ = AbiParam::new(types::I32);
         let mut decl = |name: &str, params: &[AbiParam], ret: &[AbiParam]| {
             let mut sig = ir::Signature::new(cc);

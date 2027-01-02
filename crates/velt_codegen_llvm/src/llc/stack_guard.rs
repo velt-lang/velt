@@ -43,6 +43,13 @@ pub(super) fn guarded(ir: &str) -> String {
         out.push_str(POINTER);
         out.push('\n');
     }
+    // A unit that doesn't define the low end declares it, and `opt` drops a declaration nothing
+    // used yet.
+    let low = format!("@{LOW} = ");
+    if !ir.lines().any(|l| l.starts_with(&low)) {
+        out.push_str(&low);
+        out.push_str("external addrspace(1) global i32\n");
+    }
     out
 }
 
@@ -186,5 +193,22 @@ mod tests {
         let declared = |ir: &str| guarded(ir).lines().filter(|l| *l == POINTER).count();
         assert_eq!(declared(&format!("{text}\n{f}")), 1);
         assert_eq!(declared(&format!("{POINTER}\n{text}\n{f}")), 1);
+    }
+
+    /// So is the stacks' low end: the unit that defines it keeps its line, and one whose
+    /// declaration `opt` dropped gets it back.
+    #[test]
+    fn the_low_end_is_declared_where_no_line_does() {
+        let f = "define void @f() {\n  %a = alloca i64, align 8\n  ret void\n}\n";
+        let lines = |ir: &str| -> Vec<String> {
+            let low = |l: &&str| l.starts_with("@velt_stack_low = ");
+            guarded(ir).lines().filter(low).map(String::from).collect()
+        };
+        assert_eq!(
+            lines(f),
+            ["@velt_stack_low = external addrspace(1) global i32"]
+        );
+        let defined = "@velt_stack_low = addrspace(1) global i32 0";
+        assert_eq!(lines(&format!("{defined}\n{f}")), [defined]);
     }
 }

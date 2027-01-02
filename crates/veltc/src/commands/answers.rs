@@ -44,6 +44,8 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
                 return Ok(ExitCode::from(1));
             }
         }
+        Question::Packages => println!("{}", super::tools::packages()?),
+        Question::Tool { file, output } => return Ok(super::tools::build(file, output)),
         Question::PlaygroundGlue => print!("{}", playground::GLUE),
         Question::PlaygroundBuild { dir, release } => {
             if let Err(diagnostics) = playground::build(dir, *release) {

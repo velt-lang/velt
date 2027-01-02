@@ -587,6 +587,7 @@ impl<'h> Cx<'h> {
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
+                    | hir::Intrinsic::SameValue
                     | hir::Intrinsic::ToString
                     | hir::Intrinsic::TemplateToString
                     | hir::Intrinsic::ConcatToString
@@ -599,7 +600,7 @@ impl<'h> Cx<'h> {
                 // On the word of a number.
                 Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
                 // Two objects (or null) are compared by address.
-                Callee::Intrinsic(hir::Intrinsic::Same)
+                Callee::Intrinsic(hir::Intrinsic::Same | hir::Intrinsic::SameValue)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => {
                     s.opaque |= !runs_nothing(*i);
