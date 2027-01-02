@@ -10,7 +10,7 @@ use super::lists::delimited;
 use super::script::{blank_before, Top};
 use super::Printer;
 use crate::doc::{cat, concat, group, hardline, if_break, indent, join, line, nil, text, Doc};
-use crate::source::{slice, string_literal};
+use crate::source::{has_modifier, slice, string_literal};
 use velt_common::Span;
 
 /// Items of these kinds may sit on consecutive lines (a run of imports, constants, ...);
@@ -161,7 +161,22 @@ impl<'a> Printer<'a> {
             ItemKind::Augment(a) => self.augment(a, item.span.hi),
             ItemKind::Namespace(n) => self.namespace(n, item.span.hi),
         };
-        cat![export, body]
+        cat![export, self.declared(item), body]
+    }
+
+    /// `declare ` before an interface, a type or an enum written with it: it means the same
+    /// without, so only the source says it.
+    fn declared(&self, item: &Item) -> &'static str {
+        let name = match &item.kind {
+            ItemKind::Interface(d) => &d.name,
+            ItemKind::Enum(d) => &d.name,
+            ItemKind::TypeAlias(d) => &d.name,
+            _ => return "",
+        };
+        match has_modifier(self.code, item.span.lo, name.span.lo, "declare") {
+            true => "declare ",
+            false => "",
+        }
     }
 
     /// `export default …` as written (#1916): the parser gives it as a declaration that is not

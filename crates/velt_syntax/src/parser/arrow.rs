@@ -164,14 +164,15 @@ impl<'a> Parser<'a> {
 
     /// `( params ) [: Ret [throws E]] =>`
     fn parse_arrow_head(&mut self) -> PResult<ArrowHead> {
-        let params = self.parse_arrow_params()?;
+        let queries = self.queries;
+        let mut params = self.parse_arrow_params()?;
         if let Some((span, _)) = self.this_param.take() {
             self.param_error(
                 "an arrow function cannot have a 'this' parameter (TypeScript's TS2730)",
                 span,
             );
         }
-        let (ret, throws) = if self.eat(Tok::Colon) {
+        let (mut ret, throws) = if self.eat(Tok::Colon) {
             (
                 Some(self.parse_ret_type_in(true)?),
                 self.parse_throws_clause_in(true)?,
@@ -183,6 +184,7 @@ impl<'a> Parser<'a> {
             self.no_line_break_before_arrow();
         }
         self.expect(Tok::FatArrow)?;
+        self.answer_arrow(queries, &mut params, &mut ret);
         Ok((params, ret, throws))
     }
 

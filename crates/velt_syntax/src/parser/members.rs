@@ -481,7 +481,14 @@ impl<'a> Parser<'a> {
                 name.span,
             );
         }
-        let (params, fields) = self.parse_ctor_params()?;
+        let queries = self.queries;
+        let (mut params, mut fields) = self.parse_ctor_params()?;
+        if self.queried_since(queries) {
+            let known = super::param_queries::of_params(&mut params);
+            for f in &mut fields {
+                super::param_queries::in_type(&mut f.ty, &known);
+            }
+        }
         if self.at(Tok::Colon) {
             let span = self.cur_span();
             self.error("a constructor cannot have a return type", span);

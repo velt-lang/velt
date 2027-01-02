@@ -1,0 +1,65 @@
+// `typeof a` in the types of a signature, where `a` is one of its parameters: the parameter's type,
+// also where a variable of the module has the same name.
+const a = "outer";
+type Row = { id: number; tags: string[]; at?: { x: number } };
+
+function sum(a: { x: number }, b: typeof a): number {
+  return a.x + b.x;
+}
+function next(a: number): typeof a {
+  const c: typeof a = a + 1;
+  return c;
+}
+function idOf(row: Row, other: typeof row.id, tags: typeof row.tags): typeof row.id {
+  return row.id + other + tags.length;
+}
+// One after the other, and a parameter that comes later.
+function chain(x: string, y: typeof x, z: (typeof y)[]): typeof z {
+  return [x, y, ...z];
+}
+function later(b: typeof n, n: number): typeof b {
+  return b * n;
+}
+// Optional, with a default, a rest.
+function opt(a?: number, b: typeof a = 2): typeof a {
+  return a === undefined ? b : a;
+}
+function all(...xs: number[]): typeof xs {
+  return xs.slice(1);
+}
+const arrow = (a: string, b: (typeof a)[]): typeof a => a + b.length;
+const fn = function (a: boolean, b: typeof a): [typeof a, typeof b] {
+  return [b, a];
+};
+const o = {
+  m(k: number, v: Map<string, typeof k>): typeof k | undefined {
+    return v.get("k" + k);
+  },
+};
+class C {
+  constructor(
+    public a: number,
+    readonly b: typeof a,
+  ) {}
+  m(k: string, v: typeof k): typeof v {
+    return k + v + this.b;
+  }
+}
+function pair<T>(a: T, b: typeof a): [T, typeof b] {
+  return [a, b];
+}
+// In function types: the nearest parameter of the name.
+function run(a: number, f: (a: string, b: typeof a) => typeof a, g: (c: typeof a) => typeof c): string {
+  return f("s", "t") + g(a);
+}
+type Op = (x: number, y: typeof x) => typeof y;
+const mul: Op = (p, q) => p * q;
+interface Calls {
+  (a: number, b: typeof a): typeof a;
+}
+const add: Calls = (a, b) => a + b;
+
+console.log(sum({ x: 1 }, { x: 2 }), next(1), idOf({ id: 1, tags: [] }, 2, ["t"]), a);
+console.log(chain("a", "b", ["c"]), later(2, 5), opt(), opt(7), all(1, 2, 3));
+console.log(arrow("a", ["b"]), fn(true, false), o.m(1, new Map([["k1", 5]])), new C(1, 2).m("a", "b"));
+console.log(pair(1, 2), pair("x", "y"), run(3, (a, b) => a + b, (c) => c + 1), mul(3, 4), add(1, 2));
