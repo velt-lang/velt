@@ -60,14 +60,21 @@ pub(super) fn alias_groups(
 
 /// Can one value be of type `a` and of type `b` at once (so params of those types may be the
 /// same object)? Not instances of two classes neither of which extends the other, nor an array
-/// and a class instance, nor a function and a value of a type no function has; anything else
-/// (object types, which are structural and which an `any` makes of an array too, interfaces,
-/// `any`, type parameters, unions) may be.
+/// and a class instance, nor a function and a value of a type no function has, nor a function and an
+/// `any`: that may hold the very function, but what changes it (`to.out = v`) gives the function
+/// properties and leaves the value it is called by as it was. Anything else (object types, which are
+/// structural and which an `any` makes of an array too, interfaces, `any`, type parameters, unions)
+/// may be.
 fn may_be_same_value(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     if a == b {
         return true;
     }
     if is_function(cx, a) && never_function(cx, b) || is_function(cx, b) && never_function(cx, a) {
+        return false;
+    }
+    if is_function(cx, a) && cx.dynamic(b).is_some()
+        || is_function(cx, b) && cx.dynamic(a).is_some()
+    {
         return false;
     }
     let class = |t: TyId| cx.class_of(t).map(|(d, _)| d);
