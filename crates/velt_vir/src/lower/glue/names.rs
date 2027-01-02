@@ -57,7 +57,6 @@ impl Glue {
             Glue::ObjTrace => "objtrace",
             Glue::WeakRetain => "weakretain",
             Glue::WeakRelease => "weakrelease",
-            Glue::AskLast => "asklast",
             Glue::WeakBoxTrace => "weakboxtrace",
             Glue::FnBoxTrace => "fnboxtrace",
             Glue::AnyTruthy => "anytruthy",

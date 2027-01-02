@@ -45,7 +45,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use super::vtable::{HIDDEN, SLOT_ASK_LAST};
+use super::vtable::HIDDEN;
 use super::{Glue, SLOT_CLONE, SLOT_FORMAT, SLOT_SHARE, SLOT_TRANSFER};
 use crate::lower::record::{self, Say as _};
 use crate::lower::{ice, Cx, FnLower, Work};
@@ -60,11 +60,10 @@ pub(super) const ON_DEMAND: [(i128, Glue); 4] = [
 ];
 
 /// The entries of a class's table made on demand, with their glue.
-pub(super) const CLASS_ON_DEMAND: [(i128, Glue); 4] = [
+pub(super) const CLASS_ON_DEMAND: [(i128, Glue); 3] = [
     (SLOT_CLONE, Glue::ObjClone),
     (SLOT_FORMAT, Glue::ObjFormat),
     (SLOT_TRANSFER, Glue::ObjTransfer),
-    (SLOT_ASK_LAST, Glue::AskLast),
 ];
 
 /// What the program dispatches on interface values, and the entries still left out.
@@ -113,9 +112,6 @@ impl Cx<'_> {
         // Nothing dispatches it in a program that formats no object, and its glue may need hooks
         // that program doesn't have.
         if slot == SLOT_FORMAT && !self.format_demanded() {
-            return false;
-        }
-        if slot == SLOT_ASK_LAST && !self.lasting_class(cls) {
             return false;
         }
         self.glue_slots.keep_all
