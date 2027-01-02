@@ -34,6 +34,7 @@ pub(crate) mod local_closures;
 pub(crate) mod locked;
 mod many;
 mod mutation;
+mod own_rings;
 mod patch;
 pub(crate) mod reach;
 mod shares;
@@ -72,6 +73,7 @@ pub(crate) use locked::{
     check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,
 };
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
+pub(crate) use own_rings::box_own_rings;
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
 pub(crate) use std_callers::{of_unit as std_calls_of_unit, Calls as StdCalls};
