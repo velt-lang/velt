@@ -31,7 +31,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::super::changes::in_library;
 use super::super::labels::share_fix;
 use super::flow::{place, Flow, Later};
-use super::touched::{container, is_element, object, Changed, Into, Touched, ELEMENT};
+use super::touched::{container, object, Changed, Into, Touched, ELEMENT};
 use super::{unshared, Whose, MAX_CALLS};
 
 mod installed;
@@ -192,7 +192,7 @@ impl Body<'_, '_> {
     fn handed(&self, a: &Expr) -> Option<(Whose, Vec<String>)> {
         let (v, fields) = place(self.cx, a)?;
         let known = object(self.cx, a.ty) && !shares(self.cx, a.ty);
-        (known && !fields.iter().any(|f| is_element(f))).then_some((v, fields))
+        (known && !fields.iter().any(|f| f == ELEMENT)).then_some((v, fields))
     }
 
     fn changes(&mut self, v: Whose) -> Vec<Later> {

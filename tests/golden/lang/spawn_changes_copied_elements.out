@@ -7,6 +7,8 @@
 1
 [{"v":1,"list":[1]},{"v":2,"list":[1]}]
 1
+1
+[1]
 slice 2 2
 filter 2
 sorted 2
@@ -16,3 +18,5 @@ second [{"v":1},{"v":2}]
 restored 2
 same 1
 back 1
+zero 1
+set 4

@@ -10,15 +10,15 @@ use super::body::Used;
 use super::touched::{Changed, ELEMENT};
 use super::Lost;
 
-/// The change `x` of the value `name` is lost: the program uses it as `used` says. `each`: it is made where an
-/// array has an element, or to one that may be another than is read, which is a warning.
+/// The change `x` of the value `name` is lost: the program uses it as `used` says. `warned`: it is made where an
+/// array has an element, or to one that may be another than is read.
 pub(super) fn report(
     cx: &mut Ctx,
     (name, ty): (&str, TyId),
     spawn: Span,
     x: &Lost,
     (used, changed): (Used, &Changed),
-    each: bool,
+    warned: bool,
 ) {
     let own = x.place == name || x.place.starts_with(&format!("{name}."));
     let field = changed.fields.iter().rev().find(|f| *f != ELEMENT);
@@ -37,7 +37,7 @@ pub(super) fn report(
         Used::Through => format!("the program reads `{name}` after the `spawn`"),
         Used::NextTurn => format!("the loop gives `{name}` to another task too"),
     };
-    let msg = match each {
+    let msg = match warned {
         true => {
             format!(
                 "the spawned task may change {what}{through}, and {use_}: such a change is lost"
@@ -47,7 +47,7 @@ pub(super) fn report(
             format!("the spawned task changes {what}{through}, and {use_}: the change is lost")
         }
     };
-    let mut d = match each {
+    let mut d = match warned {
         true => Diagnostic::warning(msg, x.at),
         false => Diagnostic::error(msg, x.at),
     };
@@ -55,7 +55,14 @@ pub(super) fn report(
         d = d.with_label(spawn, "spawned here");
     }
     let fix = share_fix(cx, name, ty);
-    cx.error(d.with_note(format!(
+    let note = format!(
         "the task works on its own copy of `{name}`: return what it computes and use that, or {fix}"
-    )));
+    );
+    let note = match warned {
+        true => format!(
+            "nothing is lost where another element is read than is changed, or where the value stays the same; else {note}"
+        ),
+        false => note,
+    };
+    cx.error(d.with_note(note));
 }

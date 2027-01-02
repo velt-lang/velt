@@ -202,17 +202,16 @@ pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
     changes: FxHashMap<Into, Vec<Part>>,
-    /// What is changed for each element there is counts too ([`Part::each`]), and what is found by a name and may be
-    /// as it was.
-    pub each: bool,
+    /// The changes that are only warned about count too ([`Part::each`], [`Part::added`]).
+    pub warned: bool,
     /// Some such change was left out.
     pub left: bool,
 }
 
 impl Touched {
-    pub fn with(each: bool) -> Touched {
+    pub fn with(warned: bool) -> Touched {
         Touched {
-            each,
+            warned,
             ..Touched::default()
         }
     }
@@ -244,18 +243,17 @@ impl Touched {
     /// [`certain`](Self::certain), each with whether it may set the part to what it is.
     pub fn certain_or_same(&mut self, cx: &Ctx, into: Into) -> Vec<(Vec<String>, bool)> {
         let all = self.changes(cx, into);
-        let back = |p: &Part, alone: bool| {
+        let back = |p: &Part| {
             // One that is found by a name or a copy puts no other back.
             let counts = |x: &&Part| p.added || !x.added;
             let same = || (all.iter().filter(counts)).filter(|x| meet(&x.fields, &p.fields));
-            same().count() > 1 && (alone || same().any(|x| !x.adds))
+            same().count() > 1 && same().any(|x| !x.adds)
         };
-        let sure: Vec<&Part> = all.iter().filter(|p| p.sure && !back(p, false)).collect();
-        // (What is found by a name and isn't only added to may have that value already, or get it again.)
-        let open = |p: &Part| p.each || p.added && (!p.adds || back(p, true));
-        self.left |= !self.each && sure.iter().any(|p| open(p));
-        let sure = sure.into_iter().filter(|p| self.each || !open(p));
-        let fields = |p: &Part| match p.added || p.each {
+        let sure: Vec<&Part> = all.iter().filter(|p| p.sure && !back(p)).collect();
+        let warned = |p: &Part| p.each || p.added;
+        self.left |= !self.warned && sure.iter().any(|p| warned(p));
+        let sure = sure.into_iter().filter(|p| self.warned || !warned(p));
+        let fields = |p: &Part| match warned(p) {
             true => as_added(p.fields.clone()),
             false => p.fields.clone(),
         };

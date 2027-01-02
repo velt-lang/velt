@@ -5,16 +5,16 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    AdtKind, Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
+    AdtKind, Block, Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
     StmtKind as S, TyKind,
 };
 use crate::ownership::local_async::changes::in_library;
 
 use super::super::super::touched::{
-    any_element, element, element_params, given, is_any, object, Given, ELEMENT,
+    any_element, changes_it, element_params, given, is_any, is_method, is_unnumbered, object,
+    Given, Into, ELEMENT,
 };
 use super::super::super::{unshared, Whose};
-use super::super::same::by_name;
 use super::super::{member, place};
 use super::Build;
 
@@ -52,7 +52,7 @@ pub(super) fn source(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     if from.ty != e.ty {
         return None;
     }
-    place(cx, from).or_else(|| source(cx, from))
+    written(cx, from).or_else(|| source(cx, from))
 }
 
 /// `xs`, where block `b` is `[...xs]`: a new array that each element of `xs` is pushed onto, and nothing else
@@ -86,14 +86,14 @@ fn spread_alone(b: &Block) -> Option<&Expr> {
 }
 
 /// The element that `xs.slice()[0]` is of `xs`, where `e` is the copy: which one isn't told.
-pub(in super::super) fn of_copy(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+fn of_copy(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     let (v, mut fields) = source(cx, e)?;
     fields.push(any_element(None));
     Some((v, fields))
 }
 
 /// The element of an array that the call `e` gives: `xs.at(0)`, `xs.find(…)`.
-pub(in super::super) fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     let E::Call { callee, args } = &unshared(e).kind else {
         return None;
     };
@@ -117,7 +117,8 @@ fn number(e: &Expr) -> Option<String> {
     (!n.starts_with('-')).then_some(n)
 }
 
-/// [`place`] of `e`, with the number of each element on the way, where it is written there.
+/// [`place`] of `e`, also where it is in an element of a copy, or in one that a method gives; with the number of
+/// each element on the way, where it is written there.
 fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     match &unshared(e).kind {
         E::Field { base, index, .. } => {
@@ -133,12 +134,13 @@ fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => written(cx, x),
-        _ => place(cx, e),
+        E::Match { .. } => written(cx, asserted(e)?),
+        _ => place(cx, e).or_else(|| element_by(cx, e)),
     }
 }
 
 /// What `x!` is of where that is no place: a match that gives `x`, and stops where there is none.
-pub(in super::super) fn asserted(e: &Expr) -> Option<&Expr> {
+fn asserted(e: &Expr) -> Option<&Expr> {
     let E::Match { scrutinee, arms } = &unshared(e).kind else {
         return None;
     };
@@ -191,112 +193,136 @@ impl Build<'_, '_> {
     /// what it is in.
     pub(super) fn looks_up(&mut self, e: &Expr) {
         if let Some((_, fields)) = written(self.cx, e).filter(|x| x.1.iter().any(|f| is_any(f))) {
-            self.flow.writes_path(self.span, fields);
+            self.flow.found.writes_path(self.span, fields);
         }
         if finds(self.cx, e) {
-            self.flow.found.insert(self.span);
+            self.flow.found.finds.insert(self.span);
         }
     }
 
-    /// `const l = e;`, with `at` the place `e` is: a name for that.
-    pub(super) fn names_part(&mut self, l: LocalId, e: &Expr, at: (Whose, Vec<String>)) {
-        let of = written(self.cx, e).unwrap_or(at);
-        self.flow.names(l, of, self.cur);
-        self.flow.by_name.insert(l);
-        self.named_part(l, e);
-    }
-
-    /// Notes that local `l` is a name for the part `e`.
-    pub(super) fn named_part(&mut self, l: LocalId, e: &Expr) {
-        if finds(self.cx, e) {
-            self.flow.looped.insert(l);
-            self.flow.of_copies.insert(l);
+    /// [`written`] of `e` where that is no [`place`].
+    fn no_place(&self, e: &Expr) -> Option<(Whose, Vec<String>)> {
+        match place(self.cx, e) {
+            Some(_) => None,
+            None => written(self.cx, e),
         }
     }
 
-    /// Local `l` is declared as `e`: noted where that is a copy of an array.
-    pub(super) fn copied(&mut self, l: LocalId, e: &Expr) {
-        if let Some(of) = source(self.cx, e) {
-            self.flow.copies(l, of, self.cur);
+    fn access(
+        &mut self,
+        fields: Vec<String>,
+        into: Option<Into>,
+        method: bool,
+    ) -> super::super::Access {
+        super::super::Access {
+            at: self.step(),
+            fields,
+            into,
+            method,
+            span: self.span,
         }
     }
 
-    /// `for (binding of iter)`: an element is read where its name is.
-    pub(super) fn iterated(&mut self, binding: &Pat, iter: &Expr) {
-        let named = matches!(binding.kind, PatKind::Binding(..)) || by_name(binding);
-        let of = element(self.cx, iter.ty).filter(|t| named && object(self.cx, *t));
-        let at = place(self.cx, iter);
-        if let PatKind::Binding(l, _) = binding.kind {
-            self.flow.looped.insert(l);
+    fn found_read(&mut self, (v, fields): (Whose, Vec<String>), into: Option<Into>, method: bool) {
+        let a = self.access(fields, into, method);
+        self.flow.found.reads.entry(v).or_default().push(a);
+    }
+
+    fn found_store(&mut self, (v, fields): (Whose, Vec<String>), adds: bool, method: bool) {
+        let a = self.access(fields, None, method);
+        self.flow.found.stores.push((v, a, adds));
+    }
+
+    /// `e`, which is no [`place`], is read here: what it is a part of is no read of its own.
+    pub(super) fn also_read(&mut self, e: &Expr) {
+        let of = written(self.cx, e).filter(|_| !self.in_found);
+        let outer = self.in_found;
+        if let Some(of) = of {
+            self.looks_up(e);
+            self.found_read(of, None, false);
+            self.in_found = true;
         }
-        let Some(of) = of.filter(|_| at.is_some()) else {
-            self.expr(iter);
-            if let (Some((v, mut fields)), PatKind::Binding(l, _)) =
-                (source(self.cx, iter), &binding.kind)
-            {
+        self.operands(e);
+        self.in_found = outer;
+    }
+
+    /// Local `l` is declared as `e`: a name for a part, or a copy of an array.
+    pub(super) fn also_named(&mut self, l: LocalId, e: &Expr) {
+        let cx = self.cx;
+        if let Some(of) = written(cx, e).filter(|_| object(cx, e.ty)) {
+            self.flow.found.parts.insert(l, of);
+            self.flow.named_at(l, self.cur);
+            if finds(cx, e) {
+                self.flow.found.looped.insert(l);
+                self.flow.found.of_copies.insert(l);
+            }
+        } else if let Some(of) = source(cx, e).filter(|_| self.cur.is_some()) {
+            self.flow.found.copies.insert(l, of);
+        }
+    }
+
+    /// `for (binding of iter)`: an element of what `iter` is a copy of.
+    pub(super) fn also_iterated(&mut self, binding: &Pat, iter: &Expr) {
+        let PatKind::Binding(l, _) = binding.kind else {
+            return;
+        };
+        self.flow.found.looped.insert(l);
+        let of = self.no_place(iter).or_else(|| source(self.cx, iter));
+        if let Some((v, mut fields)) = of.filter(|_| holds_objects(self.cx, iter)) {
+            fields.push(ELEMENT.to_string());
+            self.flow.found.parts.insert(l, (v, fields));
+            self.flow.found.of_copies.insert(l);
+        }
+    }
+
+    /// The place `to` is given `value`, or one made of its own (`None`).
+    pub(super) fn also_assigned(&mut self, to: &Expr, value: Option<&Expr>, adds: bool) {
+        self.looks_up(to);
+        let of = written(self.cx, to);
+        let told = |x: &(Whose, Vec<String>)| !x.1.iter().any(|f| is_unnumbered(f));
+        if value.is_some_and(|x| of.as_ref().is_some_and(told) && of == written(self.cx, x)) {
+            self.flow.found.itself.insert(self.span);
+        }
+        if let Some(of) = self.no_place(to) {
+            self.found_store(of, adds, false);
+        }
+    }
+
+    /// Argument `i` of `callee`, `a`, is no [`place`].
+    pub(super) fn also_argument(&mut self, callee: &Callee, args: &[Expr], i: usize, a: &Expr) {
+        let of = written(self.cx, a).filter(|_| object(self.cx, a.ty));
+        let what = given(self.cx, callee, args, i);
+        if let (0, Given::Elements) = (i, &what) {
+            if let Some((v, mut fields)) = of.or_else(|| source(self.cx, a)) {
                 fields.push(ELEMENT.to_string());
-                self.flow.names(*l, (v, fields), self.cur);
-                self.flow.of_copies.insert(*l);
+                for p in element_params(self.cx, args).into_iter().flatten() {
+                    self.found_read((v, fields.clone()), Some(p), false);
+                    self.for_each(callee, p);
+                }
             }
             return;
-        };
-        let Some((v, mut fields)) = at else { return };
-        self.indexes(iter);
-        fields.push(ELEMENT.to_string());
-        self.named(v, &fields, binding, of);
-        if let PatKind::Binding(l, _) = binding.kind {
-            self.flow.names(l, (v, fields), self.cur);
+        }
+        let Some(of) = of else { return };
+        if i == 0 {
+            self.looks_up(a);
+            if let Some(adds) = changes_it(self.cx, callee) {
+                self.found_store(of.clone(), adds, true);
+            }
+        }
+        if let Given::Into(into) = what {
+            let own = matches!(callee, Callee::Indirect(_)) || is_method(self.cx, into.0);
+            if !matches!(callee, Callee::Def(..)) {
+                self.flow.unnamed.insert(self.span);
+            }
+            self.found_read(of, Some(into), i == 0 && own);
         }
     }
 
-    /// The elements `of` are given to the closures among the arguments of the method `callee` of their
-    /// array.
-    pub(super) fn elements(&mut self, callee: &Callee, args: &[Expr], of: (Whose, Vec<String>)) {
+    /// The closure of parameter `p` was given each element of an array by its method `callee`.
+    pub(super) fn for_each(&mut self, callee: &Callee, p: Into) {
         let each = method(self.cx, callee).is_some_and(|m| EACH.contains(&m));
-        for p in element_params(self.cx, args).into_iter().flatten() {
-            self.read(of.0, of.1.clone(), Some(p));
-            // (An async one goes on after the method returned.)
-            let now = matches!(&self.cx.defs[p.0 .0 as usize], Some(Def::Fn(f)) if !f.is_async);
-            self.flow.each.extend(self.cur.filter(|_| each && now));
-        }
-    }
-
-    /// Argument `i` of `callee` is no place: [`Self::elements`] where it is a copy of an array
-    /// (`xs.filter(…).forEach(…)`).
-    pub(super) fn each_of_copy(&mut self, callee: &Callee, args: &[Expr], i: usize) {
-        if i > 0 || !matches!(given(self.cx, callee, args, i), Given::Elements) {
-            return;
-        }
-        if let Some((v, mut fields)) = args.first().and_then(|a| source(self.cx, a)) {
-            fields.push(ELEMENT.to_string());
-            self.elements(callee, args, (v, fields));
-        }
-    }
-
-    /// The install and the task's closure of a call of `Installed.spawnOn`.
-    pub(super) fn on_workers(
-        &self,
-        callee: &Callee,
-        args: &[Expr],
-    ) -> Option<(LocalId, (DefId, Option<LocalId>))> {
-        let Callee::Def(d, _) = callee else {
-            return None;
-        };
-        let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
-            return None;
-        };
-        let own = f.self_ty.is_some() && in_library(self.cx, *d);
-        if !own || !f.name.contains("spawnOn") {
-            return None;
-        }
-        let Some((Whose::Local(l), fields)) = place(self.cx, args.first()?) else {
-            return None;
-        };
-        let task = args[1..].iter().find_map(|a| match unshared(a).kind {
-            E::Closure(k) => Some((k, None)),
-            E::Local(x, _) => self.flow.closures.get(&x).map(|k| (*k, Some(x))),
-            _ => None,
-        });
-        task.filter(|_| fields.is_empty()).map(|k| (l, k))
+        // (An async one goes on after the method returned.)
+        let now = matches!(&self.cx.defs[p.0 .0 as usize], Some(Def::Fn(f)) if !f.is_async);
+        (self.flow.found.each).extend(self.cur.filter(|_| each && now));
     }
 }

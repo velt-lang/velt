@@ -12,14 +12,15 @@ use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::own_method::puts_back;
 use super::super::touched::{
-    changes_it, changes_length, container, given, is_method, object, Given, Into, ELEMENT,
+    changes_it, changes_length, container, element, element_params, given, is_method, object,
+    Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
 use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 mod copied;
-pub(super) use copied::{asserted, element_by, of_copy};
+mod on_workers;
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
 pub(super) fn build(
@@ -37,6 +38,7 @@ pub(super) fn build(
         given: vec![],
         span: Span::DUMMY,
         literals: Literals::default(),
+        in_found: false,
     };
     b.node();
     let start = b.node();
@@ -76,6 +78,8 @@ struct Build<'a, 'c> {
     span: Span,
     /// The literals assigned to fields, and those among what a new object is made of.
     literals: Literals,
+    /// The walk is in a place that was noted as a whole ([`Self::also_read`]).
+    in_found: bool,
 }
 
 impl Build<'_, '_> {
@@ -254,28 +258,21 @@ impl Build<'_, '_> {
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
                         self.flow.names(*local, of, self.cur);
-                        self.named_part(*local, e);
                     }
-                    self.copied(*local, e);
+                    self.also_named(*local, e);
                 }
                 self.declare(vec![*local]);
             }
             S::LetPat { pat, init } => {
                 match place(self.cx, init) {
-                    // `const x = c.part;`
-                    Some(of) if matches!(pat.kind, PatKind::Binding(..)) => {
-                        self.value(init);
-                        if let (PatKind::Binding(l, _), true) =
-                            (&pat.kind, object(self.cx, init.ty))
-                        {
-                            self.names_part(*l, init, of);
-                        }
-                    }
                     Some((v, fields)) if by_name(pat) => {
                         self.indexes(init);
                         self.named(v, &fields, pat, init.ty);
                     }
                     _ => self.expr(init),
+                }
+                if let PatKind::Binding(l, _) = pat.kind {
+                    self.also_named(l, init);
                 }
                 self.declare(bindings(pat));
             }
@@ -324,7 +321,21 @@ impl Build<'_, '_> {
                 body,
                 ..
             } => {
-                self.iterated(binding, iter);
+                // An element is read where its name is.
+                let named = matches!(binding.kind, PatKind::Binding(..)) || by_name(binding);
+                let of = element(self.cx, iter.ty).filter(|t| named && object(self.cx, *t));
+                match (place(self.cx, iter), of) {
+                    (Some((v, mut fields)), Some(of)) => {
+                        self.indexes(iter);
+                        fields.push(ELEMENT.to_string());
+                        self.named(v, &fields, binding, of);
+                        if let PatKind::Binding(l, _) = binding.kind {
+                            self.flow.names(l, (v, fields), self.cur);
+                        }
+                    }
+                    _ => self.expr(iter),
+                }
+                self.also_iterated(binding, iter);
                 self.looped(label, |_| {}, (Some(binding), body, None), false);
             }
             S::Try {
@@ -457,15 +468,10 @@ impl Build<'_, '_> {
         match &unshared(e).kind {
             E::Field { base, .. } => self.indexes(base),
             E::Index { base, index, .. } => {
-                match place(self.cx, base) {
-                    Some(_) => self.indexes(base),
-                    None => self.expr(base),
-                }
+                self.indexes(base);
                 self.expr(index);
             }
             E::UnwrapSome(x, _) | E::Downcast(x) => self.indexes(x),
-            E::Match { .. } => asserted(e).into_iter().for_each(|x| self.indexes(x)),
-            E::Call { .. } if element_by(self.cx, e).is_some() => self.expr(unshared(e)),
             _ => {}
         }
     }
@@ -515,7 +521,7 @@ impl Build<'_, '_> {
                         self.looks_up(e);
                         self.read(v, fields, None);
                     }
-                    None => self.operands(e),
+                    None => self.also_read(e),
                 }
                 self.noted(e, None, None);
             }
@@ -536,10 +542,6 @@ impl Build<'_, '_> {
                     Some(_) => self.indexes(to),
                     None => self.expr(to),
                 }
-                self.looks_up(to);
-                if at.is_some() && at == place(self.cx, value) {
-                    self.flow.itself.insert(e.span);
-                }
                 let whole = match &at {
                     Some((Whose::Local(l), _)) => Some(*l),
                     _ => None,
@@ -550,6 +552,7 @@ impl Build<'_, '_> {
                     let dest = (*v, fields.clone(), &**to);
                     self.literals.assigned(self.cx, dest, value, e.span);
                 }
+                self.also_assigned(to, Some(value), false);
                 self.assigned(at, false);
                 (self.flow).renews(self.cx, whole.filter(|_| all), value, self.cur);
             }
@@ -560,9 +563,9 @@ impl Build<'_, '_> {
             } => {
                 self.expr(to);
                 self.expr(value);
-                self.looks_up(to);
                 let at = place(self.cx, to);
                 self.assigned(at, *op == BinOp::Add);
+                self.also_assigned(to, None, *op == BinOp::Add);
             }
             E::Call { callee, args } => {
                 let before = self.step();
@@ -697,7 +700,7 @@ impl Build<'_, '_> {
     fn argument(&mut self, callee: &Callee, args: &[Expr], i: usize, a: &Expr) {
         let of = place(self.cx, a).filter(|_| object(self.cx, a.ty));
         let Some((v, mut fields)) = of else {
-            return self.each_of_copy(callee, args, i);
+            return self.also_argument(callee, args, i, a);
         };
         if i == 0 && puts_back(self.cx, &self.flow, callee, args, (v, &fields)) {
             return;
@@ -735,7 +738,11 @@ impl Build<'_, '_> {
                         self.captures(k);
                     }
                 }
-                return self.elements(callee, args, (v, fields));
+                for p in element_params(self.cx, args).into_iter().flatten() {
+                    self.read(v, fields.clone(), Some(p));
+                    self.for_each(callee, p);
+                }
+                return;
             }
             Given::Unknown => {
                 let at = self.step();
@@ -761,9 +768,6 @@ impl Build<'_, '_> {
             self.flow.unnamed.insert(self.span);
         }
         self.read_by(v, fields, into, method);
-        if i == 0 && container(self.cx, a.ty) && copied::method(self.cx, callee).is_some() {
-            self.flow.receivers.extend(self.cur);
-        }
         self.noted(unshared(a), more, into);
     }
 

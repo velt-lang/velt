@@ -40,6 +40,7 @@ class Row {
 class Rows {
   rows = [new Row(1, 0), new Row(2, 1)];
   part = { n: 1 };
+  list = [1];
   copied(): void {
     const rows = this.rows.slice();
     rows[0].v = 9;
@@ -65,6 +66,14 @@ class Rows {
   as_it_was(): void {
     const part = this.part;
     part.n = 1;
+  }
+  pushes(): void {
+    const list = this.list;
+    list.push(3);
+  }
+  nothing(n: number): void {
+    const r = this.rows[0];
+    r.v += n;
   }
   back(): void {
     const part = this.part;
@@ -119,6 +128,18 @@ async function right(): Promise<void> {
     back.back();
   });
   console.log("back", back.part.n);
+  const zero = new Rows();
+  await spawn(async () => {
+    zero.nothing(0);
+  });
+  console.log("zero", zero.rows[0].v);
+  const set = new Rows();
+  await spawn(async () => {
+    set.named();
+  });
+  const first = set.rows[0];
+  first.v = 4;
+  console.log("set", set.rows[0].v);
 }
 
 async function main(): Promise<void> {
@@ -175,6 +196,17 @@ async function main(): Promise<void> {
     literal.go();
   });
   console.log(literal.rows[0].v);
+  // The same place is read: lost.
+  const same = new Rows();
+  await spawn(async () => {
+    same.named();
+  });
+  console.log(same.rows[0].v);
+  const pushes = new Rows();
+  await spawn(async () => {
+    pushes.pushes();
+  });
+  console.log(JSON.stringify(pushes.list));
   await right();
 }
 

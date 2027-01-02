@@ -1,0 +1,5 @@
+spawn_changes_beside_copies.velt:37:5: error: the spawned task changes `rows` of `emptied` (through `emptied.emptied(…)`), and `emptied` is used after the `spawn`: the change is lost
+spawn_changes_beside_copies.velt:42:5: error: the spawned task changes `rows` of `shifted` (through `shifted.shifted(…)`), and `shifted` is used after the `spawn`: the change is lost
+spawn_changes_beside_copies.velt:47:5: error: the spawned task changes `rows` of `pushed` (through `pushed.pushed(…)`), and `pushed` is used after the `spawn`: the change is lost
+spawn_changes_beside_copies.velt:52:5: error: the spawned task changes `v` of `named` (through `named.direct(…)`), and `named` is used after the `spawn`: the change is lost
+spawn_changes_beside_copies.velt:58:5: error: the spawned task changes `v` of `other` (through `other.direct(…)`), and `other` is used after the `spawn`: the change is lost

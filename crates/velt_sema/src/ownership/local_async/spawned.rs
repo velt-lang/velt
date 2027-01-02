@@ -135,7 +135,7 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
     let fed = Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed: Fed = (Rc::new(keyed), fed);
-    // The errors, then what is lost where an array has an element.
+    // The errors, then what is only warned about.
     if check_sites(cx, on, Some(fed.clone()), false, &mut reported).1 {
         check_sites(cx, on, Some(fed), true, &mut reported);
     }
@@ -155,13 +155,13 @@ type Sites<'a> = (
 );
 
 /// Whether the calls at `sites` in `fns`, or of functions that hand a parameter to one, lose a
-/// change; reported when the fields are known (`fed`). `each`: also one made to each element there is, and
-/// whether such a one was left out.
+/// change; reported when the fields are known (`fed`). `warned`: also one that is only
+/// warned about, and whether such a one was left out.
 fn check_sites(
     cx: &mut Ctx,
     (fns, sites, lits): Sites,
     fed: Option<Fed>,
-    each: bool,
+    warned: bool,
     reported: &mut FxHashSet<(Span, String)>,
 ) -> (bool, bool) {
     let report = fed.is_some();
@@ -183,7 +183,7 @@ fn check_sites(
         grew: vec![],
         reported,
         uses: FxHashMap::default(),
-        touched: Touched::with(each),
+        touched: Touched::with(warned),
     };
     for (d, operand, at) in sites {
         in_body(cx, *d, *at, &mut all, |s| s.operand(operand));
@@ -344,12 +344,10 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 whole,
                 early: x.early,
                 written: added.then_some(written.as_slice()),
-                sure: !touched.each,
             };
-            touched.left |= s.sure && added;
             let mut how = uses.after(x.root, s, &mut |i, rest| touched.of(cx, i, rest));
             // (Of an element another may be read there.)
-            let asks = !added || !s.sure && !written.iter().any(|f| is_element(f));
+            let asks = !added || !written.iter().any(|f| is_element(f));
             if let (None, Whose::Local(l), true) = (how, x.root, asks) {
                 if uses.through(cx, &f, l, (s, &changed), (memo, touched)) {
                     how = Some(Used::Through);
@@ -358,10 +356,6 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             if let Some(how) = how {
                 used = Some((how, changed));
                 break;
-            }
-            // An error is only where the body itself reads it: its callers are told in the second pass.
-            if added && s.sure {
-                continue;
             }
             let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
             if !uses.set_after(x.root, at, &changed.fields, ask) {
@@ -374,7 +368,7 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         if let Some((how, changed)) = used {
             *lost = true;
             if *say && reported.insert((x.at, name.clone())) {
-                report(cx, (&name, ty), at, &x, (how, &changed), touched.each);
+                report(cx, (&name, ty), at, &x, (how, &changed), touched.warned);
             }
             continue;
         }

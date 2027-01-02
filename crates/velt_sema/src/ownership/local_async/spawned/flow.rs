@@ -14,10 +14,11 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{is_element, is_unnumbered, Into, Touch, ELEMENT};
+use super::touched::{is_element, Into, Touch, ELEMENT};
 use super::Whose;
 
 mod build;
+mod found;
 mod later;
 mod renewed;
 mod replaced;
@@ -76,9 +77,7 @@ pub(super) struct Part {
     itself: bool,
     /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one.
     pub each: bool,
-    /// It is found by the name of a part, a copy or a method that gives an element: an error only where the same
-    /// place is read as it is written there ([`Flow::after`]), else a warning; and no other change counts as set
-    /// back by it.
+    /// It is one of [`found::Found`]: a warning, as `each` is.
     pub added: bool,
     /// How many steps into the value it is made: to one of its own fields or elements, one.
     levels: usize,
@@ -98,8 +97,6 @@ pub(super) struct Spawned<'a> {
     pub early: bool,
     /// Of a change that is [`Part::added`]: the fields as they are written, with the numbers of elements.
     pub written: Option<&'a [String]>,
-    /// Only a read that is written the same counts then.
-    pub sure: bool,
 }
 
 /// Asks what a function does with fields of a value it is given.
@@ -153,8 +150,6 @@ pub(super) struct Flow {
     stores: Vec<(Whose, Access, bool)>,
     /// The assignments of these that may give a field the value it has ([`build`]'s `same`).
     same: FxHashSet<Span>,
-    /// The assignments that give a field the value it has (`r.n = r.n`).
-    itself: FxHashSet<Span>,
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
     /// The calls that don't name the function they run (an object literal's own method, one of an
@@ -164,24 +159,10 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
-    /// The `const`s that are a copy of an array, with the same elements (`const rows = c.rows.slice()`).
-    copies: FxHashMap<LocalId, (Whose, Vec<String>)>,
-    /// The names of parts in a pattern's place (`const r = c.rows[0]`), which others than this check don't follow.
-    by_name: FxHashSet<LocalId>,
-    /// The names of elements read through one that has no name (`for (const r of c.rows.slice())`).
-    of_copies: FxHashSet<LocalId>,
-    /// Where a method of an array is called on it: what it reads of that isn't known.
-    receivers: FxHashSet<Node>,
-    /// The fields of the place in an array that is read or changed at a span, with the numbers written there.
-    paths: FxHashMap<Span, Vec<String>>,
-    /// The changes and calls of what `find` gives, which may be nothing.
-    found: FxHashSet<Span>,
-    /// The names of elements in a loop over an array.
-    looped: FxHashSet<LocalId>,
-    /// Where each element of an array is given to a callback before the call returns.
-    each: FxHashSet<Node>,
     /// Which of those may be new values by then.
     renewed: renewed::Renewed,
+    /// What this check alone follows.
+    found: found::Found,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -219,19 +200,20 @@ impl Flow {
         let c = self.calls.get(&s.at)?;
         let fields = s.fields;
         let mut reads = vec![];
-        for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
-            let counts = |w| match s.sure {
-                true => self.reads_as(r, w),
-                false => !self.reads_other(r, w),
-            };
-            if !s.written.is_none_or(counts) {
+        let also = self.found.reads_for(v, s.written.is_some());
+        let all = self.reads.get(&v).into_iter().flatten().chain(also);
+        for r in all.filter(|r| r.meets(fields)) {
+            if s.written.is_some_and(|w| self.found.is_other(r, w)) {
                 continue;
             }
             if r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
         }
-        let written = self.written(v, fields, ask);
+        let mut written = self.written(v, fields, ask);
+        if s.written.is_some() {
+            written.extend(self.found.sets(v, fields));
+        }
         let r = self.first_certain(c, &reads, |_| written.clone(), s)?;
         Some(match c.before < r && r < c.at {
             true => Read::Again,
@@ -239,71 +221,48 @@ impl Flow {
         })
     }
 
-    /// Does `r` read the place `written`, as it is written there: the same fields, and elements of the same
-    /// numbers?
-    fn reads_as(&self, r: &Access, written: &[String]) -> bool {
-        let path = self.paths.get(&r.span).unwrap_or(&r.fields);
-        let known = r.into.is_none() && !self.receivers.contains(&r.at);
-        known && path == written && !written.iter().any(|f| is_unnumbered(f))
-    }
-
-    /// Does `r` read another element than the one `written` is in, by their numbers?
-    fn reads_other(&self, r: &Access, written: &[String]) -> bool {
-        let Some(path) = self.paths.get(&r.span) else {
-            return false;
-        };
-        let differ = path.iter().zip(written).find(|(a, b)| a != b);
-        let told = |f: &String| is_element(f) && !is_unnumbered(f);
-        meet(path, &r.fields) && differ.is_some_and(|(a, b)| told(a) && told(b))
-    }
-
     /// Every change the body may make to a part of its parameter or capture `l`; `ask`: those of a
     /// function it gives the value to.
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
         let mut found: Vec<Part> = vec![];
-        for (w, a, adds) in &self.stores {
+        let stores = self.stores.iter().map(|x| (x, false));
+        for ((w, a, adds), also) in stores.chain(self.found.stores.iter().map(|x| (x, true))) {
             let levels = a.fields.len() + usize::from(a.method);
-            let from = self.from(v, *w, &a.fields);
-            if let Some(fields) = from.or_else(|| self.by_copy(v, (*w, a), levels)) {
-                let of = self.newness(*w, a.at, levels);
-                let added = self.is_added(*w, &fields);
-                let itself = self.itself.contains(&a.span);
-                found.push(Part {
-                    fields,
-                    sure: self.runs(a.at)
-                        && of != New::Itself
-                        && !(added && itself)
-                        && self.steady(*w, false),
-                    adds: *adds,
-                    same: self.same.contains(&a.span),
-                    itself,
-                    each: self.by_loop(*w) || self.found.contains(&a.span),
-                    added,
-                    levels,
-                    held: of == New::Holder,
-                });
-            }
+            let Some((fields, added)) = self.fields_from(v, (*w, a), also, levels) else {
+                continue;
+            };
+            let of = self.newness(*w, a.at, levels);
+            let itself = self.found.itself.contains(&a.span);
+            found.push(Part {
+                fields,
+                sure: self.runs(a.at) && of != New::Itself && !(added && itself),
+                adds: *adds,
+                same: self.same.contains(&a.span),
+                itself,
+                each: added && self.may_miss(*w, a.span),
+                added,
+                levels,
+                held: of == New::Holder,
+            });
         }
-        for (w, list) in &self.reads {
+        let reads = self.reads.iter().map(|x| (x, false));
+        for ((w, list), also) in reads.chain(self.found.reads.iter().map(|x| (x, true))) {
             for a in list {
-                let from = self.from(v, *w, &a.fields);
-                let p = from.or_else(|| self.by_copy(v, (*w, a), a.fields.len() + 1));
-                let (Some(into), Some(p)) = (a.into, p) else {
-                    continue;
-                };
+                let Some(into) = a.into else { continue };
+                let p = self.fields_from(v, (*w, a), also, a.fields.len() + 1);
+                let Some((p, added)) = p else { continue };
                 // Of a function that isn't a method, only that it may.
-                let each = self.each.contains(&a.at);
-                let sure = (a.method || each) && self.runs(a.at) && self.steady(*w, each);
+                let each = self.found.each.contains(&a.at) && self.named_once(*w);
+                let sure = (a.method || each) && self.runs(a.at);
                 let unnamed = self.unnamed.contains(&a.span);
-                let added = self.is_added(*w, &p);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
                     let of = self.newness(*w, a.at, levels);
                     let held = x.held || of == New::Holder;
+                    let changes = x.sure && !(x.itself && (each || added));
                     // What a new value holds may be new too: a program that runs such a method by an
                     // unnamed call isn't refused for what may be right.
-                    let changes = x.sure && !(x.itself && (each || added));
                     let sure = sure && changes && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
@@ -311,7 +270,7 @@ impl Flow {
                         adds: x.adds,
                         same: x.same,
                         itself: x.itself,
-                        each: x.each || each || self.by_loop(*w) || self.found.contains(&a.span),
+                        each: x.each || each || added && self.may_miss(*w, a.span),
                         added: x.added || added,
                         levels,
                         held,
@@ -645,18 +604,13 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::Index { base, .. } => {
-            let Some((v, mut fields)) = place(cx, base) else {
-                return build::of_copy(cx, base);
-            };
+            let (v, mut fields) = place(cx, base)?;
             fields.push(ELEMENT.to_string());
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
-        E::Match { .. } => build::element_by(cx, build::asserted(e)?),
         E::Call { .. } => {
-            let Some((base, name)) = super::own_method::field_read(cx, unshared(e)) else {
-                return build::element_by(cx, e);
-            };
+            let (base, name) = super::own_method::field_read(cx, unshared(e))?;
             let (v, mut fields) = place(cx, base)?;
             fields.push(name);
             Some((v, fields))

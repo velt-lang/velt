@@ -5,7 +5,7 @@ use velt_common::Span;
 
 use crate::hir::{DefId, LocalId};
 
-use super::super::touched::{is_added, Into, ELEMENT};
+use super::super::touched::{Into, ELEMENT};
 use super::super::Whose;
 use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
 
@@ -33,10 +33,7 @@ impl Flow {
     ) -> Vec<Later> {
         let mut out = vec![];
         for (w, a, adds) in &self.stores {
-            if let Some(fields) = self
-                .from(v, *w, &a.fields)
-                .filter(|f| !self.is_added(*w, f))
-            {
+            if let Some(fields) = self.from(v, *w, &a.fields) {
                 let (at, method, span) = (a.at, a.method, a.span);
                 out.push(Later {
                     at,
@@ -54,10 +51,7 @@ impl Flow {
                 let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
                     continue;
                 };
-                if self.is_added(*w, &p) {
-                    continue;
-                }
-                for (more, same) in ask(into).into_iter().filter(|x| !is_added(&x.0)) {
+                for (more, same) in ask(into) {
                     out.push(Later {
                         at: a.at,
                         fields: p.iter().cloned().chain(more).collect(),
