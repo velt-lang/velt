@@ -402,12 +402,14 @@ impl Headers {
             let sig = (!compact.contains("(^"))
                 .then(|| split_fn_pointer(written))
                 .flatten()
-                .map(|(ret, params, variadic)| {
+                .map(|parts| {
                     let resolve = |t: &str| self.resolve_in(t, long_bits, &mut Vec::new());
                     Box::new(CFnSig {
-                        ret: resolve(&ret),
-                        params: params.iter().map(|p| resolve(p)).collect(),
-                        variadic,
+                        ret: resolve(&parts.ret),
+                        params: parts.params.iter().map(|p| resolve(p)).collect(),
+                        variadic: parts.variadic,
+                        // Only Windows has a `long` of 32 bits among the targets.
+                        convention: parts.convention(long_bits == 32),
                     })
                 });
             return CType::FunctionPointer(sig);
@@ -629,31 +631,35 @@ fn builtin(words: &[&str], long_bits: u32) -> Option<CType> {
 /// (`__attribute__((preserve_most)) int (int)`); each comes back by its name (`ms_abi`, with
 /// `__cdecl__` as `cdecl`).
 fn split_function_type(ty: &str) -> (String, bool, Vec<String>) {
-    let mut attributes = Vec::new();
-    let mut end = ty.trim_end().len();
-    while let Some(open) = opening_paren(&ty[..end]) {
-        let before = ty[..open].trim_end();
-        match before.strip_suffix("__attribute__") {
-            Some(rest) => {
-                attributes.push(attribute_name(&ty[open..end]));
-                end = rest.trim_end().len();
-            }
-            None => {
-                let params = ty[open + 1..end - 1].trim_end();
-                attributes.reverse();
-                let mut ret = before;
-                while let Some(rest) = ret.strip_prefix("__attribute__") {
-                    let Some(close) = closing_paren(rest) else {
-                        break;
-                    };
-                    attributes.push(attribute_name(&rest[..=close]));
-                    ret = rest[close + 1..].trim_start();
-                }
-                return (ret.to_string(), params.ends_with("..."), attributes);
-            }
-        }
+    let (list, mut attributes) = trailing_attributes(ty);
+    let Some(open) = opening_paren(list) else {
+        return (ty.to_string(), false, attributes);
+    };
+    let params = list[open + 1..list.len() - 1].trim_end();
+    let mut ret = list[..open].trim_end();
+    while let Some(rest) = ret.strip_prefix("__attribute__") {
+        let Some(close) = closing_paren(rest) else {
+            break;
+        };
+        attributes.push(attribute_name(&rest[..=close]));
+        ret = rest[close + 1..].trim_start();
     }
-    (ty.to_string(), false, attributes)
+    (ret.to_string(), params.ends_with("..."), attributes)
+}
+
+/// `ty` without the attributes after its parameters, and their names in the order written.
+pub(super) fn trailing_attributes(ty: &str) -> (&str, Vec<String>) {
+    let mut attributes = Vec::new();
+    let mut rest = ty.trim_end();
+    while let Some(open) = opening_paren(rest) {
+        let Some(before) = rest[..open].trim_end().strip_suffix("__attribute__") else {
+            break;
+        };
+        attributes.push(attribute_name(&rest[open..]));
+        rest = before.trim_end();
+    }
+    attributes.reverse();
+    (rest, attributes)
 }
 
 /// The name of the attribute `((__cdecl__))`, `((pcs("aapcs")))`: `cdecl`, `pcs("aapcs")`.

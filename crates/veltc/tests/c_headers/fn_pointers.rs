@@ -59,3 +59,40 @@ fn a_c_function_pointer_is_checked_part_by_part() {
         assert!(!out.contains("StrBytes"), "{wrong}: {out}");
     }
 }
+
+/// `qsort`'s callback is `int (*)(const void *, const void *) __attribute__((cdecl))` in Windows'
+/// headers, and one `CFunction<Compare>` declares it for every target (#8567).
+#[test]
+fn a_callback_is_read_on_every_target() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = dir.path().join("home");
+    let decls = r#"import { CFunction, CString, Ptr } from "velt/ffi";
+
+type Compare = (a: Ptr<void>, b: Ptr<void>) => i32;
+declare c("c") function qsort(base: i32[], n: usize, size: usize, compare: CFunction<Compare>): void;
+declare c("c") function strlen(s: CString): usize;
+
+"#;
+    let native = ", native: { c: { c: { headers: [\"<stdlib.h>\", \"<string.h>\"] } } }";
+    project(dir.path(), native, &format!("{decls}{LEN}"), &[], ALLOW);
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+    ] {
+        let o = velt(dir.path(), &home, &["check", "--target", target]);
+        assert!(o.status.success(), "{target}: {}", output(&o));
+    }
+    // One that returns another type is still told so.
+    let wrong = decls.replace("b: Ptr<void>) => i32", "b: Ptr<void>) => i64");
+    project(dir.path(), native, &format!("{wrong}{LEN}"), &[], ALLOW);
+    let o = velt(
+        dir.path(),
+        &home,
+        &["check", "--target", "x86_64-pc-windows-msvc"],
+    );
+    let out = output(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(out.contains("its result: declare"), "{out}");
+}
