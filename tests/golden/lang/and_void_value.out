@@ -1,0 +1,11 @@
+undefined false 1
+false boolean undefined false
+ 0 null 0 undefined false undefined undefined undefined
+undefined undefined undefined undefined undefined undefined x { a: 1 } true
+false undefined false undefined
+[ false, undefined ] 17
+undefined undefined undefined 19
+0 0 undefined
+undefined undefined
+false false
+23

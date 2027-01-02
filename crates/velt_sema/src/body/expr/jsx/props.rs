@@ -11,7 +11,7 @@ use velt_syntax::ast;
 use super::super::args::as_arrow;
 use super::super::key_order_sites::PlanItem;
 use super::super::spread::Src;
-use super::attrs::attr_name;
+use super::attrs::{attr_name, str_lit_ast};
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
 use super::key::{is_key, KEY};
@@ -214,7 +214,11 @@ impl FnCx<'_, '_> {
             .collect();
         let mut props = self.finish_struct(d, slots, values, None, el.span);
         self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
-        if el.attrs.iter().any(is_spread) {
+        // (An attribute the type doesn't name is spread too.)
+        let spread = |(_, items): &(usize, Vec<PlanItem>)| {
+            items.iter().any(|i| !matches!(i, PlanItem::Key(_)))
+        };
+        if el.attrs.iter().any(is_spread) || filled.plan.iter().any(spread) {
             filled.plan.sort_by_key(|(seq, _)| *seq);
             let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
             let sources = self.spread_plan(props.ty, &plan, None);
@@ -562,6 +566,16 @@ impl FnCx<'_, '_> {
                         self.push_extra(p, filled, (&n, name_span), h, (seq, None));
                         return;
                     }
+                    // As in `tsc`, a name with a hyphen that the type doesn't give isn't held against it. The
+                    // props have it, as a key their type doesn't name: `{...{ "data-id": value }}`.
+                    if let (true, Some(given)) = (n.contains('-'), one_attr(&n, value, *span)) {
+                        let a = ast::JsxAttr::Spread {
+                            expr: given,
+                            span: *span,
+                        };
+                        self.prop_attr(p, &a, seq, d, shown, filled);
+                        return;
+                    }
                     let mut names: Vec<String> =
                         filled.fields.iter().map(|(f, _)| f.clone()).collect();
                     if let Some((_, common)) = &filled.common {
@@ -697,6 +711,27 @@ pub(super) fn is_constant(h: &hir::Expr) -> bool {
         H::Variant { args, .. } => args.iter().all(is_constant),
         _ => false,
     }
+}
+
+/// `{ name: value }` for an attribute written at `span`; `None` for an element as its value.
+fn one_attr(name: &str, value: &Option<ast::JsxAttrValue>, span: Span) -> Option<ast::Expr> {
+    let made = |kind, span| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    };
+    let value = match value {
+        None => made(ast::ExprKind::Lit(ast::Lit::Bool(true)), span),
+        Some(ast::JsxAttrValue::Str { value, span }) => str_lit_ast(value, *span),
+        Some(ast::JsxAttrValue::Expr { expr, .. }) => expr.clone(),
+        Some(ast::JsxAttrValue::Element(_)) => return None,
+    };
+    let key = ast::Ident {
+        name: name.to_string(),
+        span,
+    };
+    let prop = ast::ObjectProp::KeyValue(key, value);
+    Some(made(ast::ExprKind::Object(vec![prop]), span))
 }
 
 fn is_spread(a: &ast::JsxAttr) -> bool {
