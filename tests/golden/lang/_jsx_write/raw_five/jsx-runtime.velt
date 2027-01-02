@@ -1,0 +1,19 @@
+// The runtime `raw`, whose `jsxWriteRaw` doesn't ask whether a child is text of the source.
+import { Out } from "../core";
+
+export { Element, Fragment, jsx, jsxComponent, Out } from "../core";
+export type { AttrValue, Child, ElementChildrenAttribute, Text } from "../core";
+export {
+  jsxWriteAttr,
+  jsxWriteChild,
+  jsxWriteMarkup,
+  jsxWriteText,
+  jsxWritten,
+} from "../raw/jsx-runtime";
+export type { IntrinsicElements, Raw } from "../raw/jsx-runtime";
+
+export type RawChildren = "script";
+
+export function jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: string): void {
+  out.add(`${tag} ${open} ${fixed} ${child}`);
+}

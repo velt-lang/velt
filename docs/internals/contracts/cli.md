@@ -49,6 +49,8 @@ velt registry serve [--dir <d>] [--port <n>] [--host <addr>]   # package registr
 velt registry user add|remove|token <name> [--dir <d>] [--open]
 velt registry owner add|remove <pkg> <user> [--dir <d>]
 velt doctor                            # checks toolchain setup + smoke test
+velt tool  [<package> [<name> [<args>...]]]    # the tools the project's packages bring: lists them, or runs one
+velt <name> [<args>...]                # the tool <name> of one of the project's packages, where it is no command above
 velt toolchain list [--available] | install <v> [--default] | remove <t> [--force] | self-update | prune [--dry-run] | default [<t>] | which | link <name> <prefix> | unlink <name> | --version   # the launcher's
 velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 ```
@@ -71,6 +73,27 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   it.
 - `build --report numbers` (also `run`): lists the `number` variables in loops that stay doubles.
   A build with `--report` writes no build stamp.
+- **Tools of packages** (`packages/velt-cli/src/package_tools`; manifest.md `tools`): a word that is no
+  command of Velt's is the name of a tool of a package in the `dependencies` or `devDependencies` of the
+  package around the current directory. Velt's own words come first, always: a tool called like one is
+  only reached as `velt tool <package> <name>`, and so is a name that two packages have, which the short
+  form refuses. A package that is there only through another offers none; the error names it.
+  **A tool runs only when somebody types its name.** No other command, no editor and no install builds or
+  runs one; `velt --help`, `velt tool` and a mistyped word read names from the packages' manifests. None
+  of this installs or fetches: where the packages aren't installed as `package.velt` and the lockfile
+  have them (the install record isn't current), that is the answer, with `velt install`. The help outside
+  a project, or in one with a mistake, leaves the tools out.
+  A tool is built by `veltc tool` as a program of the project: its versions, its `allowNative`; its own
+  imports are its package's. What is built is in `$VELT_HOME/tools/<hash of the project's path>/<package>/`,
+  where no checkout or archive of a project can put one, and is built again when `velt build` would;
+  `velt clean` removes it.
+  `velt` then becomes the tool (`becomeProgram`): all after its name goes to it byte for byte, `--help`
+  and `--` too, with the streams and the environment as they are; its exit code is `velt`'s. It starts
+  in the project's root. `$VELT_TOOL_CWD` is the directory it was typed in, and `$VELT_TOOL_INFO` the
+  path of a JSON file, `{ "format": 1, "velt", "version", "project", "packages": [{ "name", "version",
+  "dir", "direct", "dev", "through" }] }`: the `velt` that runs, the project's root, and its packages;
+  `through` has the names of the packages that depend on one. Exit codes of `velt` itself: 2 for a name
+  it can't tell, 1 for a tool that doesn't build or packages that aren't installed.
 - **Member selection**: `check`, `test`, `build`, `fmt` and `doc` take
   `--workspace`, `-p <glob>` / `--package <glob>` (repeatable; `-p=`/`--package=` too),
   `--affected [<base>]` (`--affected=<base>`) and `--fail-fast`; `run` and `dev` take `-p

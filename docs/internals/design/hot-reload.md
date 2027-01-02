@@ -38,7 +38,7 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
 
 `velt dev [<file>]` builds and runs like `velt run`, then stays up as a **supervisor**:
 
-- It **watches** the files the loader actually read (plus `package.velt` and the lockfile), not a
+- It **watches** the files the loader actually read (plus `package.velt`, those of the packages that can be edited here, and the lockfile), not a
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against

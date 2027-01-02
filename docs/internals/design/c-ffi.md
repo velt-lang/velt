@@ -1381,8 +1381,12 @@ must not depend on code elsewhere.
   `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
-- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only where a macOS
-  SDK is (a Mac, or `SDKROOT`). Frameworks cannot be built from `sources`, and header lists are
+- `sources` are C, and Objective-C under `platforms.darwin` and `platforms.ios`, which compiles
+  only where a macOS SDK is (a Mac, or `SDKROOT`), for iOS only on a Mac with Xcode: its clang and
+  its SDK compile every source there, C too, as zig has no C library headers for iOS. An `ios`
+  entry stands for the `darwin` one, which isn't added to it (`android` for `linux` in the same
+  way). Programs for iOS link the static library in debug builds too. A Rust crate isn't built for
+  iOS. Frameworks cannot be built from `sources`, and header lists are
   not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under

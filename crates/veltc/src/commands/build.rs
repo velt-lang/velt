@@ -128,6 +128,11 @@ fn runnable_here(target: &str) -> Result<(), String> {
     let host = velt_link::TargetOs::host();
     match velt_link::TargetOs::from_triple(target) {
         Some(os) if os == host => Ok(()),
+        Some(velt_link::TargetOs::Ios) => Err(format!(
+            "`velt run` cannot run a `{target}` program: build it with `velt build --target \
+             {target}` and start it where it is for: in the simulator (`xcrun simctl spawn booted \
+             <program>`), or signed, as an app, on a device"
+        )),
         Some(_) => Err(format!(
             "`velt run` cannot run a `{target}` program on this machine ({}); build it with \
              `velt build --target {target}` and run it on that system",
@@ -321,6 +326,13 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         if let Some(why) = velt_common::target::refusal(target) {
             return Err(why);
         }
+        // Else std would say that it has no file for the build.
+        if velt_common::target::System::of(target).is_none() {
+            return Err(super::check::unsupported(target));
+        }
+        if args.emit == Emit::Exe {
+            velt_link::refuse_link_here(target)?;
+        }
     }
     let backend = match args.emit {
         // Printing IR needs neither clang nor a backend choice.
@@ -359,7 +371,13 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let mut project = Project::find(dir, args.locked, &opts.target())?;
+            let mut project =
+                match args.tool {
+                    false => Project::find(dir, args.locked, &opts.target())?,
+                    true => Some(super::tools::installed(&opts.target())?.ok_or(
+                        "the packages of this project are not installed as they are written",
+                    )?),
+                };
             if let Some(name) = &args.host {
                 let stem = file.file_stem().unwrap_or_default().to_string_lossy();
                 let graph = project.as_ref().map(|p| &p.graph);

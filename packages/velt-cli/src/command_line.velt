@@ -30,18 +30,22 @@ import { parseTarget } from "./target_packs/target_args";
 import { targetCommand } from "./target_packs/target_command";
 import { AlreadySaid } from "./toolchain/already_said";
 import { ownPath } from "./toolchain/own_path";
+import { NOT_INSTALLED, ProjectPackages } from "./package_tools/project_packages";
+import { projectHere, runToolNamed, toolCommand, toolsHelp } from "./package_tools/tool_command";
+import { toolsOf } from "./package_tools/find_tool";
 import { cleanPackage, parseClean } from "./tools/clean_command";
 import { doctorCommand } from "./tools/doctor_command";
 import { PLAYGROUND_PORT, playgroundCommand } from "./tools/playground_command";
 import { closest } from "./args/suggest";
 import { none } from "./args/arg_reader";
 import { wantsHelp } from "./args/wants_help";
-import { ManifestRefused, NO_LOCAL } from "vpm";
+import { isValidSegment } from "registry-core";
+import { ManifestRefused, NO_LOCAL, packageAround, VpmError } from "vpm";
 
 /** Runs `velt <args>` and gives the exit code: 0, 1 for a failure, 2 for a command line it can't read. */
 export async function runCommandLine(args: string[]): Promise<i32> {
   if (args.length == 0) {
-    console.log(overview());
+    showHelp([]);
     return 0;
   }
   const name = args[0];
@@ -146,6 +150,8 @@ async function run(name: string, args: string[]): Promise<i32> {
     case "playground":
       await playgroundCommand(parseServer("playground", args, PLAYGROUND_PORT, false));
       return 0;
+    case "tool":
+      return await toolCommand(args, isCommand);
     case "doctor":
       none("doctor", args);
       return await doctorCommand();
@@ -172,8 +178,31 @@ async function run(name: string, args: string[]): Promise<i32> {
       );
       return 1;
     default:
-      throw unknownCommand(name);
+      return await packageTool(name);
   }
+}
+
+/** Whether `name` is one of Velt's own commands: a package's tool of that name has the long form alone. */
+function isCommand(name: string): bool {
+  return COMMAND_NAMES.includes(name) || name == "version" || name == "for-compiler";
+}
+
+/** `velt <name>`, which is no command of Velt's: a tool of one of the project's packages, or a mistake. */
+async function packageTool(name: string): Promise<i32> throws UsageError | VpmError {
+  const word = isValidSegment(name);
+  const meant = closest(name, COMMAND_NAMES);
+  const all = word ? projectHere() : null;
+  if (all == null) {
+    if (word && meant == null && packageAround(currentDirectory()) != null) {
+      throw new VpmError(`unknown command \`${name}\`; ${NOT_INSTALLED}`);
+    }
+    throw unknownCommand(name);
+  }
+  return await runToolNamed(name, all) ?? throwUnknown(name, all);
+}
+
+function throwUnknown(name: string, all: ProjectPackages): never throws UsageError {
+  throw unknownCommand(name, all);
 }
 
 function showCompletions(args: string[]): void throws UsageError {
@@ -186,20 +215,29 @@ function showCompletions(args: string[]): void throws UsageError {
   process.stdout.write(completionScript(args[0]));
 }
 
-function showHelp(args: string[]): void throws UsageError {
+function showHelp(args: string[]): void throws UsageError | VpmError {
   if (args.length == 0) {
-    console.log(overview());
+    console.log(overview(toolsHelp(isCommand)));
     return;
   }
   none("help", args.slice(1));
   const help = helpOf(args[0]);
   if (help == null) {
+    const all = projectHere();
+    const tool = all == null ? undefined : toolsOf(all).find((t) => t.name == args[0]);
+    if (tool != undefined) {
+      console.log(
+        `\`${args[0]}\` is a tool of ${tool.of.name} ${tool.of.version}: \`velt ${args[0]} --help\` asks it`,
+      );
+      return;
+    }
     throw unknownCommand(args[0]);
   }
   console.log(commandHelp(help));
 }
 
-function unknownCommand(name: string): UsageError {
+/** `all`: what the project has, where its tools may be what was meant. */
+function unknownCommand(name: string, all: ProjectPackages | null = null): UsageError {
   if (name.startsWith("+")) {
     return new UsageError(
       `\`velt ${name} …\` picks a toolchain, which the velt launcher does (<root>/bin/velt, which the installer puts on PATH); this velt was started directly`,
@@ -207,11 +245,16 @@ function unknownCommand(name: string): UsageError {
   }
   const what = name.startsWith("-") ? "option" : "command";
   const near = closest(name, COMMAND_NAMES);
+  const tools = all == null ? [] : toolsOf(all);
+  const tool = near == null ? closest(name, tools.map((t) => t.name)) : null;
+  const of = tools.find((t) => t.name == tool)?.of.name;
   const source = [".velt", ".ts", ".tsx"].some((end) => name.endsWith(end));
   const help =
     near != null
       ? `; did you mean \`velt ${near}\`?`
-      : source ? ` (to run a file: \`velt run ${name}\`)` : "";
+      : tool != null
+        ? `; did you mean \`velt ${tool}\` (a tool of ${of ?? ""})?`
+        : source ? ` (to run a file: \`velt run ${name}\`)` : "";
   return new UsageError(
     `unknown ${what} \`${name}\`${help}\n\nRun \`velt --help\` for the list of commands.`,
   );
