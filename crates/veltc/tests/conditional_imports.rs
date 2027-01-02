@@ -111,7 +111,7 @@ fn check_checks_the_variant_of_its_target() {
 }
 
 #[test]
-fn check_rejects_a_target_it_does_not_build_for() {
+fn a_target_it_does_not_build_for_is_refused() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     package(dir);
@@ -120,6 +120,8 @@ fn check_rejects_a_target_it_does_not_build_for() {
         &["check", "--std", "--target", "riscv64gc-unknown-linux-gnu"],
         &["check", "--target", "aarch64-apple-ios"],
         &["check", "--target", "aarch64-linux-android"],
+        &["build", "--target", "aarch64-apple-ios-sim"],
+        &["build", "--target", "aarch64-linux-android"],
     ] {
         let o = velt(dir, args);
         let err = String::from_utf8_lossy(&o.stderr);
