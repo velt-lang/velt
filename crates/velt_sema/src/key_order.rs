@@ -14,7 +14,10 @@
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
 //! than [`MAX_PER_OBJECT_KEYS`] keys) keeps its declaration order. A type `JSON.parse<T>` reads
-//! is per-object too ([`PARSED`]): its objects list their keys in the order of the text.
+//! is per-object too ([`PARSED`]): its objects list their keys in the order of the text. So is, in a
+//! program that builds objects from records in generic bodies (`{} as Pick<T, K>` filled by
+//! `r[k] = o[k]`), a type whose literals agree on an order other than its declaration's: such an object
+//! lists its keys in the order they were set ([`note_filled`]).
 //!
 //! A spread literal (`{ ...a, k: v }`) adds its keys in the order of its plan ([`SPREAD_PLAN`]):
 //! each source's keys in the order its object lists them, a key written in its place, a key
@@ -263,6 +266,31 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
         a.kind == crate::hir::AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
     let c_struct = a.c_struct;
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
+}
+
+/// In a program that fills objects from records (`hir::Program::record_fills`), notes the types whose
+/// literals agree on an order other than the declaration's as per-object (module docs). Which types are
+/// filled is known only once the program is lowered. One whose literals write its keys as they are declared
+/// keeps that order: a fill that sets them in another stops the program (velt_vir any_record.rs), as an
+/// order in each of its objects would cost every such type its listing code.
+pub(crate) fn note_filled(cx: &mut crate::ctx::Ctx, instances: &[(DefId, Vec<crate::hir::TyId>)]) {
+    if !cx.objects.record_fills {
+        return;
+    }
+    let fields = |d: DefId| cx.adt(d).map_or(0, |a| a.fields.len());
+    let orders = key_orders_in(cx, &cx.key_orders, fields, |d| may_carry_order_in(cx, d));
+    let listed = orders.orders().map(|(d, _)| d);
+    let mut filled: Vec<DefId> = listed
+        .filter(|&d| !cx.declared_in_std(d) && may_carry_order_in(cx, d))
+        .filter(|&d| fields(d) <= MAX_PER_OBJECT_KEYS)
+        .collect();
+    if filled.is_empty() {
+        return;
+    }
+    let observed = crate::key_order_seen::observed(cx, instances);
+    filled.retain(|d| observed.contains(*d));
+    filled.sort_unstable();
+    (cx.key_orders).extend(filled.into_iter().map(|d| (d, OPTIONAL_WRITE.to_vec())));
 }
 
 /// The object and struct types the readers of `JSON.parse<T>` build (`readJson<T>`, the
