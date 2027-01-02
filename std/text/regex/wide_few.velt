@@ -1,4 +1,4 @@
-// velt/text (internal): the grams' scan of wide.velt (`#regex-wide`) for WebAssembly, where its loops, one
+// velt/text (internal): the grams' scan of wide.velt (on_wasm.velt) for WebAssembly, where its loops, one
 // for each size and number of tuples with letters folded or not, were 34 KB of a program. Here are
 // three: for one tuple with letters folded and not, and for up to four. They compare the first byte of each tuple and its last, and the
 // few places that have both are looked at once more where the tuples are longer. (Built without SIMD, LLVM makes each compare of

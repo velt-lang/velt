@@ -230,6 +230,7 @@ fn sema_once(
         units: scope.units,
         std_key: units_key::units_std_key(sess, scope, loaded),
         wasm32: super::wasm32(opts),
+        regex_images: sess.regex_images,
         jit: scope.jit,
         supervised: scope.jit || opts.supervised,
         std_stubs: sess.stubbed,

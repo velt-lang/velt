@@ -109,6 +109,7 @@ fn check_recovering_once(
         std_key: None,
         wasm32: super::wasm32(opts),
         library: opts.emit.library(),
+        regex_images: false,
         jit: scope.jit,
         supervised: scope.jit || opts.supervised,
         std_stubs: false,
