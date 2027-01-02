@@ -1,0 +1,45 @@
+// @jsxImportSource ./_jsx_hyphens
+
+// A prop given before a spread stays where the spread's source doesn't have it, as in `{ ...a, ...b }`.
+
+import { render } from "./_jsx_test_provider/render";
+
+type Props = { n: number; t?: string; list?: string[] };
+
+function Shown(p: Props): JSX.Element {
+  return (
+    <div>
+      {p.n}
+      {p.t ?? "none"}
+      {(p.list ?? ["no list"]).join()}
+    </div>
+  );
+}
+
+const log: string[] = [];
+
+function said<T>(name: string, v: T): T {
+  log.push(name);
+  return v;
+}
+
+async function main() {
+  const some: { t?: string; n: number } = { n: 5 };
+  const all: Partial<Props> = { n: 6, t: "six", list: ["6"] };
+  console.log(await render(<Shown t="x" {...some}></Shown>));
+  console.log(await render(<Shown t="x" list={["a", "b"]} {...some} {...all}></Shown>));
+  console.log(await render(<Shown t="x" {...some} n={3}></Shown>));
+  console.log(
+    await render(
+      <Shown t={said("t", "y")} {...said("some", some)} list={said("list", ["l"])}></Shown>,
+    ),
+  );
+  const few: Partial<Props> = { t: "few" };
+  console.log(await render(<Shown n={1} {...few}></Shown>));
+  console.log(
+    await render(<Shown t={said("t", "y")} n={said("n", 7)} {...said("few", few)}></Shown>),
+  );
+  const none: Props | undefined = log.length > 0 ? undefined : { n: 9 };
+  console.log(await render(<Shown t="x" n={2} {...none}></Shown>));
+  console.log(log.join());
+}

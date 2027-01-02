@@ -1,0 +1,6 @@
+changed hook
+changed n
+5 5
+hook q 3
+b 8 true [ 'n', 'hook' ]
+b!

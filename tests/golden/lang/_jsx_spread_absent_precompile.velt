@@ -1,0 +1,26 @@
+// @jsxImportSource ./_jsx_test_precompile
+// The elements of `jsx_spread_absent_key` of a runtime with templates, and with attributes of
+// `JSX.IntrinsicAttributes`.
+import { render } from "./_jsx_test_provider/render";
+
+interface At {
+  class: string;
+  title?: string;
+}
+
+function line(word: string, a: At, b: At): JSX.Element {
+  return (
+    <p title={word + "!"} {...a} {...b}>
+      {word}
+    </p>
+  );
+}
+
+export async function page(): Promise<void> {
+  const without: At = { class: "without" };
+  const has: At = { class: "has", title: "has one" };
+  const empty: At = { class: "empty", title: undefined };
+  console.log(await render(line("own", without, without)));
+  console.log(await render(line("own", has, without)));
+  console.log(await render(line("own", has, empty)));
+}

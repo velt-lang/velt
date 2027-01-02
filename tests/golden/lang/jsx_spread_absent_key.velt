@@ -1,0 +1,143 @@
+// check: no leaks
+// A spread in JSX copies the keys its object has, as `{ ...o }` does: an optional one it doesn't
+// have leaves the attribute given before it, one that is there and `undefined` takes it away, and
+// what is replaced is evaluated all the same (#7658). Also through a runtime that writes to an
+// output, and through one with templates.
+import { renderToStringSync } from "velt/jsx";
+import { page as written } from "./_jsx_spread_absent_out";
+import { page as template } from "./_jsx_spread_absent_precompile";
+
+interface At {
+  id: string;
+  title?: string;
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e));
+}
+
+const log: string[] = [];
+
+function say<T>(name: string, v: T): T {
+  log.push(name);
+  return v;
+}
+
+function make(n: string, title?: string): At {
+  log.push(n);
+  return title === undefined ? { id: n } : { id: n, title };
+}
+
+// Host elements.
+const without: At = { id: "without" };
+const has: At = { id: "has", title: "a title, long enough for the heap" };
+const empty: At = { id: "empty", title: undefined };
+show(<p title="t" {...without} />);
+show(<p title={"t" + log.length} {...without} />);
+show(<p {...has} {...without} />);
+show(<p title="t" {...has} />);
+show(<p title="t" {...empty} />);
+show(<p {...has} {...without} {...empty} />);
+show(<p {...empty} {...has} {...without} {...without} />);
+show(<p title="t" {...without} title="last" />);
+show(<my-tag title="t" {...without} n={1} />);
+show(
+  <p
+    title={say("t", "t, a text made here: " + log.length)}
+    {...make("a")}
+    {...make("b", "tb")}
+    {...make("c")}
+  />,
+);
+console.log(log.join());
+log.length = 0;
+show(<p title={say("t", "t")} {...make("a", "replaced")} />);
+console.log(log.join());
+log.length = 0;
+
+// One that may be missing, and one with values of several types.
+function maybe(o: At | undefined): JSX.Element {
+  return <i title="m" id="i" {...o} />;
+}
+
+show(maybe(undefined));
+show(maybe(without));
+show(maybe(has));
+
+interface Mixed {
+  hidden?: boolean;
+  tabindex?: number;
+}
+
+const mixed: Mixed[] = [
+  {},
+  { hidden: false },
+  { tabindex: undefined },
+  { tabindex: 2, hidden: true },
+];
+for (const m of mixed) {
+  show(<b hidden tabindex={1} {...m} />);
+}
+
+// Components.
+interface Props {
+  id?: string;
+  title?: string;
+  count: number;
+  any?: any;
+  onPick?: (n: number) => string;
+}
+
+function Card(p: Props): JSX.Element {
+  const keys = Object.keys(p).sort().join("+");
+  return (
+    <div title={p.title} data-any={String(p.any)} data-keys={keys}>
+      {p.id ?? ""} {p.count} {p.onPick?.(p.count) ?? ""}
+    </div>
+  );
+}
+
+interface Some {
+  title?: string;
+  count?: number;
+  any?: any;
+  onPick?: (n: number) => string;
+}
+
+const nothing: Some = {};
+const untitled: { title?: string } = {};
+const all: Some = {
+  title: "all of them, a long title",
+  count: 7,
+  any: [1],
+  onPick: (n) => `all ${n}`,
+};
+const unset: Some = { title: undefined, any: undefined, onPick: undefined };
+show(<Card id="1" title="t" count={1} any="x" onPick={(n) => `own ${n}`} {...nothing} />);
+show(<Card id="2" title="t" count={1} any="x" onPick={(n) => `own ${n}`} {...all} />);
+show(<Card id="3" title="t" count={1} any="x" onPick={(n) => `own ${n}`} {...unset} />);
+show(<Card id="4" count={2} {...all} {...nothing} />);
+show(<Card id="5" count={2} {...all} {...nothing} {...unset} />);
+show(<Card {...all} count={3} onPick={(n) => `after ${n}`} {...nothing} />);
+show(
+  <Card
+    title={say("t", "made: " + log.length)}
+    count={say("n", 4)}
+    {...say("s", untitled)}
+    id={say("id", "6")}
+  />,
+);
+console.log(log.join());
+
+// Of a generic component.
+function List<T>(p: { items: T[]; of?: T; show: (t: T) => string }): JSX.Element {
+  return <ul title={p.of === undefined ? "none" : p.show(p.of)}>{p.items.map(p.show).join()}</ul>;
+}
+
+const numbers: { of?: number } = {};
+show(<List items={[1, 2]} of={5} show={(n) => n.toFixed(1)} {...numbers} />);
+numbers.of = 6;
+show(<List items={[1, 2]} of={5} show={(n) => n.toFixed(1)} {...numbers} />);
+
+written();
+await template();
