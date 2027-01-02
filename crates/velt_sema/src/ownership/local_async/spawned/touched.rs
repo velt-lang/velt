@@ -18,6 +18,41 @@ use super::Whose;
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
+/// An element found by a name, a copy or a method, by the number `index`, if one is written there (`[?1]`):
+/// from the end (`[?-1]`), or one from that number on (`[?1+]`).
+pub(super) fn any_element(index: Option<String>) -> String {
+    format!("[?{}]", index.unwrap_or_default())
+}
+
+/// Before the fields of a change that is [`Part::added`] or [`Part::each`]. (Sorted behind the others.)
+const ADDED: &str = "~";
+
+/// Are `fields`, of what [`Touched::certain`] gives, those of such a change?
+pub(super) fn is_added(fields: &[String]) -> bool {
+    fields.first().is_some_and(|f| f == ADDED)
+}
+
+/// `fields` of such a change, as [`Touched::certain`] gives them.
+pub(super) fn as_added(mut fields: Vec<String>) -> Vec<String> {
+    fields.insert(0, ADDED.to_string());
+    fields
+}
+
+/// Is `f` an element of an array, as a field?
+pub(super) fn is_element(f: &str) -> bool {
+    f.starts_with('[')
+}
+
+/// Is `f` an element found as [`any_element`] says?
+pub(super) fn is_any(f: &str) -> bool {
+    f.starts_with("[?")
+}
+
+/// Is `f` an element whose number isn't known?
+pub(super) fn is_unnumbered(f: &str) -> bool {
+    f == ELEMENT || f == "[?]" || f.ends_with("+]")
+}
+
 /// How many there are.
 pub(super) const LENGTH: &str = "length";
 
@@ -63,7 +98,7 @@ impl Changed {
                 at = *t;
             }
             let next = match (f.as_str(), cx.ty.kind(at)) {
-                (ELEMENT, _) => element(cx, at),
+                (f, _) if is_element(f) => element(cx, at),
                 (_, TyKind::Adt(d, _)) => (cx.adt(*d))
                     .and_then(|a| a.fields.iter().find(|x| x.name == *f))
                     .map(|x| x.ty),
@@ -84,7 +119,7 @@ impl Changed {
                 at = *t;
             }
             let next = match (f.as_str(), cx.ty.kind(at).clone()) {
-                (ELEMENT, _) => element(cx, at),
+                (f, _) if is_element(f) => element(cx, at),
                 (_, TyKind::Tuple(ts)) => f.parse().ok().and_then(|i: usize| ts.get(i).copied()),
                 (_, TyKind::Adt(d, args)) => {
                     let of = cx
@@ -99,6 +134,15 @@ impl Changed {
             at = t;
         }
         Changed { fields, types }
+    }
+
+    /// The fields as they are written, with the numbers of elements, which are as any others now.
+    pub fn written(&mut self) -> Vec<String> {
+        let written = self.fields.clone();
+        for f in self.fields.iter_mut().filter(|f| is_any(f)) {
+            *f = ELEMENT.to_string();
+        }
+        written
     }
 
     /// The change of a value of type `ty` that `self`, of a value of type `of` it is, holds or is
@@ -164,9 +208,20 @@ pub(super) struct Touched {
     entries: FxHashMap<(Into, Vec<String>, Key), bool>,
     /// The values asked about in [`calls`](Self::calls), one in another.
     calling: Vec<Into>,
+    /// The changes that are only warned about count too ([`Part::each`], [`Part::added`]).
+    pub warned: bool,
+    /// Some such change was left out.
+    pub left: bool,
 }
 
 impl Touched {
+    pub fn with(warned: bool) -> Touched {
+        Touched {
+            warned,
+            ..Touched::default()
+        }
+    }
+
     pub fn flow(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Flow>> {
         if let Some(f) = self.flows.get(&d) {
             return f.clone();
@@ -181,7 +236,8 @@ impl Touched {
     }
 
     /// The parts of the value it is given that `into` is certain to change, itself or by a method it
-    /// calls on it. Not one it may set back: changed more than once, and not only added to.
+    /// calls on it. Not one it may set back: changed more than once, and not only added to. Those that
+    /// are [`Part::added`] or [`Part::each`] begin with [`ADDED`].
     pub fn certain(&mut self, cx: &Ctx, into: Into) -> Vec<Vec<String>> {
         let mut out: Vec<_> = (self.certain_or_same(cx, into).into_iter())
             .map(|(fields, _)| fields)
@@ -194,11 +250,20 @@ impl Touched {
     pub fn certain_or_same(&mut self, cx: &Ctx, into: Into) -> Vec<(Vec<String>, bool)> {
         let all = self.changes(cx, into);
         let back = |p: &Part| {
-            let same = || all.iter().filter(|x| meet(&x.fields, &p.fields));
+            // One that is found by a name or a copy puts no other back.
+            let counts = |x: &&Part| p.added || !x.added;
+            let same = || (all.iter().filter(counts)).filter(|x| meet(&x.fields, &p.fields));
             same().count() > 1 && same().any(|x| !x.adds)
         };
-        let sure = all.iter().filter(|p| p.sure && !back(p));
-        let mut out: Vec<_> = sure.map(|p| (p.fields.clone(), p.same)).collect();
+        let sure: Vec<&Part> = all.iter().filter(|p| p.sure && !back(p)).collect();
+        let warned = |p: &Part| p.each || p.added;
+        self.left |= !self.warned && sure.iter().any(|p| warned(p));
+        let sure = sure.into_iter().filter(|p| self.warned || !warned(p));
+        let fields = |p: &Part| match warned(p) {
+            true => as_added(p.fields.clone()),
+            false => p.fields.clone(),
+        };
+        let mut out: Vec<_> = sure.map(|p| (fields(p), p.same)).collect();
         out.sort();
         out.dedup();
         out

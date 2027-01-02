@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::hir::{
     AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind,
-    Stmt, StmtKind as S, TyId, TyKind,
+    Stmt, StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -45,20 +45,20 @@ const FRESH: &[&str] = &[
 /// each with its root.
 pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut Memo) -> Roots {
     let mut taint = roots.clone();
-    let mut binds = binds(cx, f);
+    let mut binds = binds(cx, f, memo.whole);
     if memo.whole {
-        // What a value is stored into by a place no local starts may be in any of the body's.
-        let mut all: Option<Vec<LocalId>> = None;
-        let stored =
-            |b: &&mut (Vec<LocalId>, Expr, Bind)| b.0.is_empty() && matches!(b.2, Bind::Held);
-        for (locals, ..) in binds.iter_mut().filter(stored) {
-            let all = all.get_or_insert_with(|| {
-                let own = |l: &LocalId| !f.params.iter().any(|p| p.local == *l);
-                let all = (0..f.body.locals.len() as u32).map(LocalId).filter(own);
-                all.filter(|l| !plain(cx, f.body.locals[l.0 as usize].ty))
-                    .collect()
-            });
-            locals.clone_from(all);
+        // What a value is stored into, or given to a function with, may be in any of the body's own new
+        // values: one has it by another name, or in a part.
+        let own = |l: &LocalId| !f.params.iter().any(|p| p.local == *l);
+        let mut all: Vec<LocalId> = (0..f.body.locals.len() as u32)
+            .map(LocalId)
+            .filter(own)
+            .collect();
+        all.retain(|l| !plain(cx, f.body.locals[l.0 as usize].ty));
+        for (locals, _, bind) in &mut binds {
+            if matches!(bind, Bind::Held | Bind::Given) {
+                locals.clone_from(&all);
+            }
         }
     }
     // The bindings each local is read by: a binding is looked at again only when a local it
@@ -97,7 +97,7 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             let direct = match bind {
                 Bind::Whole => direct,
                 Bind::Parts => direct || !memo.certain,
-                Bind::Held => false,
+                Bind::Held | Bind::Given => false,
             };
             for &x in locals {
                 let t = f.body.locals[x.0 as usize].ty;
@@ -116,9 +116,9 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
 
 /// The bindings of `f`'s locals, each with what it is made from; of none where a value is stored into what
 /// no local starts.
-pub(super) fn binds(cx: &Ctx, f: &FnDef) -> Vec<(Vec<LocalId>, Expr, Bind)> {
+pub(super) fn binds(cx: &Ctx, f: &FnDef, given: bool) -> Vec<(Vec<LocalId>, Expr, Bind)> {
     let mut binds = vec![];
-    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
+    walk::block(&f.body.block, &mut Binds(&mut binds, cx, given));
     binds
 }
 
@@ -207,11 +207,19 @@ pub(super) enum Bind {
     /// `box.f = x`, `a[i] = x`), as an array spread's desugaring pushes each element. The local
     /// is a new value that may hold what the value reaches.
     Held,
+    /// The value is given to a function of the program's with others, or captured with them: it may be stored
+    /// in one ([`Memo::whole`]).
+    Given,
 }
 
 /// Locals bound from an expression: `let`, a pattern, a `for…of` binding (from what it walks),
 /// a `match` arm, an assignment to the whole local, and a container a value is stored in.
-struct Binds<'a, 'c>(&'a mut Vec<(Vec<LocalId>, Expr, Bind)>, &'a Ctx<'c>);
+struct Binds<'a, 'c>(
+    &'a mut Vec<(Vec<LocalId>, Expr, Bind)>,
+    &'a Ctx<'c>,
+    /// [`Bind::Given`] too.
+    bool,
+);
 
 /// Does a call of `callee` store its other arguments in its first: a library's method, an array's
 /// `push`?
@@ -266,6 +274,22 @@ impl Visit for Binds<'_, '_> {
                 let of: Vec<LocalId> = base_local(&args[0]).into_iter().collect();
                 for a in &args[1..] {
                     self.0.push((of.clone(), a.clone(), Bind::Held));
+                }
+            }
+            E::Call { args, .. } | E::New { args, .. } if self.2 && args.len() > 1 => {
+                for a in args {
+                    self.0.push((vec![], a.clone(), Bind::Given));
+                }
+            }
+            E::Closure(k) if self.2 => {
+                let of = match &self.1.defs[k.0 as usize] {
+                    Some(Def::Fn(f)) if f.captures.len() > 1 => f.captures.iter(),
+                    _ => [].iter(),
+                };
+                for c in of {
+                    let mut x = e.clone();
+                    x.kind = E::Local(c.outer, UseMode::Borrow);
+                    self.0.push((vec![], x, Bind::Given));
                 }
             }
             E::Match { scrutinee, arms } => {

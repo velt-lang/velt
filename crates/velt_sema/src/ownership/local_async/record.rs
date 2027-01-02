@@ -247,7 +247,7 @@ pub(crate) fn closure_changes_of(cx: &Ctx, of: &[DefId]) -> Option<Vec<(DefId, C
             &cx.defs[c.0 as usize],
             cx.try_fn(c),
         ) {
-            if !known_more(cx, c, f, &info.mutated_captures).is_empty() {
+            if !known_more(cx, c, f, &info.mutated_captures, true).is_empty() {
                 return None;
             }
         }
@@ -256,8 +256,8 @@ pub(crate) fn closure_changes_of(cx: &Ctx, of: &[DefId]) -> Option<Vec<(DefId, C
         };
         let mut own = info.mutated_captures.clone();
         if let (true, Some(Def::Fn(f))) = (alone, &cx.defs[c.0 as usize]) {
-            let more = known_more(cx, c, f, &own);
-            own.extend(more.into_iter().map(|(_, name)| (name, f.span)));
+            let more = known_more(cx, c, f, &own, false);
+            own.extend(more.into_iter().map(|(_, name, _)| (name, f.span)));
         }
         out.push((c, (alone, own)));
     }
@@ -285,8 +285,8 @@ fn add_object_changes(cx: &mut Ctx) {
         };
         if *alone {
             let span = f.span;
-            for (l, name) in known_more(cx, c, f, own) {
-                if !crossed.contains(&c) || changes_capture(cx, c, l, &mut ask) {
+            for (l, name, known) in known_more(cx, c, f, own, crossed.contains(&c)) {
+                if !crossed.contains(&c) || changes_capture(cx, c, (l, known), &mut ask) {
                     own.push((name, span));
                 }
             }
@@ -309,8 +309,14 @@ struct Crossed {
 }
 
 /// Does closure `c` change what its capture `l` is? Where that isn't known, as it is changed by a name that is
-/// given another value too, no: the program runs, with a warning at the change.
-fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>) -> bool {
+/// given another value too, no: the program runs, with a warning at the change. So it does where the capture
+/// isn't `known` as one it may change.
+fn changes_capture(
+    cx: &mut Ctx,
+    c: DefId,
+    (l, known): (LocalId, bool),
+    ask: &mut Option<Crossed>,
+) -> bool {
     let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
         return false;
     };
@@ -334,7 +340,7 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     let Some((_, span, _, via, _)) = ask.whole.change(cx, &f, &roots, named) else {
         return false;
     };
-    if ask.certain.changes(cx, &f, &roots, named) {
+    if known && ask.certain.changes(cx, &f, &roots, named) {
         return true;
     }
     // (`spawn(f())` runs a plain `f` here, which gives the promise of an async one: nothing it has crosses.)
@@ -368,20 +374,26 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     false
 }
 
-/// The objects closure `c` of the program captured that it changes ([`add_object_changes`]), but those of `own`.
+/// The captures closure `c` of the program is asked about ([`add_object_changes`]), but those of `own`, and whether
+/// each is known as an object it changes: the known ones, and of one that `crosses` all. (Of an async one,
+/// which `spawn` is given itself, `super::spawned` says what is lost; and a plain `f` that gives a promise
+/// runs here in `spawn(f())`.)
 fn known_more(
     cx: &Ctx,
     c: DefId,
     f: &FnDef,
     own: &[(String, velt_common::Span)],
-) -> Vec<(LocalId, String)> {
+    crosses: bool,
+) -> Vec<(LocalId, String, bool)> {
     let Some(info) = cx.try_fn(c).filter(|_| !in_library(cx, c)) else {
         return vec![];
     };
+    let all = crosses && !info.is_async && cx.ty.promise_payload(info.ret).is_none();
     (f.captures.iter().enumerate().take(64))
-        .filter(|(i, _)| info.known_captures & (1 << i) != 0)
-        .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
-        .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
+        .map(|(i, k)| (k.inner, info.known_captures & (1 << i) != 0))
+        .filter(|(_, known)| *known || all)
+        .map(|(l, known)| (l, f.body.locals[l.0 as usize].name.clone(), known))
+        .filter(|(_, name, _)| own.iter().all(|(n, _)| n != name))
         .collect()
 }
 

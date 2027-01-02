@@ -1,0 +1,64 @@
+// What is refused where a task changes the program's value directly stays refused where it also changes an
+// element by a name or through a copy: that is no value put back. Alone, a change by a name or a copy is a
+// warning (lang/spawn_changes_copied_elements). So does it where the program reads the value by a name, and
+// where it sets another element through a method.
+class Row {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+class Table {
+  rows = [new Row(1), new Row(2)];
+  direct(): void {
+    this.rows[0].v = 5;
+  }
+  emptied(): void {
+    const rows = this.rows.slice();
+    this.rows = [];
+    rows[0].v = 9;
+  }
+  shifted(): void {
+    const rows = this.rows.slice();
+    this.rows.shift();
+    rows[0].v = 9;
+  }
+  pushed(): void {
+    this.rows.push(new Row(5));
+    for (const r of this.rows.slice()) {
+      r.v = 9;
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const emptied = new Table();
+  await spawn(async () => {
+    emptied.emptied();
+  });
+  console.log(JSON.stringify(emptied.rows));
+  const shifted = new Table();
+  await spawn(async () => {
+    shifted.shifted();
+  });
+  console.log(JSON.stringify(shifted.rows));
+  const pushed = new Table();
+  await spawn(async () => {
+    pushed.pushed();
+  });
+  console.log(JSON.stringify(pushed.rows));
+  const named = new Table();
+  await spawn(async () => {
+    named.direct();
+  });
+  const first = named.rows[0];
+  console.log(first.v);
+  const other = new Table();
+  await spawn(async () => {
+    other.direct();
+  });
+  other.rows.find((r) => r.v === 2)!.v = 4;
+  console.log(other.rows[0].v);
+}
+
+main();

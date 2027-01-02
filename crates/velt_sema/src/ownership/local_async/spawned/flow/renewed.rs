@@ -77,6 +77,11 @@ impl Flow {
     /// Local `l` is declared at node `at` as the part `of` a value.
     pub(super) fn names(&mut self, l: LocalId, of: (Whose, Vec<String>), at: Option<Node>) {
         self.parts.insert(l, of);
+        self.named_at(l, at);
+    }
+
+    /// Local `l` is given the name of a part at node `at`.
+    pub(super) fn named_at(&mut self, l: LocalId, at: Option<Node>) {
         self.renewed.named.extend(at.map(|n| (l, n)));
     }
 
@@ -142,7 +147,7 @@ impl Flow {
                 let whole = given.all(|x| self.renewed.whole.contains(&x.1));
                 return Some((l, fields, whole));
             }
-            let (Whose::Local(of), before) = self.parts.get(&l)? else {
+            let (Whose::Local(of), before) = self.named_as(l)? else {
                 return None;
             };
             at = (self.renewed.named.iter()).rfind(|x| x.0 == l)?.1;

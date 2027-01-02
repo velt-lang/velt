@@ -11,14 +11,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId};
 
 use super::super::change_messages::field_name;
 use super::keys::{Entries, Key};
-use super::touched::{Into, Touch, ELEMENT};
-use super::{unshared, Whose};
+use super::touched::{is_element, Into, Touch, ELEMENT};
+use super::Whose;
 
 mod build;
+mod found;
 mod later;
 mod renewed;
 mod replaced;
@@ -73,6 +74,12 @@ pub(super) struct Part {
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// It gives it that (`r.n = r.n`).
+    itself: bool,
+    /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one.
+    pub each: bool,
+    /// It is one of [`found::Found`]: a warning, as `each` is.
+    pub added: bool,
     /// How many steps into the value it is made: to one of its own fields or elements, one.
     levels: usize,
     /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
@@ -96,6 +103,8 @@ pub(super) struct Spawned<'a> {
     pub whole: bool,
     /// The change is made before the call returns; else by the time the task was awaited.
     pub early: bool,
+    /// Of a change that is [`Part::added`]: the fields as they are written, with the numbers of elements.
+    pub written: Option<&'a [String]>,
 }
 
 /// Asks what a function does with fields of a value it is given.
@@ -166,6 +175,8 @@ pub(super) struct Flow {
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// Which of those may be new values by then.
     renewed: renewed::Renewed,
+    /// What this check alone follows.
+    found: found::Found,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -203,12 +214,26 @@ impl Flow {
         let c = self.calls.get(&s.at)?;
         let fields = s.fields;
         let mut reads = vec![];
-        for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
+        let also = self.found.reads_for(v, s.written.is_some());
+        let all = self.reads.get(&v).into_iter().flatten().chain(also);
+        for r in all.filter(|r| r.meets(fields)) {
+            if (s.written).is_some_and(|w| self.found.is_other(r, w) || self.makes_copy(r)) {
+                continue;
+            }
             if r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
         }
-        let written = self.written(v, fields, ask);
+        for (r, path) in s.written.iter().flat_map(|_| self.reads_of_copies(v)) {
+            let other = s.written.is_some_and(|w| found::are_apart(&path, w));
+            if r.meets(fields) && !other && r.touch(fields, ask).reads {
+                reads.push(r.at);
+            }
+        }
+        let mut written = self.written(v, fields, ask);
+        if s.written.is_some() {
+            written.extend(self.found.sets(v, fields));
+        }
         let r = self.first_certain(c, &reads, |_| written.clone(), s)?;
         Some(match c.before < r && r < c.at {
             true => Read::Again,
@@ -221,40 +246,52 @@ impl Flow {
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
         let mut found: Vec<Part> = vec![];
-        for (w, a, adds) in &self.stores {
-            if let Some(fields) = self.from(v, *w, &a.fields) {
-                let levels = a.fields.len() + usize::from(a.method);
-                let of = self.newness(*w, a.at, levels);
-                found.push(Part {
-                    fields,
-                    sure: self.runs(a.at) && of != New::Itself,
-                    adds: *adds,
-                    same: self.same.contains(&a.span),
-                    levels,
-                    held: of == New::Holder,
-                });
-            }
+        let stores = self.stores.iter().map(|x| (x, false));
+        for ((w, a, adds), also) in stores.chain(self.found.stores.iter().map(|x| (x, true))) {
+            let levels = a.fields.len() + usize::from(a.method);
+            let Some((fields, added)) = self.fields_from(v, (*w, a), also, levels) else {
+                continue;
+            };
+            let of = self.newness(*w, a.at, levels);
+            let itself = self.found.itself.contains(&a.span);
+            found.push(Part {
+                fields,
+                sure: self.runs(a.at) && of != New::Itself && !(added && itself),
+                adds: *adds,
+                same: self.same.contains(&a.span),
+                itself,
+                each: added && self.may_miss(*w, a.span),
+                added,
+                levels,
+                held: of == New::Holder,
+            });
         }
-        for (w, list) in &self.reads {
+        let reads = self.reads.iter().map(|x| (x, false));
+        for ((w, list), also) in reads.chain(self.found.reads.iter().map(|x| (x, true))) {
             for a in list {
-                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
-                    continue;
-                };
+                let Some(into) = a.into else { continue };
+                let p = self.fields_from(v, (*w, a), also, a.fields.len() + 1);
+                let Some((p, added)) = p else { continue };
                 // Of a function that isn't a method, only that it may.
-                let sure = a.method && self.runs(a.at);
+                let each = self.found.each.contains(&a.at) && self.named_once(*w);
+                let sure = (a.method || each) && self.runs(a.at);
                 let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
                     let of = self.newness(*w, a.at, levels);
                     let held = x.held || of == New::Holder;
+                    let changes = x.sure && !(x.itself && (each || added));
                     // What a new value holds may be new too: a program that runs such a method by an
                     // unnamed call isn't refused for what may be right.
-                    let sure = sure && x.sure && of != New::Itself && !(unnamed && x.held);
+                    let sure = sure && changes && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
                         sure,
                         adds: x.adds,
                         same: x.same,
+                        itself: x.itself,
+                        each: x.each || each || added && self.may_miss(*w, a.span),
+                        added: x.added || added,
                         levels,
                         held,
                     });
@@ -573,7 +610,20 @@ impl Access {
 
 /// Is one of the parts `a` and `b` of a value the other, or in it?
 pub(super) fn meet(a: &[String], b: &[String]) -> bool {
-    a.iter().zip(b).all(|(x, y)| x == y)
+    let same = |(x, y): (&String, &String)| x == y || is_element(x) && is_element(y);
+    a.iter().zip(b).all(same)
+}
+
+/// `e` without the share made of it.
+pub(super) fn unshared(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => unshared(&args[0]),
+        E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
+        _ => e,
+    }
 }
 
 /// The value place `e` is, or is a part of, and the fields on the way, [`ELEMENT`] for an element.
