@@ -6,7 +6,9 @@
 //! the references of its fields, which nothing counted. So where code of a `read` callback makes an
 //! object of such a class, and one may hold a counted object of the lock's value, no object joins a
 //! tracked set during that `read`, as during a `write` (std's `cycleLocked`,
-//! docs/internals/design/cycles.md). Every other `read` is as in a program without the collector.
+//! docs/internals/design/cycles.md). Nor does the cell of a variable that closures a reader makes
+//! share, which is tracked where they close a ring: an environment holds what the closure captured of
+//! the store uncounted too. Every other `read` is as in a program without the collector.
 
 use rustc_hash::FxHashSet;
 
@@ -18,8 +20,8 @@ use crate::lower::{record, Cx, FnLower, LkMode};
 use crate::vir::Callee;
 
 impl FnLower<'_, '_> {
-    /// Record that this function's code makes an object of class `ty`, when it may run in read
-    /// mode.
+    /// Record that this function's code makes an object of class `ty`, or the cell of a captured
+    /// variable of type `ty`, when it may run in read mode.
     pub(in crate::lower) fn note_made_in_read(&mut self, ty: TyId) {
         let made = match self.mode {
             _ if self.dead() => return,
@@ -75,11 +77,13 @@ impl Cx<'_> {
         if self.facts.read_asks.get() {
             made.extend(self.facts.made_asked.iter().copied());
         }
+        // A cell is tracked for a ring of closures, whose environments may hold what any closure captured.
+        let cell = made.iter().any(|t| cycles.cells.contains(t));
         made.retain(|&t| {
             let tracked = self.root_in(t, &cycles.walked).is_some() || cycles.objects.contains(&t);
             tracked && !self.lock_counted(t)
         });
-        if made.is_empty() {
+        if made.is_empty() && !cell {
             return vec![];
         }
         let mark = self.unreduced.len();
@@ -88,6 +92,9 @@ impl Cx<'_> {
         let mut held: Vec<usize> = (made.iter())
             .filter_map(|&t| g.index.get(&Node::Ty(t)).copied())
             .collect();
+        if cell {
+            held.extend((0..g.nodes.len()).filter(|&n| matches!(g.nodes[n], Node::Closures(_))));
+        }
         let mut seen: FxHashSet<usize> = held.iter().copied().collect();
         while let Some(n) = held.pop() {
             held.extend(edges[n].iter().copied().filter(|&m| seen.insert(m)));
