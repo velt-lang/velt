@@ -11,7 +11,7 @@ mod test_dir;
 use std::path::Path;
 
 /// How the task that waits takes the promise out of `held`, and what that is.
-const WAYS: [(&str, &str, &str, &str); 8] = [
+const WAYS: [(&str, &str, &str, &str); 10] = [
     (
         "pop",
         "const held: Promise<number>[] = [];",
@@ -60,6 +60,18 @@ const WAYS: [(&str, &str, &str, &str); 8] = [
         "held.push(soon());",
         "(held.pop() as Promise<number> | undefined)",
     ),
+    (
+        "a record, which shares it",
+        "const held: Record<string, Promise<number>> = {};",
+        "held[\"a\"] = soon();",
+        "held[\"a\"]",
+    ),
+    (
+        "a list that has it twice",
+        "const held: Promise<number>[] = [];",
+        "const p = soon(); held.push(p, p);",
+        "held.pop()",
+    ),
 ];
 
 fn program(state: &str, leave: &str, take: &str) -> String {
@@ -103,6 +115,19 @@ fn run(dir: &Path, hooks: &str) -> (String, Option<i32>) {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
     (text, out.status.code())
+}
+
+/// A shared promise nobody takes in that turn is still reported, and so is one taken a turn later.
+#[test]
+fn a_rejection_left_in_module_state_is_reported() {
+    for take in ["sleep(20)", "sleep(20).then(() => held[\"a\"])"] {
+        let dir = test_dir::TestDir::new();
+        let state = "const held: Record<string, Promise<number>> = {};";
+        let source = program(state, "held[\"a\"] = soon();", "undefined")
+            .replace("  await t;\n", &format!("  await t;\n  await {take};\n"));
+        std::fs::write(dir.path().join("main.velt"), source).unwrap();
+        assert_eq!(run(dir.path(), "0"), (String::new(), Some(1)), "{take}");
+    }
 }
 
 #[test]

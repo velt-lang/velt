@@ -10,11 +10,18 @@
 //
 // The watch holds a role of the hub, so the hub is there at the checkpoint (`checked`), which
 // gives the role back.
+//
+// Where the task reached module state, a holder may be there for another task to claim in this
+// turn, so the turn's end decides in place of the checkpoint, as for a promise one place holds
+// (sched_node_report.velt `inState`): the watch goes on, on the executor's list (`waits`,
+// `decided`).
 
-import { inline, noInline } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
+import * as hr from "./sched_node_handed";
 import * as rp from "./sched_node_report";
+import * as al from "./sched_share_alias";
 import * as sh from "./sched_share";
 import * as sd from "./sched_share_drop";
 import * as t from "./sched_task";
@@ -74,9 +81,42 @@ export function checked(n: usize): void {
   m.and32(n + nd.N_FLAGS, ~HUB_WATCHED);
   const h = m.ld(n + sh.N_HUB);
   if ((m.load32(h + sh.H_FLAGS) & sh.CLAIMED) === 0) {
+    if (!al.handledElsewhere(n)) {
+      // One that waits for the turn's end came first, and is the one reported, as in Node.
+      hr.uncaughtFirst();
+    }
     rp.reportShared(n);
   }
   sd.release(h, 0);
+}
+
+/**
+ * Is watched node `n` of task `task`, at its checkpoint, the turn's end to decide (the module's
+ * comment)? The task uses module state, so it and each that reaches a holder there run under the
+ * module lock, and the decision too.
+ */
+@inline("always")
+export function waits(n: usize, task: usize): bool {
+  return stdUsed("handedRejections") && t.has(task, t.TOUCHED) && !claimedSince(n);
+}
+
+/** Did someone handle watched node `n`'s rejection: a holder, or one of the promise it stands for? */
+export function handled(n: usize): bool {
+  return claimedSince(n) || al.handledElsewhere(n);
+}
+
+/**
+ * The turn's end decides watched node `n` (sched_node_handed.velt `decide`, under the module
+ * lock): as its checkpoint does (`checked`), and a holder's claim after a report comes too late.
+ */
+@noInline
+export function decided(n: usize): void {
+  m.and32(n + nd.N_FLAGS, ~HUB_WATCHED);
+  if (!handled(n)) {
+    al.reported(n);
+    rp.reportShared(n);
+  }
+  sd.giveUp(m.ld(n + sh.N_HUB), 0);
 }
 
 /**
