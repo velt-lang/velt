@@ -5,6 +5,7 @@ use velt_common::Span;
 
 use crate::hir::{DefId, LocalId};
 
+use super::super::keys::{Entries, Key};
 use super::super::touched::{Into, ELEMENT};
 use super::super::Whose;
 use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
@@ -17,6 +18,8 @@ pub(in super::super) struct Later {
     pub method: bool,
     /// Of one by a method: it changes how many elements the array has.
     pub length: bool,
+    /// Of one by a method: what it may do to a `Map` or a `Set`. Whether a copy differs isn't known.
+    pub entries: Option<(Entries, Key)>,
     /// It only adds to what is there.
     adds: bool,
     /// It may give the part the value it has.
@@ -40,6 +43,7 @@ impl Flow {
                     fields,
                     method,
                     length: self.lengths.contains(&span),
+                    entries: self.entries.get(&span).cloned(),
                     adds: *adds,
                     same: self.same.contains(&span),
                     span,
@@ -57,6 +61,7 @@ impl Flow {
                         fields: p.iter().cloned().chain(more).collect(),
                         method: false,
                         length: false,
+                        entries: None,
                         adds: false,
                         same,
                         span: a.span,
@@ -85,7 +90,8 @@ impl Flow {
             .collect();
         let seen = self.reached(call.at, &[]);
         let same = || (all.iter()).filter(|x| seen[x.at] && meet(&x.fields, &c.fields));
-        let back = same().count() > 1 && same().any(|x| !x.adds);
+        let adds = |x: &Later| x.adds || matches!(x.entries, Some((Entries::Given, _)));
+        let back = same().count() > 1 && same().any(|x| !adds(x));
         seen[c.at] && !back && self.certain(call.at, c.at, &written, &[])
     }
 
@@ -123,6 +129,7 @@ impl Flow {
             fields: vec![],
             method: false,
             length: false,
+            entries: None,
             adds: false,
             same: false,
             span: w.span,
@@ -193,6 +200,47 @@ impl Flow {
     pub fn reads_late(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
         let soon = self.soon();
         self.reads_in(v, fields, ask, |f, r| !soon[r] && f.runs(r))
+    }
+
+    /// Is what the `Map` or `Set` at `path` of the parameter or capture `v` has certain to be read (`late`: once
+    /// the body has waited for something), and never changed by the body: all of it, or the entry `of`? By
+    /// another name of it too, which a `for...of` gives it. `ask`: by a function it is given to.
+    pub fn reads_entries(
+        &self,
+        v: Whose,
+        (path, of): (&[String], &Key),
+        late: bool,
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        let at = |w: Whose, a: &Access| self.from(v, w, &a.fields);
+        let mut own = self.stores.iter();
+        let changed = own.any(|(w, a, _)| {
+            self.entries.contains_key(&a.span) && at(*w, a).is_some_and(|p| p == path)
+        });
+        let mut given = self.writes.get(&v).into_iter().flatten();
+        if changed || given.any(|(w, declared)| !declared && w.sets(path)) {
+            return false;
+        }
+        let soon = match late {
+            true => self.soon(),
+            false => vec![],
+        };
+        let there = |n: Node| !soon.get(n).copied().unwrap_or(false) && self.runs(n);
+        let reads = (self.reads.iter()).flat_map(|(w, list)| list.iter().map(move |a| (*w, a)));
+        let walked = self.walked.iter().map(|(w, a)| (*w, a));
+        for (w, a) in reads.chain(walked) {
+            let Some(p) = at(w, a).filter(|p| meet(p, path)) else {
+                continue;
+            };
+            let read = match a.into {
+                Some(i) => p.len() <= path.len() && ask(i, &path[p.len()..]),
+                None => self.asked.get(&a.span).is_none_or(|k| of.is(k)),
+            };
+            if read && there(a.at) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Is `fields` of `v` asked in the condition of a loop that waits in each turn
