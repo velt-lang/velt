@@ -235,11 +235,31 @@ get their new lines (below), and no body is checked again. A reload checks again
 since the running version (`located_since`): a body edited and then undone is the kept check's
 text again, but the running version has the edit. `velt dev -v` reports what a save changed.
 
+*A definition more.* A function, a constant, an interface or a type alias that a file has more than before,
+wherever it is written (`edits/more.rs`), is an edited one too: the kept context, which never had it, collects it
+after the declarations it has (`kept_more.rs`, `collect::collect_more`), so no item and no definition gets
+another number, and its code is checked with the edited ones. The kept check stays the one without it, so each
+later save makes it again from its text, and one that changes its type or name, or takes it out, is no other
+edit than one of a body. Lowering lowers it with its file: only code that was edited can name it. A constant that is
+kept in the module state (a component, an array) gets its slot where a cold check has it, by its place in the text;
+that moves the slots after it, so the program is lowered whole, and it starts again, as with any slot more. The
+cold front end takes:
+
+- one whose name the file uses already or that means something there (a global, a type, a tag, a name it exports),
+  since code that isn't checked again would mean the new one;
+- an exported one in a module that is imported or exported whole (`import * as`, `export *`);
+- `main`, a default export, a `let`, a class, an enum, and any in a file with top-level statements;
+- one that is larger than the room before the next definition, and one that is taken out of the kept check;
+- in a program that views objects as other types, an interface, a type alias and a constant that a call makes
+  (`component<Props>(…)`): the program's facts tell of its views as one, so the check would be refused after
+  all its work (`More::adds_views`).
+
 *Room for edits.* The kept code names places by their byte offsets, so an edit must leave every
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like, and after an import's names), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
+is a literal or the like, and after an import's names), and 2,048 before each top-level definition and at the end of the file, for a comment or a
+definition there. The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
 blanks shrink or grow by the edit's change in length, those before a definition by that of the comments above it, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
@@ -248,7 +268,8 @@ tables and diagnostics show the text as written. Lines are resolved from the new
 edited file's functions are lowered again, so those after the edit get the lines they have now, and
 so are the functions of other files whose code has places of the edited one (a constant evaluated
 where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
-left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
+left out when definitions are compared. Each place with room is told from the others by the name of its definition, and a definition more takes its
+place from the room before the next one. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
 Each line of code in a body has 32 blanks before it as well (`velt_syntax::bodies::starts`), so an edit moves
