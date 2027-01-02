@@ -14,7 +14,6 @@ use velt_common::Span;
 
 use super::flows::call_flows;
 use super::handles::is_handle;
-use super::later::Stored;
 use super::links::{link_of, Link};
 use super::read_parts::read_part;
 use super::regions::{crosses, holds_shared, Regions, IN, MIXED, OUT};
@@ -52,6 +51,7 @@ pub(super) fn visit(
         s,
         def,
         rewrite,
+        into_given: false,
         unfixable: vec![],
         inward: vec![],
         stored_fns: vec![],
@@ -108,6 +108,8 @@ struct Stores<'a, 'r, 's, 'm> {
     s: &'s Summaries,
     def: DefId,
     rewrite: bool,
+    /// The store at hand goes into an object that a call made and gave back.
+    into_given: bool,
     unfixable: Vec<Unfixable>,
     /// Captured variables (in the function making the callback) stored into the value, with
     /// where, and whether as themselves (a resource without `clone()`) rather than as copies.
@@ -151,7 +153,10 @@ impl Stores<'_, '_, '_, '_> {
             self.note_made(value, dest, false);
             self.note_order(root, value, (dest, b), true);
         }
-        let goes_out = !rebind && self.given_goes_out(place, true, (dest, b));
+        let goes_out = !rebind
+            && (self.given_goes_out(place, true, (dest, b))
+                || self.left_comes_in(place, true, value, (dest, b)));
+        self.into_given = self.is_given_back(place);
         if !goes_out && (rebind || own || dest == 0 || !crosses(dest, b)) {
             if !rebind {
                 self.goes_in(place, true, value, dest);
@@ -192,6 +197,13 @@ impl Stores<'_, '_, '_, '_> {
         }
     }
 
+    fn callee_name(&self, callee: &Callee) -> Option<String> {
+        match callee {
+            Callee::Def(g, _) => crate::ownership::locked::short_name(self.cx, *g),
+            _ => None,
+        }
+    }
+
     /// A call: the arguments it may store into other arguments, or into the function value
     /// it calls (`super::summary::call_flows`).
     fn call(&mut self, span: Span, callee: &Callee, args: &mut [Expr]) {
@@ -228,10 +240,7 @@ impl Stores<'_, '_, '_, '_> {
             .then(|| self.puts_on_both(callee, span, args, &bits))
             .flatten()
         {
-            let name = match callee {
-                Callee::Def(g, _) => crate::ownership::locked::short_name(self.cx, *g),
-                _ => None,
-            };
+            let name = self.callee_name(callee);
             self.r.both.push((span, name, args[n].span, sure));
         }
         let mut done = FxHashSet::default();
@@ -302,8 +311,26 @@ impl Stores<'_, '_, '_, '_> {
                 _ => false,
             };
             let own_new = own && b.is_some_and(|b| self.r.is_own_new(self.def, &args[b]));
-            let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, (dest, bits[a])));
-            let cross = goes_out || !own_new && crosses(dest, bits[a]);
+            let sides = (dest, bits[a]);
+            let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, sides));
+            let comes_in = b.is_some_and(|b| self.left_comes_in(&args[b], own, &args[a], sides));
+            let across = !own_new && crosses(dest, bits[a]);
+            // What only holds new objects of both sides, or puts only what it makes there, is changed by the call and
+            // can't be passed as a copy: its parts are copied where they go into the value.
+            let stays = (!across || b.is_some_and(|b| self.s.only_made(callee, span, (a, b))))
+                && (across || goes_out || comes_in)
+                && is_place(&args[a])
+                && outer_mode(&args[a]) == Some(UseMode::BorrowMut);
+            if stays && self.rewrite && comes_in && done.insert(a) {
+                let name = self.callee_name(callee);
+                self.r.both.push((span, name, args[a].span, false));
+            }
+            if stays && !self.rewrite && dest & OUT != 0 {
+                let value = args[a].clone();
+                self.leaves(&value, span);
+            }
+            let cross = !stays && (goes_out || comes_in || across);
+            self.into_given = b.is_some_and(|b| self.is_given_back(&args[b]));
             if let (false, Some(b)) = (cross, b) {
                 let (place, value) = (args[b].clone(), args[a].clone());
                 self.goes_in(&place, own, &value, dest);
@@ -432,43 +459,6 @@ impl Stores<'_, '_, '_, '_> {
             wrap(e, Intrinsic::Transfer);
         }
         Ok(())
-    }
-
-    /// An outside variable the callback captured, stored into the value as a copy (or, `itself`,
-    /// as the same object): a later use of the variable would not see the value's copy, or
-    /// would share it with other threads (reported by `super::later`).
-    fn note_inward(&mut self, e: &Expr, dest: u8, itself: bool) {
-        if dest & IN == 0 {
-            return;
-        }
-        // An explicit `.clone()` is a fresh object: nothing to report. A variable stored into
-        // an optional or wider place (`v.r = r`, `r: R` into `R | null`) is still the variable.
-        let mut x = unshared(e);
-        while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
-            x = unshared(inner);
-        }
-        // A struct of plain fields (a handle) behaves the same as its copy here, and so does
-        // one that also holds `shared` values: its copy reaches the same shared objects.
-        // A record with named members is a brand of its record.
-        let ty = self.cx.brand_base(x.ty).unwrap_or(x.ty);
-        let identity = self.cx.class_of(ty).is_some()
-            || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
-            || (holds_shared(self.cx, ty) && !is_handle(self.cx, self.s, ty, 0));
-        let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
-        if let (Some(outer), true) = (outer, identity) {
-            match dest & MIXED != 0 && !itself {
-                true => self.r.mixed.push((outer, e.span, Stored::Perhaps)),
-                false => self.inward.push((outer, e.span, itself)),
-            }
-        } else if let (false, true, true) = (itself, identity, !matches!(x.kind, E::Local(..))) {
-            let (vars, how) = self.r.handed_back(self.cx, self.def, x);
-            let how = match dest & MIXED != 0 {
-                true => Stored::Perhaps,
-                false => how,
-            };
-            let vars = vars.into_iter().map(|l| (l, e.span, how));
-            self.r.mixed.extend(vars);
-        }
     }
 
     /// A call argument crossing the boundary: an owned one is transferred, a borrowed place
@@ -677,6 +667,11 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                 let to = self.sources(x);
                 self.r.relate(self.def, *local, link, self.def, &to);
                 self.relate_made((self.def, *local), Link::Part, x);
+                let (s, r, cx, d) = (self.s, &*self.r, &mut *self.cx, self.def);
+                if s.gives_made(x, |a| r.mentions(cx, d, a)) {
+                    let k = self.r.key((self.def, *local));
+                    self.r.given_back.insert(k);
+                }
                 let b = self.mentions(init);
                 self.r.add(self.def, *local, b);
             }
@@ -760,7 +755,7 @@ pub(super) fn wrap(e: &mut Expr, op: Intrinsic) {
 
 /// The closure literals `e` is or builds (an argument of a `new`, a field of an object literal,
 /// an element of an array or a tuple).
-fn stored_closures(e: &Expr, out: &mut Vec<DefId>) {
+pub(super) fn stored_closures(e: &Expr, out: &mut Vec<DefId>) {
     match &e.kind {
         E::Closure(n) => out.push(*n),
         E::New { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) => {

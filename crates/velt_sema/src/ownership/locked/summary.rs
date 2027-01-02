@@ -80,6 +80,11 @@ pub(super) struct Summaries {
     pub(super) dispatch: Dispatch,
     /// The functions summarized when restricted (`compute`'s `asked` and their callees).
     wanted: Option<FxHashSet<DefId>>,
+    /// The summaries without what comes only of results that were also stored into an argument (`super::made`), of
+    /// the functions where they differ.
+    pub(super) firm: Sums,
+    /// The summaries that are being computed are those.
+    pub(super) in_firm: bool,
 }
 
 impl Summaries {
@@ -134,7 +139,10 @@ impl Summaries {
             assigned: crate::assigned_fields::assigned_objects(cx),
             dispatch,
             wanted,
+            firm: Sums::default(),
+            in_firm: false,
         };
+        let mut handing: FxHashSet<DefId> = FxHashSet::default();
         // A body's summary depends only on the summaries of the functions it calls by name
         // (`Walk::callees`). A pass summarizes a function again only when one of those changed
         // after its last summary (otherwise the result is the one it already has), so each pass
@@ -174,24 +182,13 @@ impl Summaries {
                         continue;
                     }
                 }
-                let i = d.0 as usize;
-                let std = (cx.try_fn(d)).is_some_and(|f| cx.scopes[f.module].is_std);
-                let (mut new, cs) = if cx.is_frozen(d) {
-                    let Some(Def::Fn(f)) = cx.defs.get(i).and_then(|x| x.as_ref()) else {
-                        continue;
-                    };
-                    run += 1;
-                    summarize(&mut learned, &s, (d, std), f)
-                } else {
-                    let Some(f) = cx.defs.lend(d) else {
-                        continue;
-                    };
-                    run += 1;
-                    let facts = &mut learned;
-                    let r = summarize(&mut Remembered { cx, facts }, &s, (d, std), &f);
-                    cx.defs.give(d, f);
-                    r
+                let Some((mut new, cs, hands)) = s.one(cx, &mut learned, d) else {
+                    continue;
                 };
+                run += 1;
+                if hands {
+                    handing.insert(d);
+                }
                 last_run.insert(d, run);
                 callees.insert(d, cs);
                 let n = changes.entry(d).or_insert(0);
@@ -211,9 +208,32 @@ impl Summaries {
                 }
             }
             if !changed {
+                s.find_firm(cx, &mut learned, handing, &callees);
                 return s;
             }
         }
+    }
+
+    /// The summary of `d` by its callees' current ones, those callees, and whether its result may hold an argument
+    /// only because it was stored into that.
+    pub(super) fn one(
+        &self,
+        cx: &mut Ctx,
+        learned: &mut TypeFacts,
+        d: DefId,
+    ) -> Option<(Summary, FxHashSet<DefId>, bool)> {
+        let std = (cx.try_fn(d)).is_some_and(|f| cx.scopes[f.module].is_std);
+        if cx.is_frozen(d) {
+            let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize).and_then(|x| x.as_ref()) else {
+                return None;
+            };
+            return Some(summarize(learned, self, (d, std), f));
+        }
+        let f = cx.defs.lend(d)?;
+        let facts = learned;
+        let r = summarize(&mut Remembered { cx, facts }, self, (d, std), &f);
+        cx.defs.give(d, f);
+        Some(r)
     }
 
     pub(super) fn get(&self, d: DefId) -> Option<&Summary> {
@@ -273,6 +293,10 @@ impl Summaries {
             .collect()
     }
 
+    pub(super) fn is_wanted(&self, d: DefId) -> bool {
+        self.wanted.as_ref().is_none_or(|w| w.contains(&d))
+    }
+
     /// The variables closure `n`, made in a summarized body, captures.
     pub(super) fn captured(&self, n: DefId) -> Vec<LocalId> {
         self.captures.get(&n).cloned().unwrap_or_default()
@@ -300,7 +324,7 @@ fn summarize<F: Facts + ?Sized>(
     s: &Summaries,
     (d, std): (DefId, bool),
     f: &FnDef,
-) -> (Summary, FxHashSet<DefId>) {
+) -> (Summary, FxHashSet<DefId>, bool) {
     let mut w = Walk {
         facts,
         s,
@@ -312,6 +336,7 @@ fn summarize<F: Facts + ?Sized>(
         puts: vec![],
         both: BTreeSet::new(),
         std,
+        hands: false,
         at: Span::DUMMY,
         names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
@@ -340,7 +365,7 @@ fn summarize<F: Facts + ?Sized>(
                 w.both.extend(more);
             }
             w.out.both = std::mem::take(&mut w.both);
-            return (w.out, w.callees);
+            return (w.out, w.callees, w.hands);
         }
     }
 }
@@ -365,6 +390,8 @@ pub(super) struct Walk<'a, 's, F: Facts + ?Sized> {
     /// A function of the library: what its calls give is told by its types (`super::gives`), and none puts an object
     /// into two arguments.
     std: bool,
+    /// The result may hold an argument only because it was stored into that.
+    hands: bool,
     /// The store the walk is at.
     pub(super) at: Span,
     /// May the body name a function as a value ([`passed_fns`])?
@@ -478,7 +505,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
     /// is stored.
     fn closure(&mut self, n: DefId) {
         let s = self.s;
-        if s.wanted.as_ref().is_some_and(|w| !w.contains(&n)) {
+        if !s.is_wanted(n) {
             return;
         }
         let vars = s.captured(n);
@@ -505,10 +532,15 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
     /// `e` is the result, or one of them.
     fn returned(&mut self, e: &Expr) {
         let mut b = self.out.returns | self.mentions(e);
+        let own = b;
         for of in self.sources(e) {
             for l in self.links.reached(of) {
                 b |= self.given.get(&l).copied().unwrap_or(0);
             }
+        }
+        self.hands |= b != own;
+        if self.s.in_firm {
+            b = own;
         }
         self.changed |= b != self.out.returns;
         self.out.returns = b;
@@ -588,6 +620,11 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                 // value (`u8[]`, `i64[]`, a struct of numbers) keeps nothing of another (as
                 // `super::stores` checks a call's stores).
                 Some(b) if !self.facts.holds_shared(args[b].borrow().ty) => {}
+                // A closure that stores nothing keeps nothing of what it is given (`xs.findIndex((x) => x == j)`).
+                Some(b) if self.s.stores_none(args[b].borrow()) => {
+                    let dest = self.mentions(args[b].borrow());
+                    self.flow(bits[a], dest);
+                }
                 Some(b) => {
                     let own = matches!(callee, Callee::Intrinsic(_));
                     self.store(args[b].borrow(), args[a].borrow(), bits[a], (false, own));

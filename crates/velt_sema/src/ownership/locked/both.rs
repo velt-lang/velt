@@ -8,11 +8,13 @@
 
 use std::borrow::Borrow;
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 
 use super::dispatch::dispatched;
 use super::facts::Facts;
+use super::regions::BothSides;
 use super::summary::{bits_of, Summaries, Walk};
+use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S};
 use crate::visit_ref::{self, Visit};
 
@@ -141,6 +143,23 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             None => self.alias.get(&l).is_none_or(|&a| a == 0).then_some(None),
         }
     }
+}
+
+/// A call that puts one object into the locked value and outside it (module docs).
+pub(super) fn both_error(cx: &mut Ctx, (at, name, outside, sure): BothSides) {
+    let name = name.map_or_else(|| "this call".to_string(), |n| format!("`{n}`"));
+    let does = match sure {
+        true => "puts",
+        false => "may put",
+    };
+    let msg = format!("{name} {does} one object into the locked value and into what is outside it, where it is used without the lock");
+    let d = match sure {
+        true => Diagnostic::error(msg, at),
+        false => Diagnostic::warning(msg, at),
+    };
+    cx.error(d.with_label(outside, "this is outside the lock").with_note(
+        "let the function return the object, and store that here (`out.push(v.add(1))`): what goes out is a copy then; or give out a copy in the function (`x.clone()`)",
+    ));
 }
 
 /// What is stored where `e` is: `e` without the shares and the conversions around it.

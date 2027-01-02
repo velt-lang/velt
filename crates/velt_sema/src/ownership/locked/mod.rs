@@ -32,6 +32,7 @@ pub(crate) mod hidden;
 mod kept;
 mod later;
 mod links;
+mod made;
 mod moves;
 mod of_unit;
 mod opaque;
@@ -320,18 +321,42 @@ type Taking<'a> = (
     &'a FxHashSet<TyId>,
 );
 
-/// Run the checks of callback `c` on its `bodies` (`take_bodies`), rewriting them.
+/// Run the checks of callback `c` on its `bodies` (`take_bodies`), rewriting them. Where a promise is made from what
+/// may be the value's, a container of the callback's own gets copies of what is of the other side
+/// (`Regions::find_own_new` is left out): the function or the object that makes it may be one of those.
 fn crossings(
     cx: &mut Ctx,
     s: &summary::Summaries,
     c: DefId,
     bodies: &mut [(DefId, FnDef)],
     resolved: FxHashSet<Span>,
-    (named, closures): (FxHashMap<Span, Vec<DefId>>, FxHashMap<Span, Vec<DefId>>),
-    (moved, read, all_lock_tys): Taking,
+    named: Named,
+    taking: Taking,
 ) -> Crossings {
+    let first = crossings_by(cx, s, c, bodies, (&resolved, &named), taking, true);
+    first.unwrap_or_else(|| {
+        let all = crossings_by(cx, s, c, bodies, (&resolved, &named), taking, false);
+        all.expect("ICE: a lock's callback is checked twice at most")
+    })
+}
+
+/// The named functions, and the closures, that function values may be (`take_bodies`).
+type Named = (FxHashMap<Span, Vec<DefId>>, FxHashMap<Span, Vec<DefId>>);
+
+/// [`crossings`], with the containers of both sides (`own`): then `None`, and the bodies as they were, where a promise
+/// may be made from what one holds.
+fn crossings_by(
+    cx: &mut Ctx,
+    s: &summary::Summaries,
+    c: DefId,
+    bodies: &mut [(DefId, FnDef)],
+    (resolved, (named, closures)): (&FxHashSet<Span>, &Named),
+    (moved, read, all_lock_tys): Taking,
+    own: bool,
+) -> Option<Crossings> {
     let mut r = regions::Regions::new(c, bodies, moved);
     r.sums = s.sums.clone();
+    r.promise_makers = kept::promise_makers(cx, bodies);
     r.read = read;
     if read.is_some() {
         let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {
@@ -344,12 +369,18 @@ fn crossings(
             r.lock_tys = tys;
         }
     }
-    r.resolved = resolved;
-    (r.named, r.closures) = (named, closures);
+    r.resolved = resolved.clone();
+    (r.named, r.closures) = (named.clone(), closures.clone());
     r.note_results(bodies);
-    r.find_own_new(cx, bodies);
+    if own {
+        r.find_own_new(cx, bodies);
+    }
     r.find_only_called(bodies);
     stores::grow(cx, &mut r, s, bodies);
+    let before = (own && r.any_mixed()).then(|| bodies.to_vec());
+    for n in kept::put_across(cx, &r, bodies) {
+        r.promise_makers.insert(n, true);
+    }
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {
@@ -357,6 +388,10 @@ fn crossings(
         if *d == c || !cx.fn_info(*d).is_async {
             made.extend(promises::made_from_value(cx, &r, s, *d, f, !std));
         }
+    }
+    if let (Some(before), false) = (before, made.is_empty()) {
+        bodies.clone_from_slice(&before);
+        return None;
     }
     let mut unfixable = vec![];
     if let Some((_, f)) = bodies.iter().find(|(d, _)| *d == c) {
@@ -376,7 +411,7 @@ fn crossings(
         }
         unfixable.extend(stored_then_given(&r));
     }
-    Crossings {
+    Some(Crossings {
         made,
         unfixable,
         inward,
@@ -391,7 +426,7 @@ fn crossings(
             lock_tys: all_lock_tys.clone(),
             callback: c,
         },
-    }
+    })
 }
 
 /// Report the promises callback `c` makes from the locked value and transfer what it stores
@@ -451,7 +486,7 @@ fn check_callback(
     }
     for x in found.both {
         if reported.insert(x.0) {
-            both_error(cx, x);
+            both::both_error(cx, x);
         }
     }
     // A resource stored as itself is taken along into the lock, or an error (`resources`).
@@ -667,23 +702,6 @@ fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<
 fn short_name(cx: &Ctx, g: DefId) -> Option<String> {
     let name = cx.try_fn(g)?.name.rsplit(['.', ':']).next()?.to_string();
     (!name.starts_with(['#', '<'])).then_some(name)
-}
-
-/// A call that puts one object into the locked value and outside it (`both`).
-fn both_error(cx: &mut Ctx, (at, name, outside, sure): regions::BothSides) {
-    let name = name.map_or_else(|| "this call".to_string(), |n| format!("`{n}`"));
-    let does = match sure {
-        true => "puts",
-        false => "may put",
-    };
-    let msg = format!("{name} {does} one object into the locked value and into what is outside it, where it is used without the lock");
-    let d = match sure {
-        true => Diagnostic::error(msg, at),
-        false => Diagnostic::warning(msg, at),
-    };
-    cx.error(d.with_label(outside, "this is outside the lock").with_note(
-        "let the function return the object, and store that here (`out.push(v.add(1))`): what goes out is a copy then; or give out a copy in the function (`x.clone()`)",
-    ));
 }
 
 fn promise_error(cx: &mut Ctx, m: promises::Made) {

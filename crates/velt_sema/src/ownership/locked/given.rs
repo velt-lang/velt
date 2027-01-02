@@ -8,7 +8,7 @@ use velt_common::Span;
 
 use super::facts::Facts;
 use super::gives::Results;
-use super::regions::{reach_by, Key, Regions, GIVEN};
+use super::regions::{reach_by, Key, Regions, GIVEN, LEFT, MIXED};
 use super::stores::{std_def, unshared};
 use super::summary::bits_of;
 use crate::ctx::Ctx;
@@ -40,11 +40,13 @@ impl Regions {
             closures: vec![],
             called: vec![],
             named: vec![],
+            loops: vec![],
         };
         for (d, f) in bodies {
             uses.body = *d;
             visit_ref::block(&f.body.block, &mut uses);
         }
+        self.loops = std::mem::take(&mut uses.loops);
         let mut named: FxHashMap<Key, usize> = FxHashMap::default();
         for k in &uses.named {
             *named.entry(self.key(*k)).or_default() += 1;
@@ -74,9 +76,9 @@ impl Regions {
         }
     }
 
-    /// Is `place`, which a store goes into, a container made in the callback that only its variables have
-    /// ([`Regions::own_new`])? It may hold what is of either side: where it or a part of it goes on, that is asked.
-    /// Not in a `read` callback, which counts its value's objects in a way of its own.
+    /// Is `place`, which a store goes into, a container or an object literal made in the callback that only its
+    /// variables have ([`Regions::own_new`])? It may hold what is of either side: where it or a part of it goes on,
+    /// that is asked. Not in a `read` callback, which counts its value's objects in a way of its own.
     pub(super) fn is_own_new(&self, d: DefId, place: &Expr) -> bool {
         let E::Local(l, _) = unshared(place).kind else {
             return false;
@@ -115,6 +117,11 @@ impl Regions {
         }
     }
 
+    /// Did something go into a container of both sides?
+    pub(super) fn any_mixed(&self) -> bool {
+        self.bits.values().any(|b| b & MIXED != 0)
+    }
+
     /// The regions a value of `e` (in body `d`) may reach.
     pub(super) fn mentions(&self, cx: &mut Ctx, d: DefId, e: &Expr) -> u8 {
         self.calls_followed.set(0);
@@ -135,7 +142,7 @@ impl Regions {
         let mut given = 0;
         for n in self.closures_in(e) {
             for x in self.results.get(&n).iter().flat_map(|r| r.iter()) {
-                given |= self.mentions_at(cx, n, x, depth + 1) & GIVEN;
+                given |= self.mentions_at(cx, n, x, depth + 1) & (GIVEN | LEFT);
             }
         }
         b | given
@@ -210,10 +217,14 @@ struct Uses {
     /// Where one is called, and where one is named, in a call too.
     called: Vec<(Key, Span)>,
     named: Vec<Key>,
+    loops: Vec<Span>,
 }
 
 impl Visit for Uses {
     fn stmt(&mut self, s: &Stmt) {
+        if let S::While { .. } | S::ForOf { .. } = &s.kind {
+            self.loops.push(s.span);
+        }
         if let S::Let {
             local,
             init: Some(init),

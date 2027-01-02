@@ -34,6 +34,9 @@ pub(super) const MIXED: u8 = 8;
 /// Made in the callback, and it, or a part of it, went into the locked value: into the outside state it goes as a
 /// copy, as a part of the value does.
 pub(super) const GIVEN: u8 = 16;
+/// Made in the callback, and a call that gets it as it is put it, or a part of it, outside: into the locked value it
+/// goes as a copy from there on.
+pub(super) const LEFT: u8 = 32;
 
 pub(super) type Key = (DefId, LocalId);
 
@@ -101,7 +104,7 @@ pub(super) struct Regions {
     pub(super) follow: bool,
     /// Variables of the bodies bound to a call's result (`const g = first(mine)`).
     pub(super) call_locals: FxHashSet<Key>,
-    /// Variables of the bodies that hold a new container, and never another (`super::given`).
+    /// Variables of the bodies that hold a new container or object literal, and never another (`super::given`).
     pub(super) own_new: FxHashSet<Key>,
     /// The closures that are only called, each call of which is known (`super::given`).
     pub(super) only_called: FxHashSet<DefId>,
@@ -110,6 +113,14 @@ pub(super) struct Regions {
     pub(super) both: Vec<BothSides>,
     /// Something is [`GIVEN`].
     pub(super) some_given: bool,
+    /// Of each closure among the bodies: may its call make a promise from what it captured (`super::kept`)?
+    pub(super) promise_makers: FxHashMap<DefId, bool>,
+    /// Where calls put a part of an object of the callback's own, which the variable may reach, outside as itself
+    /// ([`LEFT`]), and the loops of the bodies.
+    pub(super) left_at: FxHashMap<Key, Vec<(DefId, Span)>>,
+    pub(super) loops: Vec<Span>,
+    /// The variables declared as an object that a call made and stored into the locked value (`super::made`).
+    pub(super) given_back: FxHashSet<Key>,
     /// Captured variables stored into what may be of the locked value or a part of what the callback made
     /// ([`MIXED`]), or through a call that hands them back (`super::handed_back`), with where.
     pub(super) mixed: Vec<(LocalId, Span, Stored)>,
@@ -155,6 +166,10 @@ impl Regions {
             only_called: FxHashSet::default(),
             both: vec![],
             some_given: false,
+            promise_makers: FxHashMap::default(),
+            left_at: FxHashMap::default(),
+            loops: vec![],
+            given_back: FxHashSet::default(),
             mixed: vec![],
             outed: vec![],
             inbound: vec![],

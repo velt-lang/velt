@@ -4,13 +4,14 @@
 use velt_common::Span;
 
 use super::super::facts::Facts;
+use super::super::later::Stored;
 use super::super::links::{link_of, sources, Link};
-use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, MIXED, MOVED, OUT};
+use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, LEFT, MIXED, MOVED, OUT};
 use super::super::summary::Summaries;
-use super::{unshared, Stores};
+use super::{holds_shared, is_handle, unshared, Stores};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, TyKind};
 
 /// Walks `bodies` until the sets of `r` no longer grow: first what the variables reach by
 /// themselves, then what is stored into them through others.
@@ -63,6 +64,51 @@ impl Stores<'_, '_, '_, '_> {
     pub(super) fn given_goes_out(&self, place: &Expr, itself: bool, (dest, b): (u8, u8)) -> bool {
         let both = b & GIVEN != 0 && dest & OUT != 0 && self.r.read.is_none();
         both && self.is_of(place, itself, OUT)
+    }
+
+    /// Does a store of `value` into `place`, which reaches `dest`, put something into the locked value that an earlier
+    /// call may have put outside as it is ([`LEFT`])?
+    pub(super) fn left_comes_in(
+        &mut self,
+        place: &Expr,
+        itself: bool,
+        value: &Expr,
+        (dest, b): (u8, u8),
+    ) -> bool {
+        let inside = IN | MOVED;
+        if b & LEFT == 0 || dest & inside == 0 || self.r.read.is_some() {
+            return false;
+        }
+        let held = self.own_reached(value);
+        let within = |s: &Span, o: &Span| o.lo <= s.lo && s.hi <= o.hi;
+        let at = value.span;
+        let mut left = held.iter().filter_map(|k| self.r.left_at.get(k)).flatten();
+        let after = left.any(|(d, s)| {
+            let again = |l: &Span| within(s, l) && within(&at, l);
+            *d != self.def || s.lo <= at.lo || self.r.loops.iter().any(again)
+        });
+        after && self.is_of(place, itself, inside)
+    }
+
+    /// The call at `at` puts a part of `value`, an object of the callback's own, outside, and gets it as it is.
+    pub(super) fn leaves(&mut self, value: &Expr, at: Span) {
+        for k in self.own_reached(value) {
+            self.r.some_given = true;
+            self.r.add(k.0, k.1, LEFT);
+            let spans = self.r.left_at.entry(k).or_default();
+            if !spans.contains(&(self.def, at)) {
+                spans.push((self.def, at));
+                self.r.changed = true;
+            }
+        }
+    }
+
+    /// The variables that are no homes among those that `value` may be, be a part of or hold, and that those may be in.
+    fn own_reached(&mut self, value: &Expr) -> Vec<Key> {
+        let mut held = vec![];
+        self.held_by(self.def, value, &mut vec![], &mut held);
+        let all = held.into_iter().flat_map(|k| self.r.links.reached(k));
+        all.filter(|k| !self.r.homes.contains(k)).collect()
     }
 
     /// Does the call at `span` put one object into the locked value and outside it: into which argument outside, and
@@ -131,15 +177,60 @@ impl Stores<'_, '_, '_, '_> {
         if self.cx.inert(value.ty) || !self.is_of(place, itself, inside) {
             return;
         }
-        let mut given = vec![];
-        self.held_by(self.def, value, &mut vec![], &mut given);
-        for k in given {
-            for k in self.r.links.reached(k) {
-                if !self.r.homes.contains(&k) {
-                    self.r.some_given = true;
-                    self.r.add(k.0, k.1, GIVEN);
-                }
+        for k in self.own_reached(value) {
+            self.r.some_given = true;
+            self.r.add(k.0, k.1, GIVEN);
+        }
+    }
+
+    /// Is `place` an object that a call made, stored into the locked value and gave back, or a part of it?
+    pub(super) fn is_given_back(&mut self, place: &Expr) -> bool {
+        if let Some(l) = place_root(place) {
+            return self.r.given_back.contains(&self.r.key((self.def, l)));
+        }
+        let mut x = unshared(place);
+        while let E::Field { base, .. } | E::Index { base, .. } = &x.kind {
+            x = unshared(base);
+        }
+        let (r, cx, d) = (&*self.r, &mut *self.cx, self.def);
+        self.s.gives_made(x, |a| r.mentions(cx, d, a))
+    }
+
+    /// An outside variable the callback captured, stored into the value as a copy (or, `itself`,
+    /// as the same object): a later use of the variable would not see the value's copy, or
+    /// would share it with other threads (reported by `super::later`).
+    pub(super) fn note_inward(&mut self, e: &Expr, dest: u8, itself: bool) {
+        if dest & IN == 0 {
+            return;
+        }
+        // An explicit `.clone()` is a fresh object: nothing to report. A variable stored into
+        // an optional or wider place (`v.r = r`, `r: R` into `R | null`) is still the variable.
+        let mut x = unshared(e);
+        while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
+            x = unshared(inner);
+        }
+        // A struct of plain fields (a handle) behaves the same as its copy here, and so does
+        // one that also holds `shared` values: its copy reaches the same shared objects.
+        // A record with named members is a brand of its record.
+        let ty = self.cx.brand_base(x.ty).unwrap_or(x.ty);
+        let identity = self.cx.class_of(ty).is_some()
+            || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
+            || (holds_shared(self.cx, ty) && !is_handle(self.cx, self.s, ty, 0));
+        let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
+        if let (Some(outer), true) = (outer, identity) {
+            match itself {
+                false if dest & MIXED != 0 => self.r.mixed.push((outer, e.span, Stored::Perhaps)),
+                false if self.into_given => self.r.mixed.push((outer, e.span, Stored::HandedBack)),
+                _ => self.inward.push((outer, e.span, itself)),
             }
+        } else if let (false, true, true) = (itself, identity, !matches!(x.kind, E::Local(..))) {
+            let (vars, how) = self.r.handed_back(self.cx, self.def, x);
+            let how = match dest & MIXED != 0 {
+                true => Stored::Perhaps,
+                false => how,
+            };
+            let vars = vars.into_iter().map(|l| (l, e.span, how));
+            self.r.mixed.extend(vars);
         }
     }
 
