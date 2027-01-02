@@ -14,7 +14,9 @@
 //! closure that changes its own param may change the object through it too (`grid.forEach((row)
 //! => row.push(grid.length))`): that is what the `const` form does as well. So may one that calls a
 //! changing method of a captured interface value (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
-//! For a class instance or an array that holds only where the callee just keeps the closure.
+//! For an array that holds only where the callee just keeps the closure, as the callee may be walking
+//! it. A class instance a closure argument changes is shared too, whatever the callee does with either
+//! (`box.run(() => box.bump())`, [`share_changing_captures`]).
 
 use super::uses::{Access, Use};
 use super::ArgUses;
@@ -79,6 +81,48 @@ pub(super) fn share_changed_captures(
                 k += 1;
             }
         }
+    }
+    (!taken.is_empty()).then_some(taken)
+}
+
+/// The captures of whole variables holding a class instance (`instance`) by closures that are
+/// arguments themselves and change it, or that change it beside a callee that does, taken out of
+/// `uses` to be shared. The other arguments only borrow the variable: a move, or any use while an
+/// argument is evaluated, rules it out (`None`), as does having none.
+pub(super) fn share_changing_captures(
+    uses: &mut ArgUses,
+    instance: impl Fn(LocalId) -> bool,
+) -> Option<Vec<(DefId, LocalId)>> {
+    let capture =
+        |u: &Use| (u.capture).filter(|&(_, outer)| u.place.proj.is_empty() && instance(outer));
+    let mut taken = vec![];
+    for i in 0..uses.len() {
+        for u in uses[i].0.clone() {
+            let Some(cap) = capture(&u) else {
+                continue;
+            };
+            let mut others = (uses.iter().enumerate())
+                .flat_map(|(j, (direct, nested))| {
+                    (direct.iter().map(move |w| (j, false, w)))
+                        .chain(nested.iter().map(move |w| (j, true, w)))
+                })
+                .filter(|(j, nested, w)| {
+                    (*j != i || *nested) && w.capture.is_none() && w.place.overlaps(&u.place)
+                })
+                .peekable();
+            if others.peek().is_none() {
+                continue;
+            }
+            if others.any(|(_, nested, w)| nested || w.access == Access::Move) {
+                return None;
+            }
+            if !taken.contains(&cap) {
+                taken.push(cap);
+            }
+        }
+    }
+    for (direct, _) in uses.iter_mut() {
+        direct.retain(|u| !u.capture.is_some_and(|c| taken.contains(&c)));
     }
     (!taken.is_empty()).then_some(taken)
 }
