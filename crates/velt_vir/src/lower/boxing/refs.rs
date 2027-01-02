@@ -300,11 +300,14 @@ impl Cx<'_> {
                     w.at = from;
                 }
             }
-            // An interface value: the object its data points to, one of the class instances its
-            // implementation tables were built for (glue/trace_dyn.rs).
+            // An interface value: the object its data points to, one of those its implementation
+            // tables were built for, or what the value in its own box refers to (glue/trace_dyn.rs).
             TyKind::Dyn(i, _) if !self.is_dynamic(t) => {
                 for (_, c) in self.iface_counted(b, i) {
                     w.found(c);
+                }
+                for (_, c) in self.iface_boxed(b, i) {
+                    self.walk_refs(b, c, w);
                 }
             }
             // An uncounted object: its owner holds the only reference, so what its fields
