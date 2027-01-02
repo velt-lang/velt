@@ -1,0 +1,47 @@
+// The name, the tag and the prototype of the value in a variable, an element and a field typed `any`:
+// the value is lent, and a getter that overwrites the variable meanwhile doesn't end it too early.
+class Gone {
+  text: string = "gone".repeat(3);
+  get [Symbol.toStringTag](): string {
+    held = 1;
+    list[0] = "one".repeat(4);
+    list.length = 1;
+    box.v = [1, 2];
+    return this.text + typeof held + list.length;
+  }
+}
+class Kept {
+  text: string = "kept";
+}
+class Box {
+  constructor(public v: any) {}
+}
+let held: any = new Gone();
+const list: any[] = [new Gone(), new Gone()];
+const box = new Box(new Gone());
+
+function tag(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+console.log(Object.prototype.toString.call(held), held);
+list[0] = new Gone();
+console.log(Object.prototype.toString.call(list[0]), list[0]);
+box.v = new Gone();
+console.log(Object.prototype.toString.call(box.v), box.v.length);
+held = new Gone();
+console.log(tag(held), held);
+list[0] = new Gone();
+console.log(tag(list[0]), list[0], tag(new Gone()));
+
+const values: any[] = [new Kept(), { a: 1 }, [1], "s", 1, new Map<string, number>()];
+let plain = 0;
+for (let i = 0; i < values.length * 2; i++) {
+  const at = i % values.length;
+  if (Object.getPrototypeOf(values[at]) === Object.prototype) {
+    plain++;
+  }
+  held = values[at];
+  const proto = Object.getPrototypeOf(held);
+  console.log(values[at].constructor.name, held.constructor.name, tag(held), proto === Kept.prototype);
+}
+console.log(plain, values.length, Object.getPrototypeOf(new Kept() as any) === Kept.prototype);
