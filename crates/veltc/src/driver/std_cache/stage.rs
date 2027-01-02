@@ -25,25 +25,31 @@ pub(in crate::driver) fn optimize(
         optimize: opts.release,
         cpu: opts.cpu.clone(),
     };
-    let wanted = match wanted {
-        Use::NoInline if !no_inline::applies(program) => Use::Off,
-        other => other,
+    let store = match wanted {
+        Use::NoInline | Use::Carried => {
+            no_inline::Store::of(program, opts, wanted == Use::NoInline)
+        }
+        Use::Off | Use::Release | Use::Debug => None,
     };
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
-    if !matches!(wanted, Use::Off | Use::Hooks) && sess.turn.is_none() {
+    let places = store.is_some() || matches!(wanted, Use::Release | Use::Debug);
+    if places && sess.turn.is_none() {
         sess.turn = place.lock(sess.verbose);
     }
     let t = Instant::now();
     match wanted {
-        Use::Off | Use::Hooks => optimize_stage(sess, opts, program),
+        Use::Off => optimize_stage(sess, opts, program),
         Use::Debug => {
             sess.std_objects = serve::serve(program, opts, &cg, &place);
             sess.record("std cache", t);
             optimize_stage(sess, opts, program)
         }
-        Use::NoInline => {
-            let served = no_inline::serve(program, opts, &cg, &place);
+        Use::NoInline | Use::Carried => {
+            let Some(store) = store else {
+                return optimize_stage(sess, opts, program);
+            };
+            let served = no_inline::serve(program, opts, &cg, &place, &store);
             sess.record("std cache", t);
             optimize_serving(sess, opts, program, &served.symbols())?;
             served.take_out(program);

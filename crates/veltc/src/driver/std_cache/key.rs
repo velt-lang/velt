@@ -150,6 +150,20 @@ impl Inputs {
         }
     }
 
+    /// Who compiled what a toolchain carries for `target` (`carried`): this compiler by its version line, as
+    /// the time of an installed one is the install's, and whichever clang, for the target's default CPU.
+    /// `of_heap`: how its objects reach the heap, and the runtime they are for.
+    pub fn carried(target: &str, line: &str) -> Inputs {
+        Inputs {
+            compiler: Key::of(&[line.as_bytes()]),
+            backend: "carried".into(),
+            opt: velt_codegen_llvm::opt_flag().to_string(),
+            target: target.to_string(),
+            cpu: None,
+            release: true,
+        }
+    }
+
     /// The key of a function whose code is `code`: itself, then what it may inline.
     pub fn key(&self, code: impl IntoIterator<Item = Code>) -> Key {
         let mut h = self.hasher(b"velt std function 1");

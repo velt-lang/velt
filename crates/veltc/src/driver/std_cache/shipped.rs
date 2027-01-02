@@ -154,6 +154,12 @@ impl Manifest {
 /// `<prefix>/std`. `None` for anything else: a development build, a std root given by
 /// `$VELT_STD`, a toolchain without the directory.
 pub(super) fn dir_of(exe: &Path, std_root: &Path, target: &str) -> Option<PathBuf> {
+    let dir = lib_of(exe, std_root)?.join("hooks").join(target);
+    dir.is_dir().then_some(dir)
+}
+
+/// `<prefix>/lib` of the installed `velt` at `exe`, whose std is at `std_root` (as [`dir_of`]).
+pub(super) fn lib_of(exe: &Path, std_root: &Path) -> Option<PathBuf> {
     let bin = exe.parent()?;
     if bin.file_name()? != "bin" {
         return None;
@@ -162,8 +168,7 @@ pub(super) fn dir_of(exe: &Path, std_root: &Path, target: &str) -> Option<PathBu
     if prefix.join("std") != std_root {
         return None;
     }
-    let dir = prefix.join("lib").join("hooks").join(target);
-    dir.is_dir().then_some(dir)
+    Some(prefix.join("lib"))
 }
 
 /// The shipped object of module `module_entry` in `dir`, when it is this compiler's (version

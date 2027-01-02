@@ -23,6 +23,7 @@
 //! no std objects: the cache costs speed, never correctness.
 
 pub(in crate::driver) mod asked;
+mod carried;
 mod compile;
 mod key;
 mod made;
@@ -40,6 +41,7 @@ pub(super) mod stage;
 mod statics;
 mod turn;
 
+pub(crate) use carried::{pack as pack_functions, COLLECT as COLLECT_FUNCTIONS, NOT_COLLECTED};
 pub(crate) use prebuilt::jit::{lasting, Ahead};
 pub(crate) use prebuilt::{
     decline_library, library_checked, library_entries as prebuilt_library_entries,
@@ -82,11 +84,12 @@ pub(super) enum Use {
     Off,
     /// [`split`] and [`link`] (`VELT_STD_OBJECT=1`).
     Release,
-    /// A release build's default: the prebuilt hook modules' objects (`prebuilt`) and no function
-    /// kept for itself. Which of those there are depends on what the cache was filled with, and a
-    /// release program must not (#7417).
-    Hooks,
-    /// [`no_inline::serve`] (`VELT_STD_OBJECT=noinline`): only what std marks `@noInline`.
+    /// A release build's default: the prebuilt hook modules' objects (`prebuilt`), and what std marks
+    /// `@noInline` ([`no_inline::serve`]) where the toolchain carries it (`carried`). Nothing from the
+    /// build cache: which functions it has depends on what filled it, and a release program must not
+    /// (#7417).
+    Carried,
+    /// [`no_inline::serve`] from the build cache (`VELT_STD_OBJECT=noinline`).
     NoInline,
     /// [`serve::serve`].
     Debug,
@@ -121,7 +124,7 @@ pub(super) fn wanted(opts: &BuildOptions) -> Use {
             Ok("0") => Use::Off,
             _ if wasm => Use::Off,
             Ok("noinline") => Use::NoInline,
-            _ => Use::Hooks,
+            _ => Use::Carried,
         };
     }
     match setting.is_ok_and(|v| v == "0") || velt_codegen_llvm::is_wasm(&opts.target()) {

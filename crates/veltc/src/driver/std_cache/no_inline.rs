@@ -30,14 +30,15 @@
 //! never serves a release build.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use velt_build_cache::{Cache, Key};
 use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir::{self, Linkage};
 
 use super::key::Assumed;
-use super::{declare, expose, key, select, serve, statics, stats, Place, KIND};
+use super::{carried, compile, declare, expose, key, prebuilt_pair, select, serve, statics, stats};
+use super::{Place, KIND};
 use crate::driver::BuildOptions;
 
 /// What a release build's objects are compiled with: copies of their own of every function they
@@ -60,14 +61,55 @@ impl Served {
     }
 }
 
-/// Whether a release build of `program` looks in the cache: there is one, it has held objects
-/// (or this build stores them), and `program` has a std function marked `@noInline`. Without
-/// them a build does nothing it would not do without the cache.
-pub(in crate::driver) fn applies(program: &vir::Program) -> bool {
-    let Some(cache) = crate::build_cache::cache() else {
-        return false;
-    };
-    (cache.has_files(KIND) || serve::fill()) && select::has_no_inline(program)
+/// Where a release build looks for the functions' objects.
+pub(in crate::driver) enum Store {
+    /// The build cache (`VELT_STD_OBJECT=noinline`).
+    Cache(&'static Cache),
+    /// What the toolchain carries.
+    Toolchain(carried::Carried),
+    /// This directory, into which the build compiles what it lacks, for a toolchain to carry. It links
+    /// none of them.
+    Collect(PathBuf),
+}
+
+impl Store {
+    /// The store of a release build of `program` with `opts`, from the build cache (`cached`) or as every
+    /// release build; `None` where it can have no function of the program: without one marked `@noInline`, a
+    /// build does nothing it would not do without the objects. The toolchain's are for the target's default
+    /// CPU alone.
+    pub fn of(program: &vir::Program, opts: &BuildOptions, cached: bool) -> Option<Store> {
+        if !select::has_no_inline(program) {
+            return None;
+        }
+        if cached {
+            let cache = crate::build_cache::cache()?;
+            return (cache.has_files(KIND) || serve::fill()).then_some(Store::Cache(cache));
+        }
+        if opts.cpu.is_some() {
+            return None;
+        }
+        match carried::collecting() {
+            Some(dir) => Some(Store::Collect(dir)),
+            None => carried::Carried::of_toolchain(&opts.target()).map(Store::Toolchain),
+        }
+    }
+
+    fn inputs(&self, opts: &BuildOptions, cg: &velt_codegen_cl::CodegenOptions) -> key::Inputs {
+        match self {
+            Store::Cache(_) => key::Inputs::of(opts, cg),
+            Store::Toolchain(_) | Store::Collect(_) => {
+                let heap = crate::driver::heap_hooks::prebuilt_heap(&cg.target);
+                let line = super::shipped::compiler_line(crate::driver::debug_runtime(), heap);
+                key::Inputs::carried(&cg.target, &line)
+            }
+        }
+    }
+}
+
+/// An object found.
+enum Object {
+    File(PathBuf),
+    Bytes(Vec<u8>),
 }
 
 /// Serve the `@noInline` std functions the cache holds (lowered, not optimized),
@@ -78,10 +120,8 @@ pub(in crate::driver) fn serve(
     opts: &BuildOptions,
     cg: &velt_codegen_cl::CodegenOptions,
     place: &Place,
+    store: &Store,
 ) -> Served {
-    let Some(cache) = crate::build_cache::cache() else {
-        return Served::default();
-    };
     let simd = select::simd_checking(program);
     let rule = select::Rule::NoInline { simd: &simd };
     let canon = Canon::new(program, Mode::Link);
@@ -92,18 +132,18 @@ pub(in crate::driver) fn serve(
             select::reasons(program, &names, rule)
         );
     }
-    let inputs = key::Inputs::of(opts, cg);
-    let mut found: Vec<(usize, PathBuf)> = vec![];
+    let inputs = store.inputs(opts, cg);
+    let mut found: Vec<(usize, Object)> = vec![];
     let mut missing: Vec<(usize, Keys)> = vec![];
     let mut conservative = 0;
     let mut memo = HashMap::new();
-    let filling = serve::fill();
+    let filling = matches!(store, Store::Cache(_)) && serve::fill();
     for i in select::candidates(program, &names, rule) {
         let keys = Keys::of(program, &canon, &inputs, i, &mut memo);
-        match keys.linked(cache, filling) {
-            Some((path, assumed)) => {
+        match keys.linked(store, filling) {
+            Some((object, assumed)) => {
                 conservative += usize::from(assumed == Assumed::Conservative);
-                found.push((i, path));
+                found.push((i, object));
             }
             None => missing.push((i, keys)),
         }
@@ -111,16 +151,27 @@ pub(in crate::driver) fn serve(
     drop(canon);
     let misses = missing.len();
     let mut compiled = 0;
-    if filling {
-        let stored = fill(program, &names, cg, cache, missing);
-        compiled = stored.len();
-        found.extend(stored);
+    match store {
+        Store::Cache(cache) if filling => {
+            let stored = fill(program, &names, cg, cache, missing);
+            compiled = stored.len();
+            found.extend(stored.into_iter().map(|(i, path)| (i, Object::File(path))));
+        }
+        Store::Collect(dir) => collect(program, &names, cg, dir, &missing),
+        _ => {}
     }
     let catches = super::prebuilt_pair::catches(program);
     place.clear();
     let mut placed: Vec<(usize, PathBuf)> = vec![];
-    for (i, path) in found {
-        if let Ok(object) = place.put(placed.len(), &path, catches) {
+    for (i, object) in found {
+        let n = placed.len();
+        let object = match object {
+            Object::File(path) => place.put(n, &path, catches).ok(),
+            Object::Bytes(object) => {
+                prebuilt_pair::put_bytes(place, &n.to_string(), &object, catches)
+            }
+        };
+        if let Some(object) = object {
             placed.push((i, object));
         }
     }
@@ -189,10 +240,21 @@ impl Keys {
     /// The object this build links, if it links one it doesn't compile: [`Keys::find`]'s, but
     /// none for the one without the whole-program attributes in a filling build, which compiles
     /// and stores its own for programs like it.
-    fn linked(&self, cache: &Cache, filling: bool) -> Option<(PathBuf, Assumed)> {
-        match self.find(cache)? {
-            (_, Assumed::Conservative) if filling => None,
-            found => Some(found),
+    fn linked(&self, store: &Store, filling: bool) -> Option<(Object, Assumed)> {
+        match store {
+            Store::Cache(cache) => match self.find(cache)? {
+                (_, Assumed::Conservative) if filling => None,
+                (path, assumed) => Some((Object::File(path), assumed)),
+            },
+            Store::Toolchain(carried) => {
+                let at = |key, assumed| {
+                    let object = carried.object(carried.find(key)?)?;
+                    Some((Object::Bytes(object), assumed))
+                };
+                at(&self.program, Assumed::Program)
+                    .or_else(|| at(&self.conservative, Assumed::Conservative))
+            }
+            Store::Collect(_) => None,
         }
     }
 }
@@ -215,6 +277,38 @@ fn fill(
     stored.sort_by_key(|(i, _)| *i);
     stored.dedup_by_key(|(i, _)| *i);
     stored
+}
+
+/// Compile each of `missing` into `dir`, for a toolchain to carry, with this program's attributes and, where
+/// those differ, without the whole-program ones. What fails is said: the toolchain would lack it.
+fn collect(
+    program: &vir::Program,
+    names: &statics::Names,
+    cg: &velt_codegen_cl::CodegenOptions,
+    dir: &Path,
+    missing: &[(usize, Keys)],
+) {
+    let mut each: ToCompile = vec![];
+    for &(i, keys) in missing {
+        each.push((i, keys.program, Assumed::Program));
+        if keys.conservative != keys.program {
+            each.push((i, keys.conservative, Assumed::Conservative));
+        }
+    }
+    each.retain(|(_, key, _)| !carried::collected(dir, key));
+    let programs = (each.iter())
+        .map(|&(i, _, assumed)| compile::program_of(program, i, names, DEPTH, assumed))
+        .collect();
+    for ((i, key, _), object) in each.iter().zip(compile::each(programs, cg, true)) {
+        let stored = object.and_then(|o| carried::collect(dir, key, &o).map_err(|e| e.to_string()));
+        if let Err(why) = stored {
+            eprintln!(
+                "velt: {} {}: {why}",
+                carried::NOT_COLLECTED,
+                program.funcs[*i].symbol
+            );
+        }
+    }
 }
 
 /// Functions to compile and store: each one's index, the key it is stored under, and the

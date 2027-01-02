@@ -123,6 +123,36 @@ pub(super) fn put_one(
     }
 }
 
+/// Write `object`, as a cached file has it, as object `name` in `place`: of two ([`join`]), the one for a
+/// program that `catches` panics or doesn't.
+pub(super) fn put_bytes(
+    place: &super::Place,
+    name: &str,
+    object: &[u8],
+    catches: bool,
+) -> Option<PathBuf> {
+    let length = |at: usize| {
+        let bytes = object.get(at..at + 8)?;
+        usize::try_from(u64::from_le_bytes(bytes.try_into().ok()?)).ok()
+    };
+    let part = match object.starts_with(MAGIC) {
+        true => {
+            let plain = HEADER.checked_add(length(MAGIC.len())?)?;
+            let (without, with) = (object.get(HEADER..plain)?, object.get(plain..)?);
+            (with.len() == length(MAGIC.len() + 8)?).then_some(if catches {
+                with
+            } else {
+                without
+            })?
+        }
+        false => object,
+    };
+    let to = place.dir.join(format!("{name}.{}", place.ext));
+    std::fs::create_dir_all(&place.dir).ok()?;
+    std::fs::write(&to, part).ok()?;
+    Some(to)
+}
+
 /// Does a call in `program` go on in a cleanup pad when the callee panics?
 pub(super) fn has_pads(program: &vir::Program) -> bool {
     let pad = |b: &vir::BasicBlock| {
