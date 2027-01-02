@@ -1,0 +1,10 @@
+class Node_ { constructor(public next: Node_ | null) {} }
+function len(n: Node_ | null): number { let c = 0; while (n !== null) { c++; n = n.next; } return c; }
+function main() {
+  let head: Node_ | null = null;
+  for (let i = 0; i < 200000; i++) head = new Node_(head);
+  const h = head;
+  const f = shared((): number => len(h));
+  console.log(f());
+}
+main();

@@ -1,0 +1,20 @@
+{ a: 1 }
+{}
+/ab+/g
+WeakMap { <items unknown> }
+URL {
+  href: 'http://a.b/c?d=1',
+  origin: 'http://a.b',
+  protocol: 'http:',
+  username: '',
+  password: '',
+  host: 'a.b',
+  hostname: 'a.b',
+  port: '',
+  pathname: '/c',
+  search: '?d=1',
+  searchParams: URLSearchParams { 'd' => '1' },
+  hash: ''
+}
+{ a: 1 }
+exit 0

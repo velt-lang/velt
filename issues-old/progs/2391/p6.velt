@@ -1,0 +1,10 @@
+async function main() {
+  const m = shared(new Mutex<number[]>([]));
+  m.with((v) => { let c = 0; const inner = () => { c++; }; inner(); v.push(c); });
+  let n = 0;
+  const inner = () => { n++; };
+  const f = () => { m.with((v) => { inner(); }); };
+  f();
+  console.log(n, m.with((v) => v[0]));
+}
+main();

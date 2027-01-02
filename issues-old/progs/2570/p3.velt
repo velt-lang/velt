@@ -1,0 +1,11 @@
+interface P<T> { v: T; }
+interface P2 extends P<number> { w: number; }
+const p: P2 = { v: 1, w: 2 };
+console.log(JSON.stringify(p));
+interface Box<T> { v: T; }
+function f<T extends Box<number>>(x: T): number { return x.v; }
+console.log(f({ v: 2 }));
+interface Open { [k: string]: any }
+interface OpenE extends Open { s?: string }
+const o: OpenE = { s: "a", z: 1 };
+console.log(o.s, o.z);

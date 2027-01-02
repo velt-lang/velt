@@ -1,0 +1,3 @@
+const T = "div";
+const el = <T id="x" />;
+console.log("ok");

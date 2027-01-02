@@ -1,0 +1,2 @@
+Uncaught TypeError: a key of this type is not supported through `any` yet (#924) at p4.velt:3:13
+exit 1

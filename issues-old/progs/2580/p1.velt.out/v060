@@ -1,0 +1,15 @@
+p1.velt:3:13: error: cannot print a value of type `void`
+  = note: `sort` changes the array in place and returns nothing in Velt (TypeScript returns the same array; sharing it would make every array of its type reference counted): call `xs.sort();` on its own line, then use `xs`; for a sorted copy that leaves the array unchanged, call `toSorted`; a chained call such as `.sort().join()` works as in TypeScript
+
+p1.velt:3:33: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64, f64) => f64`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+
+p1.velt:5:27: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `(f64, f64) => f64`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+
+p1.velt:7:54: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `({ v: f64 }, { v: f64 }) => f64`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+exit 1

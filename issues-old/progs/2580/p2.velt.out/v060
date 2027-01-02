@@ -1,0 +1,2 @@
+p2.velt:4:21: error: `...rest` of an `any` value is not supported yet; give the value an object type first
+exit 1

@@ -1,0 +1,10 @@
+p2.velt:2:32: error: method `m` must have the same signature as in `BaseM`
+  --> p2.velt:1:19: inherited from here
+
+p2.velt:9:7: error: `Impl` must have a field `v: string | f64` to implement `BaseM`
+
+p2.velt:9:37: error: method `m` has a different signature than required by `BaseM`
+
+p2.velt:6:17: error: mismatched types
+  = note: expected Base, found Num
+exit 1

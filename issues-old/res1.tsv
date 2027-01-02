@@ -20,7 +20,7 @@
 6803	DONE	ran method as value (6, and Error: no when rejecting) and arrow for Partial (6, Error: no), as Node	6803/p1.velt 6803/p2.velt 6803/p3.velt
 6774	NICE	message still names only the value: the value is not a string (it is undefined)	6774/b1.velt 6774/p1.velt
 6766	NICE	const arrow with default now keeps it; const g = add of a local function declaration still refused (takes 2 arguments)	6766/p1.velt
-6764	NICE	method with non-literal default read as value: map(i.r) prints 5:5,6:6, Node 5:0,6:1, no message	6764/p1.velt 6764/b1.velt
+6764	MUST	a method given as a callback uses its own default in place of the argument: [5, 6].map(i.r) prints 5:5,6:6, Node 5:0,6:1, no message (v0.6.0 too)	6764/p1.velt 6764/b1.velt
 6746	DONE	ran both casts: delete removes the key (false; false 1), as Node	6746/b1.velt 6746/b2.velt
 6741	NICE	Partial<I> as a class field type still lacks the getters of I (no field g, refused)	6741/b1.velt
 6739	LATER	debug build time of programs with views; needs timing on a quiet machine	6739/b1.velt
@@ -56,7 +56,7 @@
 6454	DONE	velt check with a Proxy and a chain of 21, 30 and 60 calls takes about 0.4 s each; the 30 chain prints 1, 30 as Node	6454/p30.velt
 6445	DONE	golden type_large_named with an added never-called proxy maker builds and runs in about 1 s, printing the golden output	6445/p1.velt
 6435	DONE	ran spread in a program with a typed Proxy: keeps x, prints as Node (v0.6.0 lost it)	6435/b1.velt
-6430	LATER	cast-added field still lost in a generic cast, on a class instance and by Object.assign (no message); other items right	6430/b4.velt 6430/p3.velt 6430/b6.velt
+6430	MUST	a property added through a cast is lost without a message on a class instance held as an interface, by Object.assign, and in a generic cast (v0.6.0 too)	6430/p3.velt 6430/b6.velt 6430/b4.velt
 6367	LATER	memory layout and speed plan; not measured	
 6342	OWNER	interface extending a class still refused with a message; issue asks for a language decision	6342/b1.velt
 6301	NICE	typed array read past its end still panics where undefined is expected (u[9] ?? 2 too; Node 1 2)	6301/b1.velt 6301/p1.velt
@@ -106,7 +106,7 @@
 5530	LATER	one-off flaky test of prebuilt object lookup; cannot be reproduced by a program	
 5511	LATER	speed only; not measured	
 5510	DONE	ran server with second holders (view, class and static field, resolve, withResolvers, generators, error, later shares): workers and app all see b	5510/m1/app.velt
-5508	NICE	text || any value read back by a destructuring loop over a Map/entries still stops with TypeError; switch right; check-time item not measured	5508/p1.velt 5508/b1.velt
+5508	MUST	text || anyValue put in an array or Map stops with a TypeError when the any is no string; Node goes on (v0.6.0 too)	5508/p1.velt
 5478	LATER	literal, getter, static method now work; passing a function back and forth through any 20,000 times exits 139 (Node prints 3)	5478/p2.velt
 5474	LATER	refused write/delete and callback trap errors are now caught in callers; the 3% speed bound is not measured	5474/p1.velt 5474/p2.velt
 5458	LATER	string || any right; array on the left still converts the any (TypeError, Node 5) and reassigned v = x || a keeps x type, both listed as speed trade-offs	5458/p1.velt 5458/p2.velt

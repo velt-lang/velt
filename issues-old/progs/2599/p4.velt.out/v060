@@ -1,0 +1,2 @@
+panic: TypeError: a key of this type is not supported through `any` yet (#924)
+exit 101

@@ -1,0 +1,14 @@
+import { serve } from "velt/net/http/server";
+class Er extends Error { list: string[]; constructor(l: string[]) { super("er"); this.list = l; } }
+function g(v: string[]): void { throw new Er(v); }
+async function main() {
+  const plugins: string[] = ["a"];
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    try { g(plugins); } catch (e) { if (e instanceof Er) { e.list.push("x"); console.log(e.list.length); } }
+    return new Response("x");
+  });
+  for (let i = 0; i < 3; i++) { const r = await fetch(`http://127.0.0.1:${s.port}/`); await r.text(); }
+  await s.shutdown();
+  console.log(plugins.length);
+}
+main();

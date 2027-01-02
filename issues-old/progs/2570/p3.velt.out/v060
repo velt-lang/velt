@@ -1,0 +1,13 @@
+p3.velt:4:13: error: cannot convert to or from JSON: `P2` contains `T0`, which has no JSON form
+  = note: JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, `Map<string, T>`, structs, classes and object literals of those, and `JsonValue`
+
+p3.velt:9:25: error: `Record<string, any>` is not an interface
+
+p3.velt:7:15: error: the type `{ v: f64 }` does not implement `Box<f64>`
+  = note: required by `T extends Box<f64>` of function `f`
+  = note: `Box<f64>` has only fields: a type satisfies it by having them (v: T0)
+
+p3.velt:10:28: error: `OpenE` has no member `z`: an object literal implementing it may only give its members
+
+p3.velt:11:20: error: no field `z` on type `OpenE`
+exit 1

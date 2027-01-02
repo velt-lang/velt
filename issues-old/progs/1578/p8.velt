@@ -1,0 +1,2 @@
+const q: any = JSON.parse('{"price":"5.7"}');
+console.log(Math.round(q.price));

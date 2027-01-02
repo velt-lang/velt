@@ -1,0 +1,9 @@
+const s = Symbol("s");
+const a: any = { [s]: 1, x: 2 };
+const { x, ...rest } = a;
+console.log(rest, { ...a });
+const n: any = null;
+try { const { q } = n; console.log(q); } catch (e) { console.log("caught"); }
+const xs: any = [3, 1, 2];
+xs.sort((p: any, q: any): any => String(p - q));
+console.log(xs);

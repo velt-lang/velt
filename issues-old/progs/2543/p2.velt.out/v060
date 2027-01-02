@@ -1,0 +1,22 @@
+%o { a: 1 }
+{"message":"x"}
+RegExp { source: 'ab+', flags: 'g', global: true, sticky: false }
+WeakMap {}
+URL {
+  rec: UrlRecord {
+    scheme: 'http',
+    username: '',
+    password: '',
+    hasHost: true,
+    host: 'a.b',
+    port: '',
+    path: '/c',
+    opaque: false,
+    hasQuery: true,
+    query: 'd=1',
+    hasFragment: false,
+    fragment: ''
+  }
+}
+{ a: 1 }
+exit 0

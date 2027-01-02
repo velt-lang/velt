@@ -1,0 +1,3 @@
+const v: any = Promise.resolve(1);
+const p: any = { n: 1n };
+console.log(await v, String(new Date(0)));

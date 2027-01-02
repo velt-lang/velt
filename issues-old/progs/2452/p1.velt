@@ -1,0 +1,13 @@
+import { serve } from "velt/net/http/server";
+async function main() {
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const a = await req.text();
+    try { const b = await req.text(); return new Response(`[${a}][${b}]`); }
+    catch (e) { return new Response(`[${a}] threw ${(e as Error).message}`); }
+  });
+  const r = await fetch(`http://127.0.0.1:${s.port}/`, { method: "POST", body: "hello" });
+  console.log(await r.text(), req2());
+  await s.shutdown();
+}
+function req2(): string { return ""; }
+main();

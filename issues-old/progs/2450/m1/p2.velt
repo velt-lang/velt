@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+type Handler = (req: Request) => Promise<Response>;
+const wrap = (n: number) => (next: Handler): Handler => (req) => { if (n > 100) return next(req); return next(req); };
+const ok: Handler = async (req) => new Response("ok");
+async function main() {
+  const h = wrap(5)(ok);
+  const s = await serve({ port: 0 }, async (req) => await h(req));
+  const r = await fetch(`http://127.0.0.1:${s.port}/`); console.log(await r.text());
+  await s.shutdown();
+}
+main();

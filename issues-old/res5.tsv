@@ -1,11 +1,11 @@
 2350	NICE	left: any call with a missing number argument throws (Node NaN), typeof of a class with field #call prints function, object literal for an empty interface is refused (tsc accepts)	2350/b2.velt 2350/b3.velt 2350/b5.velt
 2349	LATER	proxy array and proxied Function fixed; typeof this with no arguments in an any-held function with optional parameter still a TypeError; comment's generic reactive<T> proxy shape not rerun	2349/b3.velt
 2344	DONE	both programs: undefined member read printed undefined; mixed array as tuple printed tup 3, as Node	2344/b1.velt 2344/b2.velt
-2341	NICE	any call with too few arguments now throws a catchable TypeError instead of returning NaN as Node	2341/b1.velt
+2341	OWNER	a function held as any called with too few number arguments throws a TypeError, Node computes NaN: same question as 1578	2341/b1.velt 2350/b2.velt
 2331	MUST	tuple captured by a closure loses aliasing: prints [ 1, 2 ] where Node prints [ 1, 7 ], no message	2331/b1.velt 2331/p1.velt
 2315	DONE	loop of serve, close, listen on the same port: 8 parallel runs of 3000 on two cores, each printed failures 0; close() is documented to free the port before it returns	2315/m1/src/main.velt
 2307	NICE	Host with a path and absolute form now right; Host: [::1 still answers 500 instead of 400	2307/m1/src/main.velt
-2306	MUST	segfault fixed; destructuring past the end of an array still panics, e.g. const [cmd, arg] = line.split(" ") (Node gives undefined); also typed-array reduce without initial value, {} = 5, early module const read	2306/p7.velt 2306/p2.velt
+2306	OWNER	const [cmd, arg] = line.split(" ") on a short line stops the program, Node gives undefined; documented as meant, but everyday code. Same question: 6301, 1524 (typed arrays past the end)	2306/p7.velt 6301/p1.velt 1524/p2.velt
 2298	DONE	call borrowing one any parameter and moving the other, used through a function value: compiled and printed [ 1 ] as Node	2298/p1.velt
 2294	LATER	sleep ordering programs from the text and comments now match Node order (race winners, joins, then chain, yield); left: comment's unlisted race variants and golden/bench notes, not checked	2294/p1.velt 2294/p2.velt
 2286	LATER	internal: fed.rs still reads class definitions from cx.defs (read in source); no failing program reached	2286/m1/src/p3.velt
@@ -66,7 +66,7 @@
 1932	NICE	top-level arrow assigning a const runs silently (prints 2; Node throws); (x as any)= refused; declaration-only or await-const script still finds no main	1932/p1.velt 1932/p3.velt 1932/p5.velt
 1930	NICE	a test of process.env.NAME still does not narrow later reads of it	1930/p1.velt
 1928	NICE	methods from extend string found through S extends string; extend on a function type still not found through a function bound	1928/p1.velt 1928/p2.velt
-1926	NICE	module constant kept through any by a callee is still re-evaluated: prints 0 5, Node 5 5	1926/p1.velt
+1926	MUST	a module constant made by a function that keeps its argument (const s = wrap(raw)) is made again at each use: s.count = 5 doesn't reach raw, prints 0 5, Node 5 5, no message (v0.6.0 too)	1926/p1.velt
 1924	NICE	extend ((a: number) => string) still parses as a call	1924/p1.velt
 1919	LATER	nested layout assignment still refused with a clear copy message; c.props.a = 2 on an any field now works	1919/p1.velt 1919/p2.velt
 1914	DONE	module variable, for-of binding and local all compile and print as Node (3 0, 2 0); the exclusivity error the issue wanted extended is no longer raised for locals either	1914/p1.velt 1914/p2.velt
@@ -82,7 +82,7 @@
 1699	LATER	std-internal string builder argument order; needs std externs, not run
 1686	LATER	double widening and Set-of-promises ICE fixed; promise as any and as WeakSet key still refused	1686/p3.velt
 1675	LATER	unknown-to-interface and TS2448 fixed; class in a function body still cannot capture locals (clear error)	1675/p1.velt
-1674	NICE	async through any, K extends string, index-signature call fixed; flat and toSorted through any still stop with TypeError	1674/p4.velt 1674/p3.velt
+1674	MUST	flat, toSorted, findLast and keys of an array held as any (parsed JSON) stop with a TypeError; Node runs them (v0.6.0 refused such JSON)	1674/p7.velt 1674/p8.velt 1674/p4.velt
 1638	LATER	T extends number works except new Array(n) of that type (refused, clear) and a numeric enum argument fails the constraint	1638/p2.velt
 1635	LATER	recursive generic alias default and mutual recursion still "refers to itself"	1635/p1.velt 1635/p2.velt
 1633	LATER	set iteration during delete now matches; as unknown as string / symbol as string still TypeError; defineProperty over a data field refused	1633/p3.velt 1633/p4.velt 1633/p2.velt
@@ -90,3 +90,29 @@
 1978	NICE	velt type package still gives 12 tsc errors without skipLibCheck (Event, EventTarget, DOMException) and page.tsx has no JSX.IntrinsicElements	1978/m1/tsc.out
 1837	NICE	response header obs-text bytes still decode as UTF-8 (Node: Latin-1)	2054/m1/p1.velt
 1636	NICE	script const vs enum and local interface Set fixed; import type used as a value is still reported twice	1636/m1/main.velt
+1625	DONE	narrowed value through identity, value logged beside a literal holding it, Object.assign adding a key, r[k] += v, narrowed array literals all printed as Node	1625/p1.velt 1625/p2.velt 1625/p3.velt 1625/p4.velt 1625/p5.velt
+1618	LATER	N[] still not assignable to an array of a wider function type (mismatched types, as v0.6.0)	1618/p1.velt
+1615	DONE	interface method from a generic base with moved type parameter printed 5 and x as Node	1615/p1.velt
+1610	NICE	console.log of a function value, an object holding one or a union with one is still a compile error	1610/p1.velt
+1609	NICE	let/field/static method defaults fixed; bound method with a call default takes no argument; bind of a generic function with default refused	1609/p2.velt 1609/p3.velt
+1607	NICE	script top-level return still accepted silently; imported async main() call still gets the floating promise noise	1607/p1.velt 1607/m1/main.velt
+1606	LATER	destructuring from any and generic arrow fixed; unknown holding a function with properties cast to an object type with optional field still panics	1606/p3.velt
+1594	DONE	stack/instanceof Object on error unions, generic allSettled, Promise<T>[] of rejecting promises, PromiseRejectedResult and indexed narrowing all matched Node	1594/p1.velt 1594/p2.velt 1594/p3.velt
+1592	LATER	String(regex) and Promise to any fixed; bind through any still TypeError and new (mk())() does not parse	1592/p1.velt 1592/p2.velt
+1591	LATER	deleteProperty trap returning Reflect.deleteProperty is now a compile error (mismatched types, as v0.6.0)	1591/p1.velt
+1587	DONE	repeat, padEnd past the limit and repeat(-1) printed the same RangeError names and messages as Node	1587/p1.velt
+1586	NICE	iterator literal without return still has one: it.return?.() gives a result object, it.return === undefined false; the inference item matches Node	1586/p1.velt
+1578	OWNER	an any with a string or null given to Math.round/Math.max or a number variable stops with a TypeError, Node converts; arithmetic on it is right. Checked on purpose: keep, or convert?	1578/p8.velt 1578/p7.velt 1578/p9.velt
+1576	LATER	object literal whose interface method reads the literal is still never freed (rc stats blocks=300/0 after 100 in a loop)	1576/p4.velt
+1573	LATER	printing fixed; Record<K, number> from {} with type parameter K still refused	1573/p1.velt
+1564	NICE	T extends { length: number } interface still rejects string and arrays	1564/p1.velt
+1555	DONE	written Promise<string> as field, function-type result and variable accepted inferred-error promises: printed x y z as Node	1555/p1.velt
+1553	DONE	instanceof of a class outside the error type compiled and printed other as Node	1553/p1.velt
+1528	LATER	same string four times fixed; undefined from await for a defaulted number and rest method as value still refused (clear)	1528/p2.velt 1528/p3.velt
+1524	OWNER	accessor alias now prints { v: 2 }; reading past the end of a typed array still panics by design (Node undefined), needs a decision	1524/p2.velt
+1480	LATER	throwing async as () => R | Promise<R> and comparing function values fixed; a = b = [] of differently typed arrays still mismatched	1480/p3.velt
+1458	LATER	spread order fixed (left to right) and any/Set spreads work; other listed gaps remain, e.g. BigInt literal 1n does not lex	1458/p1.velt 1458/p3.velt
+1453	NICE	12-link narrowed rethrow chain fine; reassigning a catch variable still refused	1453/p1.velt
+1451	DONE	object literal for a union of optional-field types kept its field: printed h k as Node	1451/p1.velt
+1448	DONE	forEach, map, filter, reduce over an adapted array field saw changes made during the call: [ 2, 9, 4 ], 2, 12 as Node	1448/p3.velt 1448/p4.velt
+1547	SIGX	interface-conversion throws part fixed (caught: no); the generic function-value over-match was seen only in sigx and a small program compiles and runs	1547/b2.velt 1547/p1.velt

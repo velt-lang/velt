@@ -1,0 +1,19 @@
+import { serve } from "velt/net/http/server";
+async function main() {
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) { await new Promise<void>((r) => setTimeout(r, 20)); c.enqueue(new Uint8Array(1024)); },
+      cancel() { console.log("source cancelled"); },
+    });
+    return new Response(body);
+  });
+  const controller = new AbortController();
+  const res = await fetch(`http://127.0.0.1:${s.port}/`, { signal: controller.signal });
+  const reader = res.body!.getReader();
+  await reader.read();
+  controller.abort();
+  await new Promise<void>((r) => setTimeout(r, 1000));
+  console.log("end of wait");
+  await s.shutdown();
+}
+main();

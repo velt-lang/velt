@@ -1,0 +1,4 @@
+p3.velt:3:22: error: mismatched types
+  = note: expected Tree<any>, found Tree<f64>
+  = note: `Tree<f64>` does not declare `implements Tree<any>`
+exit 1

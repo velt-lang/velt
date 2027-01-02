@@ -1,0 +1,4 @@
+class C<E> { f(): void {} }
+function w<E>(): string { new C<E>().f(); return "a"; }
+const g = `${w<number>()}`;
+console.log(g);

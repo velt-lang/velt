@@ -4,3 +4,6 @@ Next: cd core && velt test && velt doc
      Created binary package `app1` (app template)
 
 Next: cd app1 && velt run && velt test
+velt new core --template lib; velt new app1; velt check: both exit 0, no velt: line in package.velt
+with velt: added by hand:
+error: packages/bad/package.velt:5:10: error: `velt` is set by the workspace (velt.workspace.velt:4); remove it here

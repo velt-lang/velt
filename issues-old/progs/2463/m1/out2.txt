@@ -1,0 +1,4 @@
+/home/user/iss/progs/2463/m1/tests/errors/bad.velt:1:37: error: mismatched types
+  = note: expected f64, found string
+
+/home/user/iss/progs/2463/m1/src/lib.velt:1:1: error: `main` function not found in the root module

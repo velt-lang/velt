@@ -1,0 +1,4 @@
+{ [Symbol(s)]: 1 } { x: 2, [Symbol(s)]: 1 }
+caught
+[ 1, 2, 3 ]
+exit 0

@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "m1",
+  version: "0.1.0",
+  entry: "p1.velt",
+  dependencies: { "velt/net/http/server": { path: "/home/user/w/sort/packages/http-server", version: "0.1.0" } },
+};

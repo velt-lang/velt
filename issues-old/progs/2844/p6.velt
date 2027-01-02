@@ -1,0 +1,10 @@
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const mine = new Map<string, Job>(); mine.set("inc", async () => { n++; });
+  const jobs = new Map<string, Job>(); jobs.set("x", async () => { console.log("x"); });
+  await spawn(jobs.get("x")!());
+  await mine.get("inc")!();
+  console.log("done", n);
+}
+main();

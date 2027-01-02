@@ -1,0 +1,25 @@
+type Inner = Promise<string>;
+type Make = () => Inner;
+type Handler = () => Promise<void>;
+type U = Promise<string> | null;
+async function main() {
+  const m: Make = async () => { throw new Error("a"); };
+  const hs: Handler[] = [async () => { throw new Error("b"); }];
+  class C { f: Handler = async () => { throw new Error("c"); }; }
+  const take = async (p: Promise<string>) => await p;
+  const fail = async (): Promise<string> => { throw new Error("d"); };
+  try { await m(); } catch (e) { console.log((e as Error).message); }
+  try { await hs[0](); } catch (e) { console.log((e as Error).message); }
+  try { await new C().f(); } catch (e) { console.log((e as Error).message); }
+  try { await take(fail()); } catch (e) { console.log((e as Error).message); }
+  const u: U = fail();
+  try { await u; } catch (e) { console.log((e as Error).message); }
+  type P = Promise<string>;
+  const par = async (p: P) => await p;
+  try { await par(fail()); } catch (e) { console.log((e as Error).message); }
+  const map = new Map<string, (p: Promise<string>) => Promise<string>>([["k", take]]);
+  try { await map.get("k")!(fail()); } catch (e) { console.log((e as Error).message); }
+  const rest = async (...ps: Promise<string>[]) => { for (const p of ps) { try { await p; } catch (e) { console.log((e as Error).message); } } };
+  await rest(fail(), fail());
+}
+main();

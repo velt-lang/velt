@@ -1,0 +1,68 @@
+{
+  "checked": {
+    "aarch64-linux-gnu": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "aarch64-linux-musl": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "aarch64-macos": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "aarch64-windows-gnu": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "x86_64-linux-gnu": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "x86_64-linux-musl": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "x86_64-macos": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    },
+    "x86_64-windows-gnu": {
+      "c": {
+        "declarations": [
+          "0760ac212890a60a63b6cd9f121c607ccc9a2b5576b80c7a796f8fa49cc04cf3"
+        ],
+        "headers": {}
+      }
+    }
+  }
+}

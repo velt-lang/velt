@@ -1,0 +1,10 @@
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const mine: Job = async () => { n++; };
+  const jobs: Job = async () => { console.log("x"); };
+  await spawn(jobs());
+  await mine();
+  console.log("done", n);
+}
+main();

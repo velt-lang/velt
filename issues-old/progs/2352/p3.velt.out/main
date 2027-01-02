@@ -1,0 +1,2 @@
+p3.velt:1:23: error: `velt/net/http/server` is a separate package: run `velt add velt/net/http/server`
+exit 1

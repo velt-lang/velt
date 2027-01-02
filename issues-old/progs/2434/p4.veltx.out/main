@@ -1,0 +1,3 @@
+p4.veltx:3:13: error: 'T' cannot be used as a JSX component.
+  = note: its type `"box"` is not a function `(props: P) => JSX.Element`
+exit 1

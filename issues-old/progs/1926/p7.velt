@@ -1,0 +1,5 @@
+const store = new Map<string, number>(); const list: number[] = []; const cfg = { n: 0 };
+function keep(x: any): any { return { x }; }
+const k = keep(cfg); const l = keep(list);
+k.x.n = 3; l.x.push(4); cfg.n++; list.push(5);
+console.log(cfg, k.x.n, list, l.x.length);

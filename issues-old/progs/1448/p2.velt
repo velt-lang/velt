@@ -1,0 +1,7 @@
+interface Tree<T> { kids: T[]; size(): number }
+class N<T> implements Tree<T> { constructor(public kids: T[]) {} size() { return this.kids.length; } }
+const t: Tree<number> = new N<number>([2, 3, 4]);
+const a = t as any as Tree<any>;
+const seen: any[] = [];
+a.kids.forEach((k) => { if (seen.length === 0) t.kids[1] = 9; seen.push(k); });
+console.log(seen);

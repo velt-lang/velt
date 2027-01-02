@@ -1,0 +1,4 @@
+const o = { v: undefined };
+o.v = null as any;
+console.log(o.v);
+console.log("after");

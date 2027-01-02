@@ -1,0 +1,4 @@
+p1.velt:5:21: error: this closure changes captured `hits` (`hits.set(…)` changes `hits`), so it must stay on the task that created it
+  --> p1.velt:9:19: but it is passed here to a function that runs it on other threads
+  = note: each call runs on another thread with its own copy of `hits`, so the change would be lost: share the object, `const hits = shared(new Mutex(new Map<string, f64>(…)))` changed with `hits.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+exit 1

@@ -1,0 +1,3 @@
+const T: "box" = "box";
+console.log("x");
+const el = <T a={1} />;

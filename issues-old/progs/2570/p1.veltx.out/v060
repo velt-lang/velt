@@ -1,0 +1,2 @@
+p1.veltx:2:13: error: the props of component <C> must have an object type, found `{ a: f64 } | { b: string }`
+exit 1

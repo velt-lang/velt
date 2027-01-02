@@ -1,0 +1,3 @@
+const o: any = { valueOf: () => 5, toString: () => "T" };
+const p: any = { a: 1, b: "x" };
+console.log(new Date(o).getTime());

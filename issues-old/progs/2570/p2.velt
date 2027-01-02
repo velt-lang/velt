@@ -1,0 +1,10 @@
+interface BaseM { m(x: string): string; v: string | number; }
+interface NumM extends BaseM { m(x: "a"): string; v: number; }
+interface Base { v: string | number; }
+interface Num extends Base { v: number; }
+const n: Num = { v: 1 };
+const b: Base = n;
+function f<T extends Base>(t: T) { return t.v; }
+console.log(b.v, f<Num>(n));
+class Impl implements NumM { v = 2; m(x: "a"): string { return x; } }
+console.log(new Impl().m("a"));

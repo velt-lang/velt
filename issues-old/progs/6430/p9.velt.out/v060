@@ -1,0 +1,3 @@
+p9.velt:2:40: error: no field `user` on type `Ctx`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

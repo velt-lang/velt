@@ -1,0 +1,3 @@
+type Foo = string | number;
+const a: string | number = 1;
+const b: boolean = a;

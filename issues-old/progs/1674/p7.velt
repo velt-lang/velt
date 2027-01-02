@@ -1,0 +1,3 @@
+const d: any = JSON.parse('{"rows":[[1,2],[3]],"s":[3,1,2]}');
+console.log(d.s.sort(), d.s.includes(3), d.s.at(-1), d.s.findLast((x: number) => x < 3), d.s.entries !== undefined);
+console.log(d.rows.flat());

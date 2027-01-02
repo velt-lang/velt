@@ -1,0 +1,4 @@
+type L = (evt: string) => void;
+function nameOf(l: L): string { return (l as any).name; }
+const a = (e: any) => {};
+console.log(nameOf(a));

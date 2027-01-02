@@ -1,0 +1,12 @@
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const mine: Record<string, Job> = {};
+  mine["inc"] = async () => { n++; };
+  const jobs: Record<string, Job> = {};
+  jobs["x"] = async () => { console.log("x"); };
+  await spawn(jobs["x"]());
+  await mine["inc"]();
+  console.log("done", n);
+}
+main();

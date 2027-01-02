@@ -1,0 +1,6 @@
+const o: any = { valueOf: () => 5, toString: () => "T" };
+const p: any = { a: 1, b: "x" };
+console.log(isNaN(o));
+console.log(Math.max(o, 1));
+console.log(new Date(o).getTime());
+console.log(o in p);

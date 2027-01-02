@@ -1,0 +1,14 @@
+import { serve } from "velt/net/http/server";
+function g(v: string[]): string[] { return v; }
+async function main() {
+  const plugins: string[] = ["a"];
+  const t: ((v: string[]) => string[])[] = [g];
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const r = t[0](plugins); r.push("x"); console.log(r.length);
+    return new Response("x");
+  });
+  for (let i = 0; i < 3; i++) { const r = await fetch(`http://127.0.0.1:${s.port}/`); await r.text(); }
+  await s.shutdown();
+  console.log(plugins.length);
+}
+main();

@@ -1,0 +1,12 @@
+import { serve } from "velt/net/http/server";
+class App { name: string = "app"; plugins: string[] = ["a"]; }
+class Er extends Error { list: string[]; constructor(l: string[]) { super("er"); this.list = l; } }
+async function main() {
+  const l = new App();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    try { throw new Er(l.plugins); } catch (e) { if (e instanceof Er) { e.list.push("x"); } }
+    return new Response("x");
+  });
+  await s.shutdown();
+}
+main();

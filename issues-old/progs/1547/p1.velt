@@ -1,0 +1,12 @@
+function computed<T>(getter: () => T, setter?: (v: T) => void) {
+  return { get value(): T { return getter(); }, set(newValue: T) { setter!(newValue); } };
+}
+async function* gen(): AsyncGenerator<number> { yield 1; }
+async function main() {
+  const { promise, resolve } = Promise.withResolvers<ReadableStreamDefaultController<AsyncGenerator<number>>>();
+  const g = gen();
+  const c = computed<() => Promise<void>>(() => async () => {}, (f) => {});
+  c.set(async () => { await g.next(); });
+  console.log("ok");
+}
+main();

@@ -1,0 +1,4 @@
+const o: any = { get v(): number { throw new Error("getter"); } };
+try { console.log(o.v); } catch (e) { console.log("caught", (e as Error).message); }
+const n: any = null;
+try { const { a, ...r } = n; console.log(a); } catch (e) { console.log("caught2"); }

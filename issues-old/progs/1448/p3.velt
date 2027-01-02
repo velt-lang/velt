@@ -1,0 +1,6 @@
+interface Tree<T> { kids: T[]; size(): number }
+const t: Tree<number> = { kids: [2, 3, 4], size() { return 3; } };
+const a: Tree<any> = t;
+const seen: any[] = [];
+a.kids.forEach((k) => { if (seen.length === 0) t.kids[1] = 9; seen.push(k); });
+console.log(seen);

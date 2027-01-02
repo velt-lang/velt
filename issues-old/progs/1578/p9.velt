@@ -1,0 +1,2 @@
+const q: any = JSON.parse('{"a":null}');
+const n: number = q.a; console.log(n);

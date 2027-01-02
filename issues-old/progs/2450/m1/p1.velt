@@ -1,0 +1,13 @@
+import { serve } from "velt/net/http/server";
+type Handler = (req: Request) => Promise<Response>;
+const counting = (next: Handler): Handler => {
+  const hits = new Map<string, number>();
+  return (req) => { hits.set("n", (hits.get("n") ?? 0) + 1); console.log("hits", hits.get("n")); return next(req); };
+};
+const ok: Handler = async (req) => new Response("ok");
+async function main() {
+  const s = await serve({ port: 0 }, counting(ok));
+  for (let i = 0; i < 3; i++) { const r = await fetch(`http://127.0.0.1:${s.port}/`); await r.text(); }
+  await s.shutdown();
+}
+main();

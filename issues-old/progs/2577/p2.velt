@@ -1,0 +1,6 @@
+const arr: any = [1, 2, 3];
+const { 0: x } = arr;
+const [a, ...t] = arr;
+console.log(x, a, t);
+const f = (n: number) => n;
+console.log(f);

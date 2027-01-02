@@ -1,0 +1,8 @@
+function check(a: number) { if (a > 100) throw new Error("big"); }
+const xs = [3, 1, 2];
+console.log(xs.sort((a, b) => { check(a); return a - b; }));
+const ys = [300, 1];
+try { ys.sort((a, b) => { check(a); check(b); return a - b; }); } catch (e) { console.log("caught", (e as Error).message); }
+const zs = [{ v: 2 }, { v: 1 }];
+try { zs.sort(({ v: x }, { v: y }) => { if (x > 100) throw new Error("no"); return x - y; }); } catch (e) { console.log("c"); }
+console.log(zs);

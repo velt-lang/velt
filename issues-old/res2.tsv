@@ -84,7 +84,7 @@
 4730	DONE	ran setter, freeze of a view (also declared interface), delete trap in try, throwing trap in JSON.stringify, Record proxy spread and extra-key spread: all print Node's lines	4730/p1.velt,4730/p2.velt,4730/p3.velt,4730/p5.velt,4730/p6.velt,4730/p7.velt
 4718	LATER	?. on an unset array field read in a constructor still stops with TypeError (Node prints undefined)	4718/b1.velt
 4713	LATER	a container of unknown sent directly is still taken to carry every closure (refused, v0.6.0 printed ok 1); a Message field case now compiles; tracking checklist open	4713/p1.velt,4713/b1.velt
-4711	DONE	ran JSON.stringify with per-object key order, spread and delete on a typed proxy: all print Node's lines	4711/b1.velt,4711/p1.velt
+4711	LATER	the program of the text prints as Node; a spread in generic code still does not read a view of it (source comment)	4711/b1.velt 4711/p1.velt
 4707	LATER	function type with optional parameters into one with fewer still refused as mismatched types	4707/b1.velt
 4704	NICE	call through any of an async arrow typed with fewer parameters drops the argument (prints async undefined, Node async 3), no message	4704/b1.velt,4704/p1.velt
 4691	LATER	build speed of ThisFn through any; needs benchmarks	-

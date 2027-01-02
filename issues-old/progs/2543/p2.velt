@@ -1,0 +1,6 @@
+console.log("%o", { a: 1 });
+console.log(JSON.stringify(new Error("x")));
+console.log(/ab+/g);
+console.log(new WeakMap<object, number>());
+console.log(new URL("http://a.b/c?d=1"));
+console.log(new Proxy({ a: 1 }, {}));

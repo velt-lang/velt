@@ -1,0 +1,15 @@
+import { readFile } from "velt/fs";
+async function main() {
+  await writeIt();
+  let bad = 0;
+  for (let i = 0; i < 300; i++) {
+    const seen: string[] = [];
+    const read = readFile("/etc/hostname").then((_) => { seen.push("read"); });
+    await Promise.resolve().then(() => { seen.push("m1"); }).then(() => { seen.push("m2"); }).then(() => { seen.push("m3"); });
+    await read;
+    if (seen.join(",") !== "m1,m2,m3,read") bad++;
+  }
+  console.log("bad", bad);
+}
+async function writeIt() {}
+main();

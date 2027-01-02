@@ -1,0 +1,12 @@
+function ro<T>(v: T): { get value(): T } { return { get value() { return v; } }; }
+console.log(ro(1).value);
+let w = 0;
+function so(): { set value(v: number) } { return { set value(x: number) { w = x; } }; }
+so().value = 5;
+console.log(w);
+function pair<T>(init: T | null): { get value(): T | null; set value(v: T | null) } {
+  let v = init;
+  return { get value() { return v; }, set value(x: T | null) { v = x; } };
+}
+const p = pair<number>(1); p.value = null;
+console.log(p.value);

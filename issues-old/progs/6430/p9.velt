@@ -1,0 +1,2 @@
+const user: any = {}; class Ctx { url = "/"; } interface Auth { user?: string }
+const c = new Ctx(); (c as Ctx & Auth).user = "ann"; console.log((c as Ctx & Auth).user);

@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "m1",
+  version: "0.1.0",
+  entry: "src/lib.velt",
+  native: { c: { c: { headers: ["<stdlib.h>"] } } },
+  allowNative: ["m1"],
+};

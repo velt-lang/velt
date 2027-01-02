@@ -1,0 +1,2 @@
+const d: any = JSON.parse('{"s":[3,1,2]}');
+console.log(d.s.flatMap((x: number) => [x, x]), d.s.reduceRight((a: number, b: number) => a + b), d.s.fill(0), [...d.s.keys()]);
