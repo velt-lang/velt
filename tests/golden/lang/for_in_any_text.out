@@ -1,0 +1,10 @@
+0 string a
+1 string b
+2 string €
+[0,1,2] [] [] [] [] []
+[0,1] [a] []
+text 0 h
+text 1 i
+list 0 a
+0
+1

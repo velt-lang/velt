@@ -1,0 +1,25 @@
+// `for…in` over an `any` that holds a nothing, in a program with a `Proxy` (#7511): the traps run as
+// often as in Node.
+const log: string[] = [];
+const target: any = { a: 1, meta: { x: 1, y: 2 }, none: null };
+const p: any = new Proxy(target, {
+  get(t: any, k: any): any {
+    log.push("get " + String(k));
+    return t[k];
+  },
+  ownKeys(t: any): any {
+    log.push("keys");
+    return Reflect.ownKeys(t);
+  },
+});
+for (const k in p.meta) log.push(k);
+for (const k in p.none) log.push("never " + k);
+for (const k in p.absent) log.push("never " + k);
+for (const k in p) log.push(k);
+console.log(log.join());
+function count(o: any): number {
+  let n = 0;
+  for (const k in o) n += k.length > 0 ? 1 : 0;
+  return n;
+}
+console.log(count(p), count(null), count(undefined), count({ a: 1 }));
