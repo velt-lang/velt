@@ -64,7 +64,8 @@ impl<'a> Parser<'a> {
 
     /// At `const K = class` / `let K = class`: a class expression bound to a variable.
     pub(super) fn at_class_binding(&mut self) -> bool {
-        Self::is_ident_like(self.nth(1))
+        !self.for_js
+            && Self::is_ident_like(self.nth(1))
             && self.nth(2) == Tok::Eq
             && self.nth(3) == Tok::Kw(Kw::Class)
     }
@@ -94,7 +95,7 @@ impl<'a> Parser<'a> {
         Ok(decl)
     }
 
-    fn parse_type_decl_rest(
+    pub(super) fn parse_type_decl_rest(
         &mut self,
         name: Ident,
         is_class: bool,

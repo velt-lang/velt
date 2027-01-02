@@ -132,6 +132,7 @@ const RELEASED: &[&str] = &[
     "cloudflare",
     "gui",
     "host-cloudflare",
+    "http-router",
     "http-server",
     "registry-conformance",
     "registry-core",
@@ -139,8 +140,15 @@ const RELEASED: &[&str] = &[
     "velt-cli",
     "velt-launcher",
     "vpm",
-    "web",
 ];
+
+/// The directory now of the package that an older release had in `directory`.
+fn directory_now(directory: &str) -> &str {
+    match directory {
+        "web" => "http-router",
+        same => same,
+    }
+}
 
 /// Those that an older release had there and that are published from [`DATABASES`] now: their
 /// directory then, and their name now.
@@ -187,7 +195,8 @@ fn other_release_than(name: &str, source: &str, release: &str) -> Option<OtherRe
     let (url, tag, path) = parts(source.strip_prefix("git+")?);
     let tag = tag.filter(|t| url == plain(REPOSITORY) && !release.is_empty() && *t != release)?;
     let of_name = directory_of(name);
-    let directory = path.map_or(of_name, |p| p.strip_prefix("packages/").unwrap_or(p));
+    let directory =
+        directory_now(path.map_or(of_name, |p| p.strip_prefix("packages/").unwrap_or(p)));
     let moved = MOVED.iter().find(|(d, _)| *d == directory);
     let renamed = renamed_package(name).filter(|to| directory_of(to) == directory);
     let now = match (moved, renamed) {
@@ -273,6 +282,12 @@ mod tests {
         for path in ["", "&path=packages/http-server"] {
             let renamed = Now::Renamed("velt/net/http/server");
             assert_eq!(now("http-server", path), renamed, "{path}");
+        }
+        // One whose directory has another name too.
+        assert_eq!(now("w", "&path=packages/web"), Now::Released);
+        for path in ["", "&path=packages/web"] {
+            let renamed = Now::Renamed("velt/net/http/router");
+            assert_eq!(now("web", path), renamed, "{path}");
         }
         assert_eq!(
             now("x", "&path=packages/redis"),

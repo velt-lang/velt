@@ -24,7 +24,8 @@
 // of the string method, as in JavaScript (no function declares what it throws: it is what the
 // program's `exec` does), and the regex that played a copy gets its `lastIndex` back then too.
 
-import { identity, speciesNew } from "velt/lang/intrinsics";
+import { hookCall, identity, speciesNew } from "velt/lang/intrinsics";
+import { CODE_POINTS, STICKY } from "velt/text/regex/flag_words";
 import { CURSOR } from "velt/text/regex/keys";
 import { RegExp } from "velt/text/regex/regexp";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
@@ -41,7 +42,8 @@ export function splitting(re: RegExp): bool {
 /** Does `re` match code points (the `u` or `v` flag), so that an empty match moves on past a
  * whole surrogate pair? */
 function unicode(re: RegExp): bool {
-  return re.flags.includes("u") || re.flags.includes("v");
+  const bits: u64 = hookCall("regex_flag_bits", re.flags);
+  return (bits & CODE_POINTS) != 0;
 }
 
 /** JavaScript's ToLength of a `lastIndex`: a whole number, at least 0. */
@@ -55,10 +57,7 @@ function advance(s: string, index: number, pairs: bool): number {
   if (!pairs || index + 1 >= (s.length as number)) {
     return index + 1;
   }
-  const high = s.charCodeAt(index as i64);
-  const low = s.charCodeAt(index as i64 + 1);
-  const pair = high >= 0xd800 && high < 0xdc00 && low >= 0xdc00 && low < 0xe000;
-  return index + (pair ? 2 : 1);
+  return hookCall("regex_past", s, index as u64, false) as number;
 }
 
 /** Every match `re.exec(s)` gives until it gives none, from its `lastIndex` on, which moves on
@@ -150,13 +149,13 @@ export function replaceFound(
     const position = Math.max(Math.min(Math.trunc(m.index), s.length as number), 0);
     const replacement = f(m, s);
     if (position >= next) {
-      out += s.slice(next as i64, position as i64);
+      out += hookCall("regex_slice", s, next as u64, position as u64);
       out += replacement;
       next = position + (m.value.length as number);
     }
   }
   if (next < (s.length as number)) {
-    out += s.slice(next as i64);
+    out += hookCall("regex_slice", s, next as u64, s.length as u64);
   }
   return out;
 }
@@ -166,7 +165,8 @@ export function replaceFound(
  * copy, of `re` itself as that copy. */
 export function splitByExec(re: RegExp, s: string, limit: number | undefined): string[] {
   const flags = re.flags;
-  const sticky = flags.includes("y") ? flags : flags + "y";
+  const bits: u64 = hookCall("regex_flag_bits", flags);
+  const sticky = (bits & STICKY) != 0 ? flags : flags + "y";
   const copy = speciesNew(re, re, sticky);
   const n = limit == null ? -1 : limit as i64;
   if (n == 0) {
@@ -211,7 +211,7 @@ function splitParts(re: RegExp, s: string, limit: usize): string[] {
       q = advance(s, q, pairs);
       continue;
     }
-    out.push(s.slice(p as i64, q as i64));
+    out.push(hookCall("regex_slice", s, p as u64, q as u64));
     if (out.length == limit) {
       return out;
     }
@@ -224,6 +224,6 @@ function splitParts(re: RegExp, s: string, limit: usize): string[] {
     }
     q = p;
   }
-  out.push(s.slice(p as i64, size as i64));
+  out.push(hookCall("regex_slice", s, p as u64, size as u64));
   return out;
 }

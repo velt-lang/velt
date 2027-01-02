@@ -114,6 +114,7 @@ impl Ambients {
                 plain_ts: true,
                 tsx: false,
                 defines: None,
+                for_js: false,
             };
             let parsed = velt_syntax::parse_with(id, sm.get(id).text(), &opts);
             // A declaration file with imports or exports is a module no one loads here: only
