@@ -29,9 +29,12 @@ pub(super) enum LockCall {
     /// `rwRead` / `rwReadUnlock`: a shared `read`.
     RwLockRead,
     RwLockReadUnlock,
-    /// `rwWrite` / `rwWriteUnlock`: a `write`, or a `read` its value can't share.
+    /// `rwWrite` / `rwWriteUnlock`: a `write`.
     RwLockWrite,
     RwLockWriteUnlock,
+    /// `rwReadAlone` / `rwReadAloneUnlock`: a `read` of a value readers can't share.
+    RwLockReadAlone,
+    RwLockReadAloneUnlock,
     /// Read mode's calls (read_mode.velt).
     LkMode,
     LkWrite,
@@ -76,6 +79,15 @@ impl FnLower<'_, '_> {
                 let (p, reader) = (word(self), word(self));
                 let call = hooks::rw_write(self, c, p, reader);
                 put(self, call, dest);
+            }
+            LockCall::RwLockReadAlone => {
+                let (p, reader) = (word(self), word(self));
+                let call = hooks::rw_read_alone(self, c, p, reader);
+                put(self, call, dest);
+            }
+            LockCall::RwLockReadAloneUnlock => {
+                let (p, how) = (word(self), word(self));
+                hooks::rw_read_alone_unlock(self, c, p, how).emit(self);
             }
             LockCall::RwLockReadUnlock => {
                 let (p, how) = (word(self), word(self));
@@ -152,7 +164,9 @@ impl FnLower<'_, '_> {
             LockCall::RwLockRead
             | LockCall::RwLockWrite
             | LockCall::RwLockReadUnlock
-            | LockCall::RwLockWriteUnlock => {
+            | LockCall::RwLockWriteUnlock
+            | LockCall::RwLockReadAlone
+            | LockCall::RwLockReadAloneUnlock => {
                 ice("an RwLock read or write in a program sema demanded no RwLock hooks for")
             }
             LockCall::LkMode | LockCall::LkKeptAgain | LockCall::LkKeptBefore => cint(0, Ty::U8),

@@ -365,6 +365,7 @@ impl FnLower<'_, '_> {
             }
             (false, _) => (LockCall::MutexLock, LockCall::MutexUnlock),
             (true, true) => (LockCall::RwLockRead, LockCall::RwLockReadUnlock),
+            (true, false) if read => (LockCall::RwLockReadAlone, LockCall::RwLockReadAloneUnlock),
             (true, false) => (LockCall::RwLockWrite, LockCall::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);
@@ -467,13 +468,6 @@ impl FnLower<'_, '_> {
             true => {
                 let reader = self.rw_reader();
                 let h = self.temp(Ty::U64);
-                // A `read` that takes the lock as a `write` does says so (rw_read.velt `READS`): in
-                // another such read it goes in.
-                if read && !shared_read {
-                    let was = Operand::Copy(Place::local(reader));
-                    let reads = Rvalue::Binary(vir::BinOp::BitOr, was, cint(1, Ty::U64));
-                    self.assign(Place::local(reader), reads);
-                }
                 let args = vec![lock.clone(), Operand::Copy(Place::local(reader))];
                 self.rw_call(lock_fn, args, Some(Place::local(h)));
                 // The result without its tag (rw_read.velt `HOW`).

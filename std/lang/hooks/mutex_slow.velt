@@ -180,6 +180,16 @@ export function rwWriteUnlock(p: usize, reader: usize): void {
   rw.rwWriteUnlock(p, reader);
 }
 
+/** `rw.read(f)`'s lock of the `RwLock` at `p` where readers take turns. */
+export function rwReadAlone(p: usize, reader: usize): usize {
+  return rw.rwReadAlone(p, reader);
+}
+
+/** The end of the read of the `RwLock` at `p` that `rwReadAlone` returned `how` for. */
+export function rwReadAloneUnlock(p: usize, how: usize): void {
+  rw.rwReadAloneUnlock(p, how);
+}
+
 /** 1 when this thread runs a `read` callback (std's executor asks too, by role). */
 export function lkMode(): u8 {
   return rm.lkMode();
