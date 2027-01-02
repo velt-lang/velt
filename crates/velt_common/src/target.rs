@@ -134,21 +134,14 @@ pub fn ios_oldest() -> String {
 /// has no linker setup and standard library for. `None` for the others: an unknown system and an
 /// unsupported processor are refused where the triple is read.
 pub fn refusal(triple: &str) -> Option<String> {
-    let system = System::of(triple)?;
-    let why = match system {
-        // An Intel Mac's simulator.
-        System::Ios { simulator: true } if triple.trim().starts_with("x86_64") => {
-            return Some(format!(
-                "unsupported target `{triple}`: velt builds for the iOS simulator of Macs with \
-                 Apple silicon, `aarch64-apple-ios-sim`"
-            ));
-        }
-        System::Android => system.name(),
-        _ => return None,
-    };
-    Some(format!(
-        "unsupported target `{triple}`: velt does not build for {why}"
-    ))
+    // An Intel Mac's simulator.
+    let intel = triple.trim().starts_with("x86_64");
+    matches!(System::of(triple)?, System::Ios { .. } if intel).then(|| {
+        format!(
+            "unsupported target `{triple}`: velt builds for the iOS simulator of Macs with Apple \
+             silicon, `aarch64-apple-ios-sim`"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -213,14 +206,10 @@ mod tests {
     }
 
     #[test]
-    fn known_systems_without_support_are_refused_by_name() {
-        for (triple, name) in [
-            ("x86_64-apple-ios", "`aarch64-apple-ios-sim`"),
-            ("aarch64-linux-android", "does not build for Android"),
-        ] {
-            let why = refusal(triple).unwrap_or_default();
-            assert!(why.contains(name) && why.contains(triple), "{why}");
-        }
+    fn only_the_simulator_of_intel_macs_is_refused_by_name() {
+        let triple = "x86_64-apple-ios";
+        let why = refusal(triple).unwrap_or_default();
+        assert!(why.contains(triple) && why.contains("`aarch64-apple-ios-sim`"));
         for triple in [
             "x86_64-pc-windows-msvc",
             "aarch64-apple-darwin",
