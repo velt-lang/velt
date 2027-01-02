@@ -1,0 +1,3 @@
+ann
+lit
+the value is not a View (it is an object): for an object of a class, the class must declare `implements View` (#4850); an object literal must have its members, of the same types

@@ -1,6 +1,8 @@
 //! The `TypeError`s of checked conversions out of `any` (any.rs): the expected type named as
 //! TypeScript writes it, and what the value is instead.
 
+mod misfit;
+
 use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
 use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
@@ -424,26 +426,6 @@ impl FnLower<'_, '_> {
             let msg = self.misfit_text(k, ty, &want);
             self.cast_failed(&msg);
         }
-    }
-
-    /// What the `TypeError` of a value with tag `k` says, which is no `ty` (named `want`).
-    fn misfit_text(&mut self, k: usize, ty: TyId, want: &str) -> String {
-        let (words, an) = (self.any_context_words(), article_of(want));
-        let mut msg = format!("{words}the value is not {an} {want} (it is {})", FOUND[k]);
-        if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
-            // The two may differ in what they throw alone, which neither name says.
-            msg = format!("{words}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)");
-        }
-        if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
-            // Node reads any object as a record; Velt's objects of a fixed shape are not one.
-            msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
-        }
-        if self.field_write && self.of_literals(ty) {
-            // A field an object literal gave one value for good (`{ st: "off" }` as a member of a
-            // union): it has no room for another.
-            msg.push_str(". The object was made with a field for that alone: give it a type whose field takes both, or make a new object");
-        }
-        msg
     }
 
     /// Is the message of a conversion that fails here a text that [`Self::cast_failed_text`] can
