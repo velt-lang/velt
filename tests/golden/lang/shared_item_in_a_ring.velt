@@ -1,0 +1,109 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_DEBUG_ALLOC=1
+// What is read out of a `shared` value into a variable is a copy of its own. Where its objects link in a ring, the
+// copy is a ring too, and an object reached twice is one object in it, as in a `clone()`. Node, where nothing
+// is copied, prints the same.
+class Link {
+  id: number;
+  next: Link | null = null;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Part {
+  first: Link;
+  list: Link[] = [];
+  byName = new Map<string, Link>();
+  held: { link: Link };
+  constructor(n: number) {
+    const a = new Link(n);
+    const b = new Link(n + 1);
+    a.next = b;
+    b.next = a;
+    this.first = a;
+    this.list.push(a, b);
+    this.byName.set("b", b);
+    this.held = { link: a };
+  }
+}
+
+type Tree = { v: number; up: Tree | null; kids: Tree[] };
+
+class Keeper {
+  parts: Part[] = [];
+  add(p: Part): void {
+    this.parts.push(p);
+  }
+}
+
+function item(l: shared<Part[]>): number {
+  const p = l[0];
+  return p.first.next!.next!.id;
+}
+
+function fields(l: shared<Part[]>): string {
+  const first = l[1].first;
+  const held = l[1].held;
+  const named = l[1].byName.get("b")!;
+  const list = l[1].list;
+  return [first.next!.id, held.link.next!.id, named.next!.id, list[0].next!.id].join();
+}
+
+function same(l: shared<Part[]>): boolean {
+  const p = l[0];
+  return p.first === p.first.next!.next && p.first === p.list[0] && p.held.link === p.first;
+}
+
+function kept(l: shared<Part[]>): number {
+  const k = new Keeper();
+  k.add(l[0]);
+  const out: Part[] = [l[1]];
+  out.push(l[0]);
+  return k.parts[0].first.next!.id + out[0].first.next!.id + out[1].list.length;
+}
+
+function each(l: shared<Part[]>): number {
+  let sum = 0;
+  for (const p of l) {
+    const q = p;
+    sum += q.first.next!.next!.id;
+  }
+  return sum;
+}
+
+function tree(): string {
+  const t: Tree = { v: 1, up: null, kids: [] };
+  t.kids.push({ v: 2, up: t, kids: [] });
+  const l = shared([t]);
+  const q = l[0];
+  return `${q.kids[0].up!.v} ${q.kids[0].up === q}`;
+}
+
+function inside(): number {
+  const s = shared({ a: { parts: [new Part(7)] }, m: new Map<string, Part>([["k", new Part(9)]]) });
+  const a = s.a;
+  const p = s.m.get("k")!;
+  return a.parts[0].first.next!.next!.id + p.first.next!.id;
+}
+
+async function task(l: shared<Part[]>): Promise<number> {
+  const p = l[1];
+  await null;
+  return p.first.next!.id + item(l);
+}
+
+async function main() {
+  const l = shared([new Part(1), new Part(4)]);
+  console.log(item(l), fields(l), same(l), kept(l), each(l));
+  console.log(tree(), inside());
+  const all = [0, 1, 2, 3].map(() => spawn(task(l)));
+  let sum = 0;
+  for (const t of all) {
+    sum += await t;
+  }
+  console.log(sum, l[0].first.id);
+}
+
+main();

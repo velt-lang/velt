@@ -288,7 +288,7 @@ impl FnLower<'_, '_> {
             return self.shared_get(s);
         }
         let (place, inner) = self.shared_value(s, BoxHold::No);
-        self.clone_value(Operand::Copy(place), inner)
+        self.copy_value(Operand::Copy(place), inner)
     }
 
     /// `new Mutex<T>(x)`: `{ lock: 0, value: x }` (an `RwLock`'s: its 19 runtime words, zero,
