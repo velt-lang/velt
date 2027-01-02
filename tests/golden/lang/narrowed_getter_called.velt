@@ -1,0 +1,31 @@
+// What a getter gives is narrowed by a test as a field is, also where it is called.
+type G = (n: number) => string;
+interface I { readonly g: G | null; name(): string; }
+class A implements I {
+  private f: G | null = null;
+  set(f: G | null) { this.f = f; }
+  name(): string { return "a"; }
+  get g(): G | null { return this.f; }
+  get u(): G | undefined { return this.f ?? undefined; }
+  get h(): G { return (n) => `h${n}`; }
+  get said() { return this.f; }
+  get id(): (<T>(v: T) => T) | null { return (v) => v; }
+  own(): string { return this.g ? this.g(0) : "none"; }
+}
+function main() {
+  const a = new A();
+  console.log(a.own(), a.g ? a.g(1) : "-");
+  a.set((n) => `g${n}`);
+  const out: string[] = [a.own(), a.h(9)];
+  if (a.g) { const r = a.g(6); out.push(r, a.g(1), a.g(1).toUpperCase(), a.g(2) + a.g(5)); }
+  if (a.g !== null && a.u !== undefined) out.push(a.u(7));
+  if (!a.u) return;
+  out.push(a.u(8), a.g ? a.g(2) : "-", a.g?.(1) ?? "-");
+  if (a.id) out.push(a.id("x"), `${a.id(4)}`);
+  if (a.said) out.push(a.said(5));
+  const o = { get k(): G | null { return a.g; } };
+  if (o.k) out.push(o.k(7));
+  const i: I = a;
+  if (i.g) out.push(i.g(3));
+  console.log(out.join());
+}

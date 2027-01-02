@@ -2,6 +2,7 @@
 // sets, the Robin Hood slot table, and the `V | null` entry slots read and collected.
 
 import { holdsNull, nullAs, share } from "velt/lang/intrinsics";
+import type { Owned } from "velt/lang/intrinsics/modes";
 
 /** Whether bit `e` of the bitset `bits` is set (`Map.liveBits`). */
 export function bitAt(bits: u64[], e: usize): bool {
@@ -67,9 +68,9 @@ export function mutateWith<V>(slot: V | null, f: (value: V) => void) {
   }
 }
 
-export function sharedValue<V>(slot: V | null): V {
+export function sharedValue<V>(slot: Owned<V | null>): V {
   if (slot != null) {
-    return share(slot);
+    return slot;
   }
   if (holdsNull(nullAs<V>())) {
     return nullAs<V>();

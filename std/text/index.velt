@@ -6,4 +6,4 @@ export { Pattern } from "velt/text/regex/pattern";
 export { RegExp } from "velt/text/regex/regexp";
 export { RegExpMatch } from "velt/text/regex/regexp_match";
 export { StringBuilder } from "velt/text/string_builder";
-export { escapeHtml } from "velt/text/html";
+export { appendHtml, escapeHtml } from "velt/text/html";

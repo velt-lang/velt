@@ -1,0 +1,20 @@
+// velt/dev (tests): a page's script in a program that `velt dev --js` doesn't run. What it gives there is
+// crates/veltc/tests/dev_script.rs.
+import { describe, expect, it } from "velt/test";
+import { onScript, script, scriptChange } from "velt/dev";
+
+const CALLS = new Atomic<u32>(0);
+
+describe("velt/dev script", () => {
+  it("has none and calls nothing without velt dev --js", () => {
+    expect(script("/src/page.tsx")).toBeNull();
+    expect(scriptChange()).toBeNull();
+    expect(scriptChange(0)).toBeNull();
+    const off = onScript(() => {
+      CALLS.add(1);
+    });
+    off();
+    off();
+    expect(CALLS.load()).toBe(0);
+  });
+});

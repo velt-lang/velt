@@ -1,0 +1,76 @@
+// A class's type parameters are what its objects are made with, also where an object of the class
+// is seen as its base class somewhere: the `input` a spawned task gets from `Action<i64>.run` is an
+// `i64`. It was taken for a value of an unknown type, which may carry any closure, so every
+// closure the program keeps counted as one that runs on another task, and `ready` read a copy of
+// `state`, made when it was called: "pending".
+class Action<In> {
+  constructor(readonly work: (input: In) => i64) {}
+
+  run(input: In): Promise<i64> {
+    const { work } = this;
+    return spawn((async () => work(input))());
+  }
+}
+
+abstract class Named {
+  abstract name(): string;
+}
+
+class Doubling extends Named {
+  constructor(readonly action: Action<i64>) {
+    super();
+  }
+  name(): string {
+    return "doubling";
+  }
+}
+
+function named(action: Action<i64>): Named {
+  return new Doubling(action);
+}
+
+class State {
+  name: string = "pending";
+}
+
+class Hole {
+  constructor(readonly ready: () => Promise<string>) {}
+}
+
+class Out {
+  holes: Hole[] = [];
+  next: number = 0;
+}
+
+function scoped(out: Out, state: State, gate: Promise<void>): void {
+  const ready = async (): Promise<string> => {
+    await gate;
+    return state.name;
+  };
+  out.holes.push(new Hole(ready));
+}
+
+async function word(): Promise<string> {
+  await yieldNow();
+  return "ready";
+}
+
+async function written(): Promise<string> {
+  const state = new State();
+  const out = new Out();
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  scoped(out, state, gate);
+  const text = out.holes[0].ready();
+  state.name = await word();
+  open();
+  return await text;
+}
+
+async function main() {
+  console.log(await written());
+  const action = new Action<i64>((n) => n * 2);
+  console.log(named(action).name(), await action.run(21));
+}
