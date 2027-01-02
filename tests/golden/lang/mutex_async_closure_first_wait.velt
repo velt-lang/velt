@@ -1,0 +1,294 @@
+// What an async closure started under a lock does before it first waits is done under the lock, on the value itself,
+// wherever in its body the `await` is. Node prints the same (with a `with` that calls its callback).
+class Nd {
+  id = 1;
+}
+
+class St {
+  nd = new Nd();
+  v = 1;
+  m = new Map<string, Nd>([["a", new Nd()]]);
+}
+
+async function say(k: number): Promise<number> {
+  await null;
+  return k;
+}
+
+async function add(n: Nd, k: number): Promise<number> {
+  await null;
+  return n.id + k;
+}
+
+async function main(): Promise<void> {
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          return await say(s.nd.id++);
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("return", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const k = await say(s.nd.id++);
+          return k + s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("const", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const k = s.nd.id++ + (await say(s.nd.id++));
+          return k + s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("operand", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const p = say(4);
+          const k = s.nd.id++ + (await p);
+          return k + s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("a promise in a variable", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const a = s.nd;
+          a.id = 7;
+          const p = say(a.id);
+          a.id = 8;
+          return (await p) + a.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("started with a number", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          return (await add(s.nd, s.nd.id++)) + s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("started with the value", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          return s.v === 1 ? await say(s.nd.id++) : 0;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("ternary", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const k = s.v === 1 && (await say(s.nd.id++)) === 1;
+          return s.nd.id + (k ? 100 : 0);
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("logical", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const up = (): void => {
+            s.nd.id = 7;
+          };
+          up();
+          await null;
+          return s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("a closure in it", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          s.nd.id = 7;
+          const f = async (): Promise<number> => {
+            s.nd.id++;
+            await null;
+            return s.nd.id;
+          };
+          return await f();
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("an async closure in it", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          switch (s.nd.id) {
+            case 1:
+              s.nd.id = 7;
+              await null;
+              break;
+            default:
+              s.nd.id = 9;
+          }
+          return s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("switch", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const up = (): void => {
+            s.nd.id += 6;
+          };
+          if (s.v === 1) {
+            up();
+            await null;
+          } else {
+            up();
+          }
+          return s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("if", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          if (s.v === 2) {
+            await null;
+            return 1;
+          }
+          s.nd.id = 7;
+          await null;
+          return s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("returns first", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          s.nd.id = 7;
+          let t = 0;
+          for (const [k, n] of s.m) {
+            await null;
+            t += n.id + k.length;
+          }
+          return t + s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("a loop after it", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      ps.push(
+        (async () => {
+          const read = (): number => s.nd.id;
+          let t = s.nd.id++;
+          for (let i = 0; i < 3; i++) {
+            await null;
+            t += read();
+          }
+          return t;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("a read in a loop", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+  {
+    const m = shared(new Mutex(new St()));
+    const ps: Promise<number>[] = [];
+    m.with((s) => {
+      const up = (): void => {
+        s.nd.id = 7;
+      };
+      ps.push(
+        (async () => {
+          up();
+          await null;
+          return s.nd.id;
+        })(),
+      );
+    });
+    const now = m.with((s) => s.nd.id);
+    console.log("a closure beside it", now, await ps[0]!, m.with((s) => s.nd.id) === now);
+  }
+}
+
+await main();

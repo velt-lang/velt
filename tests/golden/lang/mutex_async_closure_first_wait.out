@@ -1,0 +1,16 @@
+return 2 1 true
+const 2 3 true
+operand 3 6 true
+a promise in a variable 2 7 true
+started with a number 8 15 true
+started with the value 2 5 true
+ternary 2 1 true
+logical 2 102 true
+a closure in it 7 7 true
+an async closure in it 8 8 true
+switch 7 7 true
+if 7 7 true
+returns first 7 7 true
+a loop after it 7 9 true
+a read in a loop 2 7 true
+a closure beside it 7 7 true

@@ -1,25 +1,32 @@
-//! An async closure that a lock's callback calls and that uses the locked value. Its body runs under the lock up to its
-//! first `await`, on the value itself (`g.n++` counts), and without the lock from there on. So just before the first
-//! statement that waits, all that the closure has of the value (what it captured, and its own variables that reach into
-//! it) is replaced by one copy, and it lets go of the value there. That statement and what comes after it see the
-//! copy: nothing that is evaluated before an `await` in it is of the value.
+//! An async closure that a lock's callback calls and that uses the locked value. Its body runs under the lock up to where
+//! it first waits, on the value itself (`g.n++` counts), and without the lock from there on. So there, all that the
+//! closure has of the value (what it captured, and its own variables that reach into it) is replaced by one copy, and it
+//! lets go of the value.
 //!
-//! A statement waits that has an `await` in it, or that starts something that runs later: a promise, a generator. The
-//! branches of an `if`, blocks and the parts of a `try` are looked into; a loop is one statement.
+//! It waits at an `await`: what that waits for is evaluated first (`await say(g.n++)`), then the copy is made. A call that
+//! starts something with the value that runs later, a promise or a generator, gets what it is given from the copy, which
+//! is made before the call; plain values that it is given are evaluated before that. Where something evaluated earlier is
+//! kept for after the `await` (`f(g.list, await p)`), the copy is made before the statement.
 //!
-//! Where that can't be told (a variable without a value yet, a closure that captured the value), the whole closure gets a
-//! copy where it is made (`super::own_copies`).
+//! The branches of an `if` and a `switch`, blocks, loops and the parts of a `try` are looked into. The copy is
+//! made once: where it may have been made before, a variable tells. A loop over a part of the value is one statement.
+//!
+//! Where that can't be told (a variable without a value yet, a closure of its own that is used after it waited and
+//! changes the value), the whole closure gets a copy where it is made (`super::own_copies`).
+
+mod walk;
 
 use velt_common::Span;
 
+use super::own_copies::By;
 use super::regions::{pat_locals, Regions, IN, MOVED};
-use super::stores::wrap;
+use super::stores::{unshared, wrap};
 use super::summary::{outer_mode, Summaries};
 use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalDef, LocalId, PassMode, Stmt,
-    StmtKind as S, TyKind, UseMode,
+    Block, Callee, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalDef, LocalId, PassMode,
+    Stmt, StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -35,8 +42,17 @@ pub(super) enum Not {
 /// Where a closure lets go of the value: what it changes after that, by variable, and the place.
 #[derive(Default)]
 pub(super) struct Left {
-    pub(super) changes: Vec<(String, Span)>,
+    pub(super) changes: Vec<(String, Span, By)>,
     pub(super) at: Option<Span>,
+}
+
+/// What is known of the functions of the bodies.
+pub(super) struct Known<'a> {
+    /// May a variable that is a function have a copy: it changes nothing that it captured?
+    pub(super) fixed: &'a dyn Fn(LocalId) -> bool,
+    /// Is this variable a closure of the bodies, or this closure one, of which each async one gets a copy where it first
+    /// waits?
+    pub(super) own: &'a dyn Fn(Result<LocalId, DefId>) -> bool,
 }
 
 /// Gives async closure `d`, whose body is `f`, its copy (module docs).
@@ -46,6 +62,7 @@ pub(super) fn split(
     s: &Summaries,
     d: DefId,
     f: &mut FnDef,
+    known: &Known,
 ) -> Result<Left, Not> {
     let inside = |l: LocalId| r.get(d, l) & (IN | MOVED) != 0;
     let mut has = vec![];
@@ -69,32 +86,74 @@ pub(super) fn split(
         d,
         locals: std::mem::take(&mut f.body.locals),
         used: vec![],
-        first: None,
+        points: vec![],
+        round: None,
+        copied: None,
+        captured: has.clone(),
+        beside: vec![],
+        known,
         not: None,
     };
     visit_ref::block(&f.body.block, &mut Names(r, &mut w.used));
     w.block(&mut f.body.block, has, true);
+    if let Some(l) = w.copied {
+        let (span, init) = (f.body.block.span, w.truth(false, f.body.block.span));
+        let kind = S::Let {
+            local: l,
+            init: Some(init),
+        };
+        f.body.block.stmts.insert(0, Stmt { kind, span });
+    }
     let Waits {
-        locals, first, not, ..
+        locals,
+        points,
+        not,
+        ..
     } = w;
     f.body.locals = locals;
     if let Some(not) = not {
         return Err(not);
     }
-    let Some(at) = first else {
+    let Some(at) = points.iter().map(|p| p.at).min_by_key(|a| a.lo) else {
         return Ok(Left::default());
     };
+    let through = |g: DefId| {
+        let info = cx.fn_info(g);
+        match cx.scopes[info.module].is_std {
+            true => 0,
+            false => info.modified_params,
+        }
+    };
     let mut changes = Changes {
-        from: at,
+        points,
+        through: &through,
         found: vec![],
     };
     visit_ref::block(&f.body.block, &mut changes);
-    let named = changes.found.into_iter().filter(|(l, _)| inside(*l));
-    let changes = named.map(|(l, at)| (f.body.locals[l.0 as usize].name.clone(), at));
+    // (Stepping an iterator, or what a loop keeps of its own, is no change of the value.)
+    let iterators = ["MapIterator", "SetIterator", "IteratorHelper"].map(|n| cx.prelude_adt(n));
+    let steps = |l: LocalId| {
+        let x = &f.body.locals[l.0 as usize];
+        let of = |d: DefId| iterators.contains(&Some(d)) || cx.generator_class() == Some(d);
+        x.name.starts_with('<') || matches!(cx.ty.kind(x.ty), TyKind::Adt(d, _) if of(*d))
+    };
+    let found = changes.found.into_iter();
+    let named = found.filter(|(l, ..)| inside(*l) && !steps(*l));
+    let changes = named.map(|(l, at, by)| (f.body.locals[l.0 as usize].name.clone(), at, by));
     Ok(Left {
         changes: changes.collect(),
         at: Some(at),
     })
+}
+
+/// A copy made: the place to show, and what comes after it, but for the other branches (`not`). In a loop that is all of
+/// it; what is before `first` comes after it in the next turn.
+struct Point {
+    at: Span,
+    first: u32,
+    from: u32,
+    until: u32,
+    not: Vec<Span>,
 }
 
 struct Waits<'a, 'm> {
@@ -103,74 +162,41 @@ struct Waits<'a, 'm> {
     s: &'a Summaries,
     d: DefId,
     locals: Vec<LocalDef>,
-    /// The first statement that waits.
-    first: Option<Span>,
+    points: Vec<Point>,
+    /// The loop that is looked into, the outermost one.
+    round: Option<Span>,
+    /// Tells whether the copy is made.
+    copied: Option<LocalId>,
+    captured: Vec<LocalId>,
+    /// The branches beside those that are looked into.
+    beside: Vec<Span>,
+    known: &'a Known<'a>,
     /// Where each variable is named.
     used: Vec<(LocalId, Span)>,
     not: Option<Not>,
 }
 
 impl Waits<'_, '_> {
-    /// Looks through `b`, where the variables `has` reach into the value. `sure`: nothing was copied yet, on any way.
-    /// Whether all ways through `b` have the copy at its end.
-    fn block(&mut self, b: &mut Block, mut has: Vec<LocalId>, sure: bool) -> bool {
-        let mut sure = sure;
-        let mut i = 0;
-        while i < b.stmts.len() {
-            if !self.waits(|v| visit_ref::stmt(&b.stmts[i], v)) {
-                self.declares(&b.stmts[i], &mut has);
-                i += 1;
-                continue;
-            }
-            let (done, went_in) = self.parts(&mut b.stmts[i], &has, sure);
-            if went_in {
-                if done {
-                    return true;
-                }
-                sure = false;
-                self.declares(&b.stmts[i], &mut has);
-                i += 1;
-                continue;
-            }
-            let at = b.stmts[i].span;
-            let copies = self.copies(at, &has, sure);
-            b.stmts.splice(i..i, copies);
-            return true;
+    fn truth(&self, b: bool, span: Span) -> Expr {
+        Expr {
+            kind: E::Lit(Lit::Bool(b)),
+            ty: self.cx.ty.bool_,
+            span,
         }
-        let value = b.value.as_deref();
-        if let Some(at) = value.map(|e| e.span) {
-            if self.waits(|v| visit_ref::expr(b.value.as_deref().expect("ICE: it has one"), v)) {
-                let copies = self.copies(at, &has, sure);
-                b.stmts.extend(copies);
-                return true;
-            }
-        }
-        false
     }
 
-    /// Looks into the parts of `s`, which waits: whether all ways through it have the copy, and whether it has such
-    /// parts.
-    fn parts(&mut self, s: &mut Stmt, has: &[LocalId], sure: bool) -> (bool, bool) {
-        match &mut s.kind {
-            S::If { cond, then, els } if !self.waits(|v| visit_ref::expr(cond, v)) => {
-                let a = self.block(then, has.to_vec(), false);
-                let b = (els.as_mut()).is_some_and(|b| self.block(b, has.to_vec(), false));
-                (a && b, true)
-            }
-            S::Block(b) => (self.block(b, has.to_vec(), sure), true),
-            // (A `catch` may come from before the copy or after it.)
-            S::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                let a = self.block(body, has.to_vec(), false);
-                let b = (catch.as_mut()).is_none_or(|(_, b)| self.block(b, has.to_vec(), false));
-                let c = (finally.as_mut()).is_some_and(|b| self.block(b, has.to_vec(), false));
-                (a && b && catch.is_some() || c, true)
-            }
-            _ => (false, false),
-        }
+    fn new_local(&mut self, name: &str, ty: TyId) -> LocalId {
+        let t = LocalId(self.locals.len() as u32);
+        // (One that is a plain variable: a captured one.)
+        let mut def = self.locals[self.captured[0].0 as usize].clone();
+        (def.name, def.ty, def.mutable) = (name.to_string(), ty, false);
+        self.locals.push(def);
+        t
+    }
+
+    /// May `e` be, or have, something of the value?
+    fn of_value(&mut self, e: &Expr) -> bool {
+        self.r.mentions(self.cx, self.d, e) & (IN | MOVED) != 0
     }
 
     /// The variables that `s` declares and that reach into the value.
@@ -192,11 +218,7 @@ impl Waits<'_, '_> {
             }
             let x = &self.locals[l.0 as usize];
             let (ty, kept) = (x.ty, x.boxed || x.weak || x.cursor);
-            let f = matches!(
-                self.cx.ty.kind(ty),
-                TyKind::FnPtr { .. } | TyKind::Closure(_)
-            );
-            if kept || f || !self.cx.is_shared_value(ty) {
+            if kept || !self.cx.is_shared_value(ty) {
                 self.not = Some(Not::Whole);
             }
             has.push(l);
@@ -216,36 +238,73 @@ impl Waits<'_, '_> {
         counted && self.r.get(self.d, l) & (IN | MOVED) != 0
     }
 
-    /// The statements that replace what the variables `has` hold by one copy, before the statement at `at`. One that is
-    /// named no more lets go of it: with a value that can't be copied that is all there is to do.
-    fn copies(&mut self, at: Span, has: &[LocalId], sure: bool) -> Vec<Stmt> {
-        let named = |l: LocalId| self.used.iter().any(|(x, s)| *x == l && s.hi > at.lo);
-        let (mut has, gone): (Vec<_>, Vec<_>) = has.iter().partition(|l| named(**l));
-        let mut stmts = vec![];
-        for l in gone {
-            // (On a way where it may have been let go of before, it gets a copy.)
-            match sure {
-                true => stmts.push(Stmt {
-                    kind: S::Expr(self.local(l, at, UseMode::Move)),
-                    span: at,
-                }),
-                false => has.push(l),
-            }
-        }
+    /// The statements that replace what the variables `has` hold by one copy, at `at`; `from`: where what comes after
+    /// them starts. One that is named no more lets go of it: with a value that can't be copied that is all there is to
+    /// do.
+    fn copies(&mut self, at: Span, from: u32, has: &[LocalId], sure: bool) -> Vec<Stmt> {
+        let first = from;
+        let from = self.round.map_or(from, |r| r.lo);
+        self.points.push(Point {
+            at,
+            first,
+            from,
+            until: u32::MAX,
+            not: vec![],
+        });
+        let beside = |s: &Span| self.beside.iter().any(|b| b.lo <= s.lo && s.hi <= b.hi);
+        let named = |l: LocalId| {
+            let mut of = self.used.iter().filter(|(x, _)| *x == l);
+            of.any(|(_, s)| s.hi > from && !beside(s))
+        };
+        let (has, gone): (Vec<_>, Vec<_>) = has.iter().partition(|l| named(**l));
+        let gone = gone.into_iter().map(|l| Stmt {
+            kind: S::Expr(self.local(l, at, UseMode::Move)),
+            span: at,
+        });
+        let mut stmts: Vec<Stmt> = gone.collect();
         for &l in &has {
             let ty = self.locals[l.0 as usize].ty;
-            if self.cx.owns_uncopyable(ty) || self.cx.holds_promise(ty) {
+            let f = matches!(
+                self.cx.ty.kind(ty),
+                TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+            if f && !(self.known.fixed)(l) {
+                self.not = self.not.or(Some(match self.captured.contains(&l) {
+                    true => Not::Uncopyable,
+                    false => Not::Whole,
+                }));
+            } else if self.cx.owns_uncopyable(ty) || self.cx.holds_promise(ty) {
                 self.not = self.not.or(Some(Not::Uncopyable));
             }
         }
         stmts.extend(self.copied(at, &has));
-        stmts
+        if sure {
+            return stmts;
+        }
+        let copied = self.copied.unwrap_or_else(|| {
+            let l = self.new_local("<copied>", self.cx.ty.bool_);
+            self.locals[l.0 as usize].mutable = true;
+            l
+        });
+        self.copied = Some(copied);
+        let yes = self.truth(true, at);
+        stmts.push(self.assign(copied, yes, at));
+        let empty = Block {
+            stmts: vec![],
+            value: None,
+            span: at,
+        };
+        vec![Stmt {
+            kind: S::If {
+                cond: Box::new(self.local(copied, at, UseMode::Copy)),
+                then: empty.clone(),
+                els: Some(Box::new(Block { stmts, ..empty })),
+            },
+            span: at,
+        }]
     }
 
     fn copied(&mut self, at: Span, has: &[LocalId]) -> Vec<Stmt> {
-        if self.first.is_none_or(|f| at.lo < f.lo) {
-            self.first = Some(at);
-        }
         let share = |w: &Self, l: LocalId| {
             let mut e = w.local(l, at, UseMode::Borrow);
             wrap(&mut e, Intrinsic::Share);
@@ -271,10 +330,7 @@ impl Waits<'_, '_> {
             span: at,
         };
         wrap(&mut all, Intrinsic::Transfer);
-        let t = LocalId(self.locals.len() as u32);
-        let mut def = self.locals[has[0].0 as usize].clone();
-        (def.name, def.ty, def.mutable) = ("<copy>".to_string(), ty, false);
-        self.locals.push(def);
+        let t = self.new_local("<copy>", ty);
         let mut stmts = vec![Stmt {
             kind: S::Let {
                 local: t,
@@ -335,14 +391,32 @@ impl Waits<'_, '_> {
             found: false,
         };
         walk(&mut v);
-        v.found
-            || v.calls
-                .iter()
-                .any(|(ty, callee, at)| self.starts(*ty, callee, *at))
+        v.found || v.calls.iter().any(|e| self.starts(e))
     }
 
-    fn starts(&mut self, ty: crate::hir::TyId, callee: &Option<Callee>, at: Span) -> bool {
-        if self.cx.holds_promise(ty) {
+    /// Does this call or `new` start something with the value that runs later?
+    fn starts(&mut self, e: &Expr) -> bool {
+        let (callee, args) = match &e.kind {
+            E::Call { callee, args } => (Some(callee), args),
+            E::New { args, .. } => (None, args),
+            _ => return false,
+        };
+        let mut given = args.iter().any(|a| self.of_value(a));
+        if let Some(Callee::Indirect(f)) = callee {
+            // (What closures known here start they give copies, or have copies of their own.)
+            let named = self.r.named.get(&f.span);
+            let known = self.r.resolved.contains(&f.span) && named.is_none_or(Vec::is_empty);
+            let own = match unshared(f).kind {
+                E::Local(l, _) => (self.known.own)(Ok(l)),
+                E::Closure(n) => (self.known.own)(Err(n)),
+                _ => false,
+            };
+            given |= !known && !own && self.of_value(f);
+        }
+        if !given {
+            return matches!(callee, Some(Callee::Intrinsic(Intrinsic::Yield)));
+        }
+        if self.cx.holds_promise(e.ty) {
             return true;
         }
         let promises = |g: DefId| self.s.get(g).is_some_and(|s| s.promises != 0);
@@ -356,7 +430,7 @@ impl Waits<'_, '_> {
             // What a function value or a method not known here does isn't told.
             Some(Callee::Indirect(_)) => true,
             Some(_) => {
-                let of = self.s.dispatch.targets(at);
+                let of = self.s.dispatch.targets(e.span);
                 of.is_empty() || of.iter().any(|t| promises(t.0) || later(self.cx, t.0))
             }
             None => false,
@@ -364,9 +438,9 @@ impl Waits<'_, '_> {
     }
 }
 
-/// The calls in a part of a body, with what they give, and whether it awaits.
+/// The calls in a part of a body, and whether it awaits.
 struct Later {
-    calls: Vec<(crate::hir::TyId, Option<Callee>, Span)>,
+    calls: Vec<Expr>,
     found: bool,
 }
 
@@ -374,8 +448,7 @@ impl Visit for Later {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             E::Await(_) => self.found = true,
-            E::Call { callee, .. } => self.calls.push((e.ty, Some(callee.clone()), e.span)),
-            E::New { .. } => self.calls.push((e.ty, None, e.span)),
+            E::Call { .. } | E::New { .. } => self.calls.push(e.clone()),
             _ => {}
         }
     }
@@ -397,28 +470,48 @@ impl Visit for Names<'_> {
     }
 }
 
-/// The changes from a place on of what variables hold.
-struct Changes {
-    from: Span,
-    found: Vec<(LocalId, Span)>,
+/// The changes of what variables hold that come after a copy.
+struct Changes<'a> {
+    points: Vec<Point>,
+    /// The parameters that a function of the program changes something of.
+    through: &'a dyn Fn(DefId) -> u64,
+    found: Vec<(LocalId, Span, By)>,
 }
 
-impl Visit for Changes {
+impl Visit for Changes<'_> {
     fn expr(&mut self, e: &Expr) {
-        if e.span.lo < self.from.lo {
+        let (lo, hi) = (e.span.lo, e.span.hi);
+        let after = |p: &&Point| {
+            let other = p.not.iter().any(|s| s.lo <= lo && hi <= s.hi);
+            hi > p.from && lo < p.until && !other
+        };
+        let mut of = self.points.iter().filter(after).peekable();
+        if of.peek().is_none() {
             return;
         }
+        let by = match of.all(|p| hi <= p.first) {
+            true => By::NextTurn,
+            false => By::Promise,
+        };
         match &e.kind {
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                 let whole = matches!(place.kind, E::Local(..));
                 if let (false, Some(l)) = (whole, place_root(place)) {
-                    self.found.push((l, e.span));
+                    self.found.push((l, e.span, by));
                 }
             }
-            E::Call { args, .. } => {
-                let changed = (args.iter()).filter(|a| outer_mode(a) == Some(UseMode::BorrowMut));
-                self.found
-                    .extend(changed.filter_map(place_root).map(|l| (l, e.span)));
+            E::Call { callee, args } => {
+                let through = match callee {
+                    Callee::Def(g, _) => (self.through)(*g),
+                    _ => 0,
+                };
+                for (i, a) in args.iter().enumerate() {
+                    let changed = outer_mode(a) == Some(UseMode::BorrowMut)
+                        || i < 64 && through & (1 << i) != 0;
+                    if let (true, Some(l)) = (changed, place_root(unshared(a))) {
+                        self.found.push((l, e.span, by));
+                    }
+                }
             }
             _ => {}
         }

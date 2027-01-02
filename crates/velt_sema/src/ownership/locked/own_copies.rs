@@ -30,13 +30,21 @@ use crate::hir::{
 use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
-/// A change that only one of two objects gets: where, the variable, where the copy is made, and whether the promise
-/// makes it.
+/// Who makes a change that only one of two objects gets: the promise, it too but for what it does before it first waits
+/// (in a loop), or the callback.
+#[derive(Clone, Copy)]
+pub(super) enum By {
+    Promise,
+    NextTurn,
+    Callback,
+}
+
+/// A change that only one of two objects gets: where, the variable, where the copy is made, and who makes it.
 pub(super) struct Missed {
     at: Span,
     name: String,
     copied: Span,
-    by_promise: bool,
+    by: By,
 }
 
 /// A change of the locked value that an async closure makes without the lock: where, and where the closure is.
@@ -60,6 +68,12 @@ pub(super) struct Closures {
     /// (`super::waits`).
     whole: FxHashSet<DefId>,
     uncopyable: FxHashSet<DefId>,
+    /// The others, when they are looked at.
+    split: FxHashSet<DefId>,
+    /// The closures that change a variable they captured, or what it holds, or that make closures.
+    changing: FxHashSet<DefId>,
+    /// Where a body calls a captured function after an `await`.
+    called_after: FxHashMap<(DefId, LocalId), Span>,
     /// The variables that are called.
     called: FxHashSet<Key>,
     /// The closures that a variable is given, in an object or a list too (`const o = { f: () => … };`).
@@ -101,8 +115,18 @@ impl Closures {
                     out.changes.entry((*d, k.outer)).or_insert(at);
                 }
             }
+            let captured = |l: &LocalId| f.captures.iter().find(|k| k.inner == *l);
+            let changed = found.found.iter().map(|(l, _)| l).chain(&found.set);
+            if !found.made.is_empty() || changed.into_iter().any(|l| captured(l).is_some()) {
+                out.changing.insert(*d);
+            }
+            for (l, at) in &found.called {
+                if let (Some(k), true) = (captured(l), after(*at)) {
+                    out.called_after.entry((*d, k.outer)).or_insert(*at);
+                }
+            }
             let called = found.called.into_iter();
-            out.called.extend(called.map(|l| r.key((*d, l))));
+            out.called.extend(called.map(|(l, _)| r.key((*d, l))));
             makers.extend(found.made.into_iter().map(|n| (n, *d)));
             for (l, of) in found.bound {
                 out.bound.entry(r.key((*d, l))).or_default().extend(of);
@@ -145,18 +169,24 @@ impl Closures {
         bodies: &[(DefId, FnDef)],
     ) -> Vec<Missed> {
         let mut missed = vec![];
-        for (d, f) in bodies {
+        // (A closure is among them after the one that makes it.)
+        for (d, f) in bodies.iter().rev() {
             if *d == c || !self.asyncs.contains(d) {
                 continue;
             }
-            match waits::split(cx, r, s, *d, &mut f.clone()) {
+            let known = waits::Known {
+                fixed: &|l| self.fixed(r, *d, l),
+                own: &|of| self.own(r, *d, of),
+            };
+            match waits::split(cx, r, s, *d, &mut f.clone(), &known) {
                 Ok(left) => {
+                    self.split.insert(*d);
                     let copied = left.at.unwrap_or(f.span);
-                    missed.extend(left.changes.into_iter().map(|(name, at)| Missed {
+                    missed.extend(left.changes.into_iter().map(|(name, at, by)| Missed {
                         at,
                         name,
                         copied,
-                        by_promise: true,
+                        by,
                     }));
                 }
                 Err(waits::Not::Whole) => {
@@ -168,6 +198,24 @@ impl Closures {
             }
         }
         missed
+    }
+
+    /// Is variable `l` of body `d` a function that changes nothing it captured, as far as is known?
+    fn fixed(&self, r: &Regions, d: DefId, l: LocalId) -> bool {
+        let of = self.bound.get(&r.key((d, l)));
+        of.is_some_and(|of| !of.iter().any(|n| self.changing.contains(n)))
+    }
+
+    /// Is variable `l` of body `d` a closure, or this closure one, that has its copies when it waits?
+    fn own(&self, r: &Regions, d: DefId, of: Result<LocalId, DefId>) -> bool {
+        let fine = |n: &DefId| !self.asyncs.contains(n) || self.split.contains(n);
+        match of {
+            Ok(l) => {
+                let of = self.bound.get(&r.key((d, l)));
+                of.is_some_and(|of| of.iter().all(fine))
+            }
+            Err(n) => fine(&n),
+        }
     }
 
     /// Gives those others their copies, when the stores of all bodies are checked.
@@ -184,7 +232,11 @@ impl Closures {
             if *d == c || not || !self.asyncs.contains(d) {
                 continue;
             }
-            let of = waits::split(cx, r, s, *d, f);
+            let known = waits::Known {
+                fixed: &|l| self.fixed(r, *d, l),
+                own: &|of| self.own(r, *d, of),
+            };
+            let of = waits::split(cx, r, s, *d, f, &known);
             assert!(of.is_ok(), "ICE: a closure can have its copy no longer");
         }
     }
@@ -205,7 +257,9 @@ pub(super) fn changes_param(f: &FnDef, i: usize) -> bool {
 #[derive(Default)]
 struct Changes {
     found: Vec<(LocalId, Span)>,
-    called: Vec<LocalId>,
+    called: Vec<(LocalId, Span)>,
+    /// The variables given another value.
+    set: Vec<LocalId>,
     awaits: Vec<Span>,
     loops: Vec<Span>,
     made: Vec<DefId>,
@@ -242,14 +296,16 @@ impl Visit for Changes {
             E::Closure(n) => self.made.push(*n),
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                 let whole = matches!(place.kind, E::Local(..));
-                if let (false, Some(l)) = (whole, place_root(place)) {
-                    self.found.push((l, e.span));
+                match (whole, place_root(place)) {
+                    (false, Some(l)) => self.found.push((l, e.span)),
+                    (true, Some(l)) => self.set.push(l),
+                    _ => {}
                 }
             }
             E::Call { callee, args } => {
                 if let Callee::Indirect(c) = callee {
                     if let E::Local(l, _) = unshared(c).kind {
-                        self.called.push(l);
+                        self.called.push((l, e.span));
                     }
                 }
                 let changed = args
@@ -333,7 +389,7 @@ impl<'a> Copies<'a> {
                     at: *at,
                     name: name.clone(),
                     copied,
-                    by_promise: true,
+                    by: By::Promise,
                 });
             }
         }
@@ -378,6 +434,11 @@ impl<'a> Copies<'a> {
             // A function that it calls, as a timer does, or an object with such: they have copies of their own.
             if let Some(of) = self.closures.bound.get(&r.key((d, l))) {
                 self.later.extend(of);
+                let after = self.closures.called_after.get(&(n, l));
+                let changes = of.iter().any(|n| self.closures.changing.contains(n));
+                if let (true, true, Some(&at)) = (of_value, changes, after) {
+                    self.without.push(Without { at, made: e.span });
+                }
                 continue;
             }
             if of_value && !self.closures.whole.contains(&n) {
@@ -405,7 +466,7 @@ impl<'a> Copies<'a> {
                     at,
                     name,
                     copied: e.span,
-                    by_promise: true,
+                    by: By::Promise,
                 });
             }
             let mut init = Expr {
@@ -467,7 +528,7 @@ impl<'a> Copies<'a> {
                 at,
                 name: self.locals[l.0 as usize].name.clone(),
                 copied: at,
-                by_promise: true,
+                by: By::Promise,
             });
         }
         self.copied.push((l, at));
@@ -497,7 +558,7 @@ impl<'a> Copies<'a> {
                     at,
                     name: self.locals[l.0 as usize].name.clone(),
                     copied,
-                    by_promise: false,
+                    by: By::Callback,
                 });
             }
         }
@@ -574,9 +635,10 @@ pub(super) fn report(cx: &mut Ctx, missed: Vec<Missed>, reported: &mut FxHashSet
             continue;
         }
         let name = m.name;
-        let msg = match m.by_promise {
-            true => format!("this changes a copy of `{name}`: the promise runs after `with` releases the lock, and `{name}` is in the locked value, which doesn't get the change"),
-            false => format!("this changes `{name}` after a promise got its own copy of it, which doesn't have the change"),
+        let msg = match m.by {
+            By::Promise => format!("this changes a copy of `{name}`: the promise runs after `with` releases the lock, and `{name}` is in the locked value, which doesn't get the change"),
+            By::NextTurn => format!("this changes a copy of `{name}` once the promise has waited in this loop: `with` has released the lock then, and `{name}` is in the locked value, which doesn't get the change"),
+            By::Callback => format!("this changes `{name}` after a promise got its own copy of it, which doesn't have the change"),
         };
         let mut d = Diagnostic::warning(msg, m.at);
         if m.copied != m.at {
