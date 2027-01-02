@@ -18,6 +18,8 @@ pub(super) struct OldCode {
     swaps: u32,
     bytes: usize,
     retired: usize,
+    /// The notes of names that are gone (`left.rs`).
+    left: usize,
 }
 
 impl super::DevSession {
@@ -35,6 +37,11 @@ impl OldCode {
         self.bytes += bytes + LEAST;
     }
 
+    /// The size of the notes of what earlier versions had, whose code is among the bytes already.
+    pub fn left_bytes_are(&mut self, bytes: usize) {
+        self.left = bytes;
+    }
+
     /// How many there were.
     pub fn swaps(&self) -> u32 {
         self.swaps
@@ -42,7 +49,9 @@ impl OldCode {
 
     /// The bytes they keep.
     pub fn bytes(&self) -> usize {
-        self.bytes.saturating_add(self.retired)
+        (self.bytes)
+            .saturating_add(self.retired)
+            .saturating_add(self.left)
     }
 
     /// Why the host restarts now, once there is too much.
@@ -73,7 +82,7 @@ mod tests {
         }
         old.retired = BYTES - old.bytes() - 1;
         assert!(old.full().is_none());
-        old.retired += 1;
+        old.left_bytes_are(1);
         assert!(old.full().is_some());
     }
 
