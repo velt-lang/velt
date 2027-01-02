@@ -96,6 +96,12 @@ impl Unsay for bool {
     }
 }
 
+impl Unsay for velt_sema::hir::ReadFirst {
+    fn unsay(s: &Said) -> Option<Self> {
+        Self::ALL.into_iter().nth(u64::unsay(s)? as usize)
+    }
+}
+
 impl Unsay for String {
     fn unsay(s: &Said) -> Option<Self> {
         match s {

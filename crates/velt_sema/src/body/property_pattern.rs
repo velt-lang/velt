@@ -21,21 +21,35 @@ impl FnCx<'_, '_> {
         ty: hir::TyId,
         fields: &[(ast::Ident, ast::Pattern)],
     ) -> bool {
-        let t = &self.cx.ty;
-        if t.is_bottom(ty) || t.opt_payload(ty).is_some() {
+        if self.cx.ty.is_bottom(ty) || self.cx.ty.opt_payload(ty).is_some() {
             return false;
         }
         fields.iter().any(|(key, _)| {
             self.field_of(ty, &key.name).is_none()
-                || (key.name == "message" && self.message_is_property(ty))
+                || (key.name == "message"
+                    && (self.message_is_property(ty) || self.is_plain_error(ty)))
         })
     }
 
-    /// When the object pattern `fields` takes a method out of `init`, or a key of a record (checked from `e`; `const
-    /// { insert } = options;`), the value to take it apart from by member expressions
-    /// (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
-    /// (`method_value.rs`): `e` itself when it is a variable or a path of fields (read in place,
-    /// and named so in notes), else a hidden temporary holding `init`.
+    /// Does it where a pattern has no such reads: on a member of a union, by a getter, or of a
+    /// `length`?
+    pub(super) fn read_by_getters(
+        &mut self,
+        ty: hir::TyId,
+        fields: &[(ast::Ident, ast::Pattern)],
+    ) -> bool {
+        let union = self.cx.union_def(ty).is_some();
+        let long = ty == self.cx.ty.str_ || self.cx.ty.array_elem(ty).is_some();
+        let read = |s: &mut Self, key: &str| long && key == "length" || s.has_getter(ty, key);
+        self.reads_properties(ty, fields)
+            && (union || (fields.iter()).any(|(key, _)| read(self, &key.name)))
+    }
+
+    /// When the object pattern `fields` takes a method or a key of a record out of `init`, or takes
+    /// a part of it apart in turn (checked from `e`; `const { insert } = options;`), the value to
+    /// take it apart from by member expressions (`pattern_defaults.rs` `object_decls`), so that a
+    /// method is read as a function value (`method_value.rs`): `e` itself when it is a variable or a
+    /// path of fields (read in place, and named so in notes), else a hidden temporary holding `init`.
     pub(super) fn method_source(
         &mut self,
         fields: &[(ast::Ident, ast::Pattern)],
@@ -49,12 +63,30 @@ impl FnCx<'_, '_> {
         if self.record_args(ty).is_none()
             && !fields
                 .iter()
-                .any(|(key, _)| self.is_method_value(ty, &key.name))
+                .any(|(key, sub)| apart(sub) || self.is_method_value(ty, &key.name))
         {
             return None;
         }
+        Some(self.held_source(e, init, false, out))
+    }
+
+    /// `init`, checked from `e`, as an expression to read parts of: `e` itself when it is a variable
+    /// or a path of fields, else a hidden temporary holding it. One too for a variable or a field that
+    /// may get another value meanwhile, where a read may run code (`runs`): the parts are the
+    /// object's that was there at the start.
+    pub(super) fn held_source(
+        &mut self,
+        e: &ast::Expr,
+        init: hir::Expr,
+        runs: bool,
+        out: &mut Vec<hir::Stmt>,
+    ) -> ast::Expr {
         if is_path(&init) {
-            return Some(e.clone());
+            let held = self.keeps_value(&init) || self.one_owner(init.ty);
+            return match runs && !held {
+                true => self.temp_with(e.clone(), None, out),
+                false => e.clone(),
+            };
         }
         let span = init.span;
         let name = ast::Ident {
@@ -62,11 +94,55 @@ impl FnCx<'_, '_> {
             span,
         };
         self.hidden_local(name.clone(), init, false, out);
-        Some(ast::Expr {
+        ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Ident(name),
             span,
+        }
+    }
+
+    /// Has a value of type `ty` one owner, as it holds a promise? Not an object of a class, or an
+    /// interface's: it is counted.
+    fn one_owner(&mut self, ty: hir::TyId) -> bool {
+        let members = self.cx.union_members(ty).unwrap_or_else(|| vec![ty]);
+        members.into_iter().any(|m| {
+            let counted = self.cx.class_of(m).is_some() || self.cx.iface_member(m).is_some();
+            !counted && self.cx.owns_resource(m)
         })
+    }
+
+    /// Is `e` a constant, or `this`, which holds one value for good?
+    fn keeps_value(&self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            H::Local(l, _) => {
+                use super::LocalKind::{Bind, Const, Elem, This, Using};
+                let mutable = self.f.locals[l.0 as usize].mutable;
+                !mutable && matches!(self.local_kind(*l), Const | Using | This | Bind | Elem)
+            }
+            H::Global(d) => self.cx.global(*d).is_some_and(|g| !g.mutable),
+            _ => false,
+        }
+    }
+
+    /// Of a pattern of several names: may reading `fields` of a value of type `ty`, or what is taken
+    /// apart further in them, run a getter: a class's, one of a union's member's, or an interface's?
+    pub(super) fn runs_getters(
+        &mut self,
+        ty: hir::TyId,
+        fields: &[(ast::Ident, ast::Pattern)],
+    ) -> bool {
+        let several = fields.len() > 1 || fields.iter().any(|(_, sub)| apart(sub));
+        several
+            && fields
+                .iter()
+                .any(|(key, sub)| match self.field_of(ty, &key.name) {
+                    Some((_, t)) => self.calls_getters(sub, t),
+                    None => {
+                        self.record_args(ty).is_none()
+                            && key.name != "length"
+                            && !self.is_method_value(ty, &key.name)
+                    }
+                })
     }
 
     /// `kind { k1: p1, k2: p2 } = init;` as `kind p1 = init.k1; kind p2 = init.k2;`.
@@ -103,13 +179,37 @@ impl FnCx<'_, '_> {
                 bound.push((key.name.clone(), l));
             }
             out.push(hir::Stmt {
-                kind: S::LetPat { pat, init: value },
+                kind: S::LetPat {
+                    pat: Box::new(pat),
+                    init: Box::new(value),
+                },
                 span: sub.span,
             });
         }
         if kind == ast::VarKind::Const {
             self.note_destructured_discriminants(union_ty, &bound);
         }
+    }
+
+    /// [`Self::note_destructured_discriminants`] of the names that `kind fields = …;` of a `ty`
+    /// declared one by one.
+    pub(super) fn note_names_apart(
+        &mut self,
+        kind: ast::VarKind,
+        fields: &[(ast::Ident, ast::Pattern)],
+        ty: hir::TyId,
+    ) {
+        if kind != ast::VarKind::Const || self.cx.union_def(ty).is_none() {
+            return;
+        }
+        let mut bound = vec![];
+        for (key, sub) in fields {
+            if let ast::PatternKind::Ident(name) = &sub.kind {
+                let local = self.declared_local(&name.name);
+                bound.extend(local.map(|l| (key.name.clone(), l)));
+            }
+        }
+        self.note_destructured_discriminants(ty, &bound);
     }
 
     /// `const { value, done } = r` with `r` of a union discriminated by the `bool` field `done`:
@@ -157,4 +257,12 @@ impl FnCx<'_, '_> {
             }
         }
     }
+}
+
+/// Is what `p` stands for taken apart in turn?
+fn apart(p: &ast::Pattern) -> bool {
+    matches!(
+        p.kind,
+        ast::PatternKind::Object { .. } | ast::PatternKind::Array { .. }
+    )
 }

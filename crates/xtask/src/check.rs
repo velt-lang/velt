@@ -14,6 +14,7 @@ use crate::plan::{Goldens, Plan};
 use halves::Half;
 
 mod archive;
+pub(crate) mod fmt_groups;
 mod goldens;
 mod halves;
 mod shard;
@@ -178,10 +179,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     };
     let steps = part.has(Part::Steps) && shard::runs_the_other_steps(test_shard);
     if part.has(Part::Lint) {
-        gate.step(
-            "cargo fmt --check",
-            &mut cargo(&["fmt", "--all", "--check"]),
-        )?;
+        gate.rustfmt(graph)?;
         gate.timing_lint()?;
     }
     let goldens = part.has(Part::Golden) && plan.goldens != Goldens::None;
@@ -196,17 +194,17 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         gate.summary();
         return Ok(());
     }
+    // Unit tests need no standalone programs. Nextest builds their libraries and test binaries.
     let build = opts.archive.is_none()
+        && part.half != Half::Unit
         && (((part.has(Part::Test) || steps) && plan.needs_build())
             || goldens
             || wasm
             || identity
             || units);
     if build {
-        // Every later step reuses this build: the same packages and targets resolve the same
-        // features, so nothing compiles twice below. Any test target makes
-        // cargo resolve the dev-dependencies' features too, so the goldens alone (the libraries,
-        // `velt`, the runtimes and the golden test) resolve like `--all-targets`.
+        // Any test target makes cargo resolve the dev-dependencies' features too, so the goldens
+        // alone (the libraries, `velt`, the runtimes and the golden test) resolve like `--all-targets`.
         let mut b = cargo(&["build"]);
         b.args(&build_ws);
         if part.has(Part::Test) && part.half == Half::Both {

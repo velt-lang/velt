@@ -27,6 +27,7 @@ impl FnCx<'_, '_> {
             _ => None,
         };
         let h = self.expr(e, exp, Want::Move);
+        let h = self.thrown_value(h, span);
         if h.ty == self.cx.ty.unit {
             self.cx.err("cannot throw a `void` value", h.span);
         }
@@ -34,6 +35,10 @@ impl FnCx<'_, '_> {
         if h.ty != self.cx.ty.never && !self.keeps_set(&h) {
             if let Some(t) = self.beyond_faults(e, h.ty, span) {
                 self.throw_src(ThrowSrc::Direct(t, span));
+                if matches!(h.kind, H::New { .. }) && self.is_plain_error(h.ty) {
+                    let never = self.cx.ty.never;
+                    self.throw_src(crate::throws::own_clauses::mark(never, span));
+                }
             }
         }
         self.rethrown_srcs(&h);
@@ -53,7 +58,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn try_stmt(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -66,7 +71,7 @@ impl FnCx<'_, '_> {
     fn try_parts(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -74,6 +79,7 @@ impl FnCx<'_, '_> {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
+        self.cx.refusal_and_catch.1 |= catches > 0 && !self.cx.scopes[self.module].is_std;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (casts, reads, pairs) = (self.f.cast_faults, self.f.any_reads, self.f.pair_reads);
         let ranges = self.f.range_faults;
@@ -154,18 +160,18 @@ impl FnCx<'_, '_> {
                     typed,
                     ranged,
                 };
-                Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
+                Some(self.catch_clause(srcs, pat.as_deref(), blk, calls, span))
             }
             None => {
-                srcs.into_iter().for_each(|s| self.throw_src(s));
+                self.pass_on(srcs);
                 None
             }
         };
         let fin = finally.map(|f| self.finally_block(f));
         let kind = S::Try {
-            body: b,
+            body: Box::new(b),
             catch: c,
-            finally: fin,
+            finally: fin.map(Box::new),
         };
         Self::push(out, kind, span);
     }
@@ -189,14 +195,37 @@ impl FnCx<'_, '_> {
             ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
             _ => true,
         });
-        let common = crate::throws::common::common().catch && read;
+        if self.error_rules() && read {
+            // `e: unknown` is the thrown value whatever is known to throw (a runtime fault too).
+            let value = pat.and_then(|p| Some((p, self.catches_value(p, blk)?)));
+            let fault = self.catches_nothing(&srcs);
+            match (self.cx.common_error(), value) {
+                (Some(t), Some((p, ty))) => {
+                    self.note_value_catch(p, blk);
+                    let (whole, blk) = value_bound(p, ty, blk);
+                    return self.handler(srcs, Some(&whole), &blk, (t, fault), span);
+                }
+                (Some(t), None) if !fault => {
+                    return self.handler(srcs, pat, blk, (t, false), span);
+                }
+                _ => {}
+            }
+        }
+        // (With one error type for all also one without a variable: what it catches isn't known.)
+        let common = crate::throws::common::common();
+        let common = common.catch && (read || common.types);
         let common = common
             && self.cx.common_module(self.module)
-            && !self.catches_nothing(&srcs)
-            && (!crate::throws::common::common().by_value || self.cx.calls_by_value(&srcs));
+            // With one error type for all, velt_vir finds what throws (lower/can_throw/): a getter
+            // read through `any`, a `toString`. What this sees in the body doesn't say.
+            && (crate::throws::common::common().types
+                || !self.catches_nothing(&srcs)
+                    && (!crate::throws::common::common().by_value
+                        || self.cx.calls_by_value(&srcs)));
         if common {
             if let Some(t) = self.cx.common_error() {
-                return self.handler(srcs, pat, blk, (t, false), span);
+                let fault = self.catches_nothing(&srcs);
+                return self.handler(srcs, pat, blk, (t, fault), span);
             }
         }
         let thrown = self.catch_type(srcs.clone(), span);
@@ -239,9 +268,15 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
+                if n.name != "<caught>" && self.is_plain_error(ety) {
+                    self.f.plain_catch.push(l);
+                }
                 let c = crate::throws::common::common();
-                let rethrown = only_rethrown(blk, &n.name)
-                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                let common = c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                // One tested before it is thrown on is what the `try` throws but for what the tests
+                // took: the tests aren't followed, so it counts as an error of no known class.
+                let tested = common && self.error_rules() && tested(blk, &n.name);
+                let rethrown = only_rethrown(blk, &n.name) || common && !tested;
                 let std = self.cx.scopes[self.module].is_std;
                 if !rethrown && !std && !untested::tested(blk, &n.name) {
                     self.f.untested.push(l);
@@ -292,7 +327,7 @@ impl FnCx<'_, '_> {
         let Some((_, srcs, _)) = found.cloned() else {
             return;
         };
-        srcs.into_iter().for_each(|s| self.throw_src(s));
+        self.pass_on(srcs);
     }
 
     /// Do `srcs` throw nothing, as known now?
@@ -305,9 +340,12 @@ impl FnCx<'_, '_> {
     /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
     /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
     /// unit keeps those sources with the body: a program may make them throw more
-    /// (`throws::std_callers`).
+    /// (`throws::std_callers`). Not where the type has the one error type for all: nothing is more.
     pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+        let one = self.cx.ty.table.one_error;
+        let all = one.is_some() && check.observed == one;
+        let std = self.cx.makes_unit() && !all;
+        if let Some(d) = self.body_def.filter(|_| std) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
                 .map(|s| (s.clone(), check.observed))
@@ -361,11 +399,11 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     let wrapped = ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(blk.clone()),
+            body: ast::ArrowBody::Block(Box::new(blk.clone())),
             is_async: false,
         },
         span: blk.span,
@@ -379,11 +417,80 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     u.uses == u.thrown
 }
 
+/// Does a condition in `blk` ask about the name `name` (`if (e instanceof Refused)`)?
+fn tested(blk: &ast::Block, name: &str) -> bool {
+    struct Tests<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl Tests<'_> {
+        fn ask(&mut self, cond: &ast::Expr) {
+            let mut u = Named {
+                name: self.name,
+                found: false,
+            };
+            velt_syntax::visit::walk_expr(cond, &mut u);
+            self.found |= u.found;
+        }
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Tests<'_> {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            match &s.kind {
+                ast::StmtKind::If { cond, .. } => self.ask(cond),
+                ast::StmtKind::Switch { discriminant, .. } => self.ask(discriminant),
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::Cond { cond, .. } = &e.kind {
+                self.ask(cond);
+            }
+        }
+    }
+    struct Named<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Named<'_> {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            self.found |= matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name);
+        }
+    }
+    let mut t = Tests { name, found: false };
+    velt_syntax::visit::walk_block(blk, &mut t);
+    t.found
+}
+
+/// `catch (<caught>) { const <pattern>: <ty> = <caught>; … }`.
+fn value_bound(
+    p: &ast::Pattern,
+    ty: ast::TypeExpr,
+    blk: &ast::Block,
+) -> (ast::Pattern, ast::Block) {
+    let name = ast::Ident {
+        name: "<caught>".into(),
+        span: p.span,
+    };
+    let mut bound = destructured(p, name.clone());
+    if let ast::StmtKind::Var(v) = &mut bound.kind {
+        v.ty = Some(Box::new(ty));
+        v.kind = ast::VarKind::Let;
+    }
+    let mut stmts = vec![bound];
+    stmts.extend(blk.stmts.iter().cloned());
+    let whole = ast::Pattern {
+        kind: ast::PatternKind::Ident(name),
+        ..p.clone()
+    };
+    let span = blk.span;
+    (whole, ast::Block { stmts, span })
+}
+
 /// `const <pattern> = <name>;`
 fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
     let span = pattern.span;
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: pattern.clone(),
             ty: None,
@@ -391,7 +498,7 @@ fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

@@ -7,7 +7,7 @@ http_sync_handler_indirect.velt:31:20: but it is passed here to a function that 
   = note: fix: const a = shared(new Mutex(0))  // one value every thread shares, as in Node
   = note: then read it with `a.with((v) => v)` and change it with `a.with((v) => { v = … })`
 http_sync_handler_indirect.velt:34:5: error: this function can be called on another thread, and it changes `b`
-http_sync_handler_indirect.velt:37:20: but it is stored in a `(Request) => Response`, which is passed here to a function that runs it on other threads
+http_sync_handler_indirect.velt:37:20: but it is passed here to a function that runs it on other threads
   = note: fix: const b = shared(new Mutex(0))  // one value every thread shares, as in Node
   = note: then read it with `b.with((v) => v)` and change it with `b.with((v) => { v = … })`
 http_sync_handler_indirect.velt:41:5: error: this function can be called on another thread, and it changes `c`

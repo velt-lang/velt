@@ -55,7 +55,7 @@ fn program(shape: Shape) -> (Program, usize) {
     );
     let len = |l: Local| Place {
         local: l,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let alloc = pb.ext("velt_heap_alloc", &[u, u], Ty::Ptr, false);
     let free = pb.ext("velt_heap_free", &[Ty::Ptr, u, u], Ty::Unit, false);
@@ -95,7 +95,7 @@ fn program(shape: Shape) -> (Program, usize) {
         Shape::Stored => {
             let data = Place {
                 local: o,
-                proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)],
+                proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)].into(),
             };
             fb.push(b2, Stmt::Assign(data, Rvalue::Use(copy_local(a))));
             b2

@@ -391,7 +391,7 @@ impl FnCx<'_, '_> {
         };
         let zero = mk(
             E::Lit(ast::Lit::Int {
-                value: 0,
+                value: velt_common::U128::new(0),
                 suffix: None,
             }),
             sp,
@@ -429,7 +429,7 @@ impl FnCx<'_, '_> {
             let n = mk(
                 E::Cast {
                     expr: Box::new(k.clone()),
-                    ty: usize_ty,
+                    ty: Box::new(usize_ty),
                 },
                 sp,
             );

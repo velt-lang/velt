@@ -9,7 +9,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::FileId;
 
-use super::{holds_by, related, Seen};
+use super::held_by::{Alike, HeldBy};
+use super::holders::Holders;
+use super::{related, Seen};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
@@ -42,15 +44,19 @@ pub(crate) struct Whole {
     written: Vec<TyId>,
 }
 
-#[cfg(test)]
-impl crate::units::codec::unit::Fresh for Whole {
-    fn shape(&self) -> String {
-        let (into, to) = (self.into.len(), self.to.len());
-        format!("{into} {to} {} {}", self.methods.len(), self.written.len())
-    }
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Into { from, to, whole, over }
+    Whole { into, to, methods, objects, written }
 }
 
 impl Whole {
+    /// Does an object literal spread an instance whose type hides keys? What the program shows of
+    /// such a copy is looked for in all of its bodies at once, also those of its packages.
+    pub(crate) fn hides(&self) -> bool {
+        self.into.iter().any(|i| i.whole)
+    }
+
     /// An object of type `to` takes the keys that objects of the types `from` have and these lack.
     pub(crate) fn kept_into(&mut self, from: &[DefId], to: TyId) {
         let (whole, over) = (false, false);
@@ -89,7 +95,7 @@ pub(crate) fn find(cx: &mut Ctx, written: &[TyId]) {
     if to.is_empty() && classes.is_empty() {
         return;
     }
-    cx.demand_std(&HOOKS[hook_index::extra_from].module());
+    cx.demand_std(HOOKS[hook_index::extra_from].module());
     cx.whole.to.extend(to);
     for d in classes {
         if let Some(m) = cx.whole_method(d) {
@@ -116,19 +122,27 @@ pub(crate) fn differ(cx: &mut Ctx) -> bool {
 fn shown(cx: &mut Ctx) -> (Vec<TyId>, Vec<DefId>) {
     let into = std::mem::take(&mut cx.whole.into);
     let looks = looks(cx);
+    let mut takes = Takes::of(cx, &into);
+    let mut found = Found {
+        keys: Alike::of(cx, &looks.keys),
+        held: HeldBy::default(),
+    };
+    let over: FxHashSet<TyId> = (into.iter().filter(|j| j.whole && j.over))
+        .map(|j| j.to)
+        .collect();
     let mut out: Vec<TyId> = vec![];
     let mut asked: FxHashSet<TyId> = FxHashSet::default();
     for i in into.iter().filter(|i| i.whole) {
         if !asked.insert(i.to) {
             continue;
         }
-        let over = |j: &Into| j.whole && j.over && j.to == i.to;
-        if into.iter().any(over) || seen(cx, i.to, &into, &looks) {
+        if over.contains(&i.to) || seen(cx, i.to, &mut takes, &looks, &mut found) {
             out.push(i.to);
         }
     }
+    let shows: FxHashSet<TyId> = out.iter().copied().collect();
     let mut classes: Vec<DefId> = (into.iter())
-        .filter(|i| i.whole && out.contains(&i.to))
+        .filter(|i| i.whole && shows.contains(&i.to))
         .map(|i| i.from)
         .collect();
     classes.sort_unstable();
@@ -271,8 +285,61 @@ impl Generic {
     }
 }
 
+/// Which objects take the keys of one of a type: the spreads of [`Whole::into`] that aren't of a class
+/// whose type hides some.
+struct Takes {
+    /// The type of the object the keys are of, by the number of the spread.
+    from: Vec<TyId>,
+    alike: Alike,
+    /// The spreads by the object type they are of, whatever its arguments.
+    of: FxHashMap<DefId, Vec<usize>>,
+    into: Vec<TyId>,
+}
+
+impl Takes {
+    fn of(cx: &mut Ctx, into: &[Into]) -> Takes {
+        let (mut from, mut to) = (vec![], vec![]);
+        let mut of: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
+        for i in into.iter().filter(|i| !i.whole) {
+            of.entry(i.from).or_default().push(to.len());
+            to.push(i.to);
+            // One with type parameters is no type without arguments: told by `of` alone.
+            let plain = (cx.adt(i.from)).is_some_and(|a| a.generics.names.is_empty());
+            from.push(match plain {
+                true => cx.ty.intern(TyKind::Adt(i.from, vec![])),
+                false => cx.ty.never,
+            });
+        }
+        let alike = Alike::of(cx, &from);
+        Takes {
+            from,
+            alike,
+            of,
+            into: to,
+        }
+    }
+
+    /// The types of the objects that take the keys of a `t`.
+    fn takers(&mut self, cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+        let mut found = self.alike.like(cx, &self.from, 0, t);
+        found.retain(|&n| self.from[n] != cx.ty.never);
+        if let TyKind::Adt(d, _) = cx.ty.kind(t) {
+            found.extend(self.of.get(d).into_iter().flatten());
+        }
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter().map(|n| self.into[n]).collect()
+    }
+}
+
+/// What [`seen`] found of the looks, for all it is asked about.
+struct Found {
+    keys: Alike,
+    held: HeldBy,
+}
+
 /// Does the program look at an object of type `to`, or at one that takes its keys?
-fn seen(cx: &mut Ctx, to: TyId, into: &[Into], looks: &Looks) -> bool {
+fn seen(cx: &mut Ctx, to: TyId, takes: &mut Takes, looks: &Looks, found: &mut Found) -> bool {
     if looks.any {
         return true;
     }
@@ -280,20 +347,33 @@ fn seen(cx: &mut Ctx, to: TyId, into: &[Into], looks: &Looks) -> bool {
     let mut at = 0;
     while let Some(&t) = reached.get(at) {
         at += 1;
-        crate::check_work::add_left_out((looks.held.len() + looks.keys.len()) as u64);
-        let mut is = |cx: &mut Ctx, x: TyId| may_be(cx, x, t);
-        if looks.keys.iter().any(|&k| is(cx, k))
-            || (looks.held.iter()).any(|&h| holds_by(cx, h, &mut is, &mut FxHashSet::default()))
-        {
+        if looked_at(cx, t, looks, found) {
             return true;
         }
-        for i in into.iter().filter(|i| !i.whole) {
-            if !reached.contains(&i.to) && is_of(cx, i.from, t) {
-                reached.push(i.to);
+        for into in takes.takers(cx, t) {
+            if !reached.contains(&into) {
+                reached.push(into);
             }
         }
     }
     false
+}
+
+/// Does the program look at an object of type `t`?
+fn looked_at(cx: &mut Ctx, t: TyId, looks: &Looks, found: &mut Found) -> bool {
+    if !found.keys.like(cx, &looks.keys, 0, t).is_empty()
+        || found.held.any_may_hold(cx, &looks.held, t)
+    {
+        return true;
+    }
+    // Its fields' names tell then ([`may_be`]).
+    if !cx.ty.mentions_param(t) {
+        return false;
+    }
+    crate::check_work::add_left_out((looks.held.len() + looks.keys.len()) as u64);
+    let mut is = |cx: &mut Ctx, x: TyId| may_be(cx, x, t);
+    let mut held = Holders::default();
+    looks.keys.iter().any(|&k| is(cx, k)) || looks.held.iter().any(|&h| held.holds(cx, h, &mut is))
 }
 
 /// Is `x` the object type `t`, or an instance of it: which type that is isn't known here, so any
@@ -309,16 +389,4 @@ fn may_be(cx: &mut Ctx, x: TyId, t: TyId) -> bool {
         _ => None,
     };
     cx.ty.mentions_param(t) && names(cx, x).is_some_and(|x| names(cx, t) == Some(x))
-}
-
-/// Is `t` the object type `d`?
-fn is_of(cx: &mut Ctx, d: DefId, t: TyId) -> bool {
-    if matches!(cx.ty.kind(t), TyKind::Adt(o, _) if *o == d) {
-        return true;
-    }
-    if cx.adt(d).is_none_or(|a| !a.generics.names.is_empty()) {
-        return false;
-    }
-    let of = cx.ty.intern(TyKind::Adt(d, vec![]));
-    related(cx, of, t)
 }

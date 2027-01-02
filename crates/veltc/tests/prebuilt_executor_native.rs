@@ -237,6 +237,78 @@ fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
     assert!(!linked(&release), "{release}");
 }
 
+/// Reads a file, and holds no `any`.
+const READS: &str = r#"import { readFile } from "velt/fs";
+
+async function main() {
+  console.log((await readFile("a.velt")).length > 0);
+}
+"#;
+
+/// [`READS`], and what a read says that fails: the object's word of how it went is the program's.
+const READS_AND_FAILS: &str = r#"import { readFile } from "velt/fs";
+
+async function main() {
+  for (const path of ["a.velt", "missing", ".", "a.velt"]) {
+    try {
+      console.log(path, (await readFile(path)).length > 0);
+    } catch (e) {
+      console.log(path, e.message);
+    }
+  }
+}
+"#;
+
+/// A program that reads a file checks none of std's code for a value held as `any`: neither the
+/// blocking pool nor what the object says its code does with an error's `cause` brings it in. The bound is
+/// a tenth over what was checked when it was set.
+#[test]
+fn a_program_that_reads_a_file_checks_little_of_std() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (served, ran) = velt(dir, READS, &[], &[("VELT_SEMA_TIMINGS", "1")]);
+    assert_eq!(text(&ran.stdout), "true\n", "{}", text(&ran.stderr));
+    if !SHARES {
+        return;
+    }
+    assert!(linked(&served), "{served}");
+    // The totals: `velt-sema:   bodies: std     121.4 ms  x936`.
+    let line = served.lines().rfind(|l| l.contains("bodies: std"));
+    let count = line.and_then(|l| l.rsplit_once(" x")?.1.trim().parse::<usize>().ok());
+    let checked = count.unwrap_or_else(|| panic!("no count: {served}"));
+    assert!(checked <= 600, "{checked} bodies of std checked");
+}
+
+/// The object says nothing of an error's `cause` to a program that links it, and the program keeps
+/// the causes it gives, whatever way of the executor's an error takes.
+#[test]
+fn an_error_keeps_its_cause_beside_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    for name in [
+        "error_cause_through_executor",
+        "error_cause_unnamed",
+        "error_cause_printed",
+    ] {
+        let read = |end: &str| std::fs::read_to_string(goldens.join(format!("{name}.{end}")));
+        let (served, ran) = velt(dir, &read("velt").unwrap(), &[], &[]);
+        assert_eq!(
+            text(&ran.stdout),
+            read("out").unwrap().replace('\r', ""),
+            "{name}"
+        );
+        assert_eq!(
+            text(&ran.stderr),
+            read("stderr").unwrap_or_default().replace('\r', ""),
+            "{name}"
+        );
+        assert_eq!(linked(&served), SHARES, "{served}");
+    }
+}
+
 /// Two connections at once over the loopback address, a signal that aborts, and an environment
 /// variable read, with the executor's modules loaded for them.
 const SERVER: &str = r#"import { connect, listen } from "velt/net";
@@ -471,6 +543,69 @@ fn a_program_with_a_c_callback_links_the_object() {
     );
 }
 
+/// A closure the program gives the executor is called by the object, which was compiled without
+/// the program: both must say the same of whether a `() => void` throws, whatever closures the
+/// program has (#7066).
+#[test]
+fn a_closure_kept_by_the_executor_is_called_as_the_program_made_it() {
+    const FIRST_RUNS: &str = r#"import { catchPanic } from "velt/task";
+
+async function late(): Promise<string> {
+  await yieldNow();
+  return "y";
+}
+
+async function main() {
+  let n = 0;
+  const v = await catchPanic(
+    async () => await late(),
+    () => {
+      n++;
+    },
+  );
+  console.log(v, n);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, FIRST_RUNS, &[], hooks);
+        assert_eq!(text(&ran.stdout), "y 1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+}
+
+/// Functions of std the object must have ready. One that starts to throw, or that calls a function it is
+/// given, which may, falls out of the object: every debug program that uses it then compiles it, and all
+/// that it calls, and nothing says so.
+const READY: &[&str] = &[
+    "std/fs/whole/ready::fileText",
+    "std/fs/whole/ready::kernelText",
+    "std/fs/whole/ready::went",
+    "std/fs/whole/pseudo_path::kernelPath",
+];
+
+/// How many plain functions the object has at least: 1,800 when this was set.
+const READY_COUNT: usize = 1700;
+
+/// The object `fill` left in the cache of `dir` has its plain functions ready ([`READY`]).
+fn has_its_entries(dir: &Path) {
+    let manifests = std::fs::read_dir(dir.join("cache/warm/hooks")).unwrap();
+    let texts = manifests.map(|m| std::fs::read_to_string(m.unwrap().path()).unwrap_or_default());
+    let entries = |text: &str| text.matches("velt_obj_").count();
+    let object = texts.max_by_key(|t| entries(t)).unwrap();
+    assert!(
+        entries(&object) >= READY_COUNT,
+        "{} entries",
+        entries(&object)
+    );
+    for name in READY {
+        let symbol = format!("velt_obj_{}", velt_vir::mangle::mangle(name));
+        assert!(object.contains(&symbol), "`{name}` isn't ready");
+    }
+}
+
 /// A build that starts from std's unit calls the objects too, hooks and plain functions alike,
 /// though its std has them all checked: it compiles no more functions than a whole-program build
 /// that calls them, and the program does the same, reports of errors and exit codes included.
@@ -479,6 +614,9 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
+    if SHARES {
+        has_its_entries(dir);
+    }
     let units = dir.join("units");
     let disk = ("VELT_UNITS_DISK", units.to_str().unwrap());
     let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -504,7 +642,15 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     // The unit serves no program with a `get message()` of an error.
     let caught = CAUGHT.replace("override get message()", "own()");
     assert_ne!(caught, CAUGHT);
-    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
+    for src in [
+        TASKS,
+        SIGNAL,
+        SERVER,
+        &caught,
+        FAILS,
+        &calls_c,
+        READS_AND_FAILS,
+    ] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
         let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
@@ -515,6 +661,17 @@ fn a_build_from_std_s_unit_calls_the_objects() {
         assert_eq!(text(&ran.stdout), text(&whole.stdout));
         assert_eq!(text(&ran.stderr), text(&whole.stderr));
         assert_eq!(ran.status.code(), whole.status.code());
+        if src == READS_AND_FAILS && SHARES {
+            // The read itself is a call into the object (std/fs/whole/ready.velt).
+            let object = dir.join(if cfg!(windows) { "a.obj" } else { "a.o" });
+            let entry = b"velt_obj__V3stdP2fsP5wholeP5readyN8fileText";
+            let own = std::fs::read(object).unwrap();
+            assert!(own.windows(entry.len()).any(|w| w == entry));
+            let said = text(&ran.stdout);
+            assert!(said.contains("missing ENOENT: "), "{said}");
+            let of_dir = "\n. EISDIR: illegal operation on a directory, read\n";
+            assert!(said.contains(of_dir), "{said}");
+        }
         let (with, without) = (functions(&err), functions(&without));
         assert!(
             with * 100 <= without * 105,
@@ -555,5 +712,47 @@ fn std_s_tests_of_the_object_s_state_pass_beside_it() {
         let out = text(&o.stdout);
         assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
         assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
+}
+
+/// The class of thrown values that are no `Error` (std/lang/hooks/thrown.velt) brings the text of
+/// every `any` with it, about 200 KB of code. A program that throws errors alone has none of it,
+/// neither for the object it links nor for `JSON.stringify`, which hands on what a `toJSON` throws
+/// (#7066); one that throws another value has it.
+#[test]
+fn only_a_program_that_throws_other_values_has_their_class() {
+    const ERRORS: &str = r#"async function late(n: number): Promise<string> {
+  await yieldNow();
+  if (n > 1) {
+    throw new RangeError("late");
+  }
+  return JSON.stringify({ n });
+}
+
+async function main() {
+  try {
+    console.log(await late(1));
+    await late(2);
+  } catch (e) {
+    console.log(e.message);
+  }
+}
+"#;
+    /// A text of that class alone, in the program's static data.
+    const ITS_TEXT: &[u8] = b"a value without a text";
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let other = ERRORS.replace("new RangeError(\"late\")", "(\"late\" as any)");
+    for (src, has) in [(ERRORS, false), (other.as_str(), true)] {
+        for hooks in [&[][..], &[OFF]] {
+            let (err, ran) = velt(dir, src, &[], hooks);
+            let out = text(&ran.stdout);
+            assert_eq!(out, "{\"n\":1}\nlate\n", "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+            let exe = std::fs::read(dir.join(format!("a{}", std::env::consts::EXE_SUFFIX)));
+            let found = (exe.unwrap().windows(ITS_TEXT.len())).any(|w| w == ITS_TEXT);
+            assert_eq!(found, has, "hooks {hooks:?}:\n{src}");
+        }
     }
 }

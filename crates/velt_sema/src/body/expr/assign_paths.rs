@@ -193,7 +193,7 @@ impl crate::body::FnCx<'_, '_> {
         let b = strip_parens(object);
         let (inner, cast) = match &b.kind {
             ast::ExprKind::NonNull(inner) => (inner, None),
-            ast::ExprKind::Cast { expr, ty } => (expr, Some(ty)),
+            ast::ExprKind::Cast { expr, ty } => (expr, Some(&**ty)),
             _ => return self.receiver_expr(object),
         };
         if !held_shape(inner) {
@@ -208,7 +208,7 @@ impl crate::body::FnCx<'_, '_> {
                 None => ast::ExprKind::NonNull(Box::new(inner.clone())),
                 Some(ty) => ast::ExprKind::Cast {
                     expr: Box::new(inner.clone()),
-                    ty: ty.clone(),
+                    ty: Box::new(ty.clone()),
                 },
             },
             span: b.span,

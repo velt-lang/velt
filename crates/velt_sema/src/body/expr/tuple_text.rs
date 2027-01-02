@@ -12,7 +12,7 @@ use crate::hir::{self, TyId, TyKind};
 /// `t[i]`.
 fn element(t: &ast::Expr, i: usize, span: Span) -> ast::Expr {
     let index = ast::Lit::Int {
-        value: i as u128,
+        value: velt_common::U128::new(i as u128),
         suffix: None,
     };
     let kind = ast::ExprKind::Index {
@@ -34,7 +34,7 @@ fn tuple_elements(t: &ast::Expr, n: usize, array: ast::Expr, span: Span) -> ast:
     let mut read = element(t, n - 1, span);
     for k in (0..n - 1).rev() {
         let at = ast::Lit::Int {
-            value: k as u128,
+            value: velt_common::U128::new(k as u128),
             suffix: None,
         };
         let test = binary(
@@ -59,8 +59,8 @@ fn tuple_elements(t: &ast::Expr, n: usize, array: ast::Expr, span: Span) -> ast:
         rest: false,
     };
     let arrow = ast::ExprKind::Arrow {
-        type_params: vec![],
-        params: vec![param],
+        type_params: vec![].into(),
+        params: vec![param].into(),
         ret: None,
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(read)),
@@ -212,7 +212,7 @@ impl FnCx<'_, '_> {
             _ => 0,
         };
         let n = ast::Lit::Int {
-            value: n as u128,
+            value: velt_common::U128::new(n as u128),
             suffix: None,
         };
         let n = synth(ast::ExprKind::Lit(n), span);

@@ -9,10 +9,12 @@
 mod atomic;
 mod tls;
 mod wasm;
-pub(crate) use tls::tls_globals;
+pub(crate) use tls::{thread_blocks, tls_globals};
 mod cast;
 mod funclets;
+mod growth;
 mod lanes;
+mod lifetimes;
 mod loop_exits;
 mod ops;
 mod place;
@@ -109,6 +111,8 @@ struct Emitter<'a> {
     simd_caps: crate::simd::Caps,
     /// The f16 conversions the target has instructions for (`Target::half_native`).
     half_native: crate::half::HalfNative,
+    /// A WebAssembly program of several threads (`Target::threads`).
+    threads: bool,
     /// The CPU features the code may use without checking (`Target::cpu_features`, `--cpu`).
     cpu_features: u32,
     /// The largest chunk of a lane slot in bytes (`Target::vector_bytes`).
@@ -152,6 +156,8 @@ struct Emitter<'a> {
     slots: lanes::Slots,
     /// The integer this function returns is frozen (`loop_exits::Frozen::ret`).
     freeze_return: bool,
+    /// Per block: where its large locals begin and end to matter (lifetimes.rs); empty for most.
+    lifetimes: Vec<velt_vir::slots::Lifetimes>,
 }
 
 /// The code of block `bi` after its label: its statements (the lane `runs` that start in it as
@@ -165,11 +171,15 @@ fn emit_block(
     let function = emitter.function;
     let block = &function.blocks[bi];
     emitter.freeze_locals(frozen)?;
+    emitter.lifetimes_over(bi);
     let mut runs = runs.iter().peekable();
     let mut si = 0;
     while si < block.stmts.len() {
         // The runs that start here (several for a strided group), in order.
         let mut covered = 0;
+        let ahead = (runs.clone()).take_while(|r| r.start == si).map(|r| r.len);
+        let stmts = si..si + ahead.max().unwrap_or(1);
+        emitter.lifetimes_begin(bi, stmts.clone());
         while let Some(run) = runs.next_if(|r| r.start == si) {
             covered = covered.max(run.len);
             emitter.set_location(function.loc(bi, si + covered - 1));
@@ -178,6 +188,7 @@ fn emit_block(
                 .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
         }
         if covered > 0 {
+            emitter.lifetimes_end(bi, stmts);
             si += covered;
             continue;
         }
@@ -186,9 +197,11 @@ fn emit_block(
         emitter
             .stmt(s)
             .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+        emitter.lifetimes_end(bi, stmts);
         si += 1;
     }
     emitter.set_location(function.term_loc(bi));
+    emitter.lifetimes_begin(bi, si..si + 1);
     emitter.block = bi;
     emitter
         .terminator(&block.term)
@@ -248,6 +261,7 @@ pub(crate) fn emit_function(
         simd: crate::simd::Arch::of(target),
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
+        threads: target.threads,
         cpu_features: target.cpu_features,
         vector_bytes: target.vector_bytes(),
         array,
@@ -272,6 +286,7 @@ pub(crate) fn emit_function(
         funclet: None,
         slots: Default::default(),
         freeze_return: false,
+        lifetimes: lifetimes::of(program, function)?,
     };
     let lanes = match target.lanes {
         true => lanes::analyze(program, function, target.vector_dots()),
@@ -347,10 +362,11 @@ pub(crate) fn emit_function(
     };
     let _ = writeln!(
         out,
-        "{} {name}({}) {attrs}{}{}{features}{comdat}{personality}{define_dbg} {{",
+        "{} {name}({}) {attrs}{}{}{}{features}{comdat}{personality}{define_dbg} {{",
         prefix,
         params,
         allocator_group(function),
+        crate::module::module_export(function, target),
         inline_attrs(
             function,
             caps.too_large(index),
@@ -634,6 +650,9 @@ fn inline_attrs(function: &vir::Function, too_large: bool, small_with_pads: bool
     if function.cold || !returns {
         return " cold noinline";
     }
+    // `Function::keeps_registers` changes nothing here: LLVM ignores it, and such a function is called and
+    // compiled in the platform's convention. A caller saves what it needs around the rare call alone, so a
+    // loop without the call keeps its values in registers.
     if function.rare {
         // Sema keeps `@cold` and `@inline` apart.
         return match function.inline {

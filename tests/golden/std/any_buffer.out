@@ -1,0 +1,52 @@
+hi 6869 aGk=
+hi hi hi hi:ok 104-105
+hi,,ok:hi hi,,ok,hi
+hex fbfe414243
+HEX fbfe414243
+base64 +/5BQkM=
+base64url -_5BQkM
+latin1 ûþABC
+binary ûþABC
+ascii {~ABC
+utf8 ��ABC
+UTF-8 ��ABC
+utf16le ﻻ䉁
+UTF-16LE ﻻ䉁
+ucs2 ﻻ䉁
+ucs-2 ﻻ䉁
+fe414243 fe41
+fbfe414243 AB
+true
+TypeError Unknown encoding: nope
+104,105 104,105 104,105 104,105 104,105
+2 true true
+1 ho false
+true false
+true
+TypeError
+2 c38500
+The value of "offset" is out of range. It must be >= 0 && <= 3. Received -1
+2 414200
+1 784200
+2 434400
+2 434546
+0 434546
+2 e50046
+1 e50078
+0 e50078
+00 true
+hex 2 41420000
+base64 3 e35e3600
+base64url 3 e35e3600
+latin1 3 34313400
+binary 3 34313400
+ascii 3 34313400
+UTF-8 3 34313400
+utf16le 2 34000000
+The value of "length" is out of range. It must be >= 0 && <= 3. Received 4 e50078
+TypeError Unknown encoding: oops e50078
+TypeError e50078
+hi 6869 aGk=
+hi 6869 aGk=
+hi 6869 aGk=
+hi 6869 aGk=

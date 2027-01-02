@@ -56,6 +56,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -133,7 +134,7 @@ pub(crate) struct Implicit {
     weak_entries: Vec<(Option<TyId>, TyId)>,
     /// [`Reach`] of each type seen without type arguments known (types mentioning type
     /// parameters keep them as [`Reach::param`]).
-    memo: RefCell<FxHashMap<TyId, std::rc::Rc<Reach>>>,
+    memo: RefCell<FxHashMap<TyId, Rc<Reach>>>,
     /// The lowest position on the walk's stack, from 1, a walk below the current object type
     /// found its way back to (`usize::MAX`: none; 0: it left out what `visited` has, so nothing
     /// around it is complete): a type whose walk returned to no type above it is complete, and
@@ -151,6 +152,23 @@ pub(crate) struct Implicit {
     /// The complete [`Reach`] of the types of several parts ([`Self::parts_in`]), each with what
     /// its type parameters stand for.
     parts: RefCell<FxHashMap<Walked, Reach>>,
+    /// [`Self::hooks_reached`] of each type asked about, and of every type with a type parameter.
+    reached: RefCell<FxHashMap<(TyId, Runs), Hooks>>,
+    /// What a dynamic value reaches, where that is known ([`Self::known`]).
+    dynamic: Option<Reach>,
+    every: RefCell<FxHashMap<Runs, Hooks>>,
+}
+
+/// In order, each once.
+type Hooks = Rc<[DefId]>;
+
+/// Which hooks a use of a value runs ([`Implicit::hooks_reached`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Runs {
+    /// Its end: `[Symbol.dispose]()`.
+    AtEnd,
+    /// Any other: it is formatted, serialised or copied.
+    InUse,
 }
 
 impl Implicit {
@@ -251,12 +269,53 @@ impl Implicit {
             visited: RefCell::default(),
             numbers: RefCell::default(),
             parts: RefCell::default(),
+            reached: RefCell::default(),
+            every: Default::default(),
+            dynamic: None,
         };
-        im.captures_reach = im.captures.iter().any(|&t| {
-            let r = im.reach(cx, t);
-            !r.adts.is_empty() || r.param
-        });
+        im.captures_reach = im.captures_reach(cx);
         im
+    }
+
+    fn captures_reach(&self, cx: &Ctx) -> bool {
+        self.captures.iter().any(|&t| {
+            let r = self.reach(cx, t);
+            !r.adts.is_empty() || r.param
+        })
+    }
+
+    /// The same by what the whole program tells: closures capture values of the types `captures`, and
+    /// a dynamic value holds objects of these classes and, where it says so, functions (`None`: not
+    /// known, a value of any type).
+    pub(crate) fn known(
+        mut self,
+        cx: &Ctx,
+        captures: Vec<TyId>,
+        dynamic: Option<(&FxHashSet<DefId>, bool)>,
+    ) -> Implicit {
+        let forget = |im: &mut Implicit| {
+            im.memo.borrow_mut().clear();
+            im.parts.borrow_mut().clear();
+            im.reached.borrow_mut().clear();
+        };
+        self.captures = captures;
+        self.dynamic = dynamic.map(|(classes, _)| Reach {
+            adts: (classes.iter().copied())
+                .filter(|d| self.hooks.contains_key(d))
+                .collect(),
+            param: false,
+            fns: false,
+        });
+        forget(&mut self);
+        // What a function in one captured ends with it, and may be a dynamic value again.
+        if let Some((_, true)) = dynamic {
+            let mut held = Reach::default();
+            (self.captures.iter()).for_each(|&t| held.add(&self.reach(cx, t)));
+            self.dynamic.iter_mut().for_each(|of| of.add(&held));
+            forget(&mut self);
+        }
+        self.captures_reach = self.captures_reach(cx);
+        self
     }
 
     /// May dropping, formatting or copying a value of type `t` run user code?
@@ -266,14 +325,14 @@ impl Implicit {
     }
 
     /// What a value of type `t` reaches (memoized).
-    pub(super) fn reach(&self, cx: &Ctx, t: TyId) -> std::rc::Rc<Reach> {
+    pub(super) fn reach(&self, cx: &Ctx, t: TyId) -> Rc<Reach> {
         if let Some(r) = self.memo.borrow().get(&t) {
             return r.clone();
         }
         let mut r = Reach::default();
         self.visited.borrow_mut().clear();
         self.reach_in(cx, t, None, &mut Vec::new(), &mut r);
-        let r = std::rc::Rc::new(r);
+        let r = Rc::new(r);
         self.memo.borrow_mut().insert(t, r.clone());
         r
     }
@@ -289,6 +348,9 @@ impl Implicit {
         stack: &mut Vec<DefId>,
         out: &mut Reach,
     ) {
+        if let (Some(held), Some(_)) = (&self.dynamic, cx.dynamic(t)) {
+            return out.add(held);
+        }
         match cx.ty.kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)
@@ -354,9 +416,7 @@ impl Implicit {
                 let cut = self.cut.get();
                 self.cut.set(outer.min(cut));
                 if concrete && cut > depth {
-                    self.memo
-                        .borrow_mut()
-                        .insert(t, std::rc::Rc::new(mine.clone()));
+                    self.memo.borrow_mut().insert(t, Rc::new(mine.clone()));
                 }
                 out.add(&mine);
             }
@@ -439,6 +499,11 @@ impl Implicit {
                     out.adts.insert(m);
                 }
             }
+            // Any error may be an `AggregateError`, whose values are of any type: what they run
+            // isn't counted for each error, as what a `cause` runs isn't.
+            if m != d && crate::names_cause::keeps_dynamic(cx, m) {
+                continue;
+            }
             // A relative's fields: its own type parameters are not this type's.
             let e = if m == d { Some(&given) } else { None };
             for f in field_tys(cx, m) {
@@ -476,7 +541,7 @@ impl Implicit {
         let next = numbers.len() as u32;
         Args {
             number: *numbers.entry(key).or_insert(next),
-            given: std::rc::Rc::new(given),
+            given: Rc::new(given),
         }
     }
 
@@ -504,26 +569,35 @@ impl Implicit {
         }
     }
 
-    /// Every hook a value of type `t` may run when it is dropped, formatted, serialised or
-    /// copied, with no type arguments known: a type parameter may run any class's. A function
+    /// Every hook a value of type `t` may run when it ends, or when it is formatted, serialised or
+    /// copied (`runs`), with no type arguments known: a type parameter may run any class's. A function
     /// value's captures are left to the closure that captures them (module_state.rs counts what
-    /// a closure's body handles where the closure is made).
-    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId) -> Vec<DefId> {
-        let r = self.reach(cx, t);
-        if r.param {
-            let mut all: Vec<DefId> = self
-                .hooks
-                .values()
-                .flat_map(|(d, g)| d.iter().chain(g))
-                .copied()
-                .collect();
-            all.sort();
-            all.dedup();
-            return all;
+    /// a closure's body handles where the closure is made). In order, each once; the same list for
+    /// the same type.
+    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId, runs: Runs) -> Hooks {
+        if let Some(known) = self.reached.borrow().get(&(t, runs)) {
+            return known.clone();
         }
-        let mut v = self.hooks_of(&r, true);
-        v.extend(self.hooks_of(&r, false));
-        v
+        let list = |mut of: Vec<DefId>| -> Hooks {
+            of.sort_unstable();
+            of.dedup();
+            of.into()
+        };
+        let r = self.reach(cx, t);
+        let hooks = match r.param {
+            true => (self.every.borrow_mut().entry(runs))
+                .or_insert_with(|| {
+                    let of = self.hooks.values().flat_map(|(end, used)| match runs {
+                        Runs::AtEnd => end,
+                        Runs::InUse => used,
+                    });
+                    list(of.copied().collect())
+                })
+                .clone(),
+            false => list(self.hooks_of(&r, runs == Runs::AtEnd)),
+        };
+        self.reached.borrow_mut().insert((t, runs), hooks.clone());
+        hooks
     }
 
     /// The `[Symbol.dispose]()` hooks (`dispose`) or glue hooks of the classes in `r`.
@@ -534,6 +608,14 @@ impl Implicit {
             .filter_map(|d| self.hooks.get(d))
             .flat_map(pick)
             .collect()
+    }
+
+    /// The types of what the program's closures capture, where a value of type `t` is or holds a function.
+    pub(crate) fn captured_in(&self, cx: &Ctx, t: TyId) -> &[TyId] {
+        match self.captures_reach && self.reach(cx, t).fns {
+            true => &self.captures,
+            false => &[],
+        }
     }
 
     /// May what reaches `r` reach more than its type says: one with a type parameter in it, or a
@@ -614,7 +696,7 @@ pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
 
 fn field_tys(cx: &Ctx, d: DefId) -> Vec<TyId> {
     match cx.info.get(d.0 as usize) {
-        Some(DefInfo::Adt(a)) => a.fields.iter().map(|f| f.ty).collect(),
+        Some(DefInfo::Adt(a)) => super::held_types(cx, d, &a.fields),
         Some(DefInfo::Enum(e)) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
         _ => vec![],
     }
@@ -691,78 +773,4 @@ pub(super) fn glue_types(cx: &Ctx, a: &Expr, out: &mut Vec<TyId>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::defs::{EnumInfo, VariantInfo};
-    use velt_common::{FileId, Span};
-
-    /// Three types with one part each: `A` holds a `B`, which has a hook and holds an `A`, and `X`
-    /// holds a `B`.
-    fn program() -> (Ctx<'static>, [TyId; 3]) {
-        let mut cx = Ctx::new(&[], 0);
-        let [a, b, x] = [0, 1, 2].map(|i| cx.ty.intern(TyKind::Adt(DefId(i), vec![])));
-        for (name, part) in [("A", b), ("B", a), ("X", b)] {
-            cx.info.push(DefInfo::Enum(Box::new(EnumInfo {
-                name: name.into(),
-                qual_name: name.into(),
-                span: Span::new(FileId(0), 0, 0),
-                generics: Default::default(),
-                variants: vec![VariantInfo {
-                    name: "part".into(),
-                    payload: vec![part],
-                    discriminant: 0,
-                    str_value: None,
-                }],
-                is_union: false,
-                decl: None,
-            })));
-        }
-        (cx, [a, b, x])
-    }
-
-    fn implicit() -> Implicit {
-        Implicit {
-            hooks: FxHashMap::from_iter([(DefId(1), (vec![DefId(9)], vec![]))]),
-            family: Default::default(),
-            impls: Default::default(),
-            generators: vec![],
-            captures: vec![],
-            captures_reach: false,
-            weak_map: None,
-            weak_entries: vec![],
-            memo: Default::default(),
-            cut: std::cell::Cell::new(usize::MAX),
-            visited: Default::default(),
-            numbers: RefCell::default(),
-            parts: Default::default(),
-        }
-    }
-
-    /// What a type reaches is the same whatever was asked before: a walk that leaves out what it
-    /// has seen (`X` after `A` in `[A, X]`, whose `B` the walk of `A` has entered) keeps nothing
-    /// for a later question, at the top of the walk too.
-    #[test]
-    fn what_a_type_reaches_does_not_depend_on_the_types_asked_before() {
-        let (mut cx, [a, b, x]) = program();
-        let s = cx.ty.intern(TyKind::Str);
-        let mut tys = vec![a, b, x];
-        for t in [[a, x], [x, a], [b, x], [x, s], [a, s], [b, s]] {
-            let t = cx.ty.intern(TyKind::Tuple(t.to_vec()));
-            let nested = cx.ty.intern(TyKind::Tuple(vec![a, t]));
-            tys.extend([t, nested, cx.ty.intern(TyKind::Map(t, x))]);
-        }
-        for &first in &tys {
-            for &then in &tys {
-                let im = implicit();
-                im.reach(&cx, first);
-                assert_eq!(
-                    im.hooks_reached(&cx, then),
-                    [DefId(9)],
-                    "{:?} after {:?}",
-                    cx.ty.kind(then),
-                    cx.ty.kind(first)
-                );
-            }
-        }
-    }
-}
+mod tests;

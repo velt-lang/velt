@@ -54,16 +54,16 @@ macro_rules! with_object_hooks {
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
-            any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string);
+            any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string throws TypeError);
             /// `v.constructor.name` of an `any` holding no class instance (`velt_sema` `ctor_name.rs`).
             any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string);
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.
             any_ctor_name_unsupported => lang_hooks_any_object, "anyCtorNameUnsupported", sig((&string) -> string);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy (`velt_sema` `proxy.rs`).
-            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool);
+            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code: `""`, or the
             /// message of Node's `TypeError` the site throws (`velt_sema` `proxy.rs`).
-            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string);
+            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code, in a program that
             /// defines no properties: Node's `TypeError` as a runtime fault (`text_faults.rs`).
             any_delete_fault => lang_hooks_any_object, "anyDeleteFault", sig((&any, &any) -> bool throws TypeError);

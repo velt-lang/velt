@@ -1,7 +1,7 @@
 // Handing the render context to a callback does not make it reachable by a store by key
 // elsewhere in the program (#854): no function the call may run converts it, so its own `out`
 // stays the request's. A plugin hook, as SSR renderers call them. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

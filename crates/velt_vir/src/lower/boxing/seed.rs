@@ -16,11 +16,13 @@
 //! closures it no longer compares. Not for what decides whether an `RwLock`'s `read` is exclusive:
 //! a read that stayed exclusive after the edit removed the reason would not let two readers in at
 //! once, so readers waiting for each other could deadlock where the cold build lets them both
-//! read. So `lock_exclusive` is never seeded, nor what `lock_reach` makes it of: the weak sets
-//! (`weak_roots`, `weak`, and `weak_object` with its `dyn_types`), which each lowering finds
-//! again, and in a program with a lock value the proxy sets.
+//! read. So `lock_exclusive` is never seeded, and a lowering that the seed may have given one is done
+//! again (below).
 //!
-//! In a program without one the proxy sets are carried ([`ProxySeed`]): each pass finds the
+//! `lock_reach` makes it of the weak sets (`weak_roots`, `weak`, and `weak_object` with its
+//! `dyn_types`) and the proxy sets. The weak sets are carried: a class that only an earlier version
+//! held weakly stays weak-capable, as its live objects are, and one the next version newly holds so
+//! is a reason to restart. The proxy sets are carried ([`ProxySeed`]): each pass finds the
 //! types the conversions made for the ones of the pass before may hold, so a program that proxies
 //! its state took two or three passes to find them all again, at every reload. They are left out
 //! where the next version calls fewer of std's hooks than this one, as the code of a possible
@@ -31,9 +33,12 @@
 //! Those sets are built by walking counted types (`close_weak` follows a weak key's fields into
 //! counted classes), seeded ones included, so a class counted only because the seed names it can
 //! still become weak-capable and make a read of it exclusive. So a seeded lowering that ends with
-//! a lock value and any weak or proxy fact is done again without the seed
-//! (`Boxing::locks_may_follow_seed`, `lower_program_seeded`): such programs are rare, and they
-//! only lose the passes the seed would have saved.
+//! a lock that only such a fact makes exclusive is done again without the seed
+//! (`Cx::excludes_by_facts`): such programs are rare, and they only lose the passes the seed
+//! would have saved.
+//!
+//! A debug build starts from its last one's counted types too (`crate::lower_started`). It keeps what
+//! an earlier version counted as well, so it bounds that: `veltc`'s `driver/last_counted.rs`.
 //!
 //! Type keys name a class or interface by its qualified name, and every object literal that
 //! implements interface `I` by one hidden struct name (`hidden_struct_def`), so several types may
@@ -47,30 +52,72 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod bytes;
+mod change;
+mod lists;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
-use super::seed_envs::{env_types, SeedEnv};
-use super::seed_made::Made;
+mod begins;
+mod known;
+mod made;
+mod names;
+mod proxies;
+mod starter;
+mod std_uses;
+mod tables;
+mod text;
+mod traced;
+mod wanted;
+
+use self::traced::with_weak;
+use super::flags::{flags, FLAGS, FLAG_COUNT};
 use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
+pub(in crate::lower) use names::Names;
+use starter::modules_of;
+pub(in crate::lower) use std_uses::Started;
+use tables::TableName;
 
-/// The counted types of a lowered program, in a form that outlives its type table.
+/// The counted types of a lowered program, in a form that outlives its type table. Copies share
+/// them: a version of `velt dev` that a reload lowered into the one before has the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CountedSeed {
+pub struct CountedSeed(Arc<Counted>);
+
+impl std::ops::Deref for CountedSeed {
+    type Target = Counted;
+
+    fn deref(&self) -> &Counted {
+        &self.0
+    }
+}
+
+/// A seed that others share is copied by the first change to it.
+impl std::ops::DerefMut for CountedSeed {
+    fn deref_mut(&mut self) -> &mut Counted {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// What a [`CountedSeed`] holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
     /// [`Boxing`]'s sets of types, in the order of [`Cx::seed`]'s destructuring.
     types: Vec<BTreeSet<String>>,
     /// How to make the types in `types` that lowering made, instances of generic code (std's
-    /// `Held<T>` of a value it retires), which the next version's type table lacks: by the
-    /// spelling of each, what it is and the spellings of its parts.
-    made: BTreeMap<String, (Made, Vec<String>)>,
+    /// `Held<T>` of a value it retires), which the next version's type table lacks: the spelling of
+    /// each, what it is and the spellings of its parts. In the order lowering made them, which
+    /// the order of code follows where types are listed by their numbers (made.rs).
+    made: Vec<(String, Made, Vec<String>)>,
     /// [`Boxing`]'s sets of definitions, likewise.
     defs: Vec<BTreeSet<String>>,
     /// [`Boxing`]'s flags, likewise.
@@ -78,23 +125,44 @@ pub struct CountedSeed {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// The class hierarchies of `CycleCapable::in_cells`, all and those of its `only`. Not compared: no
+    /// live value carries them.
+    in_cells: [BTreeSet<String>; 2],
     /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
     collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
+    /// The names std's code was asked for by in this version of a running program or one before it
+    /// ([`CountedSeed::std_uses`]). Not compared.
+    std_uses: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
     proxies: Option<ProxySeed>,
     /// The program was lowered without the `await` steps, which nothing in it observes
     /// (await_order.rs): the next version starts so, and is lowered again with them where
     /// something of it does (`lower_program_kept`).
     pub(crate) no_await_steps: bool,
-    /// The implementation tables of each interface (its name) that the trace glue dispatches on:
-    /// their implementation's index and type. Not compared: no live value carries them.
-    iface_tables: Vec<(String, u32, String)>,
-    /// The closures the trace glue of a function value looks for. Not compared either: an
-    /// environment it does not find is left out.
-    envs: Vec<SeedEnv>,
-    /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
+    /// What the trace glue looks into: the closures function values may hold, of a program with the
+    /// cycle collector or weak maps, and for a build the rest of what weak maps need. Not compared: an
+    /// environment that isn't found is left out.
+    traced: Option<traced::TracedSeed>,
+    /// The start of a build or of `velt dev`, by the names [`Cx::numbered_names`] gives, not a running
+    /// version's.
+    pub(in crate::lower) for_build: bool,
+    /// What the lowering asked for (`Cx::asks`).
+    pub(in crate::lower) asks: Vec<bool>,
+    /// It is of a version of a running program that no longer asks for something an earlier one did
+    /// (`boxing::outgrown`): the program's next start is from nothing.
+    pub(in crate::lower) outgrown: bool,
+    /// The lowering it is of started from a seed.
+    pub(in crate::lower) started: Started,
+    /// It is what other programs share (starter.rs), not what an earlier build of this one counted.
+    pub(in crate::lower) borrowed: bool,
+    /// The modules of packages the program loaded, of a build (starter.rs).
+    modules: BTreeSet<String>,
+    /// The implementation tables that the trace glue dispatches on. Not compared: no live value carries
+    /// them.
+    iface_tables: BTreeSet<TableName>,
+    /// More sets that are compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
     unseeded_types: Vec<BTreeSet<String>>,
@@ -107,17 +175,50 @@ pub struct CountedSeed {
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
-    known: FxHashSet<String>,
+    pub(crate) known: known::Known,
+    /// The names of the module state's slots a version of `velt dev` had, where it left some out
+    /// (module_state/unread.rs): the next version has them too. Not compared.
+    pub(in crate::lower) slots: BTreeSet<String>,
+    /// The type arguments of calls of generic function values, in `velt dev` (lists.rs). Not compared:
+    /// the tables they are in are.
+    lists: Vec<lists::SlotLists>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
+}
+
+/// What a type of [`CountedSeed::made`] is, of its parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Made {
+    /// The class or enum of this name at its type arguments, or the object type or union that is
+    /// written so (`Cx::shape_name`).
+    Class(String),
+    /// The interface of this name at its type arguments.
+    Iface(String),
+    Array,
+    Option(Nothing),
+    Tuple,
+    Map,
+    Promise,
+    Result,
+    Shared,
+    Ptr,
+    /// Its parameters, what it returns and what it throws; whether the last parameter is a rest
+    /// one.
+    Fn(bool),
+    /// A type without parts, as the keys of closures have it (cycles_keys.rs).
+    Plain(TyKind),
 }
 
 /// The types and class hierarchies that may hold a proxy, and what finding them again would
 /// start from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ProxySeed {
+    /// The program makes proxies (`Boxing::proxies_anywhere`).
+    anywhere: bool,
     roots: BTreeSet<String>,
     types: BTreeSet<String>,
+    /// The names of the fields of `types`' (`Standing::shapes`).
+    shapes: BTreeSet<Vec<String>>,
     traced: BTreeSet<String>,
     /// The hooks of std the program called for.
     hooks: HookSet,
@@ -126,7 +227,7 @@ struct ProxySeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 8] = [
+const TYPE_SETS: [Option<&str>; 16] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -135,7 +236,28 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
     Some("an overload set with its function"),
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    Some("cycle-capable (released through the cycle collector)"),
+    Some("cycle-capable as a captured variable"),
 ];
+
+/// Which of [`CountedSeed::types`] are the arrays that may be views.
+const ARRAY_VIEWS: usize = 4;
+/// And of the tuples that may be views.
+const TUPLE_VIEWS: usize = 10;
+
+/// And the records.
+const RECORD_VIEWS: usize = 8;
+
+/// And the object types the collector tracks.
+const CYCLE_OBJECTS: usize = 14;
+/// And those whose captured variables' cells it tracks.
+const CYCLE_CELLS: usize = 15;
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
@@ -160,39 +282,21 @@ const UNSEEDED_SETS: [&str; 3] = [
     "reached from a weak map",
 ];
 
-/// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 24;
-
-/// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
-/// they point at.
-const FLAGS: [&str; FLAG_COUNT] = [
-    "how `any` values hold objects",
-    "the identity of function values",
-    "the `any` tables of generic closures",
-    "the `any` tables' write slots",
-    "the properties of function values",
-    "the `any` tables' `in` slot",
-    "the transfer entries of environments",
-    "the `any` tables' delete slot",
-    "the `any` tables' keys slot",
-    "the `any` tables' reflection slot",
-    "whether a read of a record held as `any` asks again",
-    "the `any` tables' number slot",
-    "what a shared read counts",
-    "the `any` tables' member slots",
-    "the wrappers of function values",
-    "whether a function's apply slot calls one that returns a promise",
-    "how `any` values compare promises of two types",
-    "the `any` tables' try-write slot",
-    "whether an array's drop tests for an owner of its buffer",
-    "the environments of rest wrappers",
-    "the scoped many-threads walk of values that can hold cycles",
-    "functions whose call can't be made held as `any`",
-    "what a function made from an `any` with properties is as an `any`",
-    "whether a `with` takes the module lock for the record view of a function",
-];
-
 impl CountedSeed {
+    /// The names of definitions it has.
+    fn def_names(&self) -> impl Iterator<Item = &String> {
+        let made = self.made.iter().filter_map(|(_, what, _)| match what {
+            Made::Class(n) | Made::Iface(n) => Some(n),
+            _ => None,
+        });
+        let sets = self.defs.iter().chain(&self.unseeded_defs).flatten();
+        sets.chain(self.proxies.iter().flat_map(|p| &p.roots))
+            .chain(self.iface_tables.iter().map(|t| &t.iface))
+            .chain(self.lists.iter().map(|(d, ..)| d))
+            .chain(self.traced.iter().flat_map(|t| t.generic_ifaces()))
+            .chain(made)
+    }
+
     /// Whether one of its sets names `name` (a type key, or `adt Node` for a definition).
     #[cfg(test)]
     pub(crate) fn names(&self, name: &str) -> bool {
@@ -205,71 +309,43 @@ impl CountedSeed {
         self.defs[CYCLE_CAPABLE].contains(name)
     }
 
-    /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
-    /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
-    /// versions have that one counts and the other does not (the old code frees or reads an
-    /// object by a count that is not there), or a program-wide choice such as whether closures
-    /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
-    /// drop), or a type whose values one version made and the other reads: a class with a field of
-    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
-    pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
-        let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
-        let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
-            .filter_map(|((a, b), what)| Some((a, b, what?)))
-            .chain((self.defs.iter().zip(&next.defs).zip(DEF_SETS)).map(|((a, b), w)| (a, b, w)))
-            .chain(
-                (self
-                    .unseeded_types
-                    .iter()
-                    .zip(&next.unseeded_types)
-                    .zip(UNSEEDED_SETS))
-                .map(|((a, b), w)| (a, b, w)),
-            )
-            .chain(
-                (self
-                    .unseeded_defs
-                    .iter()
-                    .zip(&next.unseeded_defs)
-                    .zip(UNSEEDED_SETS))
-                .map(|((a, b), w)| (a, b, w)),
-            )
-            .chain([(
-                &self.keeping,
-                &next.keeping,
-                "given properties it doesn't declare",
-            )]);
-        for (before, after, what) in sets {
-            let mut changed: Vec<&String> =
-                before.symmetric_difference(after).filter(both).collect();
-            changed.sort();
-            if let Some(name) = changed.first() {
-                let shown = shown_name(name);
-                return Some(match after.contains(*name) {
-                    true => format!("{shown} is now {what}"),
-                    false => format!("{shown} is no longer {what}"),
-                });
-            }
-        }
-        if self.unseeded_flags != next.unseeded_flags {
-            return Some("whether `object` values can be held weakly changed".to_string());
-        }
-        if self.any_walked != next.any_walked {
-            return Some("the `any` tables' trace slot changed".to_string());
-        }
-        (self.flags.iter().zip(&next.flags).zip(FLAGS))
-            .find(|((a, b), _)| a != b)
-            .map(|(_, what)| format!("{what} changed"))
-            .or_else(|| self.shapes.change(&next.shapes))
+    /// Whether building the trace glue made some of what it looks through (late_answers/traces.rs).
+    pub(in crate::lower) fn glue_makes_traced(&self) -> bool {
+        self.traced.as_ref().is_some_and(|t| t.by_glue)
     }
 
-    /// Names nothing (the first version's, or a program that counts nothing): nothing to add.
-    pub(in crate::lower) fn is_empty(&self) -> bool {
+    pub(in crate::lower) fn note_glue(&mut self, makes: bool) {
+        if let Some(traced) = &mut self.traced {
+            traced.by_glue = makes;
+        }
+    }
+
+    /// A seed that counts these classes, for the tests of who keeps one.
+    pub fn for_test(classes: impl Iterator<Item = String>, started: bool) -> CountedSeed {
+        CountedSeed(Arc::new(Counted {
+            defs: vec![classes.collect()],
+            flags: vec![false; FLAG_COUNT],
+            started: Started(started),
+            ..Counted::default()
+        }))
+    }
+
+    /// How many types and definitions it counts.
+    pub fn count(&self) -> usize {
+        self.types.iter().chain(&self.defs).map(BTreeSet::len).sum()
+    }
+
+    /// Tells nothing (the first version's, or a program that counts nothing): nothing to add. What the
+    /// check says of a program by itself is none of it.
+    pub fn is_empty(&self) -> bool {
+        let said = |k: &String| k.strip_prefix('\u{1}') == Some(crate::lower::thrown_value::WRAPS);
         self.types.iter().all(BTreeSet::is_empty)
             && self.defs.iter().all(BTreeSet::is_empty)
             && !self.flags.contains(&true)
-            && self.any_call_keys.is_empty()
+            && self.any_call_keys.iter().all(said)
             && self.any_write_keys.is_empty()
             && self.proxies.is_none()
+            && !self.no_await_steps
     }
 }
 
@@ -283,72 +359,53 @@ pub(in crate::lower) fn without_seed<'a>(
     }
 }
 
-impl Boxing {
-    /// Whether an `RwLock` `read` may have been made exclusive by the seed: the program has a
-    /// lock value and a weak or proxy fact, which `close_weak` and `close_proxies` build by
-    /// walking counted types, seeded ones included, and which `lock_reach` turns into an
-    /// exclusive read. A lowering that started from a seed and ends so is done again without it
-    /// (`lower_program_seeded`): rare, and it costs that program the passes the seed saved.
-    pub(in crate::lower) fn locks_may_follow_seed(&self) -> bool {
-        !self.lock_values.is_empty()
-            && (self.weak_object.get()
-                || !self.weak_roots.is_empty()
-                || !self.weak.is_empty()
-                || !self.proxy_roots.is_empty()
-                || !self.proxy_types.is_empty()
-                || self.proxy_class.get().is_some())
-    }
-}
-
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
-    pub(in crate::lower) fn seed(&self, b: &Boxing) -> CountedSeed {
+    pub(in crate::lower) fn seed(&mut self, b: &Boxing) -> CountedSeed {
+        let mut seed = self.names_in(b, &Names::default());
+        let all = &mut *seed;
+        all.keeping = self.keeping_types();
+        all.known = self.known_names();
+        all.shapes = self.shapes();
+        all.slots = self.needed_slots();
+        seed
+    }
+
+    /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
+    /// what only tells two versions apart.
+    pub(in crate::lower) fn start(&mut self, b: &Boxing) -> CountedSeed {
+        let names = self.numbered_names().clone();
+        let mut seed = self.names_in(b, &names);
+        seed.modules = modules_of(self.hir.all_defs(record::between()));
+        seed
+    }
+
+    /// The names of what `b` holds.
+    fn names_in(&mut self, b: &Boxing, names: &Names) -> CountedSeed {
+        let tables = b.iface_traced.whole(record::between());
+        let iface_tables = self.tables_named(tables, names);
         // Every field, so that a new one cannot be forgotten here.
         let Boxing {
             roots,
             boxes,
             interior,
             identity_dyns,
-            any_identity,
-            fn_identity,
-            fn_wrappers,
-            callable_anys,
-            rest_wrappers,
-            generic_any,
-            any_writes,
-            any_try_writes,
-            any_members,
-            fn_props,
-            fn_views,
-            any_has,
-            shared_fns,
-            cycle_walks,
-            any_delete,
-            array_owners,
-            any_keys,
-            any_reflect,
-            any_named_reads,
-            any_number,
             // Not seeded: found again by each lowering (it enters a context in `run`), so a program
             // that uses contexts costs a reload one more pass.
             contexts: _,
-            any_applies,
             set_fns,
-            any_promise_types,
-            any_never_calls,
             any_call_keys,
             any_write_keys,
             recursive,
             transferred,
-            // Not seeded: whether a class or type is weak-capable decides whether an `RwLock` read
-            // of it is exclusive (locks.rs `lock_reach`), which is behavior (module docs). Each
-            // lowering finds them again; the seed records them only to compare versions
-            // (`unseeded_types`).
+            // Whether a class or type is weak-capable decides whether an `RwLock` read of it is
+            // exclusive (locks.rs `lock_reach`), which is behavior (module docs): a lowering that it
+            // may have come from is done again without the seed (`Cx::seed_outlived`).
             weak_roots,
             weak_graph_roots,
             weak,
             weak_object,
-            weak_graph: _,
+            weak_graph,
             // Seeded by its class hierarchies, which the allocation, release and free of a tracked
             // class read (`Cx::tracked_class`): the rest no code reads (`ClosedCycles`). None
             // where the build didn't compute the set.
@@ -356,6 +413,7 @@ impl Cx<'_> {
             env_traced,
             // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
+            weak_cells: _,
             // Said by `env_traced` (`with_seed`).
             closures_traced: _,
             built_classes,
@@ -377,6 +435,9 @@ impl Cx<'_> {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            // Not seeded: what the code of this version writes.
+            unwritten: _,
+            written_after: _,
             // Not seeded: what a call asks, no representation.
             never_fns: _,
             lock_values,
@@ -387,40 +448,45 @@ impl Cx<'_> {
             // Not seeded: found from what the reads of this version run.
             lock_builds: _,
             gens_ask: _,
-            read_indirect,
+            // Read by name (`flags`).
+            any_identity: _,
+            fn_identity: _,
+            generic_any: _,
+            any_writes: _,
+            fn_props: _,
+            any_has: _,
+            shared_fns: _,
+            any_delete: _,
+            any_keys: _,
+            any_reflect: _,
+            any_named_reads: _,
+            any_number: _,
+            read_indirect: _,
+            any_members: _,
+            fn_wrappers: _,
+            any_applies: _,
+            any_calls: _,
+            any_indexes: _,
+            any_promise_types: _,
+            any_try_writes: _,
+            array_owners: _,
+            rest_wrappers: _,
+            cycle_walks: _,
+            any_never_calls: _,
+            callable_anys: _,
+            fn_views: _,
         } = b;
         let o = record::between();
-        let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
-        let defs = |s: &mut dyn Iterator<Item = &DefId>| {
-            s.filter_map(|d| self.seed_def_name(*d)).collect()
+        let types = |s: &mut dyn Iterator<Item = &TyId>| {
+            s.map(|t| self.seed_type_name(*t, names)).collect()
         };
-        let flags: [bool; FLAG_COUNT] = [
-            any_identity.get(),
-            fn_identity.get(),
-            generic_any.get(),
-            any_writes.get(),
-            fn_props.get(),
-            any_has.get(),
-            shared_fns.get(),
-            any_delete.get(),
-            any_keys.get(),
-            any_reflect.get(),
-            any_named_reads.get(),
-            any_number.get(),
-            read_indirect.get(),
-            any_members.get(),
-            fn_wrappers.get(),
-            any_applies.get(),
-            any_promise_types.get(),
-            any_try_writes.get(),
-            array_owners.get(),
-            rest_wrappers.get(),
-            cycle_walks.get(),
-            any_never_calls.get(),
-            callable_anys.get(),
-            fn_views.get(),
-        ];
-        let proxies = proxies_anywhere.get() && lock_values.is_empty();
+        let defs = |s: &mut dyn Iterator<Item = &DefId>| {
+            s.filter_map(|d| self.seed_def_name(*d, names)).collect()
+        };
+        // Views may be proxies in a program that makes none itself.
+        let anywhere = proxies_anywhere.get();
+        let proxies = anywhere
+            || !(proxy_roots.is_empty() && proxy_types.is_empty() && proxy_traced.is_empty());
         let held = [
             boxes,
             interior,
@@ -429,19 +495,17 @@ impl Cx<'_> {
             array_views,
             direct_fns,
             proxy_types,
+            weak,
         ];
         let held = held.into_iter().flat_map(|s| s.all(o));
-        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole(o).iter())
-            .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
-            .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
-            .map(|(d, i, t)| (d, i, self.type_key(t)))
-            .collect();
-        tables.sort();
         let traced = built_classes.whole(o).iter();
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
-        let held = held.chain(proxy_traced.all(o)).chain(traced).copied();
-        let made = self.made_types(held.chain(env_types(env_traced.whole(o))));
-        CountedSeed {
+        let made = held.chain(proxy_traced.all(o)).chain(traced).copied();
+        let made = made.chain(traced::env_types(env_traced.whole(o)));
+        let made = made.chain(self.list_types());
+        let made = self.made_types(made, names);
+        let looks = weak_graph.get() || !env_traced.whole(o).is_empty();
+        CountedSeed(Arc::new(Counted {
             made,
             types: vec![
                 types(&mut boxes.all(o)),
@@ -458,9 +522,10 @@ impl Cx<'_> {
                 types(&mut record_shaped.all(o)),
                 types(&mut direct_fns.all(o)),
                 types(&mut built_classes.whole(o).iter()),
+                types(&mut cycles.0.iter().flat_map(|c| c.objects.iter())),
+                types(&mut cycles.0.iter().flat_map(|c| c.cells.iter())),
             ],
-            iface_tables: tables,
-            envs: self.seed_envs(env_traced.whole(o)),
+            iface_tables,
             defs: vec![
                 defs(&mut roots.all(o)),
                 defs(&mut recursive.all(o)),
@@ -469,18 +534,25 @@ impl Cx<'_> {
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
                 defs(&mut any_held.all(o)),
             ],
-            flags: flags.to_vec(),
+            flags: flags(b).to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            in_cells: [
+                defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.any.iter())),
+                defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.only.iter())),
+            ],
             collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all(o).cloned().collect(),
             any_write_keys: any_write_keys.all(o).cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
+                anywhere,
                 roots: defs(&mut proxy_roots.all(o)),
                 types: types(&mut proxy_types.all(o)),
+                shapes: self.field_names_of(proxy_types.all(o)),
                 traced: types(&mut proxy_traced.all(o)),
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),
             no_await_steps: self.no_await_steps,
+            traced: looks.then(|| self.traced_seed(b, names)),
             unseeded_types: vec![types(&mut weak.all(o)), types(&mut proxy_types.all(o))],
             unseeded_defs: vec![
                 defs(&mut weak_roots.all(o)),
@@ -488,24 +560,9 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all(o)),
             ],
             unseeded_flags: vec![weak_object.get()],
-            keeping: self.keeping_types(),
-            known: self.known_names(),
-            shapes: self.shapes(),
-        }
-    }
-
-    /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
-    /// in an earlier pass around one of its shape placeholders are left out: no value has them.
-    fn known_names(&self) -> FxHashSet<String> {
-        let (stale, o) = (self.stale_ph_types(), record::between());
-        let mut known: FxHashSet<String> = (0..self.types.len())
-            .filter(|&i| !stale.get(i).copied().unwrap_or(true))
-            .map(|i| self.type_key(TyId(i as u32)))
-            .collect();
-        known.extend(
-            (0..self.hir.all_defs(o).len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
-        );
-        known
+            lists: self.lists_named(names),
+            ..Counted::default()
+        }))
     }
 
     /// `b` with what `seed` names that this program has added: the counted types the first
@@ -514,14 +571,23 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
-        // Several may have one name: the object literals that implement one interface.
+        let names = match seed.for_build {
+            true => self.numbered_names().clone(),
+            false => Names::default(),
+        };
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+        let mentioned = self.mentioned(seed.def_names());
         for d in (0..self.hir.all_defs(record::between()).len()).map(|i| DefId(i as u32)) {
-            if let Some(name) = self.seed_def_name(d) {
+            if !mentioned.has(d) || self.types.left.has_def(d) {
+                continue;
+            }
+            if let Some(name) = self.seed_def_name(d, &names) {
                 defs.entry(name).or_default().push(d);
             }
         }
-        let tys = self.seed_types(seed, &defs);
+        let tys = self.seed_types(seed, &defs, &names);
+        let iface_tables = self.tables_of_seed(&seed.iface_tables, &tys, &defs, &names);
+        self.lists_of(seed, &defs, &tys);
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
@@ -535,13 +601,13 @@ impl Cx<'_> {
         b.interior.extend(t(1, Holds::Any));
         b.identity_dyns.extend(t(2, Holds::Iface));
         b.transferred.extend(t(3, Holds::Counted));
-        b.array_views.extend(t(4, Holds::Array));
+        b.array_views.extend(t(ARRAY_VIEWS, Holds::Array));
         b.lock_values.extend(t(5, Holds::Any));
         b.lock_boxes.extend(t(6, Holds::Boxed));
         b.set_fns.extend(t(7, Holds::Object));
-        b.record_views.extend(t(8, Holds::Record));
+        b.record_views.extend(t(RECORD_VIEWS, Holds::Record));
         b.frozen_arrays.extend(t(9, Holds::Array));
-        b.tuple_views.extend(t(10, Holds::Tuple));
+        b.tuple_views.extend(t(TUPLE_VIEWS, Holds::Tuple));
         b.record_shaped.extend(t(11, Holds::Record));
         b.direct_fns.extend(t(12, Holds::Function));
         let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {
@@ -553,26 +619,20 @@ impl Cx<'_> {
                 .collect()
         };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
-        if self.collects_cycles() {
+        let weak = (seed.traced.as_ref()).filter(|t| t.weak);
+        // A pass finds out only at its end whether it made a closure to watch (weak.rs): one of these.
+        let watches = !self.hir.closure_changes().is_empty();
+        if self.collects_cycles() || weak.is_some() || watches {
             let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
-            let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
-            for (d, i, t) in &seed.iface_tables {
-                if let (Some([d]), Some([t])) = (
-                    defs.get(d).map(Vec::as_slice),
-                    tys.get(t).map(Vec::as_slice),
-                ) {
-                    tables.entry(*d).or_default().push((*i, *t));
-                }
+            b.iface_traced.set(iface_tables);
+            if let Some(traced) = &seed.traced {
+                let envs = self.envs_of_seed(&traced.envs, &tys, &defs);
+                b.closures_traced.set(!envs.is_empty());
+                b.weak_envs.set(traced.weak && !envs.is_empty());
+                b.env_traced.set(envs);
             }
-            for of in tables.values_mut() {
-                of.sort_by_key(|&(i, t)| (i, t.0));
-            }
-            b.iface_traced.set(tables);
-            let envs = self.envs_of_seed(&seed.envs, &tys, &defs);
-            b.closures_traced.set(!envs.is_empty());
-            b.env_traced.set(envs);
         }
         // Not the recursive object types (1): `Boxing::initial` finds them.
         let d = |i: usize, what: HoldsDefs| named_defs(seed.defs.get(i), what);
@@ -581,12 +641,30 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3, HoldsDefs::Roots));
         b.any_held.extend(d(5, HoldsDefs::Roots));
         let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
-        if !cycle_roots.is_empty() {
+        let cells: FxHashSet<TyId> = t(CYCLE_CELLS, Holds::Any).into_iter().collect();
+        let objects: FxHashSet<TyId> = t(CYCLE_OBJECTS, Holds::Boxed).into_iter().collect();
+        if seed.any_walked
+            || seed.collections_run_code
+            || !cycle_roots.is_empty()
+            || !objects.is_empty()
+            || !cells.is_empty()
+        {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
+            let [any, only] = &seed.in_cells;
+            let held = &mut cycles.in_cells;
+            (held.any).extend(named_defs(Some(any), HoldsDefs::Roots));
+            (held.only).extend(named_defs(Some(only), HoldsDefs::Roots));
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
-            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.objects.extend(objects.iter().copied());
+            cycles.cells.extend(cells.iter().copied());
+            cycles.seeded = (
+                cycle_roots.into_iter().collect(),
+                seed.any_walked,
+                objects,
+                cells,
+            );
             cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
@@ -614,114 +692,46 @@ impl Cx<'_> {
             &mut b.any_never_calls,
             &mut b.callable_anys,
             &mut b.fn_views,
+            &mut b.any_calls,
+            &mut b.any_indexes,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;
         }
         b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
         b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
-        let hooks = self.hir.hooks_demanded().set();
-        let class = self.find_proxy_class();
-        let proxies = (seed.proxies.as_ref()).filter(|p| class.is_some() && p.hooks.within(hooks));
-        if let Some(p) = proxies {
-            b.proxies_anywhere.set(true);
-            b.proxy_class.set(class);
+        b.weak
+            .extend(named(seed.unseeded_types.first(), Holds::Counted));
+        let roots = |i: usize| named_defs(seed.unseeded_defs.get(i), HoldsDefs::Roots);
+        b.weak_roots.extend(roots(0));
+        b.weak_graph_roots.extend(roots(2));
+        b.weak_object |= seed.unseeded_flags.contains(&true);
+        if let Some(traced) = weak {
+            b.weak_graph.set(true);
+            with_weak(&mut b, traced, &tys);
+        }
+        if let Some((p, class)) = self.seeded_proxies(seed) {
+            b.proxies_anywhere.set(p.anywhere);
+            b.proxy_class.set(Some(class));
             (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
             (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
             (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));
         }
+        // A lock that the shape of its value makes exclusive is so before any pass says it.
+        let locks: Vec<TyId> = b.lock_values.all(record::between()).copied().collect();
+        for v in locks {
+            if !self.lock_reach_by(None, v, &mut vec![]) {
+                b.lock_exclusive.insert(v);
+            }
+        }
         b
     }
 
-    /// The types of this program that `seed` names, by name: the one lowering uses of those
-    /// spelled alike. A twin (`TyTable::twin`) is spelled as the type it stands for, and an
-    /// object type as every other of its shape (`Cx::canon`): taking another one of them left
-    /// the one lowering asks about uncounted, for a second pass to find.
-    fn seed_types(
-        &mut self,
-        seed: &CountedSeed,
-        defs: &FxHashMap<String, Vec<DefId>>,
-    ) -> FxHashMap<String, Vec<TyId>> {
-        let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
-        let parts = seed.made.values().flat_map(|(_, parts)| parts);
-        let tables = seed.iface_tables.iter().map(|(.., t)| t);
-        let wanted: FxHashSet<&String> = (seed
-            .types
-            .iter()
-            .flatten()
-            .chain(proxies)
-            .chain(parts)
-            .chain(tables)
-            .chain(seed.envs.iter().flat_map(SeedEnv::types)))
-        .collect();
-        let named: Vec<(String, TyId)> = (0..self.types.len())
-            .map(|i| TyId(i as u32))
-            .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
-            .map(|t| (self.type_key(t), t))
-            .filter(|(name, _)| wanted.contains(&name))
-            .collect();
-        let mut found: FxHashMap<String, Vec<TyId>> = FxHashMap::default();
-        for (name, t) in named {
-            let t = self.canon(t);
-            let all = found.entry(name).or_default();
-            if !all.contains(&t) {
-                all.push(t);
-            }
-        }
-        // A part may be one of them itself: until no more can be made.
-        loop {
-            let n = found.len();
-            for (name, (what, parts)) in &seed.made {
-                if found.contains_key(name) {
-                    continue;
-                }
-                // None of a name that two types have: which one it was made of isn't known.
-                let one = |p: &String| match found.get(p).map(Vec::as_slice) {
-                    Some([t]) => Some(*t),
-                    _ => None,
-                };
-                let parts: Option<Vec<TyId>> = parts.iter().map(one).collect();
-                let kind = parts.and_then(|parts| self.made_kind(what, parts, defs));
-                if let Some(kind) = kind {
-                    let t = self.intern(kind);
-                    let t = self.canon(t);
-                    found.insert(name.clone(), vec![t]);
-                }
-            }
-            if found.len() == n {
-                return found;
-            }
-        }
-    }
-
     /// Whether the lowering of this pass, started from a seed, has to be done again without it: a
-    /// lock's `read` may follow the seed ([`Boxing::locks_may_follow_seed`]), or the seed's
+    /// lock's `read` may follow the seed ([`Cx::excludes_by_facts`]), or the seed's
     /// program made proxies and this one makes none (module docs).
-    pub(in crate::lower) fn seed_outlived(&self, next: &Boxing) -> bool {
-        next.locks_may_follow_seed()
+    pub(in crate::lower) fn seed_outlived(&mut self, next: &Boxing) -> bool {
+        self.excludes_by_facts(next)
             || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
-    }
-
-    /// A definition's name in a seed: its qualified name, when it has one that names it alone
-    /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
-    pub(super) fn seed_def_name(&self, d: DefId) -> Option<String> {
-        use velt_sema::hir::{AdtKind, Def};
-        match self.hir.all_defs(record::between()).get(d.0 as usize)? {
-            Def::Adt(a) if a.kind == AdtKind::Anon => None,
-            Def::Adt(a) => Some(format!("adt {}", a.name)),
-            Def::Enum(e) => Some(format!("enum {}", e.name)),
-            Def::Interface(i) => Some(format!("iface {}", i.name)),
-            Def::Fn(f) => Some(format!("fn {}", f.name)),
-            _ => None,
-        }
-    }
-}
-
-/// A seed name as a restart reason shows it: `class Node` for `adt Node`.
-fn shown_name(name: &str) -> String {
-    match name.split_once(' ') {
-        Some(("adt", n)) => format!("class {n}"),
-        Some(("iface", n)) => format!("interface {n}"),
-        _ => name.to_string(),
     }
 }

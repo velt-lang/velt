@@ -85,7 +85,11 @@
 
 #[path = "entry_modules.rs"]
 mod entry_modules;
+#[path = "prebuilt_facts.rs"]
+mod facts;
+
 pub use entry_modules::{entry_module, ENTRY_MODULES};
+pub use facts::{facts_on, LIBRARY, TESTS_ONLY};
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -228,11 +232,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
-    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and
-    // lock, which programs reach through its hooks alone. A std module outside the list that
-    // imports one of them (abort signals, the sockets, child processes) is loaded only with the
-    // executor itself: a program that loads one calls no entry point of the object
-    // (`velt_sema` `lazy_std/hook_stubs.rs`).
+    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and lock, which
+    // programs reach through its hooks alone. One outside the list that imports one (abort signals,
+    // the sockets, child processes) is loaded only with the executor itself: a program that loads
+    // one calls no entry point of the object (`velt_sema` `lazy_std/hook_stubs.rs`).
     (
         "lang_hooks_sched",
         &[
@@ -248,6 +251,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_budget",
             "std/lang/hooks/sched_cells",
             "std/lang/hooks/sched_cells_names",
+            "std/lang/hooks/sched_cells_report",
             "std/lang/hooks/sched_debug",
             "std/lang/hooks/sched_end",
             "std/lang/hooks/sched_exit",
@@ -281,6 +285,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_make",
             "std/lang/hooks/sched_mem",
             "std/lang/hooks/sched_micro",
+            "std/lang/hooks/sched_mode",
             "std/lang/hooks/sched_module",
             "std/lang/hooks/sched_monitor",
             "std/lang/hooks/sched_monitor_lazy",
@@ -351,6 +356,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_wake",
             "std/lang/hooks/sched_wake_away",
             "std/lang/hooks/sched_wake_pause",
+            "std/lang/hooks/sched_worker_count",
             "std/lang/hooks/sched_workers",
             "std/lang/hooks/sched_yield",
             "std/lang/hooks/sched_yield_list",
@@ -418,6 +424,18 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    // The engine of regular expressions reads the positions of a string that isn't ASCII; the marks
+    // of a transfer and of a queue of drops, and where an error was thrown, are the thread's, as the
+    // TLS engine has them below.
+    (
+        REGEX,
+        &[
+            "std/lang/hooks/drop_queue",
+            "std/lang/hooks/thrown_at",
+            "std/lang/hooks/transfer",
+            "std/lang/string/positions",
+        ],
+    ),
     // The test of prebuilt hook modules: a value a program sets and the object reads.
     (
         "lang_hooks_prebuilt_probe",
@@ -431,10 +449,12 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
     // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
     // reads, as the program's own throws write it; and which worker the thread is
-    // (worker_here.velt), which the cycle collector asks on a native target.
+    // (worker_here.velt), which the cycle collector asks on a native target; the mark of a call for
+    // another task (cell_handing.velt), which the end of a caught panic's transfers clears.
     (
         EXECUTOR,
         &[
+            "std/lang/hooks/cell_handing",
             "std/lang/hooks/clock_darwin",
             "std/lang/hooks/clock_linux",
             "std/lang/hooks/clock_wasi",
@@ -495,9 +515,9 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 /// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
 /// as each copy only remembers what any thread works out again to the same value.
 const COPIED: &[(&str, &[&str])] = &[
-    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
-    // code imports too).
+    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`; `RwLock` has it too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
+    (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
 
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
@@ -506,32 +526,6 @@ pub fn copied(object: &str) -> &'static [&'static str] {
         .find(|(m, _)| *m == object)
         .map_or(&[], |(_, list)| list)
 }
-
-/// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
-/// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
-/// object is compiled once for every program, so its world notes them all: a guard turned on
-/// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
-const FACTS_ON: &[(&str, &[&str])] = &[
-    // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
-    (EXECUTOR, &["nodeTimers"]),
-];
-
-/// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.
-pub fn facts_on(object: &str) -> &'static [&'static str] {
-    (FACTS_ON.iter())
-        .find(|(m, _)| *m == object)
-        .map_or(&[], |(_, list)| list)
-}
-
-/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
-/// program wait at chosen points. A program that notes one links no such object.
-pub const TESTS_ONLY: &[&str] = &[
-    "orderDeliverPause",
-    "orderFlightPause",
-    "orderGrantPause",
-    "orderTakePause",
-];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
@@ -607,6 +601,10 @@ const TLS_MODULES: &[&str] = &[TLS, "net_tls_engine_client", "net_tls_engine_ser
 /// waits and the streams stay in the program (std/net/tls/fd_conn.velt).
 pub const TLS: &str = "net_tls_engine_handle";
 
+/// The object of the engine of regular expressions (std/text/regex/engine.velt): what crosses is the
+/// address of a compiled pattern's block, numbers, strings and the addresses of lists.
+pub const REGEX: &str = "text_regex_engine";
+
 /// The modules of the executor on a JS host only (wasm32-unknown-unknown): the turns the host
 /// drives (sched_host.velt). On a JS host the executor's object serves their hooks too, and keeps
 /// their C functions the glue calls ([`kept_exports`]); on WASI, whose world can't compile them
@@ -622,11 +620,13 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
 /// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, and every other.
+/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
+/// native build and in debug builds for WebAssembly, and every other.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
         TLS => !release,
+        REGEX => !(wasm && release),
         _ => true,
     }
 }

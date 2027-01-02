@@ -44,6 +44,7 @@
 //! captures of a closure argument), and `Borrow` parameters may alias each other but never a
 //! `BorrowMut` or `Owned` one.
 
+pub(crate) mod again;
 mod captures;
 mod changed;
 mod conflict;
@@ -52,6 +53,7 @@ mod cursor_params;
 mod elems_stay;
 mod fitting;
 mod groups;
+mod held_lock;
 pub(crate) mod intrinsic_code;
 mod iteration;
 mod keeps;
@@ -69,6 +71,7 @@ pub(crate) use runs_code::code_written;
 mod share_value_reads;
 mod stored;
 mod stores;
+mod tables;
 mod this_alias;
 mod uses;
 
@@ -99,6 +102,7 @@ const LENT_NOTE: &str = "the function value this call gets runs while the call r
     replacer may read the value being written, not change it); change them before or after \
     the call";
 use groups::alias_groups;
+use tables::{captured_names, captures_two, Tables};
 use uses::{Access, Aliases, Collector, Place, Proj, Use};
 
 use super::closure_names::Closures;
@@ -112,32 +116,37 @@ pub(super) fn cursor_param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> Fx
 
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
+    let tables = Tables::of(cx, &fns);
+    let two = captures_two(cx, &fns);
+    check_fns(cx, &fns, &tables, two);
+}
+
+/// Checks the functions `fns`, in which each closure is with the function that makes it. `two`:
+/// [`captures_two`] of the program. Those whose check asked about function values or hooks it doesn't
+/// name ([`stores::Stores::looked_around`]).
+fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<DefId> {
     // Which closure a local names, for the closures and functions used as values of the
     // program (`Checker::relaxed_callee`): built once, when the first of them is checked, while
     // every body is in place.
     let mut closures: Option<Closures> = None;
-    let stores = stores::param_stores(cx);
-    let again = reentrant::captures(cx, &stores, &fns);
-    super::cells::box_captures(cx, again.cells);
-    super::cells::count_captures(cx, &again.counted);
-    let replaced = overlap::Replaced::of(cx, &stores);
+    let Tables {
+        stores,
+        value_params,
+        replaced,
+        written,
+        again: _,
+    } = tables;
     let disposes = Disposes::default();
-    let written = runs_code::borrowed_code_written(cx);
-    let value_params = {
-        let cx = &*cx;
-        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
-        // `param_stores`), asked before a definition is read (reading decodes it).
-        let walked = crate::body::lazy_std::walked(cx, cx.defs.len());
-        let fns = walked.into_iter().filter_map(|i| match &cx.defs[i] {
-            Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
-            _ => None,
-        });
-        crate::value_params::compute(fns, &let_borrow::Checking(cx))
+    let captured = match two {
+        true => captured_names(cx, fns, value_params, stores),
+        false => FxHashMap::default(),
     };
-    let captured = captured_names(cx, &fns, &value_params, &stores);
-    for d in fns {
+    let mut around = vec![];
+    for &d in fns {
+        velt_common::give_up::point();
+        stores.looked_around.set(false);
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
-            closures = Some(Closures::of(cx));
+            closures = Some(Closures::of(cx, fns));
         }
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -172,18 +181,12 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             locals: &f.body.locals,
             aliases: &aliases,
             held: &held,
-            value_params: &value_params,
-            stores: &stores,
+            value_params,
+            stores,
             params: &groups,
             names: false,
         };
-        let_borrow::check_body(
-            &col,
-            &f.body.locals,
-            &shared,
-            &mut f.body.block,
-            &mut errors,
-        );
+        let_borrow::check_fn(&col, d, &shared, &mut f.body.block, &mut errors);
         let aliases = aliasing_params(cx, d, &f);
         let params: Vec<(LocalId, LocalId)> = aliases.iter().map(|(l, p)| (*l, p.root)).collect();
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
@@ -195,11 +198,11 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             at: (d, &f.captures),
             closures: closures.as_ref(),
             held: &held,
-            value_params: &value_params,
-            stores: &stores,
-            replaced: &replaced,
+            value_params,
+            stores,
+            replaced,
             disposes: &disposes,
-            written: &written,
+            written,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -219,65 +222,23 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         }
         errors.extend(conflicts);
         let shares = kept;
-        cx.diags.extend(errors);
+        // A std body no live code reaches never runs, and what it calls may be unchecked: a constructor
+        // that keeps two closures counts as one that only calls them, and they seem to clash. It may be
+        // live by a later pass, which needs what this one shares: only the report goes.
+        let std = cx.modules[cx.fn_info(d).module].is_std;
+        if !std || crate::body::lazy_std::is_live(cx, d) {
+            cx.diags.extend(errors);
+        }
         cursor_lets::mark(cx, &disposes, &mut f);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (c, outer, counted) in shares {
             share_capture(cx, c, outer, counted);
         }
-    }
-}
-
-/// [`uses::captured_names`] of the program's closures. One in a class's field initializer or a
-/// `static` block is made by no function: the walk starts at it.
-fn captured_names(
-    cx: &Ctx,
-    fns: &[DefId],
-    value_params: &crate::value_params::ValueParams,
-    stores: &stores::Stores,
-) -> FxHashMap<DefId, Aliases> {
-    let mut out = FxHashMap::default();
-    let by_ref = |c: &&Capture| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut);
-    let closure = |d: DefId| cx.fn_info(d).kind == FnKind::Closure;
-    let two = fns.iter().any(|&d| {
-        closure(d)
-            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().filter(by_ref).count() > 1)
-    });
-    if !two {
-        return out;
-    }
-    let (outer, made): (Vec<DefId>, Vec<DefId>) = fns.iter().partition(|&&d| !closure(d));
-    let walk = |from: Vec<DefId>, out: &mut FxHashMap<DefId, Aliases>| {
-        let mut inside = FxHashSet::default();
-        for d in from {
-            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-                continue;
-            };
-            let col = Collector {
-                cx,
-                locals: &f.body.locals,
-                aliases: &Aliases::default(),
-                held: &FxHashMap::default(),
-                value_params,
-                stores,
-                params: &FxHashMap::default(),
-                names: false,
-            };
-            uses::captured_names(&col, &f.body.block, out, &mut inside);
+        if stores.looked_around.get() {
+            around.push(d);
         }
-        inside
-    };
-    let reached = walk(outer, &mut out);
-    let left: Vec<DefId> = made.into_iter().filter(|d| !reached.contains(d)).collect();
-    if !left.is_empty() {
-        // Each of these alone knows nothing of what is around it: only the outermost count.
-        let inner = walk(left.clone(), &mut FxHashMap::default());
-        walk(
-            left.into_iter().filter(|d| !inner.contains(d)).collect(),
-            &mut out,
-        );
     }
-    out
+    around
 }
 
 /// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
@@ -311,7 +272,7 @@ fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId, counted: bool) {
         for cap in f.captures.iter_mut().filter(|cap| cap.outer == outer) {
             match cap.mode {
                 PassMode::Owned => cap.share = true,
-                PassMode::Borrow if counted => {
+                PassMode::Borrow | PassMode::BorrowMut if counted => {
                     cap.mode = PassMode::Owned;
                     cap.share = true;
                 }
@@ -332,6 +293,15 @@ fn aliasing_params(cx: &mut Ctx, d: DefId, f: &FnDef) -> Aliases {
         out.insert(l, Place { root, proj: vec![] });
     }
     out
+}
+
+/// The methods of `a` that run without a call that names them.
+pub(crate) fn hooks_of(a: &crate::defs::AdtInfo) -> Vec<DefId> {
+    use crate::collect::{ASYNC_DISPOSE, DISPOSE};
+    (runs_code::hook_names().chain([DISPOSE, ASYNC_DISPOSE, "clone"]))
+        .filter_map(|m| a.methods.get(m))
+        .map(|m| m.def)
+        .collect()
 }
 
 /// Is `d` a closure or a function used as a value?
@@ -449,6 +419,10 @@ impl Checker<'_, '_> {
                 u.access = Access::Unique;
             }
         }
+        if mutex_with && behind_shared {
+            let first = usize::from(held.is_some());
+            held_lock::hold(&col, args, &mut uses, first);
+        }
         if key_only && held.is_none() && uses.len() == 2 {
             drop_key_through_receiver(&mut uses);
         }
@@ -511,22 +485,40 @@ impl Checker<'_, '_> {
                     && u.text != w.text
                     && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
+        // An intrinsic works on its operand in place: a closure may not put another there meanwhile.
+        let in_place = matches!(callee, Some(Callee::Intrinsic(_)));
+        let instance =
+            |l: LocalId| !in_place && (self.cx.class_of(self.locals[l.0 as usize].ty)).is_some();
         let mut conflict = first_conflict(&uses, &skip);
         let mut changed_shares = vec![];
         if let Some(d) = &conflict {
             // A closure capturing an object another argument lends the callee to change shares
             // it, as a `const` bound to it first would (`changed`).
             let object = |l: LocalId| by_reference(l) || iface(l);
+            let data = |l: LocalId| changed::data_object(self.cx, self.locals[l.0 as usize].ty);
             let kept = callee.is_some_and(|c| keeps_closure(self.cx, c));
             let mut tried = uses.clone();
-            if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object) {
+            if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object, data) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         // The closure may call the interface value's own methods, which change it
-                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
-                        let inside = kept || !by_reference(outer);
+                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517), and a class instance's.
+                        let inside =
+                            !data(outer) && (kept || !by_reference(outer) || instance(outer));
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
+                    uses = tried;
+                    conflict = None;
+                }
+            }
+        }
+        if let Some(d) = conflict.as_ref().filter(|_| !system) {
+            // A closure argument that changes a class instance shares it as well.
+            let mut tried = uses.clone();
+            if let Some(caps) = changed::share_changing_captures(&mut tried, instance) {
+                if first_conflict(&tried, &skip).is_none() {
+                    let shares = caps.into_iter();
+                    changed_shares.extend(shares.map(|(c, l)| (c, l, Some(d.clone()), true, true)));
                     uses = tried;
                     conflict = None;
                 }
@@ -574,10 +566,15 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
-                // A closure may change an interface value the callee only reads, as one bound to a
-                // `const` first may (`ctx.run(() => ctx.add(2))`, #6517).
+                // A closure may change an interface value or an instance of a class the callee only
+                // reads, as one bound to a `const` first may (`ctx.run(() => ctx.add(2))`, #6517;
+                // `box.match({ ready: () => box.bump() })`): the object is counted then. One that
+                // only reads the instance leaves it as it is. Not an array, whose elements the
+                // callee may be walking.
                 for (_, c, outer) in shared {
-                    let inside = iface(outer);
+                    let ty = self.locals[outer.0 as usize].ty;
+                    let changed = || modifies_capture(self.cx, c, outer, 0, false);
+                    let inside = iface(outer) || self.cx.class_of(ty).is_some() && changed();
                     self.shares
                         .push((c, outer, Some(err.clone()), inside, inside));
                 }

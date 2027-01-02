@@ -254,7 +254,7 @@ impl FnCx<'_, '_> {
             };
             let kind = H::Variant {
                 def,
-                type_args: type_args.clone(),
+                type_args: type_args.clone().into(),
                 variant: variant as u32,
                 args: vec![],
             };
@@ -479,7 +479,7 @@ fn int_lit(n: i64, span: Span) -> ast::Expr {
     let value = u128::from(n.unsigned_abs());
     let lit = synth(
         ast::ExprKind::Lit(ast::Lit::Int {
-            value,
+            value: velt_common::U128::new(value),
             suffix: None,
         }),
         span,

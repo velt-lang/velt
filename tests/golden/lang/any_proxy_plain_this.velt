@@ -1,0 +1,27 @@
+// A function called through a proxy without traps has the proxy as its `this`, as in JavaScript (#7969).
+const t: any = { n: 1, m(): any { return this.n; } };
+const p: any = new Proxy(t, {});
+t.m = function (this: any): string { return (this === p ? "proxy" : this === t ? "target" : "other") + this.n; };
+console.log(t.m(), p.m());
+p.n = 2;
+console.log(t.m(), p.m());
+const q: any = new Proxy(p, {});
+t.m = function (this: any): string { return this === q ? "outer" : this === p ? "proxy" : "target"; };
+console.log(t.m(), p.m(), q.m());
+
+// An arrow, a method that a class has, a missing one and one of an array.
+t.m = (k: number) => k + 1;
+console.log(p.m(1));
+class C { n = 3; m(k: number): number { return this.n + k; } }
+const pc: any = new Proxy(new C(), {});
+console.log(pc.m(1));
+const pa: any = new Proxy([3, 1], {});
+console.log(pa.push(2), pa.join("-"));
+try { p.none(); } catch (e) { console.log(e instanceof TypeError); }
+
+// A getter runs once, and its error reaches the `catch`.
+let runs = 0;
+const g: any = new Proxy({ get m(): any { runs++; return function (this: any): boolean { return this === g; }; } }, {});
+console.log(g.m(), runs);
+const bad: any = new Proxy({ get m(): any { throw new Error("no m"); } }, {});
+try { bad.m(); } catch (e) { console.log((e as Error).message); }

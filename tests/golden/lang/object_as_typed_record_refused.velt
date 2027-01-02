@@ -1,7 +1,7 @@
 // check: no leaks
 // A write through a `Record<string, V>` of an object, of a `V` the object's property can't hold,
 // is a `TypeError` a `catch` takes, where Node writes it: the object stays as it was, and later
-// writes reach it (#6427).
+// writes reach it (#6427). A new key is written, as in Node (#8084).
 function tried(what: string, f: () => void) {
   try {
     f();

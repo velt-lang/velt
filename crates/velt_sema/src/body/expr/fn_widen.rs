@@ -216,8 +216,9 @@ impl FnCx<'_, '_> {
                 h
             }
         };
+        self.f.param_names.push(span);
         let shadow = self.declare_local_mut(&p.name, own, LocalKind::Let, true);
-        self.note_readonly_array(shadow, p.ty.as_ref());
+        self.note_readonly_array(shadow, p.ty.as_deref());
         let stmt = hir::Stmt {
             kind: hir::StmtKind::Let {
                 local: shadow,
@@ -542,8 +543,8 @@ impl FnCx<'_, '_> {
         let thunk = ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![],
+                type_params: vec![].into(),
+                params: vec![].into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(arg.clone())),
@@ -565,6 +566,25 @@ impl FnCx<'_, '_> {
             };
             s.mk(call, exp, span)
         })
+    }
+
+    /// Where no frame holds a hidden local: the argument `h`, the function `arg` gives, whose type was
+    /// told before the parameter's was (`[...names.flatMap(keys)]` of a module constant, where `U` is
+    /// what `keys` returns), converted to `exp` in a body, as in a function.
+    pub(super) fn frameless_arg(
+        &mut self,
+        h: hir::Expr,
+        arg: Option<&ast::Expr>,
+        exp: TyId,
+    ) -> hir::Expr {
+        let differs = self.frameless() && h.ty != exp && self.fn_widens(h.ty, exp, true);
+        let Some(arg) = arg.filter(|_| differs) else {
+            return h;
+        };
+        match self.try_coerce(h, exp) {
+            Ok(h) => h,
+            Err(h) => self.converted_in_body(arg, exp).unwrap_or(h),
+        }
     }
 
     /// `value`, made of the constant `arg`, which is read where the value is made too, so a read

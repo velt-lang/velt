@@ -16,7 +16,7 @@ async function change(item: Item): Promise<any> {
   return item;
 }
 
-async function small(n: number): Promise<any, RangeError> {
+async function small(n: number): Promise<any> {
   await null;
   if (n > 2) {
     throw new RangeError("too large");
@@ -51,7 +51,7 @@ const got = await spawn(change(item) as Promise<Item>);
 console.log("an object", got.n, got.tags.join());
 
 try {
-  console.log(await spawn(small(3) as Promise<number, RangeError>));
+  console.log(await spawn(small(3) as Promise<number>));
 } catch (e) {
   console.log("rejected", `${e}`);
 }

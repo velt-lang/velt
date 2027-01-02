@@ -2,11 +2,14 @@
 //! CONTRACT FILE — changes need maintainer review (docs/internals/contracts/README.md).
 
 use std::fmt;
+use std::hash::Hasher as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+pub mod chunks;
 pub mod cpu_features;
 mod deferred;
+pub mod give_up;
 pub mod half;
 pub mod hook_demand;
 pub mod hook_sig;
@@ -14,8 +17,14 @@ pub mod ice;
 pub mod own_collections;
 pub mod pure_std;
 mod room;
-pub mod std_hooks;
+pub mod shown;
+// Before `std_hooks`, whose table takes its paths from this one's macro.
+#[macro_use]
 pub mod std_modules;
+pub mod std_hooks;
+pub mod stop;
+pub mod target;
+mod u128_words;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -51,25 +60,38 @@ impl Span {
 }
 
 pub use deferred::DeferredRead;
-pub use room::Room;
+pub use room::{End, Room};
+pub use u128_words::U128;
 
 /// A source file: its path and its text. The text of a file added with
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
 pub struct SourceFile {
     pub path: PathBuf,
-    pub src: String,
+    /// Shared by copies of the file ([`SourceFile::copy`]): a reload copies those of every file.
+    pub src: Arc<String>,
     deferred: Option<Arc<deferred::Deferred>>,
     /// The spare blanks in `src` ([`SourceMap::add_with_room`]).
     room: Room,
+    /// [`Self::written_hash`], once asked for; shared like `src`.
+    hash: Arc<OnceLock<u64>>,
+}
+
+/// The hash of a file's text, by which a build tells later whether the file still holds it.
+pub fn text_hash(text: &[u8]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(text);
+    h.write_usize(text.len());
+    h.finish()
 }
 
 impl SourceFile {
     pub fn new(path: impl Into<PathBuf>, src: impl Into<String>) -> SourceFile {
         SourceFile {
             path: path.into(),
-            src: src.into(),
+            src: Arc::new(src.into()),
             deferred: None,
             room: Room::default(),
+            hash: Arc::default(),
         }
     }
 
@@ -104,6 +126,7 @@ impl SourceFile {
             src: self.src.clone(),
             deferred: self.deferred.clone(),
             room: self.room.clone(),
+            hash: self.hash.clone(),
         }
     }
 
@@ -117,6 +140,11 @@ impl SourceFile {
         self.room.written(self.text())
     }
 
+    /// [`text_hash`] of [`Self::written`], computed once for all copies of the file.
+    pub fn written_hash(&self) -> u64 {
+        *(self.hash).get_or_init(|| text_hash(self.written().as_bytes()))
+    }
+
     /// Is `src` the file's text as it was written ([`Self::written`])?
     pub fn is_written(&self, src: &str) -> bool {
         self.room.is_written(self.text(), src)
@@ -126,11 +154,22 @@ impl SourceFile {
 #[derive(Default)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
+    missed: Vec<PathBuf>,
 }
 
 impl SourceMap {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Notes a file that an import names and that isn't there, so that who waits for a change can wait for it.
+    pub fn miss(&mut self, path: impl Into<PathBuf>) {
+        self.missed.push(path.into());
+    }
+
+    /// The files of [`Self::miss`].
+    pub fn missed(&self) -> &[PathBuf] {
+        &self.missed
     }
 
     pub fn add(&mut self, path: impl Into<PathBuf>, src: impl Into<String>) -> FileId {
@@ -157,9 +196,10 @@ impl SourceMap {
     pub fn add_deferred(&mut self, path: impl Into<PathBuf>, read: DeferredRead) -> FileId {
         self.files.push(SourceFile {
             path: path.into(),
-            src: String::new(),
+            src: Arc::default(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
+            hash: Arc::default(),
         });
         FileId(self.files.len() as u32 - 1)
     }
@@ -341,7 +381,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 format!(
                     "{}:{}:{}: {}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     sev,
@@ -355,7 +395,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 out.push_str(&format!(
                     "\n  --> {}:{}:{}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     l.message

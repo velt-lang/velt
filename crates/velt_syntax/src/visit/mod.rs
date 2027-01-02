@@ -14,9 +14,11 @@ mod types;
 use crate::ast;
 
 pub use expr::walk_expr;
+pub use types::walk_type;
 
 use expr::opt_expr;
-use types::{opt_type, walk_generics, walk_sig_types, walk_type};
+pub use types::walk_sig_types;
+use types::{opt_type, walk_generics};
 
 /// Callbacks of [`walk_module`]; each defaults to doing nothing. Every callback runs before the
 /// node's children are visited.
@@ -34,6 +36,37 @@ pub trait Visit<'a> {
     /// Any type as written (annotations, signatures, bounds, `as` and `new` targets, type
     /// arguments, aliases), and every type nested in one (`i32` in `Map<string, i32>`).
     fn ty(&mut self, _t: &'a ast::TypeExpr) {}
+}
+
+/// Two visitors on one walk: each callback runs the first's, then the second's.
+#[derive(Default)]
+pub struct Both<A, B>(pub A, pub B);
+
+impl<'a, A: Visit<'a>, B: Visit<'a>> Visit<'a> for Both<A, B> {
+    fn item(&mut self, item: &'a ast::Item) {
+        self.0.item(item);
+        self.1.item(item);
+    }
+    fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
+        self.0.function(sig, body);
+        self.1.function(sig, body);
+    }
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        self.0.stmt(s);
+        self.1.stmt(s);
+    }
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        self.0.var_decl(v);
+        self.1.var_decl(v);
+    }
+    fn expr(&mut self, e: &'a ast::Expr) {
+        self.0.expr(e);
+        self.1.expr(e);
+    }
+    fn ty(&mut self, t: &'a ast::TypeExpr) {
+        self.0.ty(t);
+        self.1.ty(t);
+    }
 }
 
 /// Calls `f` with the path of every type query (`typeof a.b`) in type `t`.
@@ -114,7 +147,8 @@ pub fn walk_pattern<'a>(p: &'a ast::Pattern, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
+/// Visit a class or struct declaration.
+pub fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     decorators(&t.decorators, v);
     walk_generics(&t.generics, v);
     opt_type(t.extends.as_ref(), v);
@@ -132,7 +166,8 @@ fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
+/// Visit an interface declaration.
+pub fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
     walk_generics(&i.generics, v);
     i.extends.iter().for_each(|e| walk_type(e, v));
     i.fields.iter().for_each(|f| walk_type(&f.ty, v));
@@ -160,13 +195,13 @@ fn params<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
     decorators(&sig.decorators, v);
     for p in &sig.params {
         decorators(&p.decorators, v);
-        opt_expr(p.default.as_ref(), v);
+        opt_expr(p.default.as_deref(), v);
     }
 }
 
 fn walk_var<'a>(decl: &'a ast::VarDecl, v: &mut dyn Visit<'a>) {
     v.var_decl(decl);
-    opt_type(decl.ty.as_ref(), v);
+    opt_type(decl.ty.as_deref(), v);
     opt_expr(decl.init.as_ref(), v);
 }
 
@@ -204,8 +239,8 @@ pub fn walk_stmt<'a>(s: &'a ast::Stmt, v: &mut dyn Visit<'a>) {
             if let Some(init) = init {
                 walk_stmt(init, v);
             }
-            opt_expr(cond.as_ref(), v);
-            opt_expr(update.as_ref(), v);
+            opt_expr(cond.as_deref(), v);
+            opt_expr(update.as_deref(), v);
             walk_block(body, v);
         }
         S::ForOf { iter, body, .. } => {

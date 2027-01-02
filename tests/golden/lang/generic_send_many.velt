@@ -1,0 +1,85 @@
+// What reaches the task depends on the type the caller supplies (#7673).
+function send<T>(x: T): void {
+  const box: T[] = [x];
+  const v: any = box[0];
+  spawn(async () => { const kind = typeof v; });
+}
+
+function fan<T, U>(x: T, safe: U): void {
+  send<[T, 0]>([x, 0]);
+  send<[U, 1]>([safe, 1]);
+  send<[U, 2]>([safe, 2]);
+  send<[U, 3]>([safe, 3]);
+  send<[U, 4]>([safe, 4]);
+  send<[U, 5]>([safe, 5]);
+  send<[U, 6]>([safe, 6]);
+  send<[U, 7]>([safe, 7]);
+  send<[U, 8]>([safe, 8]);
+  send<[U, 9]>([safe, 9]);
+  send<[U, 10]>([safe, 10]);
+  send<[U, 11]>([safe, 11]);
+  send<[U, 12]>([safe, 12]);
+  send<[U, 13]>([safe, 13]);
+  send<[U, 14]>([safe, 14]);
+  send<[U, 15]>([safe, 15]);
+  send<[U, 16]>([safe, 16]);
+  send<[U, 17]>([safe, 17]);
+  send<[U, 18]>([safe, 18]);
+  send<[U, 19]>([safe, 19]);
+  send<[U, 20]>([safe, 20]);
+  send<[U, 21]>([safe, 21]);
+  send<[U, 22]>([safe, 22]);
+  send<[U, 23]>([safe, 23]);
+  send<[U, 24]>([safe, 24]);
+  send<[U, 25]>([safe, 25]);
+  send<[U, 26]>([safe, 26]);
+  send<[U, 27]>([safe, 27]);
+  send<[U, 28]>([safe, 28]);
+  send<[U, 29]>([safe, 29]);
+  send<[U, 30]>([safe, 30]);
+  send<[U, 31]>([safe, 31]);
+  send<[U, 32]>([safe, 32]);
+  send<[U, 33]>([safe, 33]);
+  send<[U, 34]>([safe, 34]);
+  send<[U, 35]>([safe, 35]);
+  send<[U, 36]>([safe, 36]);
+  send<[U, 37]>([safe, 37]);
+  send<[U, 38]>([safe, 38]);
+  send<[U, 39]>([safe, 39]);
+  send<[U, 40]>([safe, 40]);
+  send<[U, 41]>([safe, 41]);
+  send<[U, 42]>([safe, 42]);
+  send<[U, 43]>([safe, 43]);
+  send<[U, 44]>([safe, 44]);
+  send<[U, 45]>([safe, 45]);
+  send<[U, 46]>([safe, 46]);
+  send<[U, 47]>([safe, 47]);
+  send<[U, 48]>([safe, 48]);
+  send<[U, 49]>([safe, 49]);
+  send<[U, 50]>([safe, 50]);
+  send<[U, 51]>([safe, 51]);
+  send<[U, 52]>([safe, 52]);
+  send<[U, 53]>([safe, 53]);
+  send<[U, 54]>([safe, 54]);
+  send<[U, 55]>([safe, 55]);
+  send<[U, 56]>([safe, 56]);
+  send<[U, 57]>([safe, 57]);
+  send<[U, 58]>([safe, 58]);
+  send<[U, 59]>([safe, 59]);
+  send<[U, 60]>([safe, 60]);
+  send<[U, 61]>([safe, 61]);
+  send<[U, 62]>([safe, 62]);
+  send<[U, 63]>([safe, 63]);
+  send<[U, 64]>([safe, 64]);
+  send<[U, 65]>([safe, 65]);
+}
+
+async function main() {
+  let n = 0;
+  const jobs: (() => Promise<void>)[] = [async (): Promise<void> => {
+    n++;
+  }];
+  fan(1, 2);
+  await jobs[0]();
+  console.log(n);
+}

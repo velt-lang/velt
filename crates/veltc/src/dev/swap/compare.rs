@@ -4,7 +4,7 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use velt_vir::vir::Program;
+use velt_vir::vir::{Const, Function, Program, StaticData};
 
 use crate::driver::{self, BuildOptions, Session};
 
@@ -41,7 +41,7 @@ pub(super) fn verify(
 
 /// The first line in which the programs differ, if one does.
 fn difference(warm: &Program, cold: &Program) -> Option<String> {
-    let (warm, cold) = (comparable(warm.clone()), comparable(cold.clone()));
+    let (warm, cold) = comparable(warm.whole().into_owned(), cold.whole().into_owned());
     if warm == cold {
         return None;
     }
@@ -52,12 +52,101 @@ fn difference(warm: &Program, cold: &Program) -> Option<String> {
     })
 }
 
-/// `p` as text two builds are compared by. A kept program keeps the functions nothing reaches any
-/// more (the ids are the kept lowering's), and numbers new static data after the kept data:
-/// compared without them.
-pub(super) fn comparable(mut p: Program) -> String {
-    velt_opt::remove_unused_functions(&mut p);
-    by_content(&p.to_string())
+/// Two builds, warm and cold, as text they are compared by. A kept program keeps the functions nothing reaches any
+/// more (the ids are the kept lowering's), and numbers new static data after the kept data: compared without them.
+/// The cycle collector's list has the glue of theirs in it too, as a value made before may need it: those entries go
+/// out of the warm one's, and the rest, with the functions only they name, is compared.
+/// So do the closures it keeps count as values module state may hold, which one made before may be: the warm one may say
+/// less of a parameter (`noalias`, `frozen`) than the cold one, never more.
+pub(super) fn comparable(mut warm: Program, mut cold: Program) -> (String, String) {
+    say_no_more(&mut cold, &warm);
+    let made: HashSet<String> = glue_list(&cold).into_iter().map(|e| e.glue).collect();
+    let text = |p: &mut Program| {
+        let mut list = glue_list(p);
+        list.retain(|e| made.contains(&e.glue));
+        let said: String = (list.iter())
+            .map(|e| format!("\ncollected {}: {}", e.glue, e.of))
+            .collect();
+        put_glue_list(p, &list);
+        velt_opt::remove_unused_functions(p);
+        by_content(&p.to_string()) + &said
+    };
+    (text(&mut warm), text(&mut cold))
+}
+
+/// Takes from `p` what it says of a parameter alone being reached by it that `than` doesn't say.
+fn say_no_more(p: &mut Program, than: &Program) {
+    let said: HashMap<&str, &Function> = (than.funcs.iter())
+        .map(|f| (f.symbol.as_str(), f))
+        .collect();
+    for f in &mut p.funcs {
+        let Some(other) = said.get(f.symbol.as_str()) else {
+            continue;
+        };
+        for (attrs, other) in f.param_attrs.iter_mut().zip(&other.param_attrs) {
+            attrs.noalias &= other.noalias;
+            attrs.frozen &= other.frozen;
+        }
+    }
+}
+
+/// An entry of the cycle collector's list: a type's glue and what the list says of it.
+struct Collected {
+    glue: String,
+    of: String,
+    /// Its two words, and what they point at.
+    words: [([u8; 8], Option<Const>); 2],
+}
+
+/// The entries of the cycle collector's list in `p`, by the names of their glue.
+fn glue_list(p: &Program) -> Vec<Collected> {
+    let pointed = |s: &StaticData, at: usize| {
+        let found = s.relocs.iter().find(|(o, _)| *o as usize == at);
+        found.map(|(_, c)| c.clone())
+    };
+    let word = |s: &StaticData, at: usize| -> [u8; 8] {
+        let mut w = [0; 8];
+        w.copy_from_slice(&s.bytes[at..at + 8]);
+        w
+    };
+    let name = |w: &([u8; 8], Option<Const>)| match &w.1 {
+        Some(Const::Func(f)) => p.funcs[f.0 as usize].symbol.clone(),
+        // A type's descriptor: its words, and the glue it names.
+        Some(Const::Static(d)) => {
+            let of = &p.statics[d.0 as usize];
+            let glue = of.relocs.iter().map(|(at, c)| match c {
+                Const::Func(f) => format!("{at} {}", p.funcs[f.0 as usize].symbol),
+                _ => format!("{at} data"),
+            });
+            format!("{:?} {:?}", of.bytes, glue.collect::<Vec<_>>())
+        }
+        Some(other) => format!("{other:?}"),
+        None => format!("{:?}", w.0),
+    };
+    let mut out = vec![];
+    for list in p.statics.iter().filter(|s| s.is_glue_list()) {
+        for at in (8..list.bytes.len()).step_by(16) {
+            let words = [at, at + 8].map(|at| (word(list, at), pointed(list, at)));
+            let [glue, of] = [&words[0], &words[1]].map(name);
+            out.push(Collected { glue, of, words });
+        }
+    }
+    out.sort_by(|a, b| a.glue.cmp(&b.glue));
+    out
+}
+
+/// Makes `list` the entries of the cycle collector's list in `p`.
+fn put_glue_list(p: &mut Program, list: &[Collected]) {
+    for s in p.statics.iter_mut().filter(|s| s.is_glue_list()) {
+        s.bytes = (list.len() as u64).to_le_bytes().to_vec();
+        s.relocs.clear();
+        for (bytes, to) in list.iter().flat_map(|e| &e.words) {
+            if let Some(to) = to {
+                s.relocs.push((s.bytes.len() as u32, to.clone()));
+            }
+            s.bytes.extend(bytes);
+        }
+    }
 }
 
 /// `vir` with every aggregate, extern and static named by what it is rather than by its index,
@@ -125,7 +214,7 @@ pub(super) fn by_content(vir: &str) -> String {
     // edit stopped reaching (some stay named by its tables), a cold one never builds them.
     blocks.retain(|b| !b.trim().is_empty());
     let mut blocks: Vec<Option<String>> = blocks.into_iter().map(Some).collect();
-    // The functions each block names (past its own header), and how many blocks name each one.
+    // The functions each block names (past its own header).
     let named: Vec<HashSet<String>> = (blocks.iter().flatten())
         .map(|b| match b.starts_with("fn[") {
             true => fns_named(b.split_once('\n').map_or("", |(_, body)| body)),
@@ -144,24 +233,19 @@ pub(super) fn by_content(vir: &str) -> String {
             at.entry(name).or_default().push(i);
         }
     }
-    // By other blocks than its own: a function only it calls is unused.
-    let mut users = vec![0usize; blocks.len()];
-    for (j, names) in named.iter().enumerate() {
-        for &i in names.iter().filter_map(|n| at.get(n.as_str())).flatten() {
-            users[i] += usize::from(i != j);
+    // From what others may call: functions left that call each other are unused too.
+    let mut used: Vec<bool> = internal.iter().map(Option::is_none).collect();
+    let mut left: Vec<usize> = (0..blocks.len()).filter(|&i| used[i]).collect();
+    while let Some(j) = left.pop() {
+        for &i in named[j].iter().filter_map(|n| at.get(n.as_str())).flatten() {
+            if !std::mem::replace(&mut used[i], true) {
+                left.push(i);
+            }
         }
     }
-    let mut unused: Vec<usize> = (0..blocks.len())
-        .filter(|&i| internal[i].is_some() && users[i] == 0)
-        .collect();
-    while let Some(j) = unused.pop() {
-        blocks[j] = None;
-        let names = named[j].iter().filter_map(|n| at.get(n.as_str()));
-        for &i in names.flatten().filter(|&&i| i != j) {
-            users[i] -= 1;
-            if users[i] == 0 {
-                unused.push(i);
-            }
+    for (block, used) in blocks.iter_mut().zip(used) {
+        if !used {
+            *block = None;
         }
     }
     let mut blocks: Vec<String> = blocks.into_iter().flatten().collect();
@@ -228,6 +312,10 @@ impl Names {
         let Some(def) = self.defs.get(id).cloned() else {
             return id.to_string();
         };
+        if def.starts_with(velt_vir::STATE_AGG_NAME) {
+            // Code of a version before reaches the slots that it knew through the block as it was then.
+            return format!("{kind}[{}]", velt_vir::STATE_AGG_NAME);
+        }
         let (outer, depth) = (
             std::mem::replace(&mut self.cycle, usize::MAX),
             self.open.len(),

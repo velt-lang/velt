@@ -26,7 +26,9 @@
 //! - `inline`: bottom-up inlining of small / called-once direct callees.
 //! - `const_fields`: constant fields of aggregate locals (closure code pointers) propagated
 //!   into their reads, also through read-only pointers, plus cloning of callees that receive
-//!   a known closure (specialization), so closure calls become direct calls.
+//!   a known closure (specialization), so closure calls become direct calls. The function a module
+//!   constant holds (`const step = pipe(inc, twice)`) is known where the constant is read, and a
+//!   copy of its code is made for the functions it captured.
 //! - `vtable_loads`: loads of a new object's vtable pointer and of method slots of static
 //!   vtables become constants, so `constfold` turns virtual calls on objects of a known class
 //!   into direct calls.
@@ -65,6 +67,9 @@
 //! - `map_probe`: once the rounds are done, a `Map` probe (`lookup`, the key's string hash)
 //!   that repeats an earlier one on the same map and an equal key reuses its result, so an
 //!   inlined `m.set(k, (m.get(k) ?? 0) + 1)` probes once (#563).
+//! - `literal_hash`: with `map_probe`, after it, the hash of a key that is a literal is a constant.
+//! - `dead_ways`: before it, a pointer copied into a register that no way from there reads is not
+//!   copied (a result and the error share one after inlining);
 //! - `borrowed_copies`: once the rounds are done, a string local that only reads a copy of a
 //!   string (`const src = this.src`) borrows it instead of sharing it, when nothing can change
 //!   the source while the copy's text is read: no `strClone` / `strDrop` pair (#1670). Before
@@ -108,14 +113,15 @@
 //! - `cold_calls`: then, the calls of a function to one callee that never returns (the
 //!   out-of-bounds report, a throw helper) become one call that the call sites jump to, so a
 //!   small function with many checks stays cheap enough for LLVM to inline.
+//! - `thrown_exits`: with it, the ways out with a callee's error that end the same become one.
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
 //! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
 //!   registers: what drops its fields and frees it is a function of its own.
 //! - `return_slots`: right before `null_exits`, a call whose result the function only returns
-//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
-//!   call a jump.
+//!   writes it to the function's own return slot instead of a temporary, also where the callee may
+//!   throw and its error is only passed on, so LLVM can make the call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -127,14 +133,17 @@
 
 use std::collections::HashSet;
 
+use rounds::speed_round;
 use velt_vir::vir;
 
 mod addr_forward;
 mod append_versions;
+mod away;
 mod borrowed_copies;
 mod bounds;
 mod box_parts;
 mod callgraph;
+mod cast_exits;
 mod char_cursor;
 mod check_spans;
 mod cold_calls;
@@ -144,12 +153,14 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod dead_ways;
 mod debug_kept;
 mod debug_plan;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
+mod error_returns;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
@@ -162,6 +173,7 @@ mod heap_calls;
 mod heap_sroa;
 mod inline;
 mod invariant_reads;
+mod literal_hash;
 mod locals;
 mod map_probe;
 mod module_state;
@@ -171,7 +183,8 @@ mod numrep;
 mod parallel;
 mod range_versions;
 mod return_slots;
-mod scc;
+mod rounds;
+use velt_vir::scc;
 mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
@@ -180,6 +193,7 @@ mod str_hooks;
 mod struct_slots;
 mod switch_tables;
 mod thread_tags;
+mod thrown_exits;
 mod timings;
 mod visit;
 mod vtable_loads;
@@ -187,13 +201,13 @@ mod whole_copies;
 
 pub use callgraph::used_externs;
 pub use debug_kept::{
-    debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
+    debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept, Reader,
 };
-pub use debug_plan::DebugPlan;
+pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
-pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use numrep::{dev::DevParams, params::Libraries, Unnarrowed, Why as UnnarrowedWhy};
 pub use timings::PassTimings;
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`OptLevel::None`]):
@@ -232,6 +246,10 @@ pub mod interp;
 #[path = "../tests/common/mod.rs"]
 mod testkit;
 
+#[cfg(test)]
+mod away_tests;
+#[cfg(test)]
+mod dead_bodies_tests;
 #[cfg(test)]
 mod import_tests;
 
@@ -360,17 +378,33 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 false
             });
+            t.time("error_returns", || error_returns::run(program));
             let mut budget = inline::Budget::for_program(program);
+            let large = away::worth_it(budget.program);
+            let drops = away::drops(budget.program);
             let mut specs = const_fields::Specializations::default();
+            t.time("const_fields", || specs.note_slots(program));
             for round in 0..MAX_ROUNDS {
-                let done = speed_round(program, &mut budget, &mut specs, served, t);
+                let done = speed_round(
+                    program,
+                    (&mut budget, &mut specs),
+                    served,
+                    (large && round == 0, drops),
+                    t,
+                );
                 if !done.changed {
                     break;
                 }
                 // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
                 // get one more round, to be inlined and their objects replaced.
                 if round + 1 == MAX_ROUNDS && done.vtables {
-                    speed_round(program, &mut budget, &mut specs, served, t);
+                    speed_round(
+                        program,
+                        (&mut budget, &mut specs),
+                        served,
+                        (false, drops),
+                        t,
+                    );
                 }
             }
             // Carried call-site hints stand for one join each (`inline::hints`), settled while the
@@ -378,6 +412,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("inline_hints", || budget.settle_hints(program));
             // What inlining left without callers, before the passes below go over every function.
             t.time("dead_funcs", || dead_funcs::run(program));
+            if large {
+                away::rewrite(program, t);
+            }
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
             // The functions whose arrays are split again below: also one whose every append the next
@@ -412,7 +449,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 let bodies = append_versions::bodies(&appends, &program.funcs);
                 for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
                     append_versions::fresh_addresses(&appends, &mut program.funcs[fi]);
-                    let local = append_versions::of_local;
+                    let held = append_versions::LocalAddresses::of(&program.funcs[fi]);
+                    let local = |f: &vir::Function, b| held.appended(f, b);
                     inline::run_helpers_where(program, fi, &appends, &bodies, local);
                 }
                 let aggs = &program.aggs;
@@ -435,8 +473,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             // Functions left that return an object they make: callers that only read its parts.
             let optimizes = |f: &vir::Function| served.optimizes(f);
             let parts = t.time("box_parts", || box_parts::copies(program, optimizes));
-            if let Some(allocator) =
-                heap_sroa::Allocator::find(program).filter(|_| parts.iter().any(Option::is_some))
+            let changing = heap_sroa::changing(program);
+            if let Some(allocator) = heap_sroa::Allocator::find(program, &changing)
+                .filter(|_| parts.iter().any(Option::is_some))
             {
                 let aggs = &program.aggs;
                 each_function(served.bodies(&mut program.funcs), t, |t, func| {
@@ -453,7 +492,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             }
             // The objects whose appends are calls until here, and those only dead copies tie to an
             // escaping pointer (#4172).
-            let allocator = heap_sroa::Allocator::find(program);
+            let allocator = heap_sroa::Allocator::find(program, &changing);
             let aggs = &program.aggs;
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("heap_sroa", || heap_sroa::run_late(aggs, allocator, func)) {
@@ -473,6 +512,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 t.time("simplify_cfg", || simplify_cfg::run(func));
                 t.time("dce", || dce::run(&program.aggs, func));
             }
+            for func in program.funcs.iter_mut().filter(|f| served.optimizes(f)) {
+                t.time("dead_ways", || dead_ways::run(func));
+            }
             let borrowed = t.time("borrowed_copies", || {
                 borrowed_copies::counted::run(program, disposes)
             });
@@ -484,8 +526,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 t.time("dce", || dce::run(&program.aggs, func));
                 t.time("simplify_cfg", || simplify_cfg::run(func));
             }
-            let allocator = heap_sroa::Allocator::find(program);
+            let allocator = heap_sroa::Allocator::find(program, &changing);
             let probes = map_probe::Probes::find(program);
+            let hashes = literal_hash::Hashes::find(program);
             let lookups = module_state::Lookups::find(program);
             // The read-only summaries of every function (`borrowed_copies/read_only.rs`).
             let runtime = t.time("read_only", || borrowed_copies::Runtime::find(program));
@@ -495,7 +538,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 &program.aggs,
                 &program.statics,
             );
-            let aggs = &program.aggs;
+            let (aggs, statics) = (&program.aggs, &program.statics);
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("module_state", || module_state::run(&lookups, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
@@ -504,6 +547,10 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     t.time("copyprop", || copyprop::run(func));
                     t.time("dce", || dce::run(aggs, func));
                     t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                if t.time("literal_hash", || literal_hash::run(&hashes, statics, func)) {
+                    t.time("copyprop", || copyprop::run(func));
+                    t.time("dce", || dce::run(aggs, func));
                 }
                 if t.time("borrowed_copies", || {
                     borrowed_copies::run(aggs, &runtime, func)
@@ -598,20 +645,42 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
             }
+            if large {
+                away::rewrite(program, t);
+            }
             let no_return = cold_calls::NoReturn::find(program);
+            let fill = thrown_exits::hook(program);
             let aggs = &program.aggs;
             let funcs = program.funcs.iter_mut().filter(|f| served.optimizes(f));
             each_function(funcs, t, |t, func| {
                 if t.time("cold_calls", || cold_calls::run(&no_return, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
-                if t.time("return_slots", || return_slots::run(func)) {
+                // Before the ways out are shared: a call whose error is only passed on needs none.
+                if t.time("return_slots", || return_slots::run(aggs, func)) {
                     t.time("dce", || dce::run(aggs, func));
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                    if t.time("return_slots", || return_slots::join_returns(func)) {
+                        t.time("dce", || dce::run(aggs, func));
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
+                    }
+                }
+                if fill.is_some_and(|f| t.time("thrown_exits", || thrown_exits::run(aggs, f, func)))
+                {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false
             });
+            if large {
+                // What the passes made it grow, before the last ones come on top.
+                each_function(with_bodies(&mut program.funcs), t, |t, func| {
+                    t.time("trim", || func.trim());
+                    false
+                });
+            }
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            t.time("cast_exits", || cast_exits::run(program));
             t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
@@ -691,90 +760,4 @@ fn promote_memory(program: &mut vir::Program, served: Served, t: &mut PassTiming
         }
         false
     });
-}
-
-/// What one round of the `Speed` pipeline did.
-struct Round {
-    changed: bool,
-    /// `heap_sroa` made vtables known, and so calls direct that are not inlined yet.
-    vtables: bool,
-}
-
-/// One round of the `Speed` pipeline.
-fn speed_round(
-    program: &mut vir::Program,
-    budget: &mut inline::Budget,
-    specs: &mut const_fields::Specializations,
-    served: Served,
-    t: &mut PassTimings,
-) -> Round {
-    let mut changed = t.time("inline", || inline::run(program, budget, served));
-    changed |= t.time("const_fields", || const_fields::run(program, specs));
-    let signatures = t.time("signatures", || callgraph::signatures(program));
-    let fold = constfold::Program::of(&signatures);
-    let allocator = heap_sroa::Allocator::find(program);
-    // A function inlining left without callers (one called once, now in its caller) is removed
-    // at the end: optimizing it again would only double the work on its body.
-    let live = t.time("dead_funcs", || dead_funcs::live_functions(program));
-    let funcs = (program.funcs.iter_mut().zip(live))
-        .filter(|(f, l)| *l && !f.blocks.is_empty() && served.optimizes(f));
-    let (aggs, statics) = (&program.aggs, &program.statics);
-    let vtables = std::sync::atomic::AtomicBool::new(false);
-    // Per function whose objects' vtables became known, the callees its calls through them now
-    // name directly: the next round inlines them whatever is left of the budget (`inline`).
-    let made_direct = std::sync::Mutex::new(Vec::<(String, Vec<vir::FuncId>)>::new());
-    changed |= each_function(funcs.map(|(f, _)| f), t, |t, func| {
-        let mut changed = t.time("vtable_loads", || {
-            vtable_loads::run(aggs, statics, allocator, func)
-        });
-        changed |= t.time("fresh_words", || fresh_words::run(aggs, allocator, func));
-        changed |= t.time("constfold", || constfold::run(&fold, func));
-        changed |= t.time("copyprop", || copyprop::run(func));
-        changed |= t.time("struct_slots", || struct_slots::run(aggs, func));
-        changed |= t.time("addr_forward", || addr_forward::run(aggs, func));
-        let sroa = t.time("heap_sroa", || heap_sroa::run(aggs, allocator, func));
-        if sroa.vtables {
-            vtables.store(true, std::sync::atomic::Ordering::Relaxed);
-            // Their calls direct in this round, for the next one to inline.
-            let mut before: Vec<vir::FuncId> = callgraph::direct_calls(func).collect();
-            before.sort_unstable();
-            t.time("vtable_loads", || {
-                vtable_loads::run(aggs, statics, allocator, func)
-            });
-            t.time("constfold", || constfold::run(&fold, func));
-            let mut direct: Vec<vir::FuncId> = (callgraph::direct_calls(func))
-                .filter(|c| before.binary_search(c).is_err())
-                .collect();
-            direct.sort_unstable();
-            direct.dedup();
-            if !direct.is_empty() {
-                let mut made = made_direct.lock().unwrap_or_else(|e| e.into_inner());
-                made.push((func.symbol.clone(), direct));
-            }
-        }
-        changed |= sroa.any();
-        changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
-        changed |= t.time("sroa", || sroa::run(aggs, func));
-        changed |= t.time("dce", || dce::run(aggs, func));
-        changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
-        changed |= t.time("decided_tests", || decided_tests::run(func));
-        changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
-        changed
-    });
-    let made_direct = made_direct.into_inner().unwrap_or_else(|e| e.into_inner());
-    if !made_direct.is_empty() {
-        let by_symbol: rustc_hash::FxHashMap<&str, vir::FuncId> = (program.funcs.iter())
-            .enumerate()
-            .map(|(i, f)| (f.symbol.as_str(), vir::FuncId(i as u32)))
-            .collect();
-        for (symbol, callees) in made_direct {
-            if let Some(&caller) = by_symbol.get(symbol.as_str()) {
-                budget.made_direct.insert(caller, callees);
-            }
-        }
-    }
-    Round {
-        changed,
-        vtables: vtables.into_inner(),
-    }
 }

@@ -13,7 +13,7 @@ use crate::SourceModule;
 pub(super) const GLOBAL_THIS: &str = "globalThis";
 
 /// The names of `globalThis` in Node: itself, and `global`.
-pub(super) fn names_global(name: &str) -> bool {
+pub(crate) fn names_global(name: &str) -> bool {
     name == GLOBAL_THIS || name == "global"
 }
 
@@ -187,7 +187,7 @@ pub(super) fn visible_consts(
 /// constant declared with a type (`const K: string = "k"`) is not one, as in TypeScript, unless
 /// the type is the string itself (`const K: "k" = "k"`). `Symbol.for("k")` names the registry
 /// only in a module that binds `Symbol` nowhere (`symbol_global`, [`binds_anywhere`]).
-pub(super) fn const_key(v: &ast::VarDecl, symbol_global: bool) -> Option<(String, String)> {
+pub(crate) fn const_key(v: &ast::VarDecl, symbol_global: bool) -> Option<(String, String)> {
     let (ast::VarKind::Const, ast::PatternKind::Ident(n), Some(init)) =
         (v.kind, &v.pattern.kind, &v.init)
     else {

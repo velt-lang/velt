@@ -1,0 +1,38 @@
+// A method that returns a type parameter may implement one that returns a promise; what it throws
+// is thrown by the call.
+interface Loader {
+  load(): Promise<number>;
+}
+
+class Holder<T> {
+  value: T;
+  full: boolean;
+
+  constructor(value: T, full: boolean) {
+    this.value = value;
+    this.full = full;
+  }
+
+  load(): T {
+    if (!this.full) {
+      throw new Error("empty");
+    }
+    return this.value;
+  }
+}
+
+class PromiseHolder extends Holder<Promise<number>> implements Loader {}
+
+async function main(): Promise<void> {
+  for (const full of [true, false]) {
+    const l: Loader = new PromiseHolder(Promise.resolve(1), full);
+    try {
+      const p = l.load();
+      console.log("a promise");
+      console.log(await p);
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+}
+main();

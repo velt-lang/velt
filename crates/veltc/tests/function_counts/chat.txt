@@ -1,106 +1,110 @@
-7897 functions, 335968 statements
-22 6195 <generated>/std/encoding/json/generated
-2 20 all glue
-10 27 anyhash glue
-10 19 anysame glue
-10 49 anytruthy glue
+7348 functions, 304035 statements
+22 6099 <generated>/std/encoding/json/generated
+2 15 adopt glue
+2 49 all glue
+5 16 anyhash glue
+5 9 anysame glue
+5 39 anytruthy glue
 1 22 anyunbox glue
 2 18 array glue
 1 4 bitseq glue
 1 8 bitshash glue
-1 17 cellrelease glue
-12 1208 client
-206 2469 clone glue
+1 4 bitshashbysecret glue
+2 36 cellrelease glue
+12 1164 client
+176 2069 clone glue
 1 10 cycledispose glue
 3 131 cyclefields glue
-617 7102 drop glue
-16 76 dynclone glue
-44 162 dyndrop glue
-11 30 dynformat glue
-20 81 dynshare glue
-40 809 dyntransfer glue
-142 5112 env glue
+1 6 databitshash glue
+598 6578 drop glue
+11 56 dynclone glue
+37 141 dyndrop glue
+6 15 dynformat glue
+15 61 dynshare glue
+35 705 dyntransfer glue
+123 4656 env glue
 1 4 envreplaced glue
-1 52 fnkind glue
-1 142 fnname glue
-13 102 format glue
-142 11461 http-server
-221 16962 http-server/h2
-240 17591 http-server/http1
-23 1089 http-server/websocket
+1 46 fnkind glue
+1 136 fnname glue
+6 62 format glue
 1 21 key glue
-2 22 manyboxscoped glue
-52 345 manycheck glue
-52 579 manycheckscoped glue
-71 769 manycheckstrict glue
-4 25 module glue
-88 3542 objclone glue
-194 6645 objdrop glue
+1 11 manyboxscoped glue
+45 291 manycheck glue
+45 474 manycheckscoped glue
+61 620 manycheckstrict glue
+4 27 module glue
+74 2889 objclone glue
+179 5665 objdrop glue
 1 10 objdropdisposed glue
 19 844 objformat glue
-24 313 objtrace glue
-128 7408 objtransfer glue
+23 274 objtrace glue
+113 6281 objtransfer glue
 1 51 oob glue
-32 335 other
-4 386 protocol
-110 648 queueddrop glue
+32 296 other
+4 406 protocol
+92 549 queueddrop glue
 1 5 rc glue
+1 32 reportmain glue
 6 340 room
-6 58 same glue
-28 2271 server
-87 1000 share glue
-1 2 sharepoll glue
+5 49 same glue
+30 2485 server
+82 939 share glue
+2 4 sharepoll glue
 1 111 statics glue
-22 3204 std/cli
-267 24607 std/crypto
-13 981 std/dev
+22 3189 std/cli
+267 24590 std/crypto
+7 289 std/dev
 23 1846 std/encoding
-74 6834 std/encoding/json
-9 382 std/ffi
-3 402 std/fs
-1 24 std/fs/fd
+74 6825 std/encoding/json
+8 373 std/ffi
+1 10 std/ffi/c_library
+4 418 std/fs
+1 50 std/fs/fd
 1 23 std/io
 5 199 std/lang
-4 123 std/lang/array
-50 3073 std/lang/bytes
+3 87 std/lang/array
+49 3077 std/lang/bytes
 18 669 std/lang/cpu
-2198 54544 std/lang/hooks
-16 21 std/lang/intrinsics
+2200 54415 std/lang/hooks
+14 19 std/lang/intrinsics
 1 5 std/lang/iterator
-123 12460 std/lang/map
+97 9779 std/lang/map
 55 2852 std/lang/number
-3 52 std/lang/promise
-4 115 std/lang/random
-64 6244 std/lang/sort
-238 12783 std/lang/string
+3 69 std/lang/promise
+4 107 std/lang/random
+33 2467 std/lang/sort
+240 12984 std/lang/string
 5 83 std/lang/typed_array
 6 167 std/math
 8 278 std/native
-149 8488 std/net
-10 242 std/net/http
-93 7516 std/net/http/fetch
+147 8628 std/net
+7 169 std/net/http
+113 9706 std/net/http/fetch
 2 120 std/net/http/fetch/client
-52 3409 std/net/http/h2
-338 36007 std/net/tls
-58 5779 std/net/tls/x509
-65 7546 std/net/url
-136 8835 std/net/websocket
+336 35190 std/net/tls
+58 5773 std/net/tls/x509
+67 7624 std/net/url
+140 9221 std/net/websocket
 1 4 std/os
-181 8976 std/prelude
-6 237 std/prelude/json
-37 2452 std/process
-12 244 std/simd
-73 1946 std/sync
+156 7000 std/prelude
+6 195 std/prelude/json
+37 2469 std/process
+13 269 std/simd
+68 1847 std/sync
 60 2612 std/sync/epoch
-96 4344 std/task
+101 4640 std/task
 1 12 std/text
-47 2993 std/time
-2 490 the program
-134 703 thunk glue
-36 950 trace glue
-14 144 tracein glue
-294 2680 transfer glue
-56 228 transferroot glue
-1 72 uncaught glue
-3 241 unclaimed glue
-2 25 widen glue
+47 2994 std/time
+2 470 the program
+127 621 thunk glue
+21 325 trace glue
+7 61 tracein glue
+276 2374 transfer glue
+3 33 transferresult glue
+55 224 transferroot glue
+1 33 uncaught glue
+8 504 unclaimed glue
+162 12466 velt/net/http/server
+5 107 velt/net/http/server/h2
+250 17513 velt/net/http/server/http1
+23 1128 velt/net/http/server/websocket

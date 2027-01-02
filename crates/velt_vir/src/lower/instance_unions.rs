@@ -11,7 +11,8 @@ use super::{ice, Cx};
 impl Cx<'_> {
     /// The canonical type of union def `d` at (canonical) `args` (velt_sema
     /// `anon_unions.rs`): with plain members only, the deduplicated members' union (sema's def of
-    /// that member list, else the first type seen with it), or the single member itself. A
+    /// that member list, else a plain template for disjoint built-ins, otherwise the first
+    /// type seen with it), or the single member itself. A
     /// `never` member is none: `E | A` at `E = never` is `A`, whatever `A` is, but for one that
     /// may be `undefined` (velt_sema `Ctx::canon_union`).
     pub(super) fn canon_union(&mut self, d: DefId, args: &[TyId]) -> Option<TyId> {
@@ -34,13 +35,14 @@ impl Cx<'_> {
             // A union that reaches itself (`type Json = … | Json[]`) is itself while its members
             // are canonicalized; `canon` records the result when this returns.
             let me = self.intern(TyKind::Adt(d, vec![]));
-            self.anon.memo.insert_new(me, me);
+            self.keep_as_itself(me);
             if payloads.iter().all(|p| self.canon(*p) == *p) {
                 let twin = self.union_twin(d, payloads)?;
                 return Some(self.intern(TyKind::Adt(twin, vec![])));
             }
         }
         let named = payloads.len();
+        let has_view = named != e.variants.len();
         let mut given: Vec<TyId> = vec![];
         for p in payloads {
             let m = self.subst_raw(p, args);
@@ -92,11 +94,41 @@ impl Cx<'_> {
             return Some(self.intern(TyKind::Option(inner, Nothing::Undefined)));
         }
         members.sort_by_key(|t| t.0);
+        if let Some(u) = self.concrete_union(&members) {
+            return Some(self.intern(TyKind::Adt(u, vec![])));
+        }
+        if !has_view {
+            if let Some(t) = self.builtin_union(&members) {
+                return Some(t);
+            }
+        }
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.concrete_union(&members) {
-            Some(u) => self.intern(TyKind::Adt(u, vec![])),
-            None => *self.anon.union_reps.entry(members).or_insert(t),
-        })
+        Some(self.type_of_members(members, t))
+    }
+
+    /// Use sema's `canon_key` order even when no module spells the concrete union.
+    /// The original definition can fix a tag (`number | U` puts number first), so
+    /// apply a plain `T | U` to the ordered members. A value must fit at most one
+    /// member: in particular, two numeric types can overlap.
+    fn builtin_union(&mut self, members: &[TyId]) -> Option<TyId> {
+        let mut ordered = [None; 4];
+        for &m in members {
+            let slot = match self.raw_kind(m) {
+                TyKind::Bool => 0,
+                TyKind::Str => 1,
+                TyKind::Float(_) | TyKind::Int(_) => 2,
+                TyKind::Adt(..) if self.is_bigint_type(m) => 3,
+                _ => return None,
+            };
+            if ordered[slot].replace(m).is_some() {
+                return None;
+            }
+        }
+        let d = *self.hir.union_templates().get(&(members.len() as u32))?;
+        if self.enum_def(d).variants.len() != members.len() {
+            return None;
+        }
+        Some(self.intern(TyKind::Adt(d, ordered.into_iter().flatten().collect())))
     }
 
     /// Is `t` an option whose nothing is, or may be, `undefined`?
@@ -109,7 +141,7 @@ impl Cx<'_> {
     /// in `H<string>` and in a value given to it, are two types to sema until it knows what each
     /// throws, and so are the unions they are members of. A union with a view's variant and one
     /// without are not one type.
-    fn union_twin(&self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
+    fn union_twin(&mut self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
         payloads.sort_by_key(|t| t.0);
         payloads.dedup();
         let twin = self.concrete_union(&payloads)?;

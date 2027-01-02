@@ -111,7 +111,7 @@ fn read_chain(
             }
             let prefix = Place {
                 local: p.local,
-                proj: p.proj[..k].to_vec(),
+                proj: p.proj.part(..k),
             };
             if !reads.iter().any(|(q, _)| *q == prefix) {
                 let l = Local(func.locals.len() as u32);
@@ -126,7 +126,7 @@ fn read_chain(
         let k = last_deref(p);
         let ptr = Place {
             local: p.local,
-            proj: p.proj[..k].to_vec(),
+            proj: p.proj.part(..k),
         };
         if !pointers.iter().any(|(q, _)| *q == ptr) {
             let l = if ptr.proj.is_empty() {
@@ -151,7 +151,7 @@ fn read_chain(
             if p.proj[..k] == ptr.proj[..] && p.local == ptr.local {
                 let from = Place {
                     local: *ptr_local,
-                    proj: p.proj[k..].to_vec(),
+                    proj: p.proj.part(k..),
                 };
                 stmts.push(Stmt::Assign(
                     Place::local(*l),

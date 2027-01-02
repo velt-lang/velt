@@ -70,6 +70,10 @@ pub(crate) fn install<'m>(
         known: l.known.filter(|_| usable()),
         ..l
     });
+    cx.for_reload.std_before = {
+        let before = loads.map_or(&[][..], |l| l.std_before);
+        std::sync::Arc::new(before.iter().cloned().collect())
+    };
     cx.make_std_known = opts.make_std_known;
     cx.entry.world = opts.entry_world;
 }
@@ -147,10 +151,16 @@ fn programs<'a, 'm>(cx: &'a Ctx<'m>) -> impl Iterator<Item = (DefId, &'a DefInfo
     (from..cx.info.len()).map(|i| (DefId(i as u32), &cx.info[i]))
 }
 
-/// Does the program bring code std runs without naming it: C code that may call back
-/// ([`calls_back`]), a host function, or an `extend` block of a type that isn't the program's own,
-/// whose methods std's code could find? (`Proxy`, whose traps any access of an object can run,
-/// leaves the functions no object reaches: [`Applied::plain_only`].)
+/// Does the program bring code std runs without naming it: a host function, or an `extend` block of
+/// a type that isn't the program's own, whose methods std's code could find? (`Proxy`, whose traps
+/// any access of an object can run, leaves the functions no object reaches:
+/// [`Applied::plain_only`].)
+///
+/// Functions C may call (an `@export`, a `CFunction`, a `NativeCallback`) are none: they throw
+/// nothing into C, so what std's functions throw is the same whichever C code calls back, and no
+/// analysis of a body asks what else runs while C code does. Only what such a function itself may
+/// not reach is asked of std's bodies, module state, and those that use it are never left out
+/// (`make`).
 ///
 /// Methods of an `extend` block of the program's own class are as the class's own: a function of
 /// std that a value of the class can reach is told from the types of its parameters.
@@ -167,31 +177,7 @@ pub(super) fn brings_code(cx: &Ctx) -> bool {
         .flat_map(|x| x.methods.values())
         .filter(|m| m.def.0 >= first_of_program(cx))
         .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
-    host || extends || calls_back(cx) || cx.wasm32
-}
-
-/// Can C code the program declares call a function of the program's? Only one it is given: the
-/// address of an `@export` function, or a pointer to a function (`CFunction`, `NativeCallback`),
-/// which a module that makes one, or has a C function that takes one, names.
-fn calls_back(cx: &Ctx) -> bool {
-    let own = |f: &crate::defs::FnInfo<'_>| !cx.modules[f.module].is_std;
-    let c = programs(cx).any(|(_, d)| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
-    let exports = || (cx.c_exports.iter()).any(|e| cx.try_fn(e.def).is_some_and(own));
-    c && (exports() || names_c_pointers(cx))
-}
-
-/// Has a module of the program a name for a pointer to a function C can call, its own or a
-/// namespace's (`ffi.CFunction`)?
-fn names_c_pointers(cx: &Ctx) -> bool {
-    let pointers = [
-        velt_common::std_hook!(ffi_c_function_type),
-        velt_common::std_item!(ffi_native_callback, "NativeCallback"),
-    ]
-    .map(|n| cx.std_def(n));
-    let named = |i: &Item| pointers.contains(&Some(*i));
-    (0..cx.modules.len())
-        .filter(|&m| !cx.modules[m].is_std)
-        .any(|m| cx.scopes[m].items.values().any(named))
+    host || extends || cx.wasm32
 }
 
 /// `Proxy`'s module came in while the program was checked with all of the table: it is refused, so
@@ -378,7 +364,7 @@ pub(crate) fn in_use(cx: &Ctx) -> bool {
 /// it has no error to report, and what the hook throws is no program's to know. A program whose
 /// objects do more than hold their fields has them loaded: hooks work on values held as `any`.
 pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
-    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(&h.module()));
+    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(h.module()));
     // Std's unit is of all of std's modules, as they are.
     let unit = cx.units_stage == crate::units::Stage::App;
     cx.std_known.on && !cx.std_known.plain_only && (unit || cx.loads.is_some_and(same))
@@ -431,11 +417,15 @@ pub(crate) fn modes(cx: &mut Ctx) {
         return;
     };
     #[cfg(test)]
-    super::tests::note(
-        (cx.std_known.skips.keys())
-            .map(|&d| cx.fn_info(d).name.clone())
-            .collect(),
-    );
+    {
+        let name = |d: DefId| cx.fn_info(d).name.clone();
+        let skipped = cx.std_known.skips.keys().map(|&d| name(d)).collect();
+        let checked = (0..cx.info.len() as u32).map(DefId).filter(|&d| {
+            cx.try_fn(d)
+                .is_some_and(|f| cx.modules[f.module].is_std && f.state != BodyState::Unchecked)
+        });
+        super::tests::note(skipped, checked.map(name).collect());
+    }
     let modes = |(&d, r): (&DefId, &Record)| (d, u32::from(r.modes));
     let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(modes).collect();
     for (d, modes) in skips {

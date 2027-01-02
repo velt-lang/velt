@@ -1,0 +1,25 @@
+class Pet { id = 1; }
+class Cat extends Pet { color = "grey"; }
+class Visitor { visit(c: Cat): void {} }
+type Method = { visit(p: Pet): void };
+type Property = { visit: (p: Pet) => void };
+type First<T> = T extends Method ? true : false;
+type Second<T> = T extends Property ? true : false;
+type Wrapped<T> = T extends { v: { visit(p: Pet): void } } ? true : false;
+type Nested<T> = T extends { v: { visit: (p: Pet) => void } } ? true : false;
+interface ITask<T> { visit(x: T): void }
+interface Task extends ITask<Pet> { count: number }
+type I<T> = T extends ITask<Pet> ? true : false;
+type Full<T> = T extends { visit(x: Pet): void; count: number } ? true : false;
+class PrivateBase { protected visit(p: Pet): void {} }
+class Child extends PrivateBase { count = 42; }
+type Opt<T> = T extends { visit?: (p: Pet) => void; count?: number } ? true : false;
+const a: First<Visitor> = true;
+const b: Second<Visitor> = false;
+const c: Wrapped<{ v: Visitor }> = true;
+const d: Nested<{ v: Visitor }> = false;
+const e: I<Visitor> = true;
+const f: Full<Task> = true;
+const g: Full<ITask<Pet>> = false;
+const h: Opt<Child> = false;
+console.log(a, b, c, d, e, f, g, h);

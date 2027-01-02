@@ -93,7 +93,13 @@ impl FnCx<'_, '_> {
                 let int = |k: usize| {
                     let value = k as u128;
                     let suffix = None;
-                    synth(E::Lit(ast::Lit::Int { value, suffix }), span)
+                    synth(
+                        E::Lit(ast::Lit::Int {
+                            value: velt_common::U128::new(value),
+                            suffix,
+                        }),
+                        span,
+                    )
                 };
                 let at = |of: ast::Expr, index: ast::Expr| {
                     let kind = E::Index {
@@ -157,8 +163,8 @@ impl FnCx<'_, '_> {
             let row = super::ctor_objects::ident_expr("#t", span);
             let copy = synth(E::Array(vec![synth(E::Spread(Box::new(row)), span)]), span);
             let arrow = E::Arrow {
-                type_params: vec![],
-                params: vec![super::ctor_objects::arrow_param("#t", false, span)],
+                type_params: vec![].into(),
+                params: vec![super::ctor_objects::arrow_param("#t", false, span)].into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(copy)),

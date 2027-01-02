@@ -103,7 +103,7 @@ impl FnCx<'_, '_> {
                 return Some(self.error_expr(span));
             };
             let kind = ast::Lit::Int {
-                value: kind,
+                value: velt_common::U128::new(kind),
                 suffix: None,
             };
             steps.extend([synth(ast::ExprKind::Lit(kind), key.span), key, value]);
@@ -165,7 +165,7 @@ impl FnCx<'_, '_> {
         // A setter's parameter without a type takes any value.
         if let (2, ast::ExprKind::Arrow { params, .. }) = (kind, &mut value.kind) {
             for x in params.iter_mut().filter(|x| x.ty.is_none()) {
-                x.ty = Some(named("any", x.name.span));
+                x.ty = Some(Box::new(named("any", x.name.span)));
             }
         }
         Some((kind, key, value))

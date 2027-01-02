@@ -1,0 +1,33 @@
+// check: no leaks
+// `any_write_refused_number` in a program where an object written through `any` is shared, not copied: a
+// number that a field of a size does not hold is refused where it is written or passed all the same.
+type Row = { name: string; n: i32 };
+type Opt = { name: string; n?: i32; b: u8 | string };
+type Two = { row: Row; k: number };
+type Tree = { v: i32; next: Tree | null };
+class H {
+  row: Row | null = null; opt: Opt | null = null; two: Two | null = null; tree: Tree | null = null; rows: Row[] = []; map: Record<string, Row> = {};
+  take(r: Row): string { return "took " + r.n; }
+  takeTwo(t: Two): string { return "took " + t.row.n; }
+}
+const h = new H();
+const w: any = h;
+function tryIt(what: string, f: () => void): void { try { f(); console.log(what, "ok"); } catch (e) { console.log(what, (e as Error).message); } }
+const bad: any = { name: "a", n: 1.5 };
+const good: any = { name: "b", n: 4 };
+tryIt("row", () => { w.row = bad; });
+tryIt("row good", () => { w.row = good; });
+tryIt("opt none", () => { w.opt = { name: "o", b: 3 }; });
+tryIt("opt bad", () => { w.opt = { name: "o", n: 2.5, b: 3 }; });
+tryIt("opt union", () => { w.opt = { name: "o", b: 300 }; });
+tryIt("two", () => { w.two = { row: bad, k: 1 }; });
+tryIt("two inline", () => { w.two = { row: { name: "x", n: 9.5 }, k: 1 }; });
+tryIt("tree", () => { w.tree = { v: 1, next: { v: 2, next: { v: 3.5, next: null } } }; });
+tryIt("arg", () => { console.log(w.take(bad)); });
+tryIt("arg good", () => { console.log(w.take(good)); });
+tryIt("arg two", () => { console.log(w.takeTwo({ row: bad, k: 2 })); });
+const seen = bad as Row;
+console.log("cast", seen.n);
+tryIt("after a cast", () => { w.row = bad; });
+good.n = 8;
+console.log("shared", h.row!.n, good.n);

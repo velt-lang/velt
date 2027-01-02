@@ -1,0 +1,18 @@
+// check: no leaks
+// An object with another string than the type's literals: refused where it is cast, written or passed, for a
+// `catch` there to take, not where it is read (#8084). Node takes each.
+type Size = { v: number; size: number | "auto" };
+type Tree = { v: number; next: Tree | "end" };
+function tryIt(what: string, f: () => void): void {
+  try { f(); console.log(what, "ok"); } catch (e) { console.log(what, (e as Error).message); }
+}
+const bad: any = { v: 1, size: "wide" };
+const deep: any = { v: 1, next: { v: 2, next: "stop" } };
+class H { t: Size | null = null; set(s: Size): void { console.log("set", s.v); } }
+const h = new H();
+const w: any = h;
+tryIt("cast", () => { const x = bad as Size; x.v = 2; });
+tryIt("deep", () => { const x = deep as Tree; x.v = 2; });
+tryIt("field", () => { w.t = bad; });
+tryIt("argument", () => { w.set(bad); });
+console.log(bad.v, deep.v, h.t === null);

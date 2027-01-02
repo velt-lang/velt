@@ -14,28 +14,39 @@ use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
 use crate::lower::record::Overview;
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
     pub(in crate::lower) fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
-        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view(ty, o))
+        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view((ty, false), o))
     }
 
-    fn find_fn_view(&mut self, ty: TyId, o: Overview<'_>) -> Option<DefId> {
-        let hir = self.hir;
-        let views = self.fn_views.get_or_insert_with(|| {
-            let ret = |d: DefId| match hir.def(d) {
-                hir::Def::Fn(f) => f.ret,
+    /// The one that makes a method of an object literal, of type `ty` (velt_sema
+    /// `dynamic_fn_views/method.rs`).
+    pub(in crate::lower) fn method_view(&mut self, ty: TyId) -> Option<DefId> {
+        crate::lower::record::answer("method_view", ty, |o| self.find_fn_view((ty, true), o))
+    }
+
+    fn find_fn_view(&mut self, (ty, method): (TyId, bool), o: Overview<'_>) -> Option<DefId> {
+        if self.fn_views.is_none() {
+            let hir = self.hir;
+            let of = |d: DefId| match hir.def(d) {
+                hir::Def::Fn(f) => (f.ret, f.name.starts_with(hir::METHOD_VIEW)),
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views().all(o).iter().rev())
-                .map(|&d| (ret(d), d))
-                .collect()
-        });
-        views.get(&ty).copied()
+            let all = hir.any_fn_views().all(o);
+            let views = (all.iter().rev())
+                .map(|&d| (of(d), d))
+                .map(|((ret, method), d)| ((self.canon(ret), method), d))
+                .collect();
+            self.fn_views = Some(views);
+        }
+        let ty = self.canon(ty);
+        let views = self.fn_views.as_ref()?;
+        views.get(&(ty, method)).copied()
     }
 }
 
@@ -69,7 +80,7 @@ impl FnLower<'_, '_> {
             let pp = lw.operand_place(at, Ty::Ptr);
             Place {
                 local: pp.local,
-                proj: vec![Proj::Deref(t)],
+                proj: [Proj::Deref(t)].into(),
             }
         };
         let id = word(self, SLOT_GENERIC_TYPE, Ty::U64);
@@ -127,9 +138,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let arg = self.addr(p.clone());
-        let f = self.cx.func_for(view, vec![]);
-        let v = self.finish_call(Callee::Func(f), vec![arg], ty, None);
-        let v = self.take_owned(v);
+        let v = self.call_std_hook(view, vec![], vec![arg]);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);

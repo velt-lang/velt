@@ -1,0 +1,28 @@
+// Node twin: spread_field_read_at_once.mjs.
+// check: no leaks
+// An object made of a spread of which only a field is read, where it is written, is seen by no one:
+// what else the program does with objects of its type (lists their keys, prints them) is no reason
+// to refuse it. Also beside a field that holds a function.
+interface P {
+  readonly a: number;
+  b: string;
+  f: () => number;
+}
+
+const raw: P = { a: 1, b: "x", f: () => 7 };
+const p: P = new Proxy(raw, {});
+const part: Partial<P> = p;
+console.log({ b: "p", ...part }.b, { a: 0, ...part }.a);
+const whole = { ...p };
+console.log(Object.keys(whole).join(), whole.f());
+
+interface Plain {
+  readonly a: number;
+  b: string;
+}
+
+const from: Plain = { a: 3, b: "y" };
+const seen: Plain = new Proxy(from, {});
+const some: Partial<Plain> = seen;
+console.log({ ...some }.a);
+console.log(Object.keys({ ...seen }).join());

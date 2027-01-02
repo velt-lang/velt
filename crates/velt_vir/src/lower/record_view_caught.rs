@@ -76,6 +76,7 @@ impl FnLower<'_, '_> {
         if get {
             let got = Place::local(self.temp(at));
             let have = self.new_block();
+            self.view_get_proxy((&rec, rty), &kp, &got, have);
             let slow = self.view_get_own(&src, &kp, &got, have);
             self.switch_to(slow);
             let (s, k) = (

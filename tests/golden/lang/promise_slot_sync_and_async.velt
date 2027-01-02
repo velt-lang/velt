@@ -1,0 +1,38 @@
+// An implementation that throws before it returns its promise, beside one whose promise rejects
+// (#5539): the call throws for the one and gives a promise for the other.
+class Net extends Error {}
+
+interface Api {
+  get(n: number): Promise<number>;
+}
+
+class Throws implements Api {
+  get(n: number): Promise<number> {
+    if (n > 50) {
+      throw new Net("sync");
+    }
+    return Promise.resolve(n);
+  }
+}
+
+class Rejects implements Api {
+  async get(n: number): Promise<number> {
+    if (n > 5) {
+      throw new Net("net");
+    }
+    return n;
+  }
+}
+
+const all: Api[] = [new Throws(), new Rejects()];
+for (const a of all) {
+  let made = false;
+  try {
+    const p = a.get(60);
+    made = true;
+    p.catch((e: Error) => console.log("rejected", e.message));
+  } catch (e) {
+    console.log("thrown", (e as Error).message);
+  }
+  console.log(made);
+}

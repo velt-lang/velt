@@ -2,7 +2,7 @@
 // What `Mutex.with` hands its closure is the one value every request shares, whatever the closure
 // returns: a message or null, an object it captured, a copy of a captured list. A change to it is
 // not a change of the list of keys the handler captured.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 type Badge = { owner: string; at: number };
 

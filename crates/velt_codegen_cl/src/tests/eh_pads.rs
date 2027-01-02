@@ -62,6 +62,7 @@ fn object_for(program: &Program, target: &str) -> Vec<u8> {
         target: target.into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     emit_object(program, &opts).unwrap()
 }

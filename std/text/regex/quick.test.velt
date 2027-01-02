@@ -8,12 +8,14 @@ import { assemble } from "velt/text/regex/assemble";
 import { FAILED, MATCHED } from "velt/text/regex/backtrack";
 import { Dfa } from "velt/text/regex/dfa";
 import { DfaTables, grew, thaw } from "velt/text/regex/dfa_tables";
-import { find } from "velt/text/regex/find";
+import { find, findAll } from "velt/text/regex/find";
 import { pike, pikeReset } from "velt/text/regex/pike";
 import { candidate } from "velt/text/regex/prefilter";
 import { Program } from "velt/text/regex/program";
 import { quick, quickTest, UNSURE } from "velt/text/regex/quick";
 import { listsOf, Search } from "velt/text/regex/search";
+import { readMatches } from "velt/text/regex/straight";
+import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
 
 function program(source: string, flags: string = ""): Program {
   const names: string[] = [];
@@ -173,7 +175,55 @@ describe("A search off the kept tables", () => {
   });
 });
 
+/** The result of following only the first path, or [] if the full search is needed. */
+function direct(prog: Program, s: string, all: bool, groups: bool): i64[] {
+  const block = readMatches(prog, s, 0, all, groups);
+  const out: i64[] = [];
+  for (let k: usize = 0; k < wordsIn(block); k++) {
+    out.push(slotAt(block, k));
+  }
+  freeWords(block);
+  return out;
+}
+
+describe("The first candidate", () => {
+  it("writes repeated captures and the ends alone into a growing block", () => {
+    const prog = program("(?<year>\\d+)-?(\\d*)");
+    const s = "2024 7-98 9- 42";
+    expect(direct(prog, s, false, true)).toEqual(pk(prog, s));
+    expect(direct(prog, s, true, false)).toEqual([0, 4, 5, 9, 10, 12, 13, 15]);
+    const m = new Search(6);
+    findAll(prog, m, s);
+    expect(direct(prog, s, true, true)).toEqual(m.found);
+  });
+
+  it("leaves a greedy span that has to give back to the full matcher", () => {
+    const prog = program("(\\d+)\\d");
+    expect(direct(prog, "123", false, true).length).toBe(0);
+    expect(warm(prog, "123")).toEqual([0, 3, 0, 2]);
+  });
+
+  it("discards earlier slots if a later candidate needs another alternative", () => {
+    const prog = program("(\\d+a|\\d+b)");
+    expect(direct(prog, "12a 34b", true, true).length).toBe(0);
+    expect(warm(prog, "34b")).toEqual([0, 3, 0, 3]);
+  });
+});
+
 describe("The scan", () => {
+  it("finds the ends of a range across vector boundaries without reading before from", () => {
+    const prog = program("[0-9]+");
+    expect(prog.firstCount).toBe(10);
+    for (let n: usize = 0; n < 135; n++) {
+      const prefix = "0" + "/:".repeat(n as i64);
+      const len = strByteLen(prefix);
+      expect(candidate(prog, null, prefix, 1, len)).toBe(-1);
+      expect(candidate(prog, null, prefix + "9", 1, len + 1)).toBe(len as i64);
+      expect(candidate(prog, null, prefix + "0", 1, len + 1)).toBe(len as i64);
+    }
+    expect(program("[0-47-9]").firstCount).toBe(0);
+  });
+
   it("finds no place too near the end for a match", () => {
     const prog = program("value\\d+", "i");
     const s = "key12=valab3, key4=valab7, xxxxxxxxk=3; valu";

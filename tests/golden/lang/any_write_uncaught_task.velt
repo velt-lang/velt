@@ -1,0 +1,13 @@
+// A value a field can't hold, written through `any` in a task of a program without a `catch`: Node's
+// report of an uncaught error, and exit code 1.
+class Row { n: i32 = 0; }
+
+const put = async (v: any): Promise<i32> => {
+  const row = new Row();
+  await Promise.resolve();
+  (row as any).n = v;
+  return row.n;
+};
+console.log(await spawn(put(2)));
+console.log(await spawn(put(2.5)));
+console.log("no");

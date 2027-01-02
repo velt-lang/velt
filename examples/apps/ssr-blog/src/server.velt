@@ -2,7 +2,7 @@
 // the post before the comments have loaded.
 
 import { Channel } from "velt/sync";
-import { serve, HttpServer } from "http-server";
+import { serve, HttpServer } from "velt/net/http/server";
 import { BodyStream } from "velt/net/http";
 import { IoError } from "velt/io";
 import { AbortError } from "velt/task";
@@ -11,10 +11,7 @@ import { renderToStream } from "velt/jsx";
 import { render, route, Route } from "./pages";
 
 // The doctype, then the page as it renders.
-async function* page(
-  r: Route,
-  gate: Channel<i64> | null,
-): AsyncGenerator<u8[], IoError | AbortError> {
+async function* page(r: Route, gate: Channel<i64> | null): AsyncGenerator<u8[]> {
   yield utf8Encode("<!DOCTYPE html>");
   for await (const chunk of renderToStream(render(r, gate))) {
     yield chunk;

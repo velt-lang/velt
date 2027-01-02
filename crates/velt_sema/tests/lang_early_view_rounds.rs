@@ -57,10 +57,14 @@ fn rounds(src: &str) -> usize {
 
 #[test]
 fn views_take_no_round_in_a_program_that_constructs_a_proxy() {
+    // The setting that turns the early views off brings the round back.
+    if std::env::var("VELT_VIEWS_ROUND").is_ok_and(|v| v == "1") {
+        return;
+    }
     assert_eq!(rounds(&format!("{VIEW}{PROXY}")), 1);
     assert_eq!(rounds(&format!("{ADDS}{PROXY}")), 1);
-    // The one for the error sets, no more.
-    assert_eq!(rounds(&format!("{THROWS}{PROXY}")), 2);
+    // Nor one for what is thrown, which is of one type.
+    assert_eq!(rounds(&format!("{THROWS}{PROXY}")), 1);
     // Its bodies would be checked otherwise with views: the round is made.
     assert_eq!(rounds(&format!("{ASKS}{PROXY}")), 2);
     // Without a `Proxy` nearly every use of an `any` is.

@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
                 }
             }
             PatKind::Lit(Lit::Int(n)) if matches!(self.cx.kind(ty), TyKind::Int(_)) => {
-                Some(vec![wrap_int(*n as i128, vt)])
+                Some(vec![wrap_int(n.get() as i128, vt)])
             }
             PatKind::Or(alts) => {
                 let mut out = vec![];

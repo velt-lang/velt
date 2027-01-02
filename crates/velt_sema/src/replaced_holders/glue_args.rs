@@ -173,6 +173,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed
@@ -183,6 +184,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RestOf
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::Truthy
         | I::IsNull
@@ -190,6 +192,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::LooseEq
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
+        | I::AnyIsBuffer
         | I::AnyIsList
         | I::AnyRecordSymbols
         | I::AnySymbolField
@@ -201,8 +204,10 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

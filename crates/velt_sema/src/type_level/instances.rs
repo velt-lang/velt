@@ -6,7 +6,8 @@
 //! a generic definition to every instantiation site (substituted; calls, function values, `new` and
 //! generic methods called through a type parameter: [`crate::inst_sites`]), from a closure to its
 //! enclosing function, and to every function that mentions a class type whose methods are
-//! dispatched dynamically ([`crate::dispatch`]). A concrete one is reduced ([`Ctx::reduce_op`]),
+//! dispatched dynamically ([`crate::dispatch`]); those a dynamic value runs by name come after
+//! ([`super::by_name`]). A concrete one is reduced ([`Ctx::reduce_op`]),
 //! which reports what can't be evaluated at that instantiation; struct, class and object types are
 //! walked through their fields, so a field of a deferred type is reduced too.
 
@@ -37,6 +38,10 @@ pub(crate) fn reach_spreads(cx: &mut Ctx) {
     }
 }
 
+/// The generic deferred types each function's instances need, with their guard bits
+/// (`inst_sites::carry_guard`) and the calls each comes through ([`Chain`]).
+pub(super) type Needs = FxHashMap<DefId, Vec<(TyId, u64, Chain)>>;
+
 /// Reduces every deferred type an instantiation reaches. Nothing to do (and no cost) in a
 /// program without deferred types.
 pub(crate) fn reach(cx: &mut Ctx) {
@@ -46,21 +51,15 @@ pub(crate) fn reach(cx: &mut Ctx) {
     let mut uses = inst_sites::collect(cx, true);
     let mut dispatch = Dispatch::default();
     for (_, u) in &mut uses {
-        for (t, span) in &u.types {
-            for (m, args) in dispatch.targets(cx, *t) {
-                u.dyn_calls.push((m, args, *span));
-            }
-        }
+        velt_common::give_up::point();
+        u.dispatch(cx, &mut dispatch);
     }
     let reads = uses
         .iter()
         .enumerate()
         .flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
     let mut rounds = Rounds::new(uses.len(), reads);
-    // The generic deferred types each function's instances need, with their guard bits
-    // (`inst_sites::carry_guard`).
-    // With the calls each comes through (`Chain`).
-    let mut needs: FxHashMap<DefId, Vec<(TyId, u64, Chain)>> = FxHashMap::default();
+    let mut needs = Needs::default();
     // The param calls whose receiver is generic in each function.
     let mut pneeds: FxHashMap<DefId, Vec<ParamCall>> = FxHashMap::default();
     // Concrete deferred types reduced so far.
@@ -73,11 +72,12 @@ pub(crate) fn reach(cx: &mut Ctx) {
     let mut mneeds: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
     let mut made_seen: FxHashSet<TyId> = FxHashSet::default();
     while let Some(i) = rounds.pop() {
+        velt_common::give_up::point();
         let (f, u) = &uses[i];
         let mut found: Vec<(TyId, u64, Chain)> = vec![];
         let mut pending: Vec<ParamCall> = u.param_calls.iter().map(|(p, _)| p.clone()).collect();
         let mut made: Vec<TyId> = vec![];
-        for ((d, targs, call), site) in u.calls.iter().zip(&u.guards) {
+        for ((d, targs, call), site) in u.calls() {
             if made_by.contains(d) {
                 made.push(cx.ty.intern(TyKind::Adt(*d, targs.clone())));
             }
@@ -85,7 +85,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 made.push(cx.subst(*t, targs));
             }
             for (k, need, chain) in needs.get(d).into_iter().flatten() {
-                if let Some(g) = carry_guard(cx, *need, targs, *site) {
+                if let Some(g) = carry_guard(cx, *need, targs, site) {
                     let chain = through(cx, chain, (*d, targs.clone(), *call));
                     found.push((at(cx, *k, targs), g, chain));
                 }
@@ -150,7 +150,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         let mut walked = FxHashSet::default();
         let mut own = vec![];
-        for (t, _) in &u.types {
+        for (t, _) in u.types() {
             ops_in(cx, *t, &mut walked, &mut own);
         }
         found.extend(own.into_iter().map(|k| (k, 0, vec![])));
@@ -175,6 +175,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             rounds.changed(*f);
         }
     }
+    super::by_name::reach(cx, &uses, &needs);
 }
 
 /// The classes with a generic implementation of an interface that has a generic method: what
@@ -195,11 +196,11 @@ fn generic_impl_classes(cx: &Ctx) -> FxHashSet<DefId> {
 
 /// The instantiation a concrete deferred type comes from: the generic definition, its type
 /// arguments and where it is used with them (a call).
-type Origin = (DefId, Vec<TyId>, Span);
+pub(super) type Origin = (DefId, Vec<TyId>, Span);
 
 /// The instantiations a deferred type comes through, innermost (the definition where it is
 /// written) first: `getA` called by `outer` called with concrete arguments.
-type Chain = Vec<Origin>;
+pub(super) type Chain = Vec<Origin>;
 
 /// `chain` (in the terms of definition `o.0`) reached through the use `o`: its arguments
 /// substituted, then `o` itself.
@@ -276,7 +277,7 @@ fn has_params(cx: &Ctx, t: TyId) -> bool {
 
 /// Deferred type `k` with its type parameters replaced by `args`: still a deferred type (with
 /// canonical arguments), reduced only by the caller.
-fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
+pub(super) fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
     let TyKind::Op(o, ks) = cx.ty.kind(k).clone() else {
         return cx.subst(k, args);
     };
@@ -293,7 +294,7 @@ fn at(cx: &mut Ctx, k: TyId, args: &[TyId]) -> TyId {
 
 /// Adds to `out` every deferred type `t` holds, through the fields of structs, classes and
 /// object types (with their arguments) too. `walked`: types already walked (recursive types end).
-fn ops_in(cx: &mut Ctx, t: TyId, walked: &mut FxHashSet<TyId>, out: &mut Vec<TyId>) {
+pub(super) fn ops_in(cx: &mut Ctx, t: TyId, walked: &mut FxHashSet<TyId>, out: &mut Vec<TyId>) {
     let kind = cx.ty.kind(t).clone();
     if let TyKind::Op(..) = kind {
         out.push(t);

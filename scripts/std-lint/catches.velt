@@ -1,0 +1,266 @@
+// scripts/std-lint: the `catch` rule for std, by text, so that `cargo xtask precheck` checks it
+// without building veltc (#7066). Every function throws one error type, and an error reaches a
+// `catch` of std whose type is narrower without a test of its class (velt_vir lower/widen.rs):
+// `e.code` in a `catch (e)` that is given another class would read that class's memory. So a
+// `catch (e)` with no type written reads of `e` only what every error has (`message`, `name`,
+// `stack`, `cause`) until the `catch` has asked `e instanceof …`.
+//
+// What it doesn't see: whether the test guards the read (one anywhere before it in the `catch`
+// counts), `e` handed to a function, kept in a variable or a field, converted (`(e as X).code`)
+// or taken apart (`const { code } = e`), and the callback of a promise's `.catch(…)`. A function
+// in the `catch` with a parameter of the same name is taken for the error: name it otherwise.
+
+/** What every error has. */
+const COMMON = ["message", "name", "stack", "cause"];
+
+/** Whether `c` can be part of a name. */
+function nameChar(c: string): boolean {
+  return (c >= "a" && c <= "z") ||
+    (c >= "A" && c <= "Z") ||
+    (c >= "0" && c <= "9") ||
+    c == "_" ||
+    c == "$";
+}
+
+/** Whether `c` is space between tokens, a line's end included. */
+function space(c: string): boolean {
+  return c == " " || c == "\t" || c == "\r" || c == "\n";
+}
+
+/** What `codeOf` carries from one line to the next. */
+class Scan {
+  /** Inside a block comment. */
+  comment = false;
+  /** The templates open here: for each the braces open in its `${…}`, or -1 in its text. */
+  templates: i64[] = [];
+}
+
+/** Whether a `/` after the code `before` starts a regular expression: no value ends there. */
+function startsRegex(before: string): boolean {
+  const code = before.trimEnd();
+  if (code == "" || code.endsWith("return")) {
+    return true;
+  }
+  const last = code[code.length - 1];
+  return !nameChar(last) &&
+    last != ")" &&
+    last != "]" &&
+    last != "}" &&
+    last != "`" &&
+    last != "\"";
+}
+
+/** The index after the string or regular expression that `line[at]` opens. */
+function literalEnd(line: string, at: i64): i64 {
+  const close = line[at];
+  let set = false;
+  let i = at + 1;
+  while (i < line.length) {
+    const c = line[i];
+    if (c == "\\") {
+      i++;
+    } else if (close == "/" && c == "[") {
+      set = true;
+    } else if (close == "/" && c == "]") {
+      set = false;
+    } else if (c == close && !set) {
+      return i + 1;
+    }
+    i++;
+  }
+  return line.length as i64;
+}
+
+/** `line`'s code: comments, strings and a template's text blanked out, its `${…}` kept. */
+function codeOf(line: string, scan: Scan): string {
+  let out = "";
+  let i: i64 = 0;
+  const open = scan.templates;
+  while (i < line.length) {
+    const c = line[i];
+    const next = i + 1 < line.length ? line[i + 1] : "";
+    if (scan.comment) {
+      if (c == "*" && next == "/") {
+        scan.comment = false;
+        i++;
+      }
+      out += " ";
+      i++;
+      continue;
+    }
+    if (open.length > 0 && open[open.length - 1] == -1) {
+      if (c == "\\") {
+        i++;
+      } else if (c == "`") {
+        open.pop();
+        out += "`";
+      } else if (c == "$" && next == "{") {
+        open[open.length - 1] = 0;
+        out += "{";
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (c == "/" && next == "/") {
+      break;
+    }
+    if (c == "/" && next == "*") {
+      scan.comment = true;
+      i += 2;
+      continue;
+    }
+    if (c == "\"" || c == "'" || (c == "/" && startsRegex(out))) {
+      out += "\"\"";
+      i = literalEnd(line, i);
+      continue;
+    }
+    if (c == "`") {
+      open.push(-1);
+    } else if (open.length > 0 && c == "{") {
+      open[open.length - 1] += 1;
+    } else if (open.length > 0 && c == "}") {
+      open[open.length - 1] -= 1;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** The index of the first token of `code` from `at` on. */
+function skip(code: string, at: i64): i64 {
+  let i = at;
+  while (i < code.length && space(code[i])) {
+    i++;
+  }
+  return i;
+}
+
+/** The index after the name at `code[at]`; `at` when there is none. */
+function nameEnd(code: string, at: i64): i64 {
+  let i = at;
+  while (i < code.length && nameChar(code[i])) {
+    i++;
+  }
+  return i;
+}
+
+/** A `catch (name) {`: the name, and the index after its brace. */
+class Catch {
+  constructor(public name: string, public body: i64) {}
+}
+
+/** The `catch` with a plain name whose keyword would be the word `code[at..end]`. */
+function catchAt(code: string, at: i64, end: i64): Catch | null {
+  if (code.slice(at, end) != "catch" || (at > 0 && code[at - 1] == ".")) {
+    return null;
+  }
+  const paren = skip(code, end);
+  if (paren >= code.length || code[paren] != "(") {
+    return null;
+  }
+  const from = skip(code, paren + 1);
+  const to = nameEnd(code, from);
+  const close = skip(code, to);
+  if (to == from || close >= code.length || code[close] != ")") {
+    return null;
+  }
+  const brace = skip(code, close + 1);
+  if (brace >= code.length || code[brace] != "{") {
+    return null;
+  }
+  return new Catch(code.slice(from, to), brace + 1);
+}
+
+/** Whether what follows the error's name at `code[at..]` reads a member not every error has. */
+function readsOwnMember(code: string, at: i64): boolean {
+  let i = skip(code, at);
+  if (i + 1 < code.length && ((code[i] == "?" && code[i + 1] == ".") || code[i] == "!")) {
+    i = code[i] == "!" ? skip(code, i + 1) : i + 1;
+  }
+  if (i < code.length && code[i] == ".") {
+    const from = skip(code, i + 1);
+    if (from < code.length && code[from] == "[") {
+      return true;
+    }
+    return !COMMON.includes(code.slice(from, nameEnd(code, from)));
+  }
+  return i < code.length && code[i] == "[";
+}
+
+/** An open `catch`: its error's name, the braces open in it, and whether it asked the class. */
+class Open {
+  braces: i64 = 1;
+  asked = false;
+  constructor(public name: string) {}
+}
+
+/** The lines (from 1) of `text` where a plain `catch (e)` reads a member of `e` that not every
+ * error has, with no `e instanceof …` before it in that `catch`. */
+export function untestedMembers(text: string): i64[] {
+  const out: i64[] = [];
+  if (!text.includes("catch")) {
+    return out;
+  }
+  const scan = new Scan();
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    lines.push(codeOf(line, scan));
+  }
+  const code = lines.join("\n");
+  const open: Open[] = [];
+  let line: i64 = 1;
+  let i: i64 = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (!nameChar(c)) {
+      if (c == "\n") {
+        line++;
+      }
+      if (open.length > 0) {
+        const last = open[open.length - 1];
+        if (c == "{") {
+          last.braces++;
+        } else if (c == "}") {
+          last.braces--;
+          if (last.braces == 0) {
+            open.pop();
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+    const end = nameEnd(code, i);
+    const caught = catchAt(code, i, end);
+    if (caught !== null) {
+      for (let k = i; k < caught.body; k++) {
+        if (code[k] == "\n") {
+          line++;
+        }
+      }
+      open.push(new Open(caught.name));
+      i = caught.body;
+      continue;
+    }
+    // The innermost `catch` of that name; `x.e` and `...e` differ by the dots before.
+    const property = i > 0 && code[i - 1] == "." && !(i > 1 && code[i - 2] == ".");
+    const word = code.slice(i, end);
+    for (let k = open.length - 1; k >= 0 && !property; k--) {
+      const o = open[k];
+      if (o.name != word) {
+        continue;
+      }
+      const after = skip(code, end);
+      if (code.slice(after, nameEnd(code, after)) == "instanceof") {
+        o.asked = true;
+      } else if (!o.asked && readsOwnMember(code, end) && !out.includes(line)) {
+        out.push(line);
+      }
+      break;
+    }
+    i = end;
+  }
+  return out;
+}

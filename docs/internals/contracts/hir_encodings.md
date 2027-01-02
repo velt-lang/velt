@@ -234,6 +234,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
   match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
   it adds (`param_present.rs`, #5862).
+- `Intrinsic::IsObject` (`isObject(value)`, std only): is `value` an object or a function and not `null`,
+  as `typeof` tells, in generic code that makes no `any` of it? A constant where the type tells.
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
@@ -247,7 +249,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   program can hold a method under another name, which a `call`, `apply` or `bind` of one needs
   (`Program::array_methods_open`, velt_sema's `proxy_method_values.rs`). An `AnyCall`
   slot likewise compares only the names the program calls; lowering starts from
-  `Program::any_call_names`, those in its own code. `Call { Intrinsic(AnyIsList), [x] }`, std only,
+  `Program::any_call_names`, those in its own code. Those in `Program::read_first` are read before
+  the call's arguments, where these run code (velt_sema `read_first.rs`, velt_vir
+  `any_call_field/first.rs`). `Call { Intrinsic(AnyIsList), [x] }`, std only,
   is not a constant: a comparison of the descriptor of the `any` `x` with the table of `any[]`.
   `Call { Intrinsic(AnyProxyTarget), [x] }`, std only, likewise compares it with the table of
   `Proxy`: the proxy's target (`Proxy[PROXY_TARGET]()`, an owned `any`) when it is one, else `x`
@@ -297,6 +301,11 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`
   default (#930).
+- **`FnDef::let_go`** (#7455): pairs of the span of a call given to `spawn` (its first argument) and a
+  local that no path uses after it, a pattern's hidden one too.
+  Lowering releases these locals once the call's operands are evaluated, before it hands the call over,
+  in a program with a closure to report; one in a cell (`LocalDef::boxed`) stays, and the transfer is
+  told of it (`xferDone`). The move pass finds them (`moves/going.rs`).
 - An async closure clones its owned captures into each promise it creates (it may be called many
   times, e.g. as an HTTP handler); borrowed captures are read from its env. A local async
   closure (`FnDef::shares_captures`, #208: sema proved it never reaches a thread boundary)
@@ -392,7 +401,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
-  `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
+  `finally` block of a generator contains a `Yield` or a `Break` /
   `Continue` whose target loop is outside it (sema).
 - The `Generator` class's methods (prelude) use `Intrinsic::GeneratorResume` (`bool`, throws
   `E`), `GeneratorResumeWith` (`next(value)`; the value `Borrow`), `GeneratorThrow` (`u32`
@@ -602,6 +611,9 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
   defaulted one's default applied to a missing argument); a wrapper's calls the function with the
   arguments passed (`args.at(k) as any`), leaving out the trailing ones not passed (velt_sema
   `hidden_entry.rs`). A call through `closure`'s own type stays a call of `closure`.
+  An `any` converted to a function type in a body (`o.f as () => void`) has an entry made with its
+  wrapper; the wrapper is a `HiddenLocal` with it only where the program widens a value of its type
+  (velt_sema `fn_hiding/entries.rs`), else a `Local`, and nothing reaches the entry.
 
 A conversion of a function type to one taking more parameters (none of the parameters optional
 or `void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…)
@@ -778,6 +790,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   Payload variants exist only in compiler-generated enums (unions).
 
 ## Errors
+In a program every error is of the class `Error` ([design](../design/errors.md)): `throws` is
+`Some(Error)` or `None`, a catch local is an `Error`, and whether a function's code has a place for
+an error is velt_vir's `can_throw`. The rules below for unions and other classes hold for std's own
+functions with a written clause.
+
 - `FnDef::throws` is the function's error type: one type, or a union (canonical, see "Union
   types") when several can be thrown. It may mention type params (`function run<E>(f: () => T
   throws E): T throws E`); after substitution, `Some(Never)` — or a union whose members are all
@@ -976,11 +993,15 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `==` / `!=` (negated) on such operands.
   `Intrinsic::FnCapturesNothing(f)` (std only, `f` a function value, borrowed): a `bool`, lowered
   to `f.env == null`. Only closures without captures and named functions have a null env (a
-  program that compares function values gives every closure one), so true means `f` reaches no
+  program that compares function values gives every closure one but those a module's initializers make
+  once, velt_vir `module_state/fixed.rs`), so true means `f` reaches no
   variable of its caller. velt_opt folds it where the function value is known (const_fields
   propagates the env constant into specialized callees); elsewhere it is tested at run time.
   The stable sort sorts a short array of elements that need no drop in place when its
   comparator captures nothing, and through a copy otherwise.
+  `Intrinsic::FnMayThrow(f)` (std only, `f` a function value, not evaluated): a `bool` constant of the
+  instance, whether a call of a value of `f`'s type may throw in the program (velt_vir `can_throw`).
+  The stable sort keeps the order the elements came in only for such a comparator.
 - Lowering's representation (counted objects, boxed arrays/objects, stabilized borrows) is its
   own business ([semantics.md](../design/semantics.md#which-types-are-counted)); it may turn a move
   out of a part of a counted value into a share.
@@ -1038,13 +1059,12 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   or logical assignment, `++`/`--`, and the writes `Object.assign`, `Object.defineProperty` and
   destructuring make): `if (IsFrozen(o)) frozenWriteError("f")` (`frozenDefineError` for a
   definition), std/lang/hooks/frozen.velt, Node's `TypeError`. A call of one of that file's
-  functions from a user module's body is a runtime fault (q105): sema adds it to no throws set,
-  and lowering throws its `TypeError` to the innermost `catch` of the same function that takes
-  one, and anywhere else ends the process with Node's `Uncaught TypeError: …` report, as for a
-  call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
+  functions from a user module's body throws its `TypeError` like any other error: to a `catch` around
+  it, or one further up the calls, and where there is none the process ends with Node's
+  `Uncaught TypeError: …` report, as for a call through `any` that holds no function (#1422). A write through `any` (`AnySet`), or through
   a record view of an object an `any` holds (`RecordViewSet`), reaches a freezable type's object
   through its write glue, which tests the mark too: the field is left as it was and the write's
-  call site throws the same `TypeError` as a runtime fault (a type a program writes only that way is
+  call site throws the same `TypeError` (a type a program writes only that way is
   freezable too). An `AnySet` of type `bool` (std's `anyTrySet`, the write `Reflect.set` makes) is
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
@@ -1362,6 +1382,10 @@ than a static atomic; #76, #802), is a `GlobalDef` with
 type); it is `None` when no global has a slot, and then nothing below is emitted. A global's
 slot number is its position in that list, a fact of the whole program that the definition
 doesn't hold, so a std global is the same definition in every program (#2943).
+In a version of `velt dev` after the first, a slot keeps its position and a new one comes after the end
+(velt_sema `closure_names/slots.rs`): `ModuleState::keys` has the order of initialization then, and `gone` the
+positions whose variable is no more; `in_order` and `key` answer for both. `deferred` and `InitSlots` count
+slots in the order of initialization.
 
 - `ExprKind::Global(d)` of a slot is a place, like a field: read (a copy for Copy types),
   borrowed (`m.set(k, v)`), assigned (`Assign { place: Global(d) }` drops the old value) and
@@ -1373,7 +1397,7 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   behind it; `DESC` is `{ size, align, init, drop, names, rest }`, `init` the function evaluating
   every slot's `init` in order into the zeroed block (calling `velt_module_ready` after each),
   `drop` the tuple's drop glue, `names` the slots' names, `rest` below (null when `init` writes
-  every slot). A slot is never read from its initializer's stored data (a module constant table's
+  every slot). Under `velt dev` `i` is the slot's key, which rises with the order of initialization. A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
   initializer runs first, as in Node.
 - A slot of the program (not std's) that no lowered function reads, and whose initializer does
@@ -1762,6 +1786,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Variant`s: a variant of a value whose type is no enum is the whole value. Sema treats
   members that erase to one type as one member when it re-interns an instance (`T | A` at
   `T = { a: number }` is `A`), as lowering deduplicates them.
+  Where no concrete union exists, lowering can apply a plain generic union from
+  `Program::union_templates` to the members in sema's order. This applies to unions without
+  a view and with at most one member of each kind, in order: boolean, string, number, bigint.
+  For instance, `number | U` at `U = string` gets the tags of `string | number` even if no
+  file declared that union. Two numeric members can overlap and keep the existing choice.
   A generic union whose members are not all plain types (a union or nullable member) keeps its
   own variants. An optional field `v?: T` of a generic object type at a dynamic `T` (`unknown`,
   `any`) keeps its option (`{ v?: unknown | undefined }`), as the generic def lays it out,
@@ -1888,7 +1917,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `AnySame (a, b) -> bool`, `AnyNumber (data) -> f64` (booleans, numbers and strings; every
   type's table when
   `Boxing::any_number` is set, that is when the program has an `AnyToNumber`: `null` 0,
-  `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data) -> u64` (agrees
+  `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data, secret) -> u64` (agrees
   with SameValueZero: numbers of every width hash their value as a float). Tables are memoized
   per concrete type, so equal tables mean equal types. `===` / `Intrinsic::Same` and
   `Intrinsic::KeyEq` / `Intrinsic::Hash` on a dynamic type (generic code, `Set` / `Map` keys)
@@ -1949,6 +1978,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   costs no call through `any`.
   With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
   the test of a struct member of a union an `any` converts to, beside another member without one.
+  Std's `anyBytes(x)` uses the same test for `u8[]`. It gives `Buffer.equals` the bytes only
+  for that exact array type. A `Uint8Array` supplies its visible range through its view methods.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
@@ -2027,9 +2058,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
   right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
   without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
-  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
-  throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
-  (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
+  program is checked again without it. What a comparator throws leaves its `sort` or `toSorted`, with
+  the array as it was (std/lang/sort/stable.velt). The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
@@ -2041,7 +2071,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
   comparing only the names the program calls through `any` (`Boxing::any_call_keys`); another
-  JavaScript built-in of that kind gives 1, any other name 2. A typed proxy's field read or write
+  JavaScript built-in of that kind gives 1, any other name 2. For `u8[]` the
+  `anyBytes_<name>(a, args)` hooks in std/lang/hooks/any_array_methods.velt take precedence
+  over `anyArr_<name>` for `toString`, `write` and `equals`. A typed proxy's field read or write
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
@@ -2077,6 +2109,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   generic class and `typeof x === "function"` (on an `object`; an `unknown` narrows to
   `Function`, below) narrow a dynamic local with `Fact::Class(l, any)` (an `unknown` reads as
   `AnyTo(Share(x))` to `any`; an `any` stays as it is).
+- Std's `Intrinsic::AnyIsBuffer(x)` reads bit 4 of the tag word in the program's `any` table.
+  A `u8[]` has both the array bit (3) and this bit. Symbol field names start at bit 5 and
+  share bit 63 once the word fills. Text conversions use the Buffer's `toString()` slot,
+  including for a Buffer in a list. Calling `join` on the Buffer itself joins its bytes.
 - `Intrinsic::AnyHas(x, key)` is `key in x` on an `any` `x` (key `string`, or `any`: a number
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
@@ -2227,7 +2263,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - Typed proxies (#823, velt_vir `lower/proxy_typed.rs`): in a program that lowers a `ToDyn` of
   a `Proxy`, the class hierarchies and object types that `AnyTo` in the program's own code
   converts to, and what values of those types are upcast to (`Upcast`), are *proxiable*
-  (`VELT_DEBUG_PROXY=1` lists them). A value of a proxiable type is the object's address, or the
+  (`VELT_DEBUG_PROXY=1` lists them). Of the classes only those a proxy of the program can stand for
+  (#7708, `lower/proxy_close/origin.rs`): the target of a `new Proxy` may be an instance of it, by
+  the target's type or what was put into the `const` of type `any` it is, or the proxy is cast to
+  it (or to an option or a union of it) in the function that makes it. Where a target's origin isn't known, all of them. Any other
+  proxy cast to a class is a `TypeError`. A value of a proxiable type is the object's address, or the
   `Proxy` object's address with bit 0 set: `AnyTo` of an `any` holding a `Proxy` sets the bit,
   boxing clears it again. Field reads, writes and compound assignments on a proxiable type test
   the bit and call the `get` / `set` traps (glue `ProxyGet` / `ProxySet` per field type), counts
@@ -2523,7 +2563,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
   `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
-  to the copy would be lost.
+  to the copy would be lost. So does the read of a view's part, an object of type `s`, as a `t` for a
+  pair `(s, t)` of `unkept` (a cast the program writes still copies it).
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
@@ -2539,14 +2580,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without
   `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
-  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
-  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
-  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
-  `any` to it, or to a type holding it, passes a generator of another type through the same
-  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
-  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
-  `TypeError`. Empty in a program without such conversions.
+  to that member. For an `F` returning a `Generator<T>` or an `AsyncGenerator<T>` the closure
+  passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its element
+  type. `F` may be a `Generator<T>` or an `AsyncGenerator<T>` itself (#5864): a cast of an `any`
+  to it, or to a type holding it, passes a generator of another type through the same function; a
+  value that is no generator is the cast's `TypeError`. Empty in a program without such conversions.
+  A function whose name begins with `hir::METHOD_VIEW` (#7925) is another one for its result type: the
+  closure it returns calls `f` without its first argument, and passes that as `f`'s `this` where `f`
+  takes one. The glue of a write through `any` calls it for a field that holds an object literal's
+  method using `this`; a read or call there takes the `f` it holds (`FnWrapped::Method`).
 
 ## Object built-ins (issue #925)
 
@@ -2656,6 +2699,19 @@ function they were made from (`velt_sema` `typeof_generic.rs`). A set converted 
 `typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
 in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
 doesn't evaluate its value, which has no effects.
+
+## Copies for calls that say a union's member (additive)
+
+No new HIR form. Where a failed type assertion is an error to catch, a function whose body tells the
+members of a union (or a value from `undefined`) apart with assertions may throw, and every function
+that calls it. A call whose arguments say which member they are (a `Variant`, a `WrapSome`, `null`)
+calls a copy of the function in which the tests they decide and what those rule out are gone, if no
+assertion that may fail is left (`velt_sema` `call_copies.rs`). A copy is a `Def::Fn` after all others
+of the program, named after its function (`vec3#!0v1_1s`: `#!`, then what is known of each parameter
+the body asks about), with the same parameters, modes and span. A signature of an overload set
+(`vec3#1`, a function that calls the shared body) is such a call. Copies are made last, when the
+program is checked: no rule of the checker sees them, and a save under `velt dev` after which another
+one is needed, or one isn't, is built anew.
 
 ## Classes as values (issue #943)
 
@@ -2812,7 +2868,8 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
-  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
+  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it. Rejects
+  with what a `finally` or a disposal threw.
 
 ## Absent definitions (additive)
 

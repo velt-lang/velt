@@ -315,7 +315,7 @@ impl FnCx<'_, '_> {
                         let ty = self.cx.display(f);
                         v = syn.expr(ast::ExprKind::Cast {
                             expr: Box::new(v),
-                            ty: syn.named_type(&ty),
+                            ty: Box::new(syn.named_type(&ty)),
                         });
                     }
                     let push = syn.method(syn.name(&syn.array), "push", vec![v]);
@@ -383,7 +383,11 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|e| !matches!(e.kind, ast::ExprKind::Spread(_)))
             .count();
-        let mut cap = self.mk(H::Lit(hir::Lit::Int(plain as u128)), usize_, span);
+        let mut cap = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(plain as u128))),
+            usize_,
+            span,
+        );
         for (e, src) in elems.iter().zip(sources) {
             let Some(src) = src else {
                 continue;
@@ -398,14 +402,14 @@ impl FnCx<'_, '_> {
         }
         if late {
             let lit = |cx: &mut Self, n| cx.mk(H::Lit(hir::Lit::Int(n)), usize_, span);
-            let one = lit(self, 1);
+            let one = lit(self, velt_common::U128::new(1));
             let half = H::Binary {
                 op: BinOp::Shr,
                 lhs: Box::new(cap.clone()),
                 rhs: Box::new(one),
             };
             let half = self.mk(half, usize_, span);
-            let four = lit(self, 4);
+            let four = lit(self, velt_common::U128::new(4));
             for rhs in [half, four] {
                 let kind = H::Binary {
                     op: BinOp::Add,
@@ -494,10 +498,10 @@ impl FnCx<'_, '_> {
             || self.cx.fn_throws_differ(et, elem) == Some(true)
     }
 
-    /// Promises and generators spread into an array of a wider error type convert one by one
-    /// (`Intrinsic::PromiseWiden`, `generator_widen`), as each element pushed would.
+    /// Promises spread into an array of a wider error type convert one by one
+    /// (`Intrinsic::PromiseWiden`), as each element pushed would.
     fn widens_at_run_time(&mut self, et: TyId, elem: TyId) -> bool {
-        self.widens_promise(et, elem) || self.generator_widens(et, elem)
+        self.widens_promise(et, elem)
     }
 
     /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
@@ -550,13 +554,13 @@ impl FnCx<'_, '_> {
         hir::Stmt {
             kind: S::ForOf {
                 label: None,
-                binding,
-                iter: src,
-                body: hir::Block {
+                binding: Box::new(binding),
+                iter: Box::new(src),
+                body: Box::new(hir::Block {
                     stmts: vec![push],
                     value: None,
                     span,
-                },
+                }),
                 consume: false,
                 share_elems: false,
                 elems_stay: false,

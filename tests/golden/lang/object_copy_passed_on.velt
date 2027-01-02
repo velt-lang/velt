@@ -1,0 +1,32 @@
+// An object that goes through a type without one of its fields to one that has it: right where nothing uses
+// the field there, where each type on the way names it, and where a new object is built (#7055).
+type A = { a?: number; b?: number };
+type B = { b?: number };
+type C = { b?: number; a?: number };
+
+function show(x: C): void {
+  console.log(x.b);
+}
+function pass(w: B): void {
+  show(w);
+}
+const o: A = { a: 5, b: 1 };
+pass(o);
+
+type Kept = { k?: number; only?: string; b?: number };
+type Named = { k?: number; b?: number };
+type Again = { b?: number; k?: number };
+function through(x: Named): number | undefined {
+  const y: Again = x;
+  return y.k;
+}
+const kept: Kept = { k: 7, only: "x", b: 2 };
+console.log(through(kept));
+
+type Whole = { w?: number; v?: number };
+type Part = { v?: number };
+function build(p: Part): Whole {
+  return { v: p.v };
+}
+const whole: Whole = { w: 3, v: 4 };
+console.log(build({ v: whole.v }).w, build({ v: whole.v }).v);

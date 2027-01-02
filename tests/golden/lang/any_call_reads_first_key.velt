@@ -1,0 +1,8 @@
+// A method called by a key known only at run time is read before the arguments too.
+const o: any = { m: (k: any): any => "a" + k, n: 0 };
+function key(): string { return process.argv.length > 90 ? "n" : "m"; }
+function swap(): number { o.m = (k: any): any => "b" + k; return 1; }
+const k = key();
+console.log(o[k](swap()), o[k](0));
+o.m = (k: any): any => "a" + k;
+console.log(o[key()](swap()), o[key()](0));

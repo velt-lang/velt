@@ -1,0 +1,2 @@
+class L extends Array<number> {}
+class Kept<T> extends Array<T> { last: T | undefined; }

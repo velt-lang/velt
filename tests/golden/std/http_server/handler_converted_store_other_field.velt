@@ -1,7 +1,7 @@
 // A store by key through a function value, however it reaches the call: the key is `k7`, and the
 // handler changes only `other`, so it may run anywhere (#854). Each is reported when the handler
 // changes `k7`: `http_handler_store_converted_*`, `http_handler_store_callback_*`.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a"];

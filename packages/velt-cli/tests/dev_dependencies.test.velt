@@ -1,0 +1,90 @@
+// `devDependencies` with `velt`: adding them, who may import them, and publishing without them.
+
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "./support/sandbox";
+
+function manifest(name: string, fields: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "1.0.0", ${fields} };\n`;
+}
+
+/** The published library `kit`, and the library `core`, which has nothing of it yet. */
+async function world(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  s.write("kit/package.velt", manifest("kit"));
+  s.write("kit/src/lib.velt", `export function two(): number {\n  return 2;\n}\n`);
+  await s.ok("kit", ["publish"]);
+  s.write("core/package.velt", manifest("core"));
+  s.write("core/src/lib.velt", `export function one(): number {\n  return 1;\n}\n`);
+  return s;
+}
+
+describe("a dev dependency", () => {
+  it("is for tests and tools, and an error in what the package exports", async () => {
+    const s = await world();
+    expect(await s.ok("core", ["add", "--dev", "kit"])).toContain("to `devDependencies`");
+    expect(s.read("core/package.velt")).toContain(`devDependencies: { kit: "1.0.0" }`);
+    s.write(
+      "core/tests/one.test.velt",
+      `import { two } from "kit";\nimport { expect, it } from "velt/test";\nimport { one } from "../src/lib";\n\nit("is half", () => {\n  expect(one() * 2).toBe(two());\n});\n`,
+    );
+    s.write("core/tools/show.velt", `import { two } from "kit";\n\nconsole.log(two());\n`);
+    await s.ok("core", ["test"]);
+    expect((await s.run("core", ["run", "tools/show.velt"])).out).toBe("2\n");
+
+    // The package's own source: at the import, in a check, a test that imports it, and a publish.
+    s.write(
+      "core/src/more.velt",
+      `import { two } from "kit";\n\nexport const x: number = two();\n`,
+    );
+    const at = "src/more.velt:1:21: error: `kit` is a dev dependency";
+    expect((await s.fails("core", ["check"])).replaceAll("\\", "/")).toContain(at);
+    expect((await s.fails("core", ["publish"])).replaceAll("\\", "/")).toContain(at);
+    expect(s.has("home/registry/core/index.json")).toBe(false);
+
+    // Moved to `dependencies` it is fine.
+    await s.ok("core", ["add", "kit@1"]);
+    expect(s.read("core/package.velt")).not.toContain("devDependencies");
+    await s.ok("core", ["check"]);
+  });
+
+  it("isn't published, and nobody who uses the package needs it", async () => {
+    const s = await world();
+    s.write("gone/package.velt", manifest("gone"));
+    s.write("gone/src/lib.velt", "export const x: number = 1;\n");
+    s.write(
+      "core/package.velt",
+      manifest("core", `devDependencies: { kit: "1", gone: { path: "../gone" } }`),
+    );
+    s.write("core/src/lib.test.velt", `import { x } from "gone";\n\nconsole.log(x);\n`);
+    await s.ok("core", ["publish"]);
+    expect(s.read("home/registry/core/1.0.0/package.velt")).not.toContain("devDependencies");
+    s.write("app/package.velt", manifest("app"));
+    s.write("app/src/main.velt", `import { one } from "core";\n\nconsole.log(one());\n`);
+    await s.ok("app", ["add", "core"]);
+    expect((await s.run("app", ["run"])).out).toBe("1\n");
+    expect(s.read("app/velt.lock.json")).not.toContain("kit");
+    // A test that came along says what it lacks.
+    const copy = "home/registry/core/1.0.0";
+    expect(await s.fails(copy, ["check", "src/lib.test.velt"])).toContain(
+      "a package from a registry comes without its dev dependencies",
+    );
+  });
+
+  it("of a workspace's member may be built on the member", async () => {
+    const s = await world();
+    s.write("velt.workspace.velt", `export const workspace: Workspace = { members: ["w/*"] };\n`);
+    s.write("w/core/package.velt", manifest("core", `devDependencies: { testkit: "workspace" }`));
+    s.write("w/core/src/lib.velt", `export function one(): number {\n  return 1;\n}\n`);
+    s.write(
+      "w/core/tests/one.test.velt",
+      `import { twice } from "testkit";\nimport { expect, it } from "velt/test";\n\nit("doubles", () => {\n  expect(twice()).toBe(2);\n});\n`,
+    );
+    s.write("w/testkit/package.velt", manifest("testkit", `dependencies: { core: "workspace" }`));
+    s.write(
+      "w/testkit/src/lib.velt",
+      `import { one } from "core";\n\nexport function twice(): number {\n  return one() * 2;\n}\n`,
+    );
+    expect(await s.ok("", ["test", "--workspace"])).toContain("2 members");
+    expect(await s.ok("", ["check", "--workspace"])).toContain("2 passed");
+  });
+});

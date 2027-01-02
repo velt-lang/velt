@@ -1,0 +1,15 @@
+row the number written through `any` doesn't fit the type i32
+row good ok
+opt none ok
+opt bad the number written through `any` doesn't fit the type i32
+opt union the number written through `any` doesn't fit the type u8
+two the number written through `any` doesn't fit the type i32
+two inline the number written through `any` doesn't fit the type i32
+tree the number written through `any` doesn't fit the type i32
+arg the number written through `any` doesn't fit the type i32
+took 4
+arg good ok
+arg two the number written through `any` doesn't fit the type i32
+cast 1
+after a cast the number written through `any` doesn't fit the type i32
+shared 8 8

@@ -1,0 +1,4 @@
+callback_changes_captured.velt:29:28: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:49:27: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:64:30: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:64:37: error: cannot use `check.tree` here: this call may modify `check` through another argument

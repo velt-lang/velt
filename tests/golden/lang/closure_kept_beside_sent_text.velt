@@ -1,0 +1,17 @@
+// The value sent by the second call is a string. Only the first call
+// returns the function, and the task that made it calls it here.
+import { channel } from "velt/sync";
+
+function same<T>(x: T): T {
+  return x;
+}
+
+function main() {
+  let n = 0;
+  const local = same(() => { n++; });
+  const c = channel<string>(1);
+  c.trySend(same("a"));
+  local();
+  console.log(c.tryReceive(), n);
+}
+main();

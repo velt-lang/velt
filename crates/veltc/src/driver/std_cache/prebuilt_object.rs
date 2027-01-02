@@ -11,7 +11,8 @@
 //! std cache's objects are, and compiled by LLVM into one object.
 //!
 //! Refused (no object, and builds load the module as before): an entry point whose signature is
-//! not what `prebuilt.rs` says crosses, and code with state a program shares with it, which a
+//! not what `prebuilt.rs` says crosses, or that keeps a string it was lent
+//! ([`keeps_no_argument`]), and code with state a program shares with it, which a
 //! copy in the object would split in two: module state (`velt_module_state`, the executor's
 //! module hooks and the blocks of module_blocks.velt: [`holds_no_module_state`]), thread-local
 //! values (`velt_tls_*`), static atomics (process statics such as `STR_EPOCH` among them) and
@@ -33,6 +34,7 @@ use velt_common::hook_sig::{Mode, Sig, T};
 use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
+use super::prebuilt_crossing::{crosses, keeps_no_argument};
 use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::sema_stage::check_program;
 use crate::driver::{BuildOptions, CheckScope, Session};
@@ -70,6 +72,7 @@ pub(super) fn build(
         target: target.to_string(),
         optimize: true,
         cpu: cpu.map(str::to_string),
+        library: false,
     };
     built.object = super::prebuilt_pair::compile(plain.as_ref(), &program, &cg)?;
     Ok(built)
@@ -124,6 +127,7 @@ fn world(
     let checked = check_program(&mut sess, &opts, &scope);
     let hir =
         checked.map_err(|_| format!("its world does not check:\n{}", sess.render_diagnostics()))?;
+    keeps_no_argument(&hir, &hooks)?;
     let names = state_names(&hir);
     let mut own = own_state(&names, prebuilt::private(module_entry));
     own.extend(own_state(&names, prebuilt::copied(module_entry)));
@@ -138,6 +142,9 @@ fn world(
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),
         std_root: Some(std_root),
+        file_names: None,
+        edited_files: None,
+        debug_as_shown: false,
         cell_checks: false,
         debug_info: false,
         debug_std: false,
@@ -152,12 +159,14 @@ fn world(
         // WebAssembly wasi-libc's `malloc`), or through std's checking allocator in a build that
         // links a debug runtime, whose state is the program's (the process static `HEAP_CHECK`).
         heap_hooks: true,
+        library: false,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
         debug_report: false,
         executor_object: module_entry == prebuilt::EXECUTOR,
         entries: with_entries,
         asked: None,
+        packs_after: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();
@@ -198,7 +207,8 @@ fn world(
             &names,
         )?);
         // Those its world's root notes for it are no program's.
-        let own = noted.iter().filter(|n| !facts.contains(&n.as_str()));
+        let own = super::prebuilt::entries::noted_in(&program, &noted);
+        let own = own.iter().filter(|n| !facts.contains(n));
         entries.extend(own.map(|n| format!("{}{n}", super::prebuilt::entries::FACT)));
     }
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its
@@ -358,7 +368,7 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
 fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     let mut src = String::new();
     for &i in hooks {
-        let spec = velt_common::std_modules::specifier(&HOOKS[i].module())
+        let spec = velt_common::std_modules::specifier(HOOKS[i].module())
             .ok_or_else(|| format!("{} is not a std module", HOOKS[i].module()))?;
         src.push_str(&format!(
             "import {{ {} as h{i} }} from \"{spec}\";\n",
@@ -433,7 +443,7 @@ fn entry_points(
     let mut is_entry = vec![false; program.funcs.len()];
     for &i in hooks {
         let h = &HOOKS[i];
-        let mangled = velt_vir::mangle::mangle(&h.qualified());
+        let mangled = velt_vir::mangle::mangle(h.qualified());
         let at = (program.funcs.iter())
             .position(|f| f.symbol == mangled && !f.blocks.is_empty())
             .ok_or_else(|| format!("`{}` was not lowered", h.qualified()))?;
@@ -471,9 +481,8 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
         return;
     }
     for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let defined =
-            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
+        let symbol = velt_vir::mangle::mangle(h.qualified());
+        let defined = (program.funcs.iter_mut()).find(|f| f.symbol == symbol && f.has_body());
         if let Some(f) = defined {
             f.linkage = vir::Linkage::Export;
             unknown_callers(f);
@@ -491,7 +500,7 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 /// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
 /// host.c). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
-    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(&h.qualified())));
+    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(h.qualified())));
     declare(program, out)
 }
 
@@ -502,7 +511,7 @@ fn declare(
 ) -> Result<Vec<String>, String> {
     let mut calls = vec![];
     for (h, symbol) in hooks {
-        let own = velt_vir::mangle::mangle(&h.qualified());
+        let own = velt_vir::mangle::mangle(h.qualified());
         let Some(at) = (program.funcs.iter()).position(|f| f.symbol == own) else {
             continue;
         };
@@ -588,31 +597,6 @@ fn calls_nothing_else(program: &vir::Program, calls: &[String]) -> Result<(), St
         Some((_, f)) => Err(format!("its code calls `{}`, defined outside it", f.symbol)),
         None => Ok(()),
     }
-}
-
-/// Was a hook of signature `sig` lowered as `prebuilt.rs` says it crosses: each number or `bool`
-/// a scalar, each `&string` and `&mut string` the caller's address, a `string` result through a
-/// trailing out-pointer?
-fn crosses(sig: &velt_common::hook_sig::FnSig, params: &[Ty], ret: Ty) -> bool {
-    let out = sig.ret == T::Str;
-    if params.len() != sig.params.len() + usize::from(out) {
-        return false;
-    }
-    // A `bool` as `Ty::Bool`, a number as a number.
-    let scalar = |ty: &T, t: Ty| match ty {
-        T::Bool => t == Ty::Bool,
-        _ => !matches!(t, Ty::Ptr | Ty::Unit | Ty::V128 | Ty::Agg(_) | Ty::Bool),
-    };
-    let each = sig.params.iter().zip(params).all(|(p, &t)| match p.mode {
-        Mode::Borrow | Mode::BorrowMut => t == Ty::Ptr,
-        _ => scalar(&p.ty, t),
-    });
-    let result = match sig.ret {
-        T::Str => params.last() == Some(&Ty::Ptr) && ret == Ty::Unit,
-        T::Void | T::Never => ret == Ty::Unit,
-        _ => scalar(&sig.ret, ret),
-    };
-    each && result
 }
 
 /// The ids of the state declared in `private` (the module's private modules): its constants'

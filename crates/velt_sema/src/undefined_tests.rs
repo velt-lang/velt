@@ -15,7 +15,7 @@ use crate::visit::{self, VisitMut};
 /// unset is the program's to tell, and its definitions are frozen by the program's stage. There
 /// lowering folds a test to `false` where the program has no such field (`may_be_undefined_array`).
 pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
-    if cx.units_stage == crate::units::Stage::Std || any_unset_tested(cx) {
+    if cx.makes_unit() || any_unset_tested(cx) {
         return;
     }
     for i in 0..cx.defs.len() {

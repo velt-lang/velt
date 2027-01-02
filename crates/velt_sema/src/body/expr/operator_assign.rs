@@ -64,7 +64,7 @@ fn bigint_one(span: Span) -> ast::Expr {
     };
     synth(
         ast::ExprKind::New {
-            class,
+            class: Box::new(class),
             args: vec![one(span)],
         },
         span,
@@ -109,7 +109,7 @@ impl FnCx<'_, '_> {
 fn one(span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Lit(ast::Lit::Int {
-            value: 1,
+            value: velt_common::U128::new(1),
             suffix: None,
         }),
         span,

@@ -1,0 +1,6 @@
+export class Cell {
+  private n: i64 = 3;
+  get value(): i64 {
+    return this.n;
+  }
+}

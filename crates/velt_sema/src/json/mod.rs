@@ -132,7 +132,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     // A finished unit's conversions (`units::Summaries`), then the unit's own.
     let unit = cx.unit_sums.converted.clone();
     converted.impls.extend(unit.impls);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         cx.unit_sums.converted = converted.clone();
     }
     let mut dispatch = Dispatch::default();
@@ -272,7 +272,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     sort_by_span(&mut cx.diags[reported..]);
     work += any_dispatch.work;
     add_work(Pass::Json, work);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         cx.unit_sums.json_needs = JsonNeeds(needs);
     }
 }
@@ -345,6 +345,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     // count only where the program reaches them.
     let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
         || !cx.told_targets().is_empty()
+        || cx.casts_records()
         || !cx.objects.frozen_defs.is_empty();
     let copies = cx.object_copies.copies.iter().map(|c| (c.span, c.to));
     let copies = crate::copy_flow::CopyIndex::new(copies);
@@ -352,6 +353,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let ids = identity::Looks {
         any_impl: cx.any.and_then(|a| a.imp),
         proxy: cx.prelude_adt("Proxy"),
+        json_value: cx.prelude_adt("JsonValue"),
         tys: &cx.ty,
         copies: &copies,
         f: DefId(0),
@@ -529,7 +531,7 @@ impl Walk<'_> {
             u.guards.push(guard);
         }
         if let E::New { def, type_args, .. } = &e.kind {
-            news.push((*def, type_args.clone(), e.span, guard));
+            news.push((*def, type_args.to_vec(), e.span, guard));
         }
         match &e.kind {
             E::ToDyn { expr, impl_index } => match Some(*impl_index) == self.ids.any_impl {

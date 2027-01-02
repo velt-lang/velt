@@ -76,18 +76,26 @@ export function packageGraph(
     name: string,
     dir: string,
     deps: string[],
+    dev: string[],
     fetched: bool,
     checkout: bool,
   ): GraphPackage => {
     const dependencies = new Map<string, string>();
     const npm = new Map<string, string>();
-    for (const dep of deps) {
+    const devNpm = new Set<string>();
+    // The dev ones first: a name that both provide is the package's own to use.
+    for (const dep of [...dev, ...deps]) {
       const names = provided.get(dep);
       if (names == null) {
         dependencies.set(dep, dirs.get(dep) ?? "");
       }
       for (const n of names ?? []) {
         npm.set(n, npmDirs.get(n) ?? "");
+        if (dev.includes(dep)) {
+          devNpm.add(n);
+        } else {
+          devNpm.delete(n);
+        }
       }
     }
     const library = libraries.get(name);
@@ -96,6 +104,7 @@ export function packageGraph(
       root: dir,
       dependencies,
       npm,
+      devNpm: [...devNpm],
       fetched,
       checkout,
       prebuilt: library?.prebuilt ?? null,
@@ -104,13 +113,16 @@ export function packageGraph(
   };
   const out: GraphPackage[] = [];
   if (root != null) {
-    out.push(node(root.manifest.name, root.dir, root.dependencies, false, false));
+    const isDev = (d: string): bool => root.manifest.devDependencies.has(d);
+    const own = root.dependencies.filter((d: string): bool => !isDev(d));
+    const dev = root.dependencies.filter(isDev);
+    out.push(node(root.manifest.name, root.dir, own, dev, false, false));
   }
   for (const pkg of packages) {
     if (npmOf(pkg.source) == null) {
       const git = pkg.source.kind == "git";
       const fetched = git || pkg.source.kind == "registry";
-      out.push(node(pkg.name, dirs.get(pkg.name) ?? "", pkg.dependencies, fetched, git));
+      out.push(node(pkg.name, dirs.get(pkg.name) ?? "", pkg.dependencies, [], fetched, git));
     }
   }
   return out;

@@ -11,8 +11,11 @@
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, PassMode, TyId, TyKind,
+};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::ownership::patch::implementation_modes;
 
 use super::values::{fits, ValueIndex};
 
@@ -51,12 +54,12 @@ pub(super) enum Read {
 /// a value that is not a closure or a named function, or a spread makes such an object.
 #[derive(Default)]
 pub(in crate::ownership) struct Literals {
-    fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
+    pub(super) fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
-    spread: Vec<DefId>,
+    pub(super) spread: Vec<DefId>,
     /// Interfaces the program converts an `any` to: what it holds may implement them in ways
     /// not listed here.
-    from_any: Vec<DefId>,
+    pub(super) from_any: Vec<DefId>,
     /// The function values the program makes (closures, named functions used as values).
     values: Vec<DefId>,
     /// Each function value with the type it is made as: a function value converted to another
@@ -64,7 +67,7 @@ pub(in crate::ownership) struct Literals {
     made: Vec<(DefId, TyId)>,
     /// The types the program converts to a dynamic value (`any`, `unknown`, `object`,
     /// `Function`): a function read from one may be one of their methods.
-    to_any: Vec<TyId>,
+    pub(super) to_any: Vec<TyId>,
     /// A host or native extern may hand the program a function, an `any` or an interface value
     /// made outside it.
     outside: bool,
@@ -120,33 +123,8 @@ impl Literals {
         // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
         // definition is read (reading decodes it).
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-            let def = DefId(i as u32);
-            let d = &cx.defs[i];
-            // Function values std makes reach the program only through std's API; they come
-            // with its declared effects (step 2), not with this join.
-            let std = match cx.try_fn(def) {
-                Some(info) => cx.scopes[info.module].is_std,
-                None => cx.global(def).is_some_and(|g| cx.scopes[g.module].is_std),
-            };
-            match d {
-                Some(Def::Fn(f)) => {
-                    let me = (!std).then_some(def);
-                    let of = cx.of_unit(def).then_some(def);
-                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me, of));
-                }
-                Some(Def::Global(g)) => {
-                    walk::expr(&g.init, &mut Scan(cx, &mut out, std, None, None))
-                }
-                // A module constant's initializer is kept with its info until the end.
-                _ => {
-                    if let Some(init) = cx.global(def).and_then(|g| g.init.as_ref()) {
-                        walk::expr(init, &mut Scan(cx, &mut out, std, None, None));
-                    }
-                    if let Some(Def::ExternFn(x)) = d {
-                        out.outside |= from_outside(cx, DefId(i as u32), x);
-                    }
-                }
-            }
+            velt_common::give_up::point();
+            out.scan_def(cx, DefId(i as u32));
         }
         out.scan_initializers(cx);
         out.index = ValueIndex::of_values(cx, &out.values);
@@ -165,20 +143,62 @@ impl Literals {
         out
     }
 
+    /// Scan the code of `def`, a function or a variable of a module.
+    pub(super) fn scan_def(&mut self, cx: &Ctx, def: DefId) {
+        let out = self;
+        let i = def.0 as usize;
+        let d = &cx.defs[i];
+        // Function values std makes reach the program only through std's API; they come
+        // with its declared effects (step 2), not with this join.
+        let std = match cx.try_fn(def) {
+            Some(info) => cx.scopes[info.module].is_std,
+            None => cx.global(def).is_some_and(|g| cx.scopes[g.module].is_std),
+        };
+        match d {
+            Some(Def::Fn(f)) => {
+                let me = (!std).then_some(def);
+                let of = cx.of_unit(def).then_some(def);
+                walk::block(&f.body.block, &mut Scan(cx, out, std, me, of));
+            }
+            Some(Def::Global(g)) => walk::expr(&g.init, &mut Scan(cx, out, std, None, None)),
+            // A module constant's initializer is kept with its info until the end.
+            _ => {
+                if let Some(init) = cx.global(def).and_then(|g| g.init.as_ref()) {
+                    walk::expr(init, &mut Scan(cx, out, std, None, None));
+                }
+                if let Some(Def::ExternFn(x)) = d {
+                    out.outside |= from_outside(cx, DefId(i as u32), x);
+                }
+            }
+        }
+    }
+
+    /// What is found on the way is forgotten: it is of the check that asked.
+    pub(super) fn forget_found(&self) {
+        self.targets.take();
+        self.by_shape.take();
+        self.held.take();
+    }
+
     /// Scan the initializers each class gives its own fields (`setup: F = (xs) => …`), and those
     /// it gives fields it inherits: they make function values and convert values too.
     fn scan_initializers(&mut self, cx: &Ctx) {
         // The classes of the modules the program has (`lazy_std::defs_of`).
         for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-            let crate::defs::DefInfo::Adt(a) = &cx.info[i] else {
-                continue;
-            };
-            let std = cx.scopes[a.module].is_std;
-            let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
-            let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-            for init in own.chain(redefined) {
-                walk::expr(init, &mut Scan(cx, self, std, None, None));
-            }
+            self.scan_fields(cx, DefId(i as u32));
+        }
+    }
+
+    /// Scan the initializers type `d` gives its fields.
+    pub(super) fn scan_fields(&mut self, cx: &Ctx, d: DefId) {
+        let crate::defs::DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
+            return;
+        };
+        let std = cx.scopes[a.module].is_std;
+        let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
+        let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
+        for init in own.chain(redefined) {
+            walk::expr(init, &mut Scan(cx, self, std, None, None));
         }
     }
 
@@ -194,6 +214,12 @@ impl Literals {
             }
         }
         out
+    }
+
+    /// The interfaces an `any` is converted to, and whether an extern may hand the program a value
+    /// made outside it: what an interface's value may be beside its implementations'.
+    pub(in crate::ownership) fn made_elsewhere(&self) -> (&[DefId], bool) {
+        (&self.from_any, self.outside)
     }
 
     /// The function values the program and its packages make.
@@ -423,6 +449,30 @@ pub(super) fn class_methods(cx: &Ctx, callee: &Callee, recv: Option<TyId>) -> Ve
         .collect()
 }
 
+/// May a call of `callee` on a value of type `recv`, whose mode says that it changes its argument
+/// `i`, do so in this program? By units the mode of a method of one of std's interfaces is joined
+/// over every class of std that implements it (`ownership::mutation::iface_slots`), and the program
+/// may have none that changes it: what counts is what the methods it has do, as in a check of the
+/// whole program (`next()` of an `AsyncIterator`, which only std's streams change). Any other
+/// call's mode says it.
+pub(super) fn may_change(cx: &Ctx, callee: &Callee, recv: Option<TyId>, i: usize) -> bool {
+    let (iface, slot) = match (callee, recv.map(|t| cx.ty.kind(t))) {
+        (Callee::ParamMethod { iface, slot, .. }, _) => (*iface, *slot as usize),
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => (*iface, *slot as usize),
+        _ => return true,
+    };
+    let default = match cx.iface(iface).and_then(|info| info.methods.get(slot)) {
+        Some(m) if cx.is_frozen(iface) => m.default,
+        _ => return true,
+    };
+    (cx.impls.iter())
+        .filter(|im| im.iface == iface && cx.has_impl(im))
+        .filter_map(|im| im.methods.get(slot).copied())
+        .chain(default)
+        .filter(|&d| cx.of_unit(d) || crate::body::lazy_std::walks(cx, d))
+        .any(|d| implementation_modes(cx, d).get(i) == Some(&PassMode::BorrowMut))
+}
+
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
 /// not known completely.
 pub(super) fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {
@@ -484,12 +534,12 @@ pub(super) fn held_adts(cx: &mut Ctx, lits: &Literals) -> Vec<DefId> {
             continue;
         }
         match cx.ty.kind(t).clone() {
-            TyKind::Adt(d, args) => {
+            TyKind::Adt(d, _) => {
                 out.push(d);
                 let below: Vec<DefId> = lits.below(d).into_iter().filter(|&c| c != d).collect();
-                work.extend(super::types::adt_parts_below(cx, d, &args, &below));
+                work.extend(super::types::held_parts(cx, t, &below));
             }
-            k => work.extend(crate::types::contents(&k)),
+            _ => work.extend(super::types::held_parts(cx, t, &[])),
         }
     }
     out.sort_by_key(|d| d.0);

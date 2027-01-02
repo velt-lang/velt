@@ -1,0 +1,122 @@
+// One generic function calls another whose type parameters have other letters: a type that waits for
+// them is the same type with the letters of either (#8231).
+// Indexed access and `keyof`, the parameters in another order, with one more before them.
+function put<A extends object, B extends keyof A>(s: A, k: B, v: A[B]): void {
+  s[k] = v;
+}
+
+function read<B extends keyof A, A extends object>(s: A, k: B): A[B] {
+  return s[k];
+}
+
+function keys<A extends object>(s: A): (keyof A)[] {
+  return Object.keys(s) as (keyof A)[];
+}
+
+function move<X, T extends object, K extends keyof T>(note: X, from: T, to: T, k: K): T[K] {
+  const v: T[K] = read(from, k);
+  put(to, k, v);
+  const all: (keyof T)[] = keys(from);
+  console.log(note, all.length);
+  return read(to, k);
+}
+
+const one = { n: 1, s: "a" };
+const two = { n: 5, s: "b" };
+console.log(move("n", two, one, "n"), move("s", two, one, "s"), one);
+
+// Arrays, unions and functions of them.
+function last<A, B extends keyof A>(xs: A[B][], or: A[B] | undefined): A[B] | undefined {
+  return xs.length > 0 ? xs[xs.length - 1] : or;
+}
+
+function lastOf<T, K extends keyof T>(xs: T[K][]): T[K] | undefined {
+  return last<T, K>(xs, undefined);
+}
+
+console.log(lastOf<typeof one, "s">(["x", "y"]), lastOf<typeof one, "n">([]));
+
+// Mapped types, their key too by another letter, in place and by an alias.
+type Boxed<A> = { [P in keyof A]: { held: A[P] } };
+type Wrapped<T> = { [K in keyof T]: { held: T[K] } };
+
+function show<A>(o: { [P in keyof A]: { held: A[P] } }): string {
+  return JSON.stringify(o);
+}
+
+function showAll<T>(o: { [K in keyof T]: { held: T[K] } }): string {
+  return show<T>(o);
+}
+
+function boxed<A>(o: Boxed<A>): string {
+  return JSON.stringify(o);
+}
+
+function wrapped<T>(o: Wrapped<T>): string {
+  return boxed<T>(o);
+}
+
+console.log(
+  showAll<{ a: number }>({ a: { held: 1 } }),
+  wrapped<{ b: string }>({ b: { held: "x" } }),
+);
+
+// Conditional types with an inferred part, and template literal types.
+function first<A>(xs: A, d: A extends (infer E)[] ? E : A): A extends (infer E)[] ? E : A {
+  return d;
+}
+
+function firstOf<T>(xs: T, d: T extends (infer U)[] ? U : T): T extends (infer U)[] ? U : T {
+  return first<T>(xs, d);
+}
+
+console.log(firstOf([1, 2], 3), firstOf<string>("a", "b"));
+
+function tag<A extends string>(_: A, as: A extends `_${string}` ? 1 : 2): string {
+  return JSON.stringify(as);
+}
+
+function tagOf<T extends string>(s: T, as: T extends `_${string}` ? 1 : 2): string {
+  return tag<T>(s, as);
+}
+
+console.log(tagOf("_a", 1), tagOf("a", 2));
+
+// One mapped type in another, with the key of either.
+function grid<A, B>(o: { [P in keyof A]: { [Q in keyof B]: A[P] } }): string {
+  return JSON.stringify(o);
+}
+
+function gridOf<T, U>(o: { [K in keyof T]: { [J in keyof U]: T[K] } }): string {
+  return grid<T, U>(o);
+}
+
+function near<A, B>(o: { [P in keyof A]: { [P in keyof B]: B[P] } }): string {
+  return JSON.stringify(o);
+}
+
+function nearOf<T, U>(o: { [K in keyof T]: { [J in keyof U]: U[J] } }): string {
+  return near<T, U>(o);
+}
+
+type Side = { a: number };
+type Name = { n: string };
+console.log(gridOf<Side, Name>({ a: { n: 1 } }), nearOf<Side, Name>({ a: { n: "x" } }));
+
+// In classes and their methods.
+class Store<A extends object> {
+  constructor(private at: A) {}
+  get<B extends keyof A>(k: B): A[B] {
+    return this.at[k];
+  }
+  set<B extends keyof A>(k: B, v: A[B]): void {
+    put(this.at, k, v);
+  }
+}
+
+function copy<T extends object, K extends keyof T>(from: Store<T>, to: Store<T>, k: K): T[K] {
+  to.set(k, from.get(k));
+  return to.get(k);
+}
+
+console.log(copy(new Store({ n: 7 }), new Store({ n: 8 }), "n"));

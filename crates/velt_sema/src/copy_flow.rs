@@ -180,6 +180,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::SpreadExtra
             | Intrinsic::WholeSource
             | Intrinsic::IsExactClass
+            | Intrinsic::IsObject
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
@@ -201,6 +202,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
             | Intrinsic::AnyDelete
             | Intrinsic::AnySet
             | Intrinsic::AnySetIndex
+            | Intrinsic::AnyIsBuffer
             | Intrinsic::AnyIsList
             | Intrinsic::AnyRecordSymbols
             | Intrinsic::AnySymbolField
@@ -482,6 +484,7 @@ impl CopyFlow {
             out: Places::default(),
         };
         for &i in &defs {
+            velt_common::give_up::point();
             if let Some(Def::Fn(f)) = &cx.defs[i] {
                 let d = DefId(i as u32);
                 params.insert(d, f.params.iter().map(|p| p.local).collect());

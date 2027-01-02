@@ -1,9 +1,13 @@
 // The `velt` field, read without the rest of the manifest.
 
 import { mkdirSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
 import { join } from "velt/path";
+import { execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
+import { Version } from "registry-core";
 import { findPin, lockedVersion } from "../../src/toolchain/pin";
+import { withRaisedPin } from "../../src/toolchain/raised_pin";
 import { failure, put, temp } from "./_world";
 
 const HEADER = "import type { Package } from \"velt/package\";\n\n";
@@ -113,6 +117,17 @@ describe("a workspace's velt field", () => {
     expect(findPin(join(ws, "packages"))?.requirement.text).toBe("0.3");
   });
 
+  it("isn't taken from a folder that others may write to", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const ws = workspace();
+    execSync("chmod", ["777", ws]);
+    expect(findPin(join(ws, "packages/core"))).toBeNull();
+    execSync("chmod", ["755", ws]);
+    expect(findPin(join(ws, "packages/core"))?.requirement.text).toBe("0.3");
+  });
+
   it("counts when the members can't be read", () => {
     const ws = workspace();
     put(ws, "velt.workspace.velt", "export const workspace = { members: all, velt: \"0.3\" };");
@@ -141,5 +156,63 @@ describe("the lock's toolchain", () => {
     expect(locked("{\"version\": 1, \"velt\": \"latest\"}")).toBe("none");
     expect(locked("{\"version\": 1, \"velt\": 2}")).toBe("none");
     expect(locked("not json")).toBe("none");
+  });
+});
+
+/** The value of `velt: <pin>` after an update with velt `version`, or null when it stays. */
+function raised(pin: string, version: string): string | null {
+  const text = (
+    v: string,
+  ): string => `// é\nexport const pkg: Package = {\n  velt: ${v}, // ours\n  w: { velt: "0.1" } };\n`;
+  const after = withRaisedPin("/a/package.velt", text(pin), Version.parse(version));
+  if (after == null) {
+    return null;
+  }
+  const value = after.slice(after.indexOf("velt: ") + 6, after.indexOf(", // ours"));
+  expect(after).toBe(text(value));
+  return value;
+}
+
+describe("a raised velt field", () => {
+  it("names the velt that runs, and nothing else changes", () => {
+    for (const pin of [
+      `"0.6"`,
+      `'0.6'`,
+      `"0.6.3"`,
+      `"=0.6.1"`,
+      `"~0.6"`,
+      `">=0.5, <0.7"`,
+      `"<0.7"`,
+      `"0.6.0-rc.1"`,
+    ]) {
+      expect(`${pin} ${raised(pin, "0.7.0")}`).toBe(`${pin} "0.7"`);
+    }
+    expect(raised(`"0.6"`, "0.7.0-rc.1")).toBe(`"0.7.0-rc.1"`);
+    expect(raised(`"0.9"`, "0.10.2")).toBe(`"0.10"`);
+    expect(raised(`"0"`, "1.0.0")).toBe(`"1.0"`);
+  });
+
+  it("stays where it accepts that velt, is for a newer one, or can't be read", () => {
+    for (const pin of [
+      `"0.7"`,
+      `">=0.6"`,
+      `">=0.6, <0.8"`,
+      `"0.8"`,
+      `">=0.7.1"`,
+      `"1"`,
+      `"0.7.1"`,
+      `"new"`,
+      "PIN",
+    ]) {
+      expect(`${pin} ${raised(pin, "0.7.0")}`).toBe(`${pin} null`);
+    }
+  });
+
+  it("is a workspace's own in its file", () => {
+    const text = `export const workspace: Workspace = { members: ["*"], velt: "0.6" };\n`;
+    const after = withRaisedPin("/w/velt.workspace.velt", text, Version.parse("0.7.0"));
+    expect(after).toBe(text.replace("0.6", "0.7"));
+    const none = `export const pkg: Package = { name: "a" };\n`;
+    expect(withRaisedPin("/a/package.velt", none, Version.parse("0.7.0"))).toBe(null);
   });
 });

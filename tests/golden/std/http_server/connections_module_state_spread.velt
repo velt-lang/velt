@@ -4,7 +4,7 @@
 // as there). Its handlers touch module state, so each of their polls holds
 // the process-wide module lock: the connections wait for each other on it, but every request
 // still counts once in the module-level `let`, with handlers on several workers at once.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { connect, listen, spreadsConnections, TcpStream } from "velt/net";
 import { currentWorker, workerCount } from "velt/task";
 

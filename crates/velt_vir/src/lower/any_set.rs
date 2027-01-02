@@ -252,6 +252,7 @@ impl FnLower<'_, '_> {
             .map(|m| m.name.clone())
             .collect();
         let fields = self.member_fields(d);
+        let methods = self.this_methods(d, &fields);
         let vp = self.any_value_place(data, ty);
         // A frozen object's fields are not written (`ST_FROZEN`); its setters still run.
         let frozen = self.frozen_test(&vp, ty);
@@ -271,6 +272,9 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
+                if methods.contains(name) {
+                    self.method_replaced(v, (&vp, ty), i as u32);
+                }
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
                 let outer = std::mem::replace(&mut self.field_write, true);
@@ -312,6 +316,10 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, &m.name);
             if matches!(m.kind, DynMemberKind::Unsafe | DynMemberKind::UnsafeSetter) {
                 self.any_unsafe_member(&m.name);
+                self.switch_to(next);
+                continue;
+            }
+            if m.kind == DynMemberKind::Method && self.refuse_method(v, ty, &m.name) {
                 self.switch_to(next);
                 continue;
             }
@@ -370,8 +378,7 @@ impl FnLower<'_, '_> {
                     let msg =
                         format!("Cannot set property {key} of #<{name}> which has only a getter");
                     if !self.cx.write_refusals() {
-                        self.panic_msg(&format!("TypeError: {msg}"));
-                        self.terminate(Terminator::Unreachable);
+                        self.uncaught_type_error(&msg);
                         self.switch_to(next);
                         continue;
                     }
@@ -405,6 +412,9 @@ impl FnLower<'_, '_> {
         self.any_set_proto(key, v);
         let proto = OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__");
         let next = self.on_keys(key, proto);
+        if self.cx.extras_slot(ty).is_some() {
+            self.any_set_own_proto((data, key, v), ty);
+        }
         self.any_set_refuse(v, ST_UNSUPPORTED);
         self.switch_to(next);
         // A key the object has that its type lacks, or a new one, when its type keeps them
@@ -507,6 +517,12 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_OK);
             self.switch_to(plain);
         }
+        self.when_record_frozen((data, key), ty, |lw, has| match (keep, has) {
+            (true, true) => lw.ret_status(super::any_try_set::ST_FROZEN_FIELD),
+            (true, false) => lw.ret_status(super::any_try_set::ST_ABSENT),
+            (false, true) => lw.any_set_refuse(v, ST_FROZEN),
+            (false, false) => lw.any_set_refuse(v, ST_FROZEN_ADD),
+        });
         let x = self.any_set_value(v, val);
         let slot = self.param_slot(val);
         self.store(slot.clone(), x);
@@ -518,7 +534,8 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let out = Place::local(self.temp(avt));
-        self.any_invoke(&r, this, vec![(kslot, k), (slot, val)], &out);
+        let err = self.any_out(v);
+        self.any_invoke_handing(&r, this, vec![(kslot, k), (slot, val)], &out, &err);
         self.drop_glue(out, any);
         self.ret_status(ST_OK);
     }

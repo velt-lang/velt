@@ -58,7 +58,9 @@ impl FnCx<'_, '_> {
         }
         if optional && !self.is_method_member(callee) {
             return self.chain_with(exp, callee, span, |s, f| {
-                s.past_link(callee, !args.is_empty(), |s| s.call_value(f, args, span))
+                s.past_link(callee, !args.is_empty(), |s| {
+                    s.call_value_as(f, args, exp, span)
+                })
             });
         }
         if !optional {
@@ -108,7 +110,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.dynamic_number_test(callee, args, span) {
             return h;
         }
-        if let Some(h) = self.object_helper_call(callee, type_args, args, span) {
+        if let Some(h) = self.object_helper_call(callee, type_args, args, exp, span) {
             return h;
         }
         if let Some(h) = self.object_builtin_call(callee, type_args, args, exp, span) {
@@ -306,12 +308,22 @@ impl FnCx<'_, '_> {
 
     /// Call through a function value (`TyKind::FnPtr`).
     pub(crate) fn call_value(&mut self, f: hir::Expr, args: &[ast::Expr], span: Span) -> hir::Expr {
+        self.call_value_as(f, args, None, span)
+    }
+
+    pub(super) fn call_value_as(
+        &mut self,
+        f: hir::Expr,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         self.cx.reject_called(f.ty);
         if self.too_few_for_bound(f.ty, args, span) {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        let f = self.bound_callee(f);
+        let f = self.bound_callee(f, exp, span);
         let f = match self.dynamic_apply(f, args, span) {
             Ok(h) => return h,
             Err(f) => f,
@@ -387,10 +399,14 @@ impl FnCx<'_, '_> {
                     Err(f) => f,
                 };
                 let tn = self.cx.display(f.ty);
-                self.cx.err(
+                let d = Diagnostic::error(
                     format!("this expression is not callable (it has type `{tn}`)"),
                     f.span,
                 );
+                if self.cx.is_plain(f.ty) {
+                    self.cx.settle(&d);
+                }
+                self.cx.error(d);
                 self.check_args_loose(args);
                 return self.error_expr(span);
             }
@@ -466,7 +482,7 @@ impl FnCx<'_, '_> {
             consts: vec![],
         };
         let noted = self.note_value_args(&f, args);
-        self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
+        self.holds_args(closure.is_some_and(|d| self.async_fn(d)));
         let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
@@ -499,6 +515,14 @@ impl FnCx<'_, '_> {
         }
         if closure.is_none() {
             self.throw_through(f.ty, span);
+            let known = self.called_closure(f).filter(|&c| {
+                let f = self.cx.fn_info(c);
+                crate::throws::common::common().rules && !f.is_async && !f.is_generator
+            });
+            if let Some(c) = known {
+                // Declared further out: its errors are known, its defaults are its caller's.
+                self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+            }
         }
         // Through a function type written without `throws` in a user module, it may throw what
         // is stored into the type (`throws::fn_types`); a `const` holding a closure throws what
@@ -583,7 +607,7 @@ impl FnCx<'_, '_> {
             return self.call_value(f, args, span);
         }
         let recv = match &object.kind {
-            ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
+            ast::ExprKind::Super => return self.super_call(prop, type_args, args, exp, span),
             _ => match self.tried_object(object) {
                 Some(tried) => tried,
                 None => {

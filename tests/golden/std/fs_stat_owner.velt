@@ -1,0 +1,66 @@
+// requires: unix
+// `Stats.uid` and `Stats.gid` as Node has them: the numbers `ls -n` shows, from every function that gives a
+// `Stats`, of a file, a folder, a link and what belongs to the administrator. What Windows and WASI
+// have of them: fs_stat_owner_portable.velt. The expected output is Node's (fs_stat_owner.mjs).
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstat,
+  lstatSync,
+  mkdirSync,
+  openRead,
+  openSync,
+  removeSync,
+  stat,
+  Stats,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "velt/fs";
+import { execSync } from "velt/process/child";
+
+/** The user and the group of `path` itself, as `ls` has them. */
+function listed(path: string): string {
+  const parts = execSync("ls", ["-ldn", path]).stdout.trim().split(/\s+/);
+  return `${parts[2]} ${parts[3]}`;
+}
+
+function owners(s: Stats): string {
+  return `${s.uid} ${s.gid}`;
+}
+
+async function main() {
+  const dir = "velt_fs_stat_owner_tmp";
+  if (existsSync(dir)) {
+    removeSync(dir, { recursive: true }); // left by an interrupted run
+  }
+  mkdirSync(dir);
+  const file = `${dir}/file`;
+  const link = `${dir}/link`;
+  writeFileSync(file, "abc");
+  symlinkSync("file", link);
+
+  // Two numbers that differ, where the user may give files away.
+  const given = execSync("chown", ["70001:70002", file]).ok;
+  console.log("given", !given || owners(statSync(file)) == "70001 70002");
+  for (const path of [file, dir]) {
+    console.log("statSync", owners(statSync(path)) == listed(path));
+    console.log("stat", owners(await stat(path)) == listed(path));
+  }
+  console.log("lstatSync", owners(lstatSync(link)) == listed(link));
+  console.log("lstat", owners(await lstat(link)) == listed(link));
+  console.log("through the link", owners(statSync(link)) == listed(file));
+  const fd = openSync(file, "r");
+  console.log("fstatSync", owners(fstatSync(fd)) == listed(file));
+  closeSync(fd);
+  const reader = await openRead(file);
+  console.log("openedStats", owners(reader.openedStats()) == listed(file));
+  reader.close();
+
+  const root = statSync("/");
+  console.log("/", root.uid, root.gid, typeof root.uid, typeof root.gid);
+  removeSync(dir, { recursive: true });
+}
+
+main();

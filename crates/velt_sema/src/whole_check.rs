@@ -14,14 +14,23 @@ pub(crate) fn check_on_current_thread(
     stack_budget: usize,
 ) -> (Option<Checked>, Diagnostics) {
     timings::start();
-    let out = timings::pass("check", || {
+    if opts.units {
+        units::forget_refusal();
+    }
+    let mut out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
             class_views::check(m, |m| {
                 check_timed(m, root, opts, recovered, gen, loads, stack_budget)
             })
         })
     });
+    error_arguments::merge(&mut out.1);
     timings::finish();
+    // Errors of the program's own bodies are the same with its packages checked beside it.
+    let settled = matches!(out.0, Some(Checked::Refused));
+    if opts.units && !settled && out.1.iter().any(|d| d.is_error()) {
+        units::at::check_again_for_errors();
+    }
     if opts.units {
         ctx::def_table::report();
         ctx::def_table::decoded::report();
@@ -40,16 +49,24 @@ pub(crate) fn check_timed(
     stack_budget: usize,
 ) -> script_locals::Checked {
     let mut renamed = rustc_hash::FxHashSet::default();
-    let mut out = check_renaming(
-        modules,
-        root,
-        opts,
-        recovered,
-        gen,
-        loads,
-        stack_budget,
-        &mut renamed,
-    );
+    let check = |renamed: &mut rustc_hash::FxHashSet<String>| {
+        check_renaming(
+            modules,
+            root,
+            opts,
+            recovered,
+            gen,
+            loads,
+            stack_budget,
+            renamed,
+        )
+    };
+    let mut out = check(&mut renamed);
+    // One of packages that aren't served over std's unit is made whole, and a program starts from it.
+    if units::over::end() {
+        renamed.clear();
+        out = check(&mut renamed);
+    }
     // A parameter `param_copies` renamed is shown by its own name.
     param_copies::source_names(&mut (out.0).1, &renamed);
     out
@@ -87,73 +104,16 @@ fn check_renaming(
         false => None,
     };
     let rewrite_start = std::time::Instant::now();
-    let chunks = timings::pass("rewrite: module_chunks", || {
-        module_chunks::split(modules, root)
-    });
-    let modules = chunks.modules.as_deref().unwrap_or(modules);
-    let asserted = timings::pass("rewrite: asserted_targets", || {
-        asserted_targets::rewrite(modules)
-    });
-    let modules = asserted.modules.as_deref().unwrap_or(modules);
-    let mut merge_diags = chunks.diags.clone();
-    merge_diags.extend(timings::pass("rewrite: call_sigs::check", || {
-        call_sigs::check(modules)
-    }));
-    let destructured = timings::pass("rewrite: module_destructure", || {
-        module_destructure::rewrite(modules)
-    });
-    let modules = destructured.as_deref().unwrap_or(modules);
-    let global_ns = timings::pass("rewrite: global_namespaces", || {
-        namespaces::global_namespaces(modules)
-    });
-    let (flat, ns_private, diags) = timings::pass("rewrite: namespaces::flatten", || {
-        namespaces::flatten(modules)
-    });
-    merge_diags.extend(diags);
-    let modules = flat.as_deref().unwrap_or(modules);
-    let (merged, diags) = timings::pass("rewrite: interface_merge", || {
-        interface_merge::rewrite(modules)
-    });
-    merge_diags.extend(diags);
-    let modules = merged.as_deref().unwrap_or(modules);
+    let rewritten = source_rewrites::of(modules, root, std_facts.as_ref());
     // What `call_sigs` reads std's function names from (`units::std_facts::of`).
-    let call_sigs_input = modules;
-    let (callable, diags) = timings::pass("rewrite: call_sigs", || {
-        call_sigs::rewrite(modules, std_facts.as_ref().map(|f| &f.fn_names))
-    });
-    merge_diags.extend(diags);
-    let modules = callable.as_deref().unwrap_or(modules);
-    let lifted = timings::pass("rewrite: generic_arrows", || generic_arrows::lift(modules));
-    let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
-    let overloaded = timings::pass("rewrite: overloads", || overloads::rewrite(modules));
-    let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let (rewritten, alias_blocked) = timings::pass("rewrite: recursive_aliases", || {
-        recursive_aliases::rewrite(modules)
-    });
-    let modules = rewritten.as_deref().unwrap_or(modules);
-    let (global_props, global_diags, globals) =
-        timings::pass("rewrite: global_this", || global_this::rewrite(modules));
-    merge_diags.extend(global_diags);
-    let modules = globals.as_deref().unwrap_or(modules);
-    let (accessor_diags, accessors) = timings::pass("rewrite: defined_accessors", || {
-        defined_accessors::rewrite(modules)
-    });
-    merge_diags.extend(accessor_diags);
-    let modules = accessors.as_deref().unwrap_or(modules);
-    let (brands, branded) =
-        timings::pass("rewrite: defined_props", || defined_props::rewrite(modules));
-    let modules = branded.as_deref().unwrap_or(modules);
-    let inits = timings::pass("rewrite: init_this", || enum_keys::rewrite(modules));
-    let modules = inits.as_deref().unwrap_or(modules);
-    let copied = timings::pass("rewrite: param_copies", || param_copies::rewrite(modules));
-    if let Some(c) = &copied {
+    let call_sigs_input = rewritten.call_sigs_input(input);
+    let modules = rewritten.modules(input);
+    let (brands, global_ns) = (&rewritten.brands, &rewritten.global_ns);
+    let (lifted, overloaded) = (&rewritten.lifted, &rewritten.overloaded);
+    let closures = &rewritten.closures;
+    if let Some(c) = &rewritten.copied {
         renamed.extend(c.renamed.iter().cloned());
     }
-    let modules = copied.as_ref().map_or(modules, |c| &c.modules[..]);
-    let closures = timings::pass("rewrite: nested_closures", || {
-        nested_closures::rewrite(modules)
-    });
-    let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     let Some(root_mod) = modules.get(root) else {
         let d = Diagnostic::error("no root module to check", Span::DUMMY);
         return ((None, vec![d]), Default::default());
@@ -172,30 +132,43 @@ fn check_renaming(
         let lifted = lifted
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
-        let closures = closures.as_ref().map(|c| (&c.diags, &c.kept, &c.groups));
+        // (The members' code is the edited function's: a reload gives it the new one.)
+        let of = |g: &nested_closures::ClosureGroup| {
+            let places = (g.name_spans.clone(), g.arrow_spans.clone());
+            (g.names.clone(), places, g.captures.clone())
+        };
+        let closures = (closures.as_ref()).map(|c| {
+            let groups: Vec<_> = c.groups.iter().map(of).collect();
+            (&c.diags, &c.kept, groups)
+        });
         let rest: [&dyn std::fmt::Debug; 16] = [
             &null_proto,
             &ctor_reads,
             &record_accessors,
             &(gen_throw, voids, &in_keys),
-            &merge_diags,
+            &rewritten.diags,
             &global_ns,
-            &ns_private,
-            &alias_blocked,
+            &rewritten.ns_private,
+            &rewritten.alias_blocked,
             &lifted,
-            &overloaded.as_ref().map(|o| &o.methods),
+            &overloaded.as_ref().map(|o| &o.found.methods),
             &brands,
-            &global_props,
-            &chunks.promoted,
-            &asserted.rmw,
+            &rewritten.global_props,
+            &rewritten.chunks.promoted,
+            &rewritten.asserted.rmw,
             &closures,
             &root,
         ];
         std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept_probe::probed(facts.as_deref(), modules) {
+    let groups = closures.as_ref().map_or(&[][..], |c| &c.groups);
+    if kept_probe::probed(facts.as_ref(), modules, groups) {
         return ((None, vec![]), Default::default());
     }
+    let answers = facts
+        .as_ref()
+        .map(|_| source_answers::OfModule::each(modules));
+    let answers = std::sync::Arc::new(answers.unwrap_or_default());
     // What a round found it needed once it was too late to demand or check it.
     let assumed = std::cell::RefCell::new(body::lazy_std::Assumed::default());
     // A check by units with std as a check of its own (`units::stage2`): the stage the next
@@ -205,11 +178,47 @@ fn check_renaming(
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
-    let disk = (order.as_ref())
-        .and_then(|_| units::disk::path(opts, voids, modules))
-        .filter(|_| {
-            !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
-        });
+    let digests = units::disk::Digests::default();
+    let path = |order: &Option<units::Order>| {
+        let shaped =
+            || units::disk::shaped_by_program(input, brands, global_ns, std_facts.as_ref());
+        order.as_ref().filter(|_| !shaped())?;
+        units::disk::path(opts, voids, modules, &digests)
+    };
+    let mut disk = path(&order);
+    // No check waits for the unit with the program's packages to be made: until it is on disk
+    // they are checked with the program, over std's unit.
+    let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
+    let kept = disk.as_ref().is_some_and(|p| p.is_file());
+    if packages(&order) && units::at::making() {
+        disk.iter().for_each(|p| units::made::makes_packages(p));
+    }
+    if packages(&order) && !kept && !units::at::making() {
+        disk.iter().for_each(|p| units::made::miss_packages(p));
+        let part =
+            (disk.as_ref()).and_then(|all| units::disk::part(all, opts, voids, modules, &digests));
+        // What is left outside the unit is the program's then, and may shape what is in it.
+        order = order.map(|_| units::Order::of(modules, root));
+        disk = path(&order).filter(|_| part.is_some());
+        match (&part, &disk) {
+            (Some(part), Some(_)) => units::at::units_say(format_args!(
+                "a unit on disk has {} modules of the program's packages: the others are checked with it",
+                part.len()
+            )),
+            _ => {
+                units::at::units_say(format_args!(
+                    "no unit on disk with the program's packages: checked over std's unit"
+                ));
+                units::at::leave_out_packages();
+                order = order.map(|_| units::Order::of(modules, root));
+                disk = path(&order);
+            }
+        }
+    }
+    // A check without units is one made in the middle of another (std's error table, a generator).
+    if opts.units {
+        units::at::note_packages(packages(&order));
+    }
     if opts.std_stubs && disk.is_none() {
         units::refuse_stubs("std's unit is not this program's");
         return ((None, vec![]), Default::default());
@@ -241,44 +250,40 @@ fn check_renaming(
         }
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
+        cx.library = opts.library;
         cx.lazy.jit = opts.jit;
+        cx.lazy.supervised = opts.supervised;
         cx.lazy.check_only = opts.check_only;
-        std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
+        std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
         cx.for_reload.source_facts = facts.clone();
-        cx.ns_private = ns_private.clone();
-        cx.global_namespaces = global_ns.clone();
+        cx.for_reload.answers = answers.clone();
+        rewritten.install(cx, std_facts.as_ref());
         ask_of_program(cx);
         cx.in_keys = in_keys.clone();
-        cx.alias_blocked = alias_blocked.clone();
-        if let Some(l) = &lifted {
-            cx.generic_arrow_fns = l.local_fns.clone();
-            cx.generic_arrow_all = l.all_fns.clone();
-            cx.unsafe_arrow_fns = l.unsafe_fns.clone();
-        }
-        overloads::note(cx, overloaded.as_ref(), std_facts.as_ref());
-        cx.objects.brands = brands.clone();
-        cx.global_props = global_props.clone();
         cx.recovered = (recovered.iter())
             .map(|&(m, src)| (m, collect::exports::words(src)))
             .collect();
-        cx.promoted_consts = chunks.promoted.clone();
-        cx.asserted_rmw = asserted.rmw.clone();
-        if let Some(c) = &closures {
-            cx.kept_nested = c.kept.clone();
-            cx.set_closure_groups(&c.groups);
-        }
     });
     // The rewrites' diagnostics: the program's, taken by the app's copy, not by std's unit.
     let rewrite_diags = on_cx(|cx| {
-        cx.diags.extend(merge_diags.iter().cloned());
-        if let Some(c) = &closures {
-            cx.diags.extend(c.diags.iter().cloned());
-        }
+        rewritten.note_diags(cx);
     });
+    // The unit with the packages is made over std's finished one where it can be (`units::over`): `over` is where
+    // it goes, and what follows loads std's.
+    let mut over = None;
+    if units::over::wanted() && packages(&order) && units::at::making() && !kept {
+        let alone = units::disk::path(opts, voids, &[], &digests)
+            .filter(|p| p.is_file() || units::over::forced());
+        if let (Some(alone), Some(all)) = (alone, disk.clone()) {
+            order = order.map(|o| o.over_std(modules));
+            over = Some(all);
+            disk = Some(alone);
+        }
+    }
     // std's unit from disk, with the program's facts installed as in a fresh context. Its AST
     // lives as long as the process: the program built from the check keeps references to it.
     let loaded_std = match (&disk, order.take()) {
@@ -294,8 +299,9 @@ fn check_renaming(
                 (None, true) => "std's unit on disk does not load".into(),
                 (None, false) => units::disk::missing(found),
             };
+            let missed = loaded.is_none();
             // A unit whose check read the program's direct writes is not this program's.
-            let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
+            let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, brands));
             match loaded {
                 Some((mut cx, at, bytes)) => {
                     *std_bytes.borrow_mut() = Some(bytes);
@@ -314,6 +320,9 @@ fn check_renaming(
                     // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
                     if opts.std_stubs {
+                        if missed {
+                            units::made::miss(path);
+                        }
                         units::refuse_stubs(&why);
                         return ((None, vec![]), Default::default());
                     }
@@ -329,7 +338,7 @@ fn check_renaming(
     };
     let rounds = timings::Rounds::default();
     // What the first round that asked found out about views (`view_refusal/early.rs`).
-    let found_views = std::cell::Cell::new(None);
+    let found_views = std::cell::RefCell::new(None);
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -370,12 +379,15 @@ fn check_renaming(
             cx.held_borrows = held_borrows;
             // The app's modules after std's unit, with what the rewrites found of them.
             if let Some(o) = &order {
+                if o.has_packages(modules) {
+                    cx.note_package_vars();
+                }
                 o.add_app(&mut cx, modules);
                 let base = o.app_base(&cx);
                 ask_of_program(&mut cx);
-                cx.global_props = global_props.clone();
+                cx.global_props = rewritten.global_props.clone();
                 cx.objects.brands = brands.clone();
-                cx.ns_private = ns_private.clone();
+                cx.ns_private = rewritten.ns_private.clone();
                 cx.global_namespaces = global_ns.clone();
                 overloads::note(&mut cx, overloaded.as_ref(), std_facts.as_ref());
                 cx.recovered = (recovered.iter())
@@ -404,23 +416,21 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
-        cx.views_early = view_refusal::early::Early::after(found_views.get());
+        cx.views_early = view_refusal::early::Early::after(found_views.take());
         #[cfg(test)]
         units::codec::hook::assume_facts(&mut cx);
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
-        found_views.set(cx.views_early.found());
+        found_views.replace(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
-        if let Some(o) = &overloaded {
-            overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
-            overload_adapter::check_identity(&mut cx, &o.adapted);
-        }
+        rewritten.check_overloads(&mut cx);
         std_load::report_added(&mut cx);
+        body::expr::species::in_source_order(&mut cx.diags);
         (cx, entry)
     };
     // A check with error-set variables that reports anything is checked again without them,
     // for its diagnostics (`FnSites::doubted`); not one that refuses script variables it then
     // moves into `main`, which is checked again anyway (`script_locals`).
-    let given = merge_diags.len() + closures.as_ref().map_or(0, |c| c.diags.len());
+    let given = rewritten.diags.len() + closures.as_ref().map_or(0, |c| c.diags.len());
     let doubt = |cx: &ctx::Ctx| {
         let moves = script_locals::moves_more(cx, &cx.modules[cx.root].ast);
         cx.diags.len() > given && !moves && !throws::first_check_only()
@@ -428,11 +438,18 @@ fn check_renaming(
     // The check checked again, kept while that one runs: when that one reports an error this
     // one did not, this one's diagnostics stay the program's (`throws::adds_errors`).
     if opts.units && units::stage2() {
+        // The facts kept in the directory of units say that std's own unit is there too. With only
+        // one `with_packages` there, as a toolchain has std's, every program without those packages
+        // would look for it there and find none.
+        let facts_stay = |with_packages: bool| {
+            let std_alone = || units::disk::path(opts, voids, &[], &digests);
+            !with_packages || std_alone().is_some_and(|p| p.is_file())
+        };
         let std_cx = match loaded_std {
             Some(cx) => {
                 // Loaded by a check of all of std: the facts kept with the unit are missing or
                 // damaged, or the check would have had stubs.
-                if !opts.std_stubs {
+                if !opts.std_stubs && facts_stay(packages(&order)) {
                     let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                     units::std_facts::keep(opts, call_sigs_input, input, methods);
                 }
@@ -443,24 +460,72 @@ fn check_renaming(
                 let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
                 let mut std_cx = match run {
                     Ok((cx, _, _)) => cx,
-                    Err(stopped) => return *stopped,
+                    Err(stopped) => {
+                        // Checked without the program, so no edit of it takes the errors away.
+                        let ((_, diags), _) = &*stopped;
+                        if packages(&order) && diags.iter().any(|d| d.is_error()) {
+                            let why = "one of them has errors".to_string();
+                            units::made::refuse(units::made::Refused::ForThem(why));
+                        }
+                        return *stopped;
+                    }
                 };
+                // Packages whose own check found what the program would have to begin with.
+                if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
+                    let found = units::fit::unknown_to_packages(&std_cx, &assumed.borrow());
+                    if let Some(what) = found {
+                        units::at::refuse_packages(format_args!("one of them {what}"));
+                    }
+                    if units::at::again() {
+                        return ((None, vec![]), Default::default());
+                    }
+                }
                 units::finish_std(&mut std_cx);
-                if let Some(path) = &disk {
-                    if !units::disk::direct_writes_differ(&std_cx, &brands) {
+                let with_packages = packages(&order);
+                if let Some(path) = disk.as_ref().filter(|_| units::made::keeps(with_packages)) {
+                    let differs = units::disk::direct_writes_differ(&std_cx, brands);
+                    if differs && with_packages {
+                        let why = units::over::WRITES.into();
+                        units::made::refuse(units::made::Refused::ForTheProgram(why));
+                    }
+                    if !differs {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
-                        let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
-                        units::std_facts::keep(opts, call_sigs_input, input, methods);
+                        // Not without the unit (a full disk), which checks would look for then.
+                        if path.is_file() && facts_stay(with_packages) {
+                            let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
+                            units::std_facts::keep(opts, call_sigs_input, input, methods);
+                        }
                     }
                 }
                 std_cx
             }
         };
+        if let Some(to) = &over {
+            units::over::begin(&std_cx);
+            *std_snap.borrow_mut() = Some(std_cx);
+            stage.set(units::Stage::App);
+            let ended = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
+            // What a check of both together says of packages counts, also of their errors: this one may
+            // know less.
+            let made = match ended {
+                Ok((cx, _, _)) => units::over::finish(cx, &assumed.borrow(), brands, to),
+                Err(_) => Err("they have errors".into()),
+            };
+            if let Err(why) = made {
+                units::over::refuse(&why);
+            }
+            return ((None, vec![]), Default::default());
+        }
+        // The program itself is nobody's to check now, nor its generators to run.
+        if units::made::makes_only_packages() {
+            return ((None, vec![]), Default::default());
+        }
         *std_snap.borrow_mut() = Some(std_cx);
         stage.set(units::Stage::App);
     }
+    units::take_late_errors();
     let (cx, entry, generated) = match rounds::run(
         &new_cx,
         &doubt,
@@ -469,46 +534,30 @@ fn check_renaming(
         generator.as_ref(),
     ) {
         Ok(done) => done,
-        Err(stopped) => return *stopped,
+        Err(stopped) => {
+            if opts.units {
+                let ((out, diags), _) = &*stopped;
+                units::note_late_errors(out.as_ref(), diags);
+            }
+            return *stopped;
+        }
     };
+    if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
+        if let Some(what) = units::fit::unknown_to_packages(&cx, &assumed.borrow()) {
+            units::at::check_again(format_args!("it {what}"));
+            return ((None, vec![]), Default::default());
+        }
+    }
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
-    let (program, diags) = program::build_checked(cx, entry, generated);
+    let (program, diags) = program::build_checked(cx, entry, generated, opts.ends);
+    if opts.ends {
+        std::mem::forget((std_bytes.take(), std_snap.take()));
+    }
     if let Some(kept) = kept {
-        let vec = |v: Option<Vec<SourceModule>>| -> kept::Stage {
-            (v.as_ref().map(|m| m.as_ptr()), Box::new(v))
-        };
-        let stages = vec![
-            vec(chunks.modules),
-            vec(asserted.modules),
-            vec(destructured),
-            vec(flat),
-            vec(merged),
-            vec(callable),
-            (
-                lifted.as_ref().map(|l| l.modules.as_ptr()),
-                Box::new(lifted),
-            ),
-            (
-                overloaded.as_ref().map(|o| o.modules.as_ptr()),
-                Box::new(overloaded),
-            ),
-            vec(rewritten),
-            vec(globals),
-            vec(accessors),
-            vec(branded),
-            vec(inits),
-            (
-                copied.as_ref().map(|c| c.modules.as_ptr()),
-                Box::new(copied),
-            ),
-            (
-                closures.as_ref().map(|c| c.modules.as_ptr()),
-                Box::new(closures),
-            ),
-        ];
+        let stages = rewritten.into_stages();
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
         let made = generator.map_or(vec![], generated::Generator::into_modules);

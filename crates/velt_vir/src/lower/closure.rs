@@ -29,9 +29,12 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 pub(super) const ENV_HEADER: u32 = 3;
 
 mod captures;
+mod fn_root;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
+pub(super) mod living;
+mod made_method;
 mod rest_unwrap;
 pub(super) mod way_back;
 
@@ -53,7 +56,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => match self.lent_adapter(a) {
+            _ => match self.lent_adapter(a).or_else(|| self.lent_cast(a)) {
                 Some(v) => v,
                 None => self.expr(a),
             },
@@ -150,7 +153,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = self.cx.func(Work::Fn(def, targs.clone()));
+        // By the form its type says, as where the closure is made (`closure_value`).
+        let adapter = self.closure_adapter(def, ty);
+        #[cfg(test)]
+        let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
+        let code = match adapter {
+            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
+            None => Work::Fn(def, targs.clone()),
+        };
+        let code = cfunc(self.cx.func(code));
+        self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
             // An async member holds its captures, not its env: a new env from them (each
@@ -162,7 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let c = cfunc(self.cx.func(Work::EnvClone(def, targs)));
             self.fill_env_from(def, p.clone(), (d, c), true, true);
             let t = self.temp(Ty::Agg(ca));
-            self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![cfunc(code), p]));
+            self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![code, p]));
             let ty = self.sub(ty);
             self.own_temp(t, ty);
             return Operand::Copy(Place::local(t));
@@ -170,7 +182,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let t = self.temp(Ty::Agg(ca));
         self.assign(
             Place::local(t),
-            Rvalue::Aggregate(ca, vec![cfunc(code), Operand::Copy(Place::local(env))]),
+            Rvalue::Aggregate(ca, vec![code, Operand::Copy(Place::local(env))]),
         );
         let ty = self.sub(ty);
         let v = self.share_value(Operand::Copy(Place::local(t)), ty);
@@ -190,6 +202,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let TyKind::FnPtr { throws, .. } = self.cx.kind(fty) else {
             return None;
         };
+        if self.cx.only_called(def) {
+            return None;
+        }
         let says = self.cx.error_ty(Some(throws));
         let f = self.cx.fn_def(def);
         if f.is_async || f.is_generator {
@@ -289,9 +304,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
+            self.note_closure_code(def, &code, ty);
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
-            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
+            // One made once is told from others by its code, as a declared function is.
+            let identity = self.cx.fn_identity() && !self.cx.is_once_made(def);
+            if identity || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
+            }
+            match in_frame {
+                true => self.note_living_here(def),
+                false => self.note_made_uncounted(def),
             }
             return self.rvalue_temp(
                 Ty::Agg(ca),
@@ -328,6 +350,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 )
             }
         };
+        self.note_closure_code(def, &code, ty);
         let ea = self.cx.env_agg(def, &targs);
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept
@@ -454,6 +477,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.assign(proj(&base, Proj::Field(2)), Rvalue::Use(transfer));
         self.fill_wrapper_header(def, &base);
+        match heap {
+            true => self.note_env_made(def),
+            false => self.note_living_here(def),
+        }
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
@@ -621,16 +648,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.release_cell_ptr(p, ty);
             }
             lw.drop_weak_captures(&base, def);
+            lw.note_env_ended(def);
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
         let weak = lw.cx.boxing.weak_envs.get();
+        lw.answer_last(def, targs, env);
         lw.release_as(Operand::Copy(Place::local(env)), weak, |lw| match glue {
             Some(glue) => lw.bracket_object(Operand::Copy(Place::local(env)), glue, drop),
             None => drop(lw),
         });
         lw.terminate(Terminator::Return(super::unit()));
         let sym = format!(
-            "_Genv_drop_{}",
+            "{}_{}",
+            lw.cx.env_drop_prefix(def),
             lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
         );
         lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
@@ -683,6 +713,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
         let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
+        lw.note_env_made(def);
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
         }

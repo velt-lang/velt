@@ -105,7 +105,7 @@ impl FnLower<'_, '_> {
                 );
                 let at = Place {
                     local: ptr,
-                    proj: vec![Proj::Deref(Ty::I32)],
+                    proj: [Proj::Deref(Ty::I32)].into(),
                 };
                 let v = self.rvalue_temp(Ty::I32, Rvalue::Use(Operand::Copy(at)));
                 self.rvalue_temp(Ty::U32, Rvalue::Cast(v, Ty::U32))

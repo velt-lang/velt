@@ -155,6 +155,17 @@ fn edited_initializers_give_what_a_fresh_run_gives_in_another_order() {
 /// the constant in it, isn't the other, and what an initializer made with it is made again.
 #[test]
 fn an_edited_function_is_not_one_of_the_same_name_elsewhere() {
+    two_of_a_name(&[]);
+}
+
+/// The program runs on while a version's functions are put in place one after the other: an initializer
+/// that calls one runs only once the last is there. With the pause between them many ticks fall there.
+#[test]
+fn an_initializer_waits_for_the_functions_it_calls() {
+    two_of_a_name(&[("VELT_DEV_SWAP_PAUSE", "40")]);
+}
+
+fn two_of_a_name(env: &[(&str, &str)]) {
     let values = |n: usize| {
         format!(
             "import {{ K as O }} from \"./lib/b\";
@@ -188,7 +199,7 @@ function main() {
     write("values.velt", &values(5));
     write("lib/b.velt", &b(1));
     write("main.velt", main);
-    let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+    let dev = Dev::start_with_env(dir.path(), &["-v"], env);
     let start = dev.mark();
     dev.wait_stdout(start, "shows 10 started").expect("starts");
     for n in [8, 9, 11] {

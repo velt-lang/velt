@@ -19,6 +19,12 @@ pub trait PackageResolver {
     /// Root directory of dependency `name`, or an error message (`not a dependency`).
     fn dependency_root(&self, importer: &Path, name: &str) -> Result<PathBuf, String>;
 
+    /// The error for the import `spec` of `importer`, which no package provides.
+    fn not_provided(&self, importer: &Path, spec: &str) -> String {
+        let _ = importer;
+        vpm::graph::not_provided(spec)
+    }
+
     /// The dependency of the package containing `importer` that the import `spec` is of: the one
     /// with the longest name that is `spec` or its first segments.
     fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
@@ -31,6 +37,26 @@ pub trait PackageResolver {
     /// ([`vpm::PackageGraph::clash`]).
     fn clash(&self, importer: &Path, name: &str) -> Option<vpm::graph::Clash> {
         let _ = (importer, name);
+        None
+    }
+
+    /// The dev dependency of `importer`'s package that the import `spec` is of, if it is of one
+    /// ([`vpm::PackageGraph::dev_dependency`]).
+    fn dev_dependency(&self, importer: &Path, spec: &str) -> Option<String> {
+        let _ = (importer, spec);
+        None
+    }
+
+    /// Whether `file` is one its package gives to others, or its program
+    /// ([`vpm::PackageGraph::is_exported`]).
+    fn is_exported(&self, file: &Path) -> bool {
+        let _ = file;
+        false
+    }
+
+    /// The root directory of the package `file` is in.
+    fn package_root(&self, file: &Path) -> Option<PathBuf> {
+        let _ = file;
         None
     }
 
@@ -55,9 +81,17 @@ pub trait PackageResolver {
         None
     }
 
-    /// The build's `define` constants (name → literal source), from the root package.
+    /// The `define` constants of the program's own modules (name → literal source), from the
+    /// root package.
     fn defines(&self) -> std::collections::BTreeMap<String, String> {
         Default::default()
+    }
+
+    /// The `define` constants the module `importer` is read with: those of the package
+    /// containing it, with the root package's laid over them.
+    fn defines_of(&self, importer: &Path) -> std::collections::BTreeMap<String, String> {
+        let _ = importer;
+        self.defines()
     }
 
     /// The directory of npm package `name` that a git dependency of the package containing
@@ -78,12 +112,28 @@ impl PackageResolver for vpm::PackageGraph {
         vpm::PackageGraph::dependency_root(self, importer, name)
     }
 
+    fn not_provided(&self, importer: &Path, spec: &str) -> String {
+        self.not_provided_to(importer, spec)
+    }
+
     fn declared(&self, importer: &Path, spec: &str) -> Option<String> {
         vpm::PackageGraph::declared(self, importer, spec)
     }
 
     fn clash(&self, importer: &Path, name: &str) -> Option<vpm::graph::Clash> {
         vpm::PackageGraph::clash(self, importer, name)
+    }
+
+    fn dev_dependency(&self, importer: &Path, spec: &str) -> Option<String> {
+        vpm::PackageGraph::dev_dependency(self, importer, spec)
+    }
+
+    fn is_exported(&self, file: &Path) -> bool {
+        vpm::PackageGraph::is_exported(self, file)
+    }
+
+    fn package_root(&self, file: &Path) -> Option<PathBuf> {
+        Some(self.enclosing_package(file)?.root.clone())
     }
 
     fn path_alias(&self, importer: &Path, spec: &str) -> Option<PathBuf> {
@@ -105,6 +155,15 @@ impl PackageResolver for vpm::PackageGraph {
 
     fn defines(&self) -> std::collections::BTreeMap<String, String> {
         vpm::PackageGraph::defines(self)
+    }
+
+    fn defines_of(&self, importer: &Path) -> std::collections::BTreeMap<String, String> {
+        // The program decides where both name one; a package gets no name from another
+        // dependency, and the program none from any.
+        let own = self.enclosing_package(importer).map(|p| p.define.clone());
+        let mut all = own.unwrap_or_default();
+        all.extend(vpm::PackageGraph::defines(self));
+        all
     }
 
     fn npm_package(&self, importer: &Path, name: &str) -> Option<PathBuf> {
@@ -258,7 +317,18 @@ pub(crate) fn target(
             let root = packages.and_then(|p| p.dependency_root(importer, &name).ok());
             let Some(root) = root else {
                 let spec = sub.map_or(name.clone(), |s| format!("{name}/{s}"));
-                return Err((vpm::graph::not_provided(&spec), vec![]));
+                // Its new name is a dependency already: only the import is left to change.
+                let declared =
+                    |new| packages.is_some_and(|p| p.dependency_root(importer, new).is_ok());
+                let message = match (vpm::manifest::renamed_import(&spec), packages) {
+                    (Some(now), _) if declared(now.new) => {
+                        let (new, import) = (now.new, now.import);
+                        format!("`{name}` is the package `{new}` now: import `{import}`")
+                    }
+                    (_, Some(p)) => p.not_provided(importer, &spec),
+                    (_, None) => vpm::graph::not_provided(&spec),
+                };
+                return Err((message, vec![]));
             };
             let src = root.join(vpm::manifest::SRC_DIR);
             let (candidates, canonical) = match &sub {

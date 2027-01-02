@@ -1,0 +1,39 @@
+// A row of a cast list that isn't of its type is refused with an error that a `try` around any call takes,
+// also of a function value, a method, a getter, an async function, a generator and std's callbacks (#8084).
+type Row = { id: number };
+const bad = '[{"id":"no"}]';
+function t(name: string, f: () => unknown): void {
+  try { console.log(name, f()); } catch (e) { console.log(name, "refused", (e as Error).message); }
+}
+const rows = (): Row[] => JSON.parse(bad) as any as Row[];
+interface First { first(): number; }
+class C implements First {
+  rows: Row[] = rows();
+  first(): number { return this.rows[0]!.id; }
+  get id(): number { return this.rows[0]!.id; }
+  static of(r: Row[]): number { return r[0]!.id; }
+}
+t("arrow", () => rows()[0]!.id);
+t("method", () => new C().first());
+t("getter", () => new C().id);
+t("static", () => C.of(rows()));
+const f: First = new C();
+t("interface", () => f.first());
+t("map", () => rows().map((r) => r.id).length);
+t("sort", () => [...rows(), ...rows()].sort((a, b) => a.id - b.id).length);
+t("reduce", () => rows().reduce((n, r) => n + r.id, 0));
+t("find", () => rows().find((r) => r.id === 1));
+t("for of", () => { let n = 0; for (const r of rows()) n += r.id; return n; });
+t("destructuring", () => { const { id } = rows()[0]!; return id; });
+t("record", () => (JSON.parse('{"a":[{"id":"no"}]}') as any as Record<string, Row[]>)["a"]![0]!.id);
+t("object", () => (JSON.parse('{"id":"no"}') as any as Row).id);
+t("nested", () => (JSON.parse('{"in":{"id":"no"}}') as any as { in: Row }).in.id);
+async function later(): Promise<number> { await Promise.resolve(); return rows()[0]!.id; }
+try { console.log(await later()); } catch (e) { console.log("async refused", (e as Error).message); }
+later().catch((e) => console.log("catch refused", (e as Error).message));
+await Promise.resolve();
+function* gen(): Generator<number> { yield rows()[0]!.id; }
+t("generator", () => [...gen()].length);
+const held: Record<string, () => number> = { x: () => rows()[0]!.id };
+t("held in a record", () => held["x"]!());
+console.log("end");

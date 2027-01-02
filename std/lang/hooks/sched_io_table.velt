@@ -346,8 +346,9 @@ export function closing(s: usize): void {
   }
 }
 
+/** Takes source `s` out of its reactor, whether the OS would at the close or not. */
 @noInline
-function deregister(s: usize): void {
+export function deregister(s: usize): void {
   r.del(m.ld(m.ld(s + io.S_IOB) + io.IO_REACTOR), m.ld(s + io.S_FD) as i32);
 }
 

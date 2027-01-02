@@ -1,0 +1,2 @@
+panic: RangeError: f32x4.load: range is out of bounds at
+simd_array_view_range_panics.velt:13:18

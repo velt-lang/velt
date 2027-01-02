@@ -11,7 +11,7 @@ import {
   rename as renameAt,
   renameSync as renameAtSync,
 } from "#fs-rt";
-import { checkPathArg } from "velt/fs/path_arg";
+import { checkPathArg, holdsNul } from "velt/fs/path_arg";
 import { copyMode } from "velt/fs/copy_mode";
 
 /** The options of `remove`. */
@@ -45,7 +45,7 @@ export async function copyFile(from: string, to: string, mode: number = 0): Prom
 
 /** Never throws: any failure to reach `path` reads as `false`. */
 export async function exists(path: string): Promise<bool> {
-  if (path.includes("\0")) {
+  if (holdsNul(path)) {
     return false;
   }
   return await existsAt(path);
@@ -72,7 +72,7 @@ export function copyFileSync(from: string, to: string, mode: number = 0) {
 
 /** `exists`, blocking the calling thread. */
 export function existsSync(path: string): bool {
-  if (path.includes("\0")) {
+  if (holdsNul(path)) {
     return false;
   }
   return existsAtSync(path);

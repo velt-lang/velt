@@ -221,17 +221,19 @@ export function fcntlLock(
  * `fstat(fd)` with the fields at these byte offsets of `struct stat`: the fields, or `null` with
  * the error for `lastError()`. `mode16`: `st_mode` is a 16-bit `mode_t` and `st_dev` a 32-bit
  * `dev_t` (macOS's); `ino32`: `st_ino` is a 32-bit inode at 4 (macOS x86-64's legacy
- * `struct stat`), else a 64-bit one at 8. `st_dev` is at 0 on every target.
+ * `struct stat`), else a 64-bit one at 8. `st_dev` is at 0 on every target, and `st_gid` right after
+ * `st_uid`, both 32 bits.
  */
 export function fstatAt(
   fd: i32,
   mode: usize,
   mode16: bool,
+  uid: usize,
   size: usize,
   mtime: usize,
   ino32: bool,
 ): Stat | null {
-  return statWith(fd, null, false, mode, mode16, size, mtime, ino32);
+  return statWith(fd, null, false, mode, mode16, uid, size, mtime, ino32);
 }
 
 /**
@@ -243,12 +245,13 @@ export function statAt(
   follow: bool,
   mode: usize,
   mode16: bool,
+  uid: usize,
   size: usize,
   mtime: usize,
   ino32: bool,
 ): Stat | null {
   checkPath(follow ? "stat" : "lstat", path);
-  return statWith(-1, path, follow, mode, mode16, size, mtime, ino32);
+  return statWith(-1, path, follow, mode, mode16, uid, size, mtime, ino32);
 }
 
 /** `fstat(fd)`, or with a `path` (checked by the caller) `stat` or `lstat` of it. */
@@ -258,11 +261,14 @@ function statWith(
   follow: bool,
   mode: usize,
   mode16: bool,
+  uid: usize,
   size: usize,
   mtime: usize,
   ino32: bool,
 ): Stat | null {
-  if (mode + 4 > STAT_SIZE || size + 8 > STAT_SIZE || mtime + 16 > STAT_SIZE) {
+  if (
+    mode + 4 > STAT_SIZE || uid + 8 > STAT_SIZE || size + 8 > STAT_SIZE || mtime + 16 > STAT_SIZE
+  ) {
     panic("fstat: a field's offset is past the end of struct stat");
   }
   // SAFETY: malloc's result is checked before use and freed once below.
@@ -292,6 +298,8 @@ function statWith(
         st_dev: mode16 ? addressLoad<i32>(at) as u64 : addressLoad<u64>(at),
         st_ino: ino32 ? addressLoad<u32>(at + 4) as u64 : addressLoad<u64>(at + 8),
         st_mode: mode16 ? addressLoad<u16>(at + mode) as u32 : addressLoad<u32>(at + mode),
+        st_uid: addressLoad<u32>(at + uid),
+        st_gid: addressLoad<u32>(at + uid + 4),
         st_size: addressLoad<i64>(at + size),
         st_mtime: addressLoad<i64>(at + mtime),
         st_mtime_nsec: addressLoad<i64>(at + mtime + 8),

@@ -158,7 +158,7 @@ pub(crate) fn merge(cx: &mut Ctx) {
         field_tys: &field_tys,
         ty: &cx.ty,
     };
-    for def in cx.defs.iter_mut().flatten() {
+    for def in cx.defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => visit::block(&mut f.body.block, &mut r),
             Def::Global(g) => visit::expr(&mut g.init, &mut r),
@@ -270,7 +270,7 @@ impl VisitMut for Renumber<'_> {
                     .collect();
                 if r.retarget {
                     *def = r.layout;
-                    type_args.clear();
+                    *type_args = Default::default();
                 }
             }
             _ => {}
@@ -383,6 +383,11 @@ fn report_look(cx: &mut Ctx, t: TyId, span: velt_common::Span, how: &Seen, field
         ))
         .with_note(format!("look at the value as `{ext}` (`v as {ext}`)")),
     );
+}
+
+/// Is object type `d` laid out with others that add fields to it? What its literals leave out is asked then.
+pub(crate) fn shares_layout(cx: &Ctx, d: DefId) -> bool {
+    used_family(cx, d).is_some()
 }
 
 /// The base layout of the family in use that object type `d` is of.

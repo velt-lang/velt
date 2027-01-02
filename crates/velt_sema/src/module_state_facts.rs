@@ -7,12 +7,14 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::any_uses::{note_any_uses, AnyUses, GivenFns};
+use super::any_uses::{note_any_uses, AnyUses, GivenFns, SeenAs};
+use super::finer::Finer;
 use super::locked_props;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
-use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as E, PassMode, TyId, TyKind, UseMode};
 use crate::ownership::locked::hidden::Hidden;
+use crate::units::Stage;
 
 /// What one body does with module state: its own first use, and the code it may run (calls,
 /// closures it makes, functions it takes as values, the methods a dynamic call may pick, the
@@ -26,6 +28,11 @@ pub(super) struct Facts {
     pub(super) values: bool,     // it calls a function value whose body is not known (same)
     pub(super) edges: Vec<DefId>,
     pub(super) tys: FxHashSet<TyId>,
+    /// Those of them whose value may end here, which runs its dispose: a local's, a result's, one
+    /// moved or replaced, and those a closure made here captured, which end with it. Not one only read
+    /// where it is: whoever holds it does after this body too (a captured variable, a borrowed param
+    /// and their parts).
+    pub(super) ends: FxHashSet<TyId>,
     /// The types of the values it gives to an intrinsic, the standard library or a call through
     /// a slot, which may list, print or read what they hold (locked_props.rs `Views`).
     pub(super) given: FxHashSet<TyId>,
@@ -33,84 +40,157 @@ pub(super) struct Facts {
     pub(super) resumes: bool,
     /// It may reach a function's properties by itself (locked_props.rs).
     pub(super) props: bool,
-    /// The interface slots it calls through (`(iface, slot)`): their implementations are its
-    /// edges only when module state is checked; the walk for properties goes through the slot
-    /// once instead (locked_props.rs), so many calls of many implementations stay linear.
+    /// The interface slots it calls through: their implementations are its edges only when module state
+    /// is checked; the walk for properties goes through each slot once (locked_props.rs).
     pub(super) slots: Vec<(DefId, u32)>,
     /// Its edges as written, in the order written, until [`expand`] makes them `edges`.
-    written: Vec<Edge>,
+    pub(super) written: Vec<Edge>,
 }
 
 /// An edge of a body as written: a definition it runs, or the methods a call through a slot may
 /// run.
 #[derive(Clone, Copy)]
-enum Edge {
+pub(super) enum Edge {
     Def(DefId),
     /// A virtual call through slot `.1` of class `.0`.
     Virtual(DefId, u32),
-    /// A call through slot `.1` of interface `.0`: its implementations are edges only when
-    /// module state is checked ([`Facts::slots`]).
+    /// A call through slot `.1` of interface `.0` ([`Facts::slots`]).
     Iface(DefId, u32),
 }
 
 /// A finished unit's facts (`units::Summaries`): its bodies' and initializers' facts with their
-/// edges as written, and the callbacks of its `with` calls, those of bodies and those of
-/// initializers.
+/// edges as written, by definition, each decoded when a check reads it (a program has a small
+/// part of std), the callbacks of its `with` calls, those of bodies and those of
+/// initializers. And of its packages, what the program's check asks again: their `with` calls (what
+/// one runs may be the program's: `String(x)` of an object whose `toString` uses module state), what
+/// their bodies do with an `any`, and the functions they store in fields.
 #[derive(Clone, Default)]
 pub(crate) struct StateFacts {
-    facts: FxHashMap<DefId, Facts>,
+    facts: DefTable<Option<Facts>>,
     fn_callbacks: Vec<DefId>,
     init_callbacks: Vec<DefId>,
+    withs: Vec<With>,
+    uses: Vec<(DefId, AnyUses)>,
+    given: GivenFns,
+}
+
+/// A `with` call outside the standard library: the callback, where, the method.
+pub(super) type With = (hir::Expr, velt_common::Span, Method);
+
+/// The method that takes a lock.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Method {
+    With,
+    Read,
+    Write,
+}
+
+impl std::fmt::Display for Method {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Method::With => "with",
+            Method::Read => "read",
+            Method::Write => "write",
+        })
+    }
+}
+
+impl StateFacts {
+    /// Those of the definitions the program has of the unit (`lazy_std::walked`), told before.
+    fn of_program<'a>(cx: &'a Ctx) -> impl Iterator<Item = (DefId, Facts)> + 'a {
+        let all = &cx.unit_sums.state_facts.facts;
+        (crate::body::lazy_std::walked(cx, all.len()).into_iter())
+            .filter_map(|i| Some((DefId(i as u32), all.get(i)?.clone()?)))
+    }
+
+    /// The callbacks of the program's part of the unit: those of bodies, those of initializers.
+    fn callbacks(cx: &Ctx) -> (Vec<DefId>, Vec<DefId>) {
+        let has = |of: &[DefId]| {
+            (of.iter().copied())
+                .filter(|&d| crate::body::lazy_std::walks(cx, d))
+                .collect()
+        };
+        let all = &cx.unit_sums.state_facts;
+        (has(&all.fn_callbacks), has(&all.init_callbacks))
+    }
 }
 
 /// The facts of every body and initializer, with the edges resolved.
 pub(super) struct Scanned {
     pub(super) facts: FxHashMap<DefId, Facts>,
     /// The `with` calls outside the standard library: callback, where, the method.
-    pub(super) withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
+    pub(super) withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` (locked_props.rs).
     pub(super) callbacks: Vec<DefId>,
     pub(super) proxies: locked_props::Proxies,
+    pub(super) seen_as: SeenAs,
 }
 
+type Found = (Scanned, locked_props::Dispatch);
+
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
-/// read here. std's stage keeps its facts for the app's.
-pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
-    use crate::units::Stage;
+/// read here. std's stage keeps its facts for the app's. `None` when there is nothing to check: no
+/// callback and no function C calls.
+pub(super) fn scan(cx: &mut Ctx) -> Option<Found> {
+    scan_of(cx, false, None)
+}
+
+/// [`scan`] of a check that asks for the facts themselves.
+pub(super) fn scan_all(cx: &mut Ctx) -> Scanned {
+    (scan_of(cx, true, None).expect("ICE: facts asked for were left out")).0
+}
+
+/// [`scan`]; `every`: also when there is nothing to check; `finer`: by what it knows too.
+pub(super) fn scan_of(cx: &mut Ctx, every: bool, finer: Option<&Finer>) -> Option<Found> {
     let app = cx.units_stage == Stage::App;
-    let StateFacts {
-        mut facts,
-        fn_callbacks: mut callbacks,
-        mut init_callbacks,
-    } = match app {
-        true => cx.unit_sums.state_facts.get().clone(),
-        false => StateFacts::default(),
+    let mut facts: FxHashMap<DefId, Facts> = FxHashMap::default();
+    let (mut callbacks, mut init_callbacks) = match app {
+        true => StateFacts::callbacks(cx),
+        false => Default::default(),
+    };
+    let (mut withs, mut of_packages, mut given) = match app {
+        true => {
+            let kept = &cx.unit_sums.state_facts;
+            (kept.withs.clone(), kept.uses.clone(), kept.given.clone())
+        }
+        false => Default::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
-    let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
+    super::count_work(fns.len());
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
     // What the program's bodies do with an `any`, and what one may run of an object.
     let mut uses: Vec<(DefId, AnyUses)> = vec![];
-    let mut given = GivenFns::default();
+    for (d, mut u) in of_packages.drain(..) {
+        u.name_again(cx, &hidden);
+        uses.push((d, u));
+    }
+    let of_std = cx.makes_unit();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
-        let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let mut v = FactsOf::new(cx, std, &hidden);
         if !std {
             v.facts.tys.extend(f.body.locals.iter().map(|l| l.ty));
+            let held = held_outside(&f);
+            let own = (f.body.locals.iter().enumerate())
+                .filter(|(i, _)| !held.contains(&hir::LocalId(*i as u32)));
+            v.facts.ends.extend(own.map(|(_, l)| l.ty));
         }
-        crate::visit::block(&mut f.body.block, &mut v);
+        crate::visit_ref::block(&f.body.block, &mut v);
         if !std {
+            if of_std {
+                of_packages.push((d, v.uses.clone()));
+            }
             uses.push((d, v.uses));
             given.add(v.given);
         }
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
         proxies.add(v.proxies);
-        cx.defs[d.0 as usize] = Some(hir::Def::Fn(f));
+        cx.defs.give(d, f);
         if !std {
             withs.extend(ws);
         }
@@ -146,11 +226,15 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         let std = cx.modules.get(module).is_some_and(|m| m.is_std);
         let mut v = FactsOf::new(cx, std, &hidden);
-        for mut x in inits {
-            crate::visit::expr(&mut x, &mut v);
+        for x in &inits {
+            crate::visit_ref::expr(x, &mut v);
         }
         if !std {
-            uses.push((DefId(i as u32), v.uses));
+            let d = DefId(i as u32);
+            if of_std {
+                of_packages.push((d, v.uses.clone()));
+            }
+            uses.push((d, v.uses));
             given.add(v.given);
         }
         let (fd, ws) = (v.facts, v.withs);
@@ -161,25 +245,42 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         facts.insert(DefId(i as u32), fd);
     }
-    note_any_uses(cx, &hidden, (uses, given), &mut facts);
-    if cx.units_stage == Stage::Std {
-        cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
-            facts: facts.clone(),
+    let nothing = withs.is_empty() && callbacks.is_empty() && init_callbacks.is_empty();
+    debug_assert!(nothing || cx.locks_held || app, "ICE: a lock held unsaid");
+    if nothing && !every && !super::c_calls(cx) && !of_std {
+        return None;
+    }
+    if app {
+        // The unit's: one of its functions checked again for the program has its facts already.
+        StateFacts::of_program(cx).for_each(|(d, f)| _ = facts.entry(d).or_insert(f));
+    }
+    // Before what an `any` may run is noted: the program's check notes it again, by its own classes.
+    if of_std {
+        let by_def = (0..cx.info.len()).map(|i| facts.get(&DefId(i as u32)).cloned());
+        cx.unit_sums.state_facts = StateFacts {
+            facts: by_def.collect::<Vec<_>>().into(),
             fn_callbacks: callbacks.clone(),
             init_callbacks: init_callbacks.clone(),
-        });
+            withs: withs.clone(),
+            uses: of_packages,
+            given: given.clone(),
+        };
     }
+    let seen_as = note_any_uses(cx, (&hidden, finer), (uses, given), &mut facts);
     callbacks.extend(init_callbacks);
     let state = super::has_state(cx);
+    let dispatch = locked_props::Dispatch::new(cx);
     for f in facts.values_mut() {
-        expand(cx, dispatch, state, f);
+        expand(cx, &dispatch, state, f);
     }
-    Scanned {
+    let scanned = Scanned {
         facts,
         withs,
         callbacks,
         proxies,
-    }
+        seen_as,
+    };
+    Some((scanned, dispatch))
 }
 
 /// Make `f`'s written edges its edges, with the methods each call through a slot may run (an
@@ -197,6 +298,77 @@ fn expand(cx: &Ctx, dispatch: &locked_props::Dispatch, state: bool, f: &mut Fact
     }
 }
 
+/// The variables of `f` whose value whoever calls or made it holds until it returns: what it captured,
+/// and the parameters it borrows.
+fn held_outside(f: &hir::FnDef) -> FxHashSet<hir::LocalId> {
+    let borrowed = f.params[f.captures.len()..].iter();
+    (f.captures.iter().map(|c| c.inner))
+        .chain(
+            borrowed
+                .filter(|p| p.mode != PassMode::Owned)
+                .map(|p| p.local),
+        )
+        .collect()
+}
+
+/// May code that is only lent a value of type `t` end something the value holds: is one of std's
+/// classes in it, `Map` and `Set` aside, or something whose class isn't known?
+fn changes_behind_a_borrow(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    if !seen.insert(t) {
+        return false;
+    }
+    if cx.dynamic(t).is_some() {
+        return true;
+    }
+    let mut any_of = |ts: &[TyId]| ts.iter().any(|&t| changes_behind_a_borrow(cx, t, seen));
+    match cx.ty.kind(t) {
+        TyKind::Dyn(..) | TyKind::Param(_) => true,
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => any_of(&[*x]),
+        TyKind::Map(k, v) | TyKind::Promise(k, v) | TyKind::Result(k, v) => any_of(&[*k, *v]),
+        TyKind::Tuple(xs) => any_of(xs),
+        TyKind::Adt(d, args) => {
+            let held = match &cx.info[d.0 as usize] {
+                DefInfo::Adt(a) if cx.modules[a.module].is_std => {
+                    !["Map", "Set"].iter().any(|n| cx.prelude_adt(n) == Some(*d))
+                }
+                DefInfo::Adt(a) => a.fields.iter().any(|f| any_of(&[f.ty])),
+                DefInfo::Enum(e) => {
+                    let of = e.variants.iter().flat_map(|v| &v.payload);
+                    of.copied().any(|t| any_of(&[t]))
+                }
+                _ => true,
+            };
+            held || any_of(args)
+        }
+        _ => false,
+    }
+}
+
+/// Is a value of type `t` a number, a text or the like?
+fn holds_nothing(cx: &Ctx, t: TyId) -> bool {
+    use TyKind::{Bool, Float, Int, Literal, Str, Symbol, Unit};
+    matches!(
+        cx.ty.kind(t),
+        Int(_) | Float(_) | Bool | Str | Unit | Literal(_) | Symbol
+    )
+}
+
+/// Is `e` a place that is read where it is, whose value stays there? (A copy of anything but a number
+/// or the like is another reference, which ends here.)
+fn only_read(cx: &Ctx, e: &hir::Expr) -> bool {
+    match &e.kind {
+        E::Local(_, m)
+        | E::Field { mode: m, .. }
+        | E::Index { mode: m, .. }
+        | E::UnwrapSome(_, m)
+        | E::UnwrapVariant { mode: m, .. } => {
+            *m == UseMode::Borrow || *m == UseMode::Copy && holds_nothing(cx, e.ty)
+        }
+        E::Downcast(x) | E::Upcast(x) => only_read(cx, x),
+        _ => false,
+    }
+}
+
 /// Is `e` a closure or a named function written in place (an optional parameter's `Some`, or
 /// either branch of a conditional): a function value whose body the visit sees?
 fn written_fn(e: &hir::Expr) -> bool {
@@ -210,24 +382,24 @@ fn written_fn(e: &hir::Expr) -> bool {
 }
 
 /// Collects a body's [`Facts`] and the callbacks of its `with` calls.
-struct FactsOf<'a, 'm> {
+pub(super) struct FactsOf<'a, 'm> {
     cx: &'a Ctx<'m>,
     std: bool,
     hidden: &'a Hidden,
     /// What it does with an `any`.
-    uses: AnyUses,
+    pub(super) uses: AnyUses,
     /// The functions it stores in fields.
-    given: GivenFns,
-    facts: Facts,
-    withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
+    pub(super) given: GivenFns,
+    pub(super) facts: Facts,
+    pub(super) withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
     /// function, also the standard library's (locked_props.rs).
-    callbacks: Vec<DefId>,
-    proxies: locked_props::Proxies,
+    pub(super) callbacks: Vec<DefId>,
+    pub(super) proxies: locked_props::Proxies,
 }
 
 impl<'a, 'm> FactsOf<'a, 'm> {
-    fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
         FactsOf {
             cx,
             std,
@@ -241,6 +413,7 @@ impl<'a, 'm> FactsOf<'a, 'm> {
                 values: false,
                 edges: vec![],
                 tys: FxHashSet::default(),
+                ends: FxHashSet::default(),
                 given: FxHashSet::default(),
                 resumes: false,
                 props: false,
@@ -321,6 +494,30 @@ impl<'a, 'm> FactsOf<'a, 'm> {
         self.cx.modules.get(module).is_none_or(|m| m.is_std)
     }
 
+    /// Is the body `callee` runs one of the program's, which this check reads?
+    fn is_read(&self, callee: &hir::Callee) -> bool {
+        matches!(callee, hir::Callee::Def(d, _) if !self.is_std_def(*d))
+    }
+
+    /// Notes what may end in a call of code that isn't read here, though it only borrows `args`: what an
+    /// object of std's holds, which may change itself behind a borrow (`ConcurrentMap.delete`), and what
+    /// one of a class not known here does. An array, a `Map` or a `Set` takes what changes it as such.
+    fn unread(&mut self, args: &[hir::Expr]) {
+        for t in args.iter().map(|a| a.ty) {
+            if self.facts.ends.contains(&t) {
+                continue;
+            }
+            let mut known = self.hidden.changes_lent.borrow_mut();
+            // By the type asked about alone: of those met on the way, one that leads back to another isn't
+            // settled.
+            let ends = *(known.entry(t))
+                .or_insert_with(|| changes_behind_a_borrow(self.cx, t, &mut FxHashSet::default()));
+            if ends {
+                self.facts.ends.insert(t);
+            }
+        }
+    }
+
     /// The methods a call through slot `slot` of interface `iface` may run.
     fn iface_methods(&mut self, iface: DefId, slot: u32) {
         self.facts.slots.push((iface, slot));
@@ -333,10 +530,29 @@ impl<'a, 'm> FactsOf<'a, 'm> {
     }
 }
 
-impl crate::visit::VisitMut for FactsOf<'_, '_> {
-    fn expr(&mut self, e: &mut hir::Expr) {
+impl crate::visit_ref::Visit for FactsOf<'_, '_> {
+    fn expr(&mut self, e: &hir::Expr) {
         if !self.std {
             self.facts.tys.insert(e.ty);
+            if !only_read(self.cx, e) {
+                self.facts.ends.insert(e.ty);
+            }
+            match &e.kind {
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                    self.facts.ends.insert(place.ty);
+                }
+                E::Call { callee, args } if !self.is_read(callee) => self.unread(args),
+                E::New { def, args, .. } if self.is_std_def(*def) => self.unread(args),
+                E::Closure(c) => {
+                    if let Some(Some(hir::Def::Fn(c))) = self.cx.defs.get(c.0 as usize) {
+                        let kept = c.captures.iter().filter(|k| k.mode == PassMode::Owned);
+                        let locals = &c.body.locals;
+                        let tys = kept.map(|k| locals[k.inner.0 as usize].ty);
+                        self.facts.ends.extend(tys);
+                    }
+                }
+                _ => {}
+            }
             self.proxies.note(e);
             self.uses.note(self.cx, self.hidden, e);
             self.given.note_in(self.cx, e);
@@ -425,9 +641,9 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                     if let [m, cb] = args.as_slice() {
                         self.passed(std::slice::from_ref(m));
                         let method = match (i, self.cx.is_rwlock(m.ty)) {
-                            (hir::Intrinsic::LockRead, _) => "read",
-                            (_, true) => "write",
-                            _ => "with",
+                            (hir::Intrinsic::LockRead, _) => Method::Read,
+                            (_, true) => Method::Write,
+                            _ => Method::With,
                         };
                         self.withs.push((cb.clone(), cb.span, method));
                         match &cb.kind {
@@ -475,6 +691,7 @@ impl Facts {
             values: false,
             edges: generators,
             tys: FxHashSet::default(),
+            ends: FxHashSet::default(),
             given: FxHashSet::default(),
             resumes: false,
             props: false,
@@ -488,13 +705,14 @@ impl Facts {
 // to build.
 crate::units::codec::structs! {
     StateFacts {
-        facts, fn_callbacks, init_callbacks,
+        facts, fn_callbacks, init_callbacks, withs, uses, given,
     }
     Facts {
-        direct, vars, made, values, edges, tys, given, resumes, props, slots, written,
+        direct, vars, made, values, edges, tys, ends, given, resumes, props, slots, written,
     }
 }
 crate::units::codec::enums! {
+    Method { 0 => With, 1 => Read, 2 => Write }
     @fielded Edge {
         0 => Def(f0),
         1 => Virtual(f0, f1),

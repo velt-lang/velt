@@ -1,0 +1,98 @@
+// velt-cli (internal): `velt tool`, and a command word that is none of Velt's.
+
+import { packageAround, VpmError } from "vpm";
+import { UsageError } from "../args/usage_error";
+import { currentDirectory, currentPackage } from "../package/current";
+import { paint } from "../terminal/style";
+import {
+  FoundTool,
+  packageLabel,
+  packageNamed,
+  toolNamed,
+  toolOfPackage,
+  toolsOf,
+} from "./find_tool";
+import { NOT_INSTALLED, ProjectPackages, projectPackages } from "./project_packages";
+import { runTool } from "./run_tool";
+
+/** Where the tool's arguments begin, after `velt pack` and `velt tool velvet pack`. */
+const AFTER_SHORT: usize = 2;
+const AFTER_LONG: usize = 4;
+
+/** `velt tool [<package> [<name> [<args>...]]]`: runs the tool, or lists them. */
+export async function toolCommand(
+  args: string[],
+  isCommand: (name: string) => bool,
+): Promise<i32> throws UsageError | VpmError {
+  const all = projectPackages(currentPackage());
+  if (all == null) {
+    throw new VpmError(NOT_INSTALLED);
+  }
+  if (args.length > 1) {
+    return await runTool(all, toolOfPackage(all, args[0], args[1]), AFTER_LONG);
+  }
+  const of = args.length == 0 ? null : packageNamed(all, args[0]);
+  const shown = toolsOf(all).filter((t) => of == null || t.of.name == of?.name);
+  if (shown.length > 0) {
+    console.log(toolRows(shown, isCommand).trimEnd());
+  } else {
+    console.log(
+      of == null ? "no package of this project has tools" : `${packageLabel(of)} has no tools`,
+    );
+  }
+  return 0;
+}
+
+/** The project around the current directory when it is known without an install, else null. */
+export function projectHere(): ProjectPackages | null throws VpmError {
+  const root = packageAround(currentDirectory());
+  return root == null ? null : projectPackages(root);
+}
+
+/** Runs the tool `velt <name>` names; null when there is none, and `velt <name>` is a mistake. */
+export async function runToolNamed(
+  name: string,
+  all: ProjectPackages,
+): Promise<i32 | null> throws UsageError | VpmError {
+  const found = toolNamed(all, name);
+  return found == null ? null : await runTool(all, found, AFTER_SHORT);
+}
+
+/** What `velt --help` says of the project's tools, or "". Whatever is wrong with the project is no matter. */
+export function toolsHelp(isCommand: (name: string) => bool): string {
+  try {
+    const all = projectHere();
+    const tools = all == null ? [] : toolsOf(all);
+    if (tools.length > 0) {
+      const title = paint("stdout", "heading", "tools of this project's packages:");
+      return `\n${title}\n${toolRows(tools, isCommand)}`;
+    }
+  } catch (e) {
+    return "";
+  }
+  return "";
+}
+
+/** `tools` under their packages, each with what it does and how it is run where its name isn't enough. */
+function toolRows(tools: FoundTool[], isCommand: (name: string) => bool): string {
+  let width: f64 = 0;
+  for (const t of tools) {
+    width = Math.max(width, t.name.length);
+  }
+  let out = "";
+  let last = "";
+  for (const t of tools) {
+    if (t.of.name != last) {
+      last = t.of.name;
+      out += `  ${packageLabel(t.of)}\n`;
+    }
+    const twice = tools.some((o) => o.name == t.name && o.of.name != t.of.name);
+    const long =
+      isCommand(t.name)
+        ? `(\`velt tool ${t.of.name} ${t.name}\`: \`velt ${t.name}\` is Velt's own)`
+        : twice ? `(\`velt tool ${t.of.name} ${t.name}\`)` : "";
+    const text = [t.tool.description ?? "", long].filter((s) => s != "").join(" ");
+    out += `${`    ${paint("stdout", "literal", t.name)}${" ".repeat(width - t.name.length + 2)}${text}`.trimEnd()}\n`;
+  }
+  return out;
+}

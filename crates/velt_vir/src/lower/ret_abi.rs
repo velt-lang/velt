@@ -91,7 +91,7 @@ impl Cx<'_> {
     /// A closure's params never are: its code is also the code of its function value, which
     /// callers that do not know it call with every aggregate by pointer. Nor a generated body's
     /// (`generated_instance`): it is called as the generic function it stands in for, whose
-    /// param may be a `T` passed by pointer. Nor a method's (`self_ty`): a vtable or an
+    /// param may be a `T` passed by pointer; so nor that function's, which a call names (#6955). Nor a method's (`self_ty`): a vtable or an
     /// interface table may call it (`dispatch.rs`), with every aggregate by pointer.
     pub(super) fn reg_param(&mut self, def: DefId, ty: TyId, mode: PassMode) -> Option<RegParam> {
         let f = self.fn_def(def);
@@ -100,6 +100,7 @@ impl Cx<'_> {
             || f.self_ty.is_some()
             || name.contains("{closure")
             || name.starts_with("<generated>")
+            || self.is_generated(def)
         {
             return None;
         }

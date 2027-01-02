@@ -56,7 +56,7 @@ impl Builder<'_, '_> {
         match &e.kind {
             H::Lit(hir::Lit::Bool(b)) => Some(Value::Lit(Lit::Bool(*b))),
             H::Lit(hir::Lit::Int(n)) => {
-                let wide = *n as i128;
+                let wide = n.get() as i128;
                 Some(match self.plain_ty(e.ty) {
                     Some(Ty::I32) => Value::Lit(Lit::I32(wide as i32)),
                     Some(Ty::U32) => Value::Lit(Lit::U32(wide as u32)),

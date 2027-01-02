@@ -55,13 +55,36 @@ impl Dev {
 
     /// [`Dev::start`] with extra environment variables.
     pub fn start_with_env(dir: &Path, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Dev::start_of(dir, "main.velt", mode, env)
+    }
+
+    /// `velt dev` with `mode` of `input` in `dir`.
+    pub fn start_of(dir: &Path, input: &str, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Self::with_input(dir, input, mode, env, Stdio::null())
+    }
+
+    /// A program that reads one line to let a call in progress continue after a save.
+    #[allow(dead_code)]
+    pub fn waiting(dir: &Path, env: &[(&str, &str)]) -> (Dev, std::process::ChildStdin) {
+        let mut dev = Self::with_input(dir, "main.velt", &["--timings"], env, Stdio::piped());
+        let input = dev.child.stdin.take().expect("piped input");
+        (dev, input)
+    }
+
+    fn with_input(
+        dir: &Path,
+        input: &str,
+        mode: &[&str],
+        env: &[(&str, &str)],
+        stdin: Stdio,
+    ) -> Dev {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.envs(env.iter().copied());
         cmd.arg("dev")
             .args(mode)
-            .arg("main.velt")
+            .arg(input)
             .current_dir(dir)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("start velt dev");
@@ -78,6 +101,26 @@ impl Dev {
             #[cfg(windows)]
             job,
         }
+    }
+
+    /// End the supervisor alone, at once: it runs no code for it (SIGKILL, `TerminateProcess`).
+    #[allow(dead_code)]
+    pub fn kill_hard(&mut self) {
+        self.child.kill().expect("killed");
+        self.child.wait().expect("waited for");
+    }
+
+    /// End the supervisor alone, as its user does ([`stop`]).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn stop_only(&mut self) {
+        stop(&mut self.child);
+    }
+
+    /// The supervisor's process id.
+    #[allow(dead_code)]
+    pub fn id(&self) -> u32 {
+        self.child.id()
     }
 
     /// Send `signal` to the supervisor alone (as a process manager would).
@@ -112,6 +155,48 @@ impl Dev {
             .unwrap_or_default()
             .split_whitespace()
             .filter_map(|p| p.parse().ok())
+            .collect()
+    }
+
+    /// The processes there are of this `velt dev` without itself: hosts, and what they started, also when
+    /// whoever started it has ended. (Linux: each has the name of the dev channel in its environment.
+    /// Windows: those of the test's job, without the console Windows gives `velt dev`.)
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn processes(&self) -> Vec<u32> {
+        let own = self.child.id();
+        #[cfg(windows)]
+        let all: Vec<u32> = self.job.programs().into_iter().map(|p| p.0).collect();
+        #[cfg(target_os = "linux")]
+        let all = {
+            let channel = format!("velt-dev-{own}-");
+            let of = |e: std::fs::DirEntry| e.file_name().to_string_lossy().parse::<u32>().ok();
+            let has = |pid: &u32| {
+                let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+                env.windows(channel.len()).any(|w| w == channel.as_bytes())
+            };
+            let entries = std::fs::read_dir("/proc").expect("/proc").flatten();
+            entries.filter_map(of).filter(has).collect::<Vec<_>>()
+        };
+        all.into_iter().filter(|&pid| pid != own).collect()
+    }
+
+    /// The names and command lines of [`Self::processes`], for a test that finds too many (Windows: of
+    /// everything in the job).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn described(&self) -> String {
+        #[cfg(windows)]
+        return self.job.described();
+        #[cfg(target_os = "linux")]
+        (self.processes().into_iter())
+            .map(|pid| {
+                let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+                format!(
+                    "{pid}: {}\n",
+                    String::from_utf8_lossy(&line).replace('\0', " ")
+                )
+            })
             .collect()
     }
 
@@ -158,6 +243,16 @@ impl Dev {
         Ok(found.unwrap_or_else(Instant::now))
     }
 
+    /// Wait until `velt dev` has said what became of the save after `mark`. The program's own lines come by
+    /// another pipe, which another thread reads: that they are here says nothing of what is on stderr yet.
+    #[allow(dead_code)]
+    pub fn wait_outcome(&self, mark: Mark) {
+        // (`reloaded`: the program had ended.)
+        let words = ["hot-swapped", "restarted", "reloaded"].map(|w| format!("velt dev: {w}"));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        (self.wait_stderr_any(mark, &words)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
     /// Wait for a stderr line after `mark` for which `matches` holds (`what` describes it).
     #[allow(dead_code)]
     pub fn wait_stderr_where(
@@ -188,10 +283,30 @@ impl Dev {
             .collect()
     }
 
+    /// The lines on standard output since `mark`.
+    #[allow(dead_code)]
+    pub fn stdout_since(&self, mark: Mark) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        (log.stdout[mark.stdout..].iter())
+            .map(|(_, l)| l.clone())
+            .collect()
+    }
+
     /// Wait for the stdout line `line` after `mark`.
     pub fn wait_stdout(&self, mark: Mark, line: &str) -> Result<(), String> {
         self.wait(|log| log.stdout[mark.stdout..].iter().any(|(_, l)| l == line))
             .map_err(|log| format!("no `{line}` on stdout:\n{log}"))
+    }
+
+    /// Wait until the stdout line `line` came `times` times after `mark`.
+    #[allow(dead_code)]
+    pub fn wait_stdout_times(&self, mark: Mark, line: &str, times: usize) -> Result<(), String> {
+        let came = |log: &Log| {
+            let lines = log.stdout[mark.stdout..].iter();
+            lines.filter(|(_, l)| l == line).count() >= times
+        };
+        self.wait(came)
+            .map_err(|log| format!("`{line}` not {times} times on stdout:\n{log}"))
     }
 
     /// Wait for a stdout line starting with `prefix`; the rest of the latest such line.
@@ -209,6 +324,21 @@ impl Dev {
         })
         .map_err(|log| format!("the program printed no `{prefix}…`:\n{log}"))?;
         Ok(rest.unwrap_or_default())
+    }
+
+    /// Wait for a stdout line after `mark` with `text` in it; the latest such line.
+    #[allow(dead_code)]
+    pub fn stdout_line(&self, mark: Mark, text: &str) -> Result<String, String> {
+        let mut line = None;
+        self.wait(|log| {
+            let mut after = log.stdout[mark.stdout..].iter().rev();
+            line = after
+                .find(|(_, l)| l.contains(text))
+                .map(|(_, l)| l.clone());
+            line.is_some()
+        })
+        .map_err(|log| format!("no `{text}` on stdout:\n{log}"))?;
+        Ok(line.unwrap_or_default())
     }
 
     /// The port from the program's latest `listening on ...<port>` line.

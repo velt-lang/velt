@@ -19,7 +19,7 @@ use super::{check_library, decl_of, zig_target, LibraryHeaders};
 /// (std/os/machine_win32.velt: `<windows.h>`, and `<winternl.h>` for `NtQuerySystemInformation`);
 /// `<unwind.h>` has the Itanium unwinder's
 /// `_Unwind_RaiseException` (std/lang/hooks/unwind_itanium.velt); the socket headers
-/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`, and `<strings.h>` for `bcopy`) have velt/net's
+/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`) have velt/net's
 /// calls (std/net/calls_posix.velt); `<dirent.h>` has velt/fs's directories (std/fs/fd/dirs.velt),
 /// and `<stdio.h>` its `rename` (std/fs/paths/posix.velt).
 /// On Windows `<winternl.h>` has ntdll's `NtCreateFile` and `RtlNtStatusToDosError`
@@ -113,14 +113,16 @@ fn std_defines(target: &str) -> Vec<(String, String)> {
 /// (heap_mimalloc.velt, heap_check_bytes.velt, heap_check_state.velt: `mi_*` has no C library
 /// header) and out_atexit.velt (`__cxa_atexit`, the C++ ABI's, in no C header). A file no target
 /// reaches is not listed, as it would check nothing (`std_c_files_never_met` fails the check).
+/// Android's variants (`*_android.velt`) are not listed either: zig, whose headers these are, has none of
+/// bionic's.
 /// A file leaves the list only when it no longer declares C functions or no build reaches it.
 const CHECKED: &[&str] = &[
     "dev/handover_posix.velt",
     "dev/handover_win32.velt",
     "dev/pipe_win32.velt",
     "dev/stop_win32.velt",
+    "ffi/c_library/linux.velt",
     "ffi/errno_darwin.velt",
-    "ffi/errno_linux.velt",
     "ffi/read.velt",
     "fs/fd/darwin.velt",
     "fs/fd/dirs.velt",
@@ -191,7 +193,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/thread_name_win32.velt",
     "lang/hooks/thread_posix.velt",
     "lang/hooks/thread_win32.velt",
-    "lang/hooks/ulock_darwin.velt",
+    "lang/hooks/ulock_macos.velt",
     "lang/hooks/uncaught_posix.velt",
     "lang/hooks/uncaught_win32.velt",
     "lang/hooks/unwind_itanium.velt",
@@ -277,7 +279,7 @@ const CHECKED_POSIX: &[&str] = &[
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
 const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
-    // macOS's futex (std/lang/hooks/ulock_darwin.velt's wait and wake): in libSystem, declared
+    // macOS's futex (std/lang/hooks/ulock_macos.velt's wait and wake): in libSystem, declared
     // only by xnu's bsd/sys/ulock.h, which the SDK doesn't ship. libc++ and Rust's std call it
     // the same way.
     (
@@ -422,7 +424,15 @@ pub fn check_std(
         defines: &std_defines(target),
         includes: &[],
     };
-    check_library(root, "c", read, &decls, (zig_target, target), diags);
+    check_library(
+        root,
+        "c",
+        read,
+        &decls,
+        (zig_target, target),
+        &mut vec![],
+        diags,
+    );
 }
 
 #[cfg(test)]

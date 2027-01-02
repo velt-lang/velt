@@ -3,20 +3,21 @@
 // one such loop on each of several workers (`acceptEach`).
 
 import { IoError } from "velt/io";
-import { listen, TcpListener } from "velt/net";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { Backoff } from "velt/sync";
 import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained } from "velt/dev";
 import { delay } from "velt/time";
 import { H2Options, Http2 } from "./h2/options";
-import { admitted, counted } from "./connection_limit";
-import { connection, Limits } from "./http1/connection";
+import { admitted, LEAVES, TAKEN, tell } from "./connection_limit";
+import { connection, Limits, withSpares } from "./http1/connection";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 
 /**
  * `acceptOn` on each of `workers` workers, on a task pinned to it: a connection is accepted by
- * the worker that serves it, so its socket is registered with that worker's reactor and its task
- * is born there (no task handed to another worker, no socket moved after it). With `later` (not
+ * the worker that serves it first, so its socket is registered with that worker's reactor and its
+ * task is born there (no task handed to another worker, no socket moved after it). With `later` (not
  * ""), worker 0 accepts on `listener` alone until its first connection; then every other worker
  * gets a listener of its own at `later` (`ownListener`), the OS giving each listener its own share
  * of the port's connections (`listen`'s `reusePort`). An idle server so keeps the other workers'
@@ -27,11 +28,11 @@ import { HttpResponse } from "./response";
  * (std/lang/hooks/sched_io_table.velt `follow`). Settles once every worker's loop and connections
  * finished.
  */
-export async function acceptEach<E, H extends Http2>(
+export async function acceptEach<H extends Http2>(
   listener: TcpListener,
   later: string,
   own: shared<Mutex<OwnListeners>>,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -44,7 +45,7 @@ export async function acceptEach<E, H extends Http2>(
   workers: i64,
 ): Promise<void> {
   await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
+    async (scope: TaskScope): Promise<void> => {
       // Aborted at worker 0's first connection (with `later`): the others start then. Until
       // each has its listener (`bound`), worker 0 hands what it accepts to the workers in turn,
       // so a burst at the start doesn't stay on it.
@@ -130,29 +131,64 @@ async function ownListener(
   later: string,
   own: shared<Mutex<OwnListeners>>,
 ): Promise<TcpListener | null> {
+  if (!own.with((o) => o.begins())) {
+    return null;
+  }
   const l = await listenOwn(later);
-  if (l == null) {
-    return null;
-  }
-  const got = l;
-  const kept = own.with((o) => {
-    if (o.closed) {
-      return false;
-    }
-    o.listeners.push(got);
-    return true;
-  });
-  if (!kept) {
-    got.close();
-    return null;
-  }
-  return got;
+  return own.with((o) => o.ends(l));
 }
 
-/** The listeners `ownListener` bound, which `close()` closes; none bound once it did (`closed`). */
+/**
+ * The listeners `ownListener` bound, which `closeAll` closes, and how many are being bound now. A
+ * bind runs without the lock (`listen` is async), between `begins` and `ends`, on an address in
+ * digits: such a `listen` never suspends, so a thread that waits for the bind waits for another
+ * thread, never for a task of its own worker.
+ */
 export class OwnListeners {
-  listeners: TcpListener[] = [];
-  closed: bool = false;
+  private listeners: TcpListener[] = [];
+  private closed: bool = false;
+  private binding: i64 = 0;
+
+  /** A bind begins; false once the server is closed: none may. */
+  begins(): bool {
+    if (!this.closed) {
+      this.binding++;
+    }
+    return !this.closed;
+  }
+
+  /** The bind that `begins` allowed made `l`: kept, or closed when the server was meanwhile. */
+  ends(l: TcpListener | null): TcpListener | null {
+    let kept = l;
+    if (l != null) {
+      if (this.closed) {
+        l.close();
+        kept = null;
+      } else {
+        this.listeners.push(l);
+      }
+    }
+    this.binding--;
+    return kept;
+  }
+
+  /** Closes what is bound; whether one is being bound still. No bind begins after it. */
+  closes(): bool {
+    this.closed = true;
+    for (const l of this.listeners) {
+      l.close();
+    }
+    this.listeners = [];
+    return this.binding > 0;
+  }
+}
+
+/** Closes every listener of `own`, one that another worker is binding now included. */
+export function closeAll(own: shared<Mutex<OwnListeners>>): void {
+  const wait = Backoff.create();
+  while (own.with((o) => o.closes())) {
+    wait.snooze();
+  }
 }
 
 /**
@@ -161,19 +197,20 @@ export class OwnListeners {
  * loop: another failure (out of file descriptors, a connection reset before it was accepted) is
  * waited out, 5 ms doubling up to 1 s, as Go's net/http does.
  *
- * Each connection is a task of its own pinned to worker `worker` (`acceptEach`'s loop of that
- * worker, on a task pinned to it), or, with `worker` -1, to the `workers` workers in turn (one
- * worker, no listener per worker, or `VELT_SERVE_ACCEPT=one`; #2744), so a connection stays on the
- * worker it was given, as in thread-per-core servers. (A promise of this task would have every wake
+ * Each connection is a task of its own, which starts on worker `worker` (`acceptEach`'s loop of that
+ * worker, on a task pinned to it), or, with `worker` -1, on the `workers` workers in turn (one
+ * worker, no listener per worker, or `VELT_SERVE_ACCEPT=one`; #2744). It stays there while that
+ * worker keeps up, but isn't pinned: a request that computes for a long time held back every
+ * other connection of its worker while others slept. (A promise of this task would have every wake
  * of a connection poll this task's node of it first: about 250 instructions a request more on four
- * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime
- * to move them: a third less throughput on four workers.)
+ * workers. All started on this worker, connections would wait for the runtime to move them: a
+ * third less throughput on four workers.)
  */
-export async function acceptOn<E, H extends Http2>(
+export async function acceptOn<H extends Http2>(
   listener: TcpListener,
   worker: i64,
   workers: i64,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -187,9 +224,14 @@ export async function acceptOn<E, H extends Http2>(
   bound: shared<i64>,
 ): Promise<void> {
   await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
+    async (scope: TaskScope): Promise<void> => {
       let backoff: i64 = 0;
       let next: i64 = 0;
+      // What the connections started on each worker are given: each worker has buffers of its own.
+      const given: Limits[] = [];
+      for (let n: i64 = 0; n < (worker >= 0 && traffic == null ? 1 : workers); n++) {
+        given.push(withSpares(limits));
+      }
       while (!stopped.aborted) {
         try {
           const conn = await listener.accept();
@@ -210,41 +252,13 @@ export async function acceptOn<E, H extends Http2>(
               to = next;
             }
           }
-          // A task from the call; the scope waits for its handle: nothing else awaits it.
+          // Its task, which the scope waits for: nothing else awaits it.
+          const own = given[given.length > 1 ? (to as usize) : 0];
           const served =
-            limit == null
-              ? spawn(
-                connection(
-                  conn,
-                  handler,
-                  maxHead,
-                  maxBody,
-                  idle,
-                  limits,
-                  stopped,
-                  h2,
-                  http2,
-                  secure,
-                ),
-                { worker: to },
-              )
+            to == worker || workers == 1
+              ? startHere(conn, handler, maxHead, maxBody, idle, own, stopped, h2, http2, secure)
               : spawn(
-                counted(
-                  connection(
-                    conn,
-                    handler,
-                    maxHead,
-                    maxBody,
-                    idle,
-                    limits,
-                    stopped,
-                    h2,
-                    http2,
-                    secure,
-                  ),
-                  conn,
-                  limit,
-                ),
+                startThere(conn, handler, maxHead, maxBody, idle, own, stopped, h2, http2, secure),
                 { worker: to },
               );
           next = next + 1 == workers ? 0 : next + 1;
@@ -269,6 +283,107 @@ export async function acceptOn<E, H extends Http2>(
     // Every connection finished: the program may stop for the next version.
     drained();
   }
+}
+
+/**
+ * The task that serves `conn`, started on the worker that runs this and free to leave it: while a
+ * request computes there, the runtime gives the connections that wait behind it to a worker
+ * that has time (std/lang/hooks/sched_monitor.velt).
+ */
+function startHere<H extends Http2>(
+  conn: TcpStream,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  http2: H,
+  secure: bool,
+): Promise<bool> {
+  const limit = limits.connections;
+  if (secure || limit != null) {
+    return spawn(
+      secured(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, http2, secure),
+    );
+  }
+  return spawn(
+    connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, http2, secure),
+  );
+}
+
+/**
+ * `startHere` on the worker this is spawned on. It lives as long as the connection (some 570 bytes),
+ * as the accept loop's scope waits for it: to be given the connection's own task instead, the
+ * accept loop would have to wait for that worker, which may be busy.
+ */
+async function startThere<H extends Http2>(
+  conn: TcpStream,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  http2: H,
+  secure: bool,
+): Promise<bool> {
+  return await startHere(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, http2, secure);
+}
+
+/**
+ * `connection` of a server with TLS or `maxConnections`. The handshake is a task of its own: it
+ * waits with a time limit, and such a wait keeps the task that makes it on its worker for good
+ * (std/lang/hooks/sched_task.velt `FIXED`). With its end a connection that was admitted leaves the
+ * limit, or counts there as the handler's from then on, where the handler took it over (what
+ * `connection` gives). `connection` is called here, not by whom spawns this: a promise belongs to the
+ * task that calls for it, which would be the accept loop's, pinned to its worker.
+ */
+async function secured<H extends Http2>(
+  conn: TcpStream,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  http2: H,
+  secure: bool,
+): Promise<bool> {
+  const limit = limits.connections;
+  let given = false;
+  try {
+    if (secure) {
+      await spawn(handshake(conn));
+    }
+    given = await connection(
+      conn,
+      handler,
+      maxHead,
+      maxBody,
+      idle,
+      limits,
+      stopped,
+      h2,
+      http2,
+      secure,
+    );
+  } finally {
+    if (limit != null) {
+      tell(limit, conn, given ? TAKEN : LEAVES);
+    }
+  }
+  return given;
+}
+
+/** Waits for the TLS handshake of `conn`; one that fails is `connection`'s to find. */
+async function handshake(conn: TcpStream): Promise<void> {
+  try {
+    await conn.alpnProtocol();
+  } catch (e) {}
 }
 
 /** A listener on `addr` that shares its port (`reusePort`; null when the bind fails). */

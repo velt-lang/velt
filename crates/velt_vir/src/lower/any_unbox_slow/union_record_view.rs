@@ -44,6 +44,13 @@ impl Cx<'_> {
                     if let Some(v) = self.view_record_value(t) {
                         self.facts.record_view_targets.insert(t);
                         self.note_inner_sources(v);
+                        // The arrays its values are: converted in std too.
+                        let mut arrays = vec![];
+                        self.inner_arrays(v, &mut arrays, &mut FxHashSet::default());
+                        for a in arrays {
+                            self.facts.array_view_targets.insert(a);
+                            self.note_row_objects(a);
+                        }
                         work.push(v);
                     }
                 }

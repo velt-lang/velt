@@ -1,0 +1,5 @@
+cast the value is not a f64 | "auto" (it is a string)
+deep the value is not a "end" | Tree (it is a string)
+field the value is not a f64 | "auto" (it is a string)
+argument the value is not a f64 | "auto" (it is a string)
+1 1 true

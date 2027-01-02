@@ -1,0 +1,7 @@
+string result! true
+object {"key":"result"} true
+undefined true
+["result!",{"key":"result"},null]
+13
+17 1
+17 1

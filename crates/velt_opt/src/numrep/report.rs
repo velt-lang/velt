@@ -63,7 +63,7 @@ pub(super) fn unnarrowed(env: &Env, flow: &Flow, func: &Function) -> Vec<Unnarro
             let Stmt::Assign(d, _) = s else { continue };
             let i = d.local.0 as usize;
             let decl = &func.locals[i];
-            let Some(name) = decl.name.as_ref() else {
+            let Some(name) = decl.name() else {
                 continue;
             };
             let free = plan.reasons[i] == Some(Reason::NoGain);
@@ -76,7 +76,7 @@ pub(super) fn unnarrowed(env: &Env, flow: &Flow, func: &Function) -> Vec<Unnarro
                 None => "it is a parameter, a call result or stored in memory".to_string(),
             };
             out.push(Unnarrowed {
-                name: name.clone(),
+                name: name.to_string(),
                 loc: func.loc(bi, si),
                 reason,
                 why: plan.reasons[i].map_or(Why::Opaque, why),

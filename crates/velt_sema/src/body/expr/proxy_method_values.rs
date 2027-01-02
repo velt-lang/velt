@@ -86,6 +86,20 @@ pub(crate) struct MethodFacts {
     /// One of those calls has a key that is not a literal (`o[k]()` with `k` computed): glue
     /// may call any member.
     pub(crate) computed_glue: bool,
+    /// Those of `call_names` of a call with an argument that may run code, and those of these whose
+    /// member its own code writes, in a function or an argument and elsewhere (`crate::read_first`).
+    pub(crate) call_first: BTreeSet<String>,
+    pub(crate) written: BTreeSet<String>,
+    pub(crate) written_outside: BTreeSet<String>,
+}
+
+impl MethodFacts {
+    /// What stands `inside` a body that is checked again: its new check notes its own.
+    pub(crate) fn forget(&mut self, inside: impl Fn(&Span) -> bool) {
+        self.reads.retain(|s| !inside(s));
+        self.forwards.retain(|s| !inside(s));
+        self.traps.retain(|s| !inside(s));
+    }
 }
 
 impl MethodFacts {
@@ -251,7 +265,7 @@ impl FnCx<'_, '_> {
         }
         let mut written = Assigned::default();
         let mut defaults: Vec<&ast::Expr> =
-            params.iter().filter_map(|p| p.default.as_ref()).collect();
+            params.iter().filter_map(|p| p.default.as_deref()).collect();
         for p in params.iter().filter_map(|p| p.pattern.as_ref()) {
             pattern_defaults(p, &mut defaults);
         }
@@ -304,6 +318,6 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
 crate::units::codec::structs! {
     MethodFacts {
         reads, forwards, named, array_prototype, read_names, traps, call_names, any_iterated, glue_keys,
-        computed_glue,
+        computed_glue, call_first, written, written_outside,
     }
 }

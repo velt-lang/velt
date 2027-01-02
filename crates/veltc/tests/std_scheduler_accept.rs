@@ -1,6 +1,6 @@
 //! Accepts on one listener from an accept loop on each worker: the accept's system call runs
-//! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it leaves the
-//! descriptor to the last accept out; and an event of a closed socket is not delivered to the next socket in its slot
+//! without the listener's lock (std/net/fd_accept.velt `accept`), and a close during it waits
+//! for it, so the port is free when the close returns; and an event of a closed socket is not delivered to the next socket in its slot
 //! (std/lang/hooks/sched_io.velt `deliverOne`, with or without the worker that waits for all).
 //! The white-box test (Unix) drives the calls in flight and the stale event by hand; the churn
 //! test makes many short connections over four accept loops, every one served (with and without
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod std_copy;
 mod std_unix;
 mod test_dir;
 
@@ -22,6 +23,15 @@ fn fd_accept_white_box_tests_pass() {
     std_unix::velt_test_in_std_copy(
         "net/fd_accept.test.velt",
         include_str!("std_unix/net/fd_accept.test.velt"),
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listener_leaves_epoll_before_it_is_closed() {
+    std_unix::velt_test_in_std_copy(
+        "net/fd_accept_epoll.test.velt",
+        include_str!("std_unix/net/fd_accept_epoll.test.velt"),
     );
 }
 
@@ -39,6 +49,7 @@ fn runs(
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
     let o = command(env!("CARGO_BIN_EXE_velt"))
+        .env("VELT_STD", dir.join("std"))
         .arg("build")
         .arg(&file)
         .arg("-o")
@@ -93,6 +104,11 @@ fn runs(
 #[test]
 fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
     let dir = test_dir::TestDir::new();
+    // The test helper needs access to the stream's socket, internal to std.
+    std_copy::with_probe(
+        dir.path(),
+        include_str!("../../../std/net/short_client.test.velt"),
+    );
     for (env, n) in [(&[("VELT_SCHED_LEAD", "1")][..], 3), (&[][..], 1)] {
         for out in runs(dir.path(), "churn", SRC_CHURN, "4", env, n) {
             assert_eq!(out, "answered 4096, failed 0, loops closed 4\n", "{env:?}");
@@ -101,6 +117,7 @@ fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
 }
 
 const SRC_CHURN: &str = r#"
+import { closeShortClient, reportNoBuffers } from "velt/probe";
 import { connect, listen, TcpListener, TcpStream } from "velt/net";
 
 const CONNS = 4096;
@@ -113,6 +130,7 @@ async function answer(conn: TcpStream): Promise<void> {
     const got = await conn.readString();
     await conn.write(got.length > 0 ? "y" : "n");
   } catch (e) {
+    reportNoBuffers(String(e));
     // The client gave up: it counts the failure.
   }
   conn.close();
@@ -125,25 +143,37 @@ async function acceptLoop(server: TcpListener): Promise<string> {
       const conn = await server.accept();
       spawn(answer(conn));
     } catch (e) {
+      reportNoBuffers(String(e));
       return "closed";
     }
   }
 }
 
 // One short connection: whether its answer came.
-async function once(port: number): Promise<bool> {
+async function once(port: number, first: boolean): Promise<bool> {
   let c: TcpStream | null = null;
   let ok = false;
   try {
     c = await connect(`127.0.0.1:${port}`);
     await c.write("x");
-    ok = (await c.readString()) == "y";
+    const got = await c.readString();
+    ok = got == "y";
+    if (!ok) {
+      console.log("answered with", JSON.stringify(got));
+    }
   } catch (e) {
+    reportNoBuffers(String(e));
     // A connection that failed (one reported connected too early: its write finds it is not).
+    console.log(c == null ? "not connected:" : "failed once connected:", String(e));
   }
   // Closed either way, so its server side ends too.
   if (c != null) {
-    c.close();
+    // Keep an ordinary close on the first connection of each client.
+    if (first || !ok) {
+      c.close();
+    } else {
+      closeShortClient(c);
+    }
   }
   return ok;
 }
@@ -152,7 +182,7 @@ async function once(port: number): Promise<bool> {
 async function client(port: number, n: number): Promise<number> {
   let ok = 0;
   for (let i = 0; i < n; i++) {
-    if (await once(port)) {
+    if (await once(port, i === 0)) {
       ok++;
     }
   }
@@ -160,7 +190,10 @@ async function client(port: number, n: number): Promise<number> {
 }
 
 async function main() {
-  const server = await listen("127.0.0.1:0");
+  const server = await listen("127.0.0.1:0").catch((e) => {
+    reportNoBuffers(String(e));
+    throw e;
+  });
   const loops: Promise<string>[] = [];
   for (let w = 0; w < LOOPS; w++) {
     loops.push(spawn(acceptLoop(server), { worker: w }));

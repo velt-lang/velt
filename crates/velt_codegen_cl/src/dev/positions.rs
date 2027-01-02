@@ -60,8 +60,11 @@ impl DevSession {
             let Some(at) = self.positions.get(&func.symbol) else {
                 continue;
             };
-            let now = named(program, func);
-            if compiled.contains(func.symbol.as_str()) || now.len() != at.len() {
+            if compiled.contains(func.symbol.as_str()) {
+                continue;
+            }
+            let now = named(program, &func.whole());
+            if now.len() != at.len() {
                 continue;
             }
             for (&address, i) in at.iter().zip(now) {

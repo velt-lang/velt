@@ -170,6 +170,9 @@ pub const ARRAY_LEN_MESSAGE: &str =
 /// array header.
 pub const STR_TEXT_AGG_NAME: &str = "string text";
 
+/// The name of the aggregate that is the module state's block.
+pub const STATE_AGG_NAME: &str = "module slots";
+
 /// The end of the name of every class object's aggregate (`<class> object`), which no other
 /// aggregate's name has: the LLVM backend tags the scalar fields of such objects for alias
 /// analysis (velt_codegen_llvm `tbaa.rs`).
@@ -255,7 +258,9 @@ pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
+pub mod scc;
 pub mod simd;
+pub mod slots;
 pub mod start_up;
 pub mod tls;
 mod verify;
@@ -269,6 +274,21 @@ use std::path::Path;
 use velt_common::SourceMap;
 use velt_sema::hir;
 
+/// What a program calls one of its source files ([`LowerOptions::file_names`]), with `/` between the
+/// parts on every system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileName {
+    /// In the texts it prints and in its symbols (`levels/src/lib.velt`). Two files that would have
+    /// one name get two.
+    pub shown: String,
+    /// In its debug information, where a debugger finds the file by it from the build's directory;
+    /// `None`: as `shown`.
+    pub debug: Option<String>,
+}
+
+/// What names a program's files by their paths ([`LowerOptions::file_names`]).
+pub type NamesFiles<'a> = dyn Fn(&Path) -> Option<FileName> + 'a;
+
 /// Options for [`lower_with`].
 #[derive(Clone, Copy, Default)]
 pub struct LowerOptions<'a> {
@@ -278,6 +298,15 @@ pub struct LowerOptions<'a> {
     /// Root of the standard library: its functions that panic on behalf of their caller
     /// (`unwrap`, `assert`, …) report the call site instead of their own location.
     pub std_root: Option<&'a Path>,
+    /// What the program calls a file that isn't std's ([`FileName`]); `None`, also of a file: its
+    /// path as loaded.
+    pub file_names: Option<&'a NamesFiles<'a>>,
+    /// `velt dev`: is a file that isn't std's one that is edited while the program runs, its own or that of
+    /// a package it uses by path? Each function of one counts as one that throws in a program with views
+    /// (lower/can_throw/array_views.rs `is_edited`). `None`: the program isn't edited.
+    pub edited_files: Option<&'a (dyn Fn(&Path) -> bool + 'a)>,
+    /// Debug information calls every file what the texts do, std's too: a program to give away.
+    pub debug_as_shown: bool,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers
     /// of captured variables' cells, and calls of closures assigning them, to the executor in
     /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops
@@ -306,6 +335,10 @@ pub struct LowerOptions<'a> {
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,
+    /// Once a pass has built so many functions their bodies are put away, and those of further ones as
+    /// soon as they are built (`vir::Packed`), and the program has them so. `None`: every body is there, for a
+    /// caller that reads `Function::blocks` as they are.
+    pub packs_after: Option<usize>,
     /// The most threads each C library's pool runs as the manifests set it (the root's
     /// `nativeThreads`, else the package's `native.c.<lib>.threads`), by library name: what
     /// `Intrinsic::NativeThreads` folds to (0 for a library not listed). Empty: none set.
@@ -327,6 +360,9 @@ pub struct LowerOptions<'a> {
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
     /// calls in place of `endProcess`). Off, the program is the same without them.
     pub heap_checks: bool,
+    /// The program is a library: `velt_main` hands the root of `main` to std's `schedLibraryMain`
+    /// and returns (std/lang/hooks/sched_library.velt).
+    pub library: bool,
     /// Record where each cycle-capable type's values are made (allocation sites), for
     /// [`lower_with_cycle_sites`]. The facts the cycle analysis itself reads (closure
     /// environments, interface tables, generator frames) are recorded in every build; the
@@ -434,9 +470,13 @@ pub fn lower_with_cycle_sites(
 }
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
+
+/// What the symbol of the function that gives back a function wrapper's environment starts with in code for
+/// `velt dev`: after it comes where in it the function is that it wraps, in bytes.
+pub const ENV_DROP_WRAPPER: &str = "_Genv_drop_wraps";
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
-    REFRESH, SLOT_INIT,
+    other_types, AskedProgram, Changed, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
+    MODULE_ACCESS, MODULE_COPY, RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -478,16 +518,88 @@ pub fn lower_seeded(
     program: &hir::Program,
     opts: &LowerOptions,
 ) -> Result<(vir::Program, CountedSeed), Vec<velt_common::Diagnostic>> {
-    let (p, diags, seed) = lower::lower_program_seeded(program, opts, true);
+    let lower = |opts: &LowerOptions| lower::lower_program_seeded(program, opts, true);
+    let (p, diags, seed) = from_start(opts, lower, |done| done.1.is_empty());
     match diags.is_empty() {
         true => Ok((p, seed.unwrap_or_default())),
         false => Err(diags),
     }
 }
 
-/// [`verify`] of a program whose functions other than `changed` passed it before (`velt dev`'s
+/// [`lower_checked`] starting from the counted types of the program's last build
+/// (`LowerOptions::counted_seed`), and the program's own for the next one. For debug builds: one
+/// pass when that build counted all the program needs. What it counted beyond that stays counted
+/// ([`CountedSeed::count`]), so the program may differ from the one a first build gives, in
+/// what it counts and never in what it does. An empty seed says that the next build is to start from
+/// nothing.
+pub fn lower_started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> Result<(vir::Program, CountedSeed), Vec<velt_common::Diagnostic>> {
+    let (p, diags, seed) = started(program, opts);
+    match diags.is_empty() {
+        true => Ok((p, seed.unwrap_or_default())),
+        false => Err(diags),
+    }
+}
+
+/// [`lower_started`], its errors apart.
+fn started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Option<CountedSeed>,
+) {
+    let lower = |opts: &LowerOptions| lower::passes::lower_program_started(program, opts);
+    from_start(opts, lower, |done| done.1.is_empty())
+}
+
+/// `lower` with `opts`, and without its seed where that fails or gives something that isn't `good`.
+/// The seed may be of a program that had more: views, a proxy, a lock. Lowering then needs a std
+/// function the check didn't load for this one, or reports a shared type that isn't one.
+fn from_start<T>(
+    opts: &LowerOptions,
+    lower: impl Fn(&LowerOptions) -> T,
+    good: impl Fn(&T) -> bool,
+) -> T {
+    if opts.counted_seed.is_some() {
+        let seeded = || refusing::refusing(|| lower(opts));
+        match velt_common::ice::caught(seeded) {
+            Ok(Ok(done)) if good(&done) => return done,
+            // A debug compiler's proof that the seed's types were enough: not to be passed over.
+            Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            // Nor is a panic that isn't one of lowering's own (`ICE:`): the seed names something of
+            // another program, and the program without it would hide that.
+            Err(panic) if cfg!(debug_assertions) => std::panic::resume_unwind(panic),
+            other => {
+                if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+                    let why = match other {
+                        Ok(Err(refusal)) => refusal.0,
+                        Ok(Ok(_)) => "an error".to_string(),
+                        Err(_) => "an internal error".to_string(),
+                    };
+                    eprintln!("velt-lower: lowered again without its start: {why}");
+                }
+            }
+        }
+    }
+    let cold = LowerOptions {
+        counted_seed: None,
+        ..*opts
+    };
+    lower(&cold)
+}
+
+/// [`verify`]'s checks of what isn't in one function, for a program whose functions are checked by themselves.
+pub fn verify_tables(program: &vir::Program) -> Result<(), Vec<String>> {
+    verify::verify_tables(program)
+}
+
+/// [`verify`] of a program that passed it before but for what is `changed` since (`velt dev`'s
 /// spliced versions, `KeptLowering`).
-pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {
+pub fn verify_changed(program: &vir::Program, changed: &Changed) -> Result<(), Vec<String>> {
     verify::verify_changed(program, changed)
 }
 

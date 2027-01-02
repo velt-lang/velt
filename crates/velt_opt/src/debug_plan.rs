@@ -2,11 +2,11 @@
 //! needs of the whole program is found out first ([`DebugPlan::new`]), and then each function goes
 //! through all passes by itself, on any thread and in any order ([`DebugPlan::run`]).
 
-use velt_vir::vir::{AggLayout, Callee, ExternFn, FuncId, Function, Inline, Program, Terminator};
-
-use crate::{
-    debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings,
+use velt_vir::vir::{
+    AggLayout, Callee, Const, ExternFn, FuncId, Function, Inline, Program, Terminator,
 };
+
+use crate::{heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
 
 /// What the passes over one function read of the others.
 pub struct DebugPlan {
@@ -16,16 +16,32 @@ pub struct DebugPlan {
     done: Vec<bool>,
 }
 
+/// What [`DebugPlan::asked`] found for one function.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// It has been through the passes already.
+    pub done: bool,
+    /// What every call of it passes, where that is known.
+    pub facts: String,
+    /// The functions its calls may turn into calls of, those the program has: its code depends on
+    /// them and their declarations. Which call turns into which goes by their symbols.
+    pub makes: Vec<FuncId>,
+}
+
 impl DebugPlan {
     /// The plan for `program`. The compiler's helpers are inlined here, std's heap hooks and the
     /// functions they inline go through the passes, and the wrappers the hooks need are added.
     pub fn new(program: &mut Program, t: &mut PassTimings) -> DebugPlan {
-        let helpers = debug_inlined(&program.funcs);
-        if helpers.contains(&true) {
-            t.time("inline", || inline::run_helpers(program, &helpers));
-        }
-        let params = numrep::params::of(&program.funcs, &program.statics);
-        let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
+        let calls = (t.time("inline", || inline::help(program, false)))
+            .unwrap_or_else(|_| unreachable!("ICE: nothing was checked"))
+            .calls;
+        let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
+        let env = numrep::Env::with_params(
+            &program.externs,
+            &program.funcs,
+            &program.aggs,
+            params.into(),
+        );
         let env = env.owned();
         let before = program.funcs.len();
         let heap = heap_calls::Plan::new(program);
@@ -53,6 +69,7 @@ impl DebugPlan {
         func: &mut Function,
         t: &mut PassTimings,
     ) {
+        func.unpack();
         if func.blocks.is_empty() || self.done.get(id.0 as usize) == Some(&true) {
             return;
         }
@@ -63,10 +80,25 @@ impl DebugPlan {
         t.time("heap_calls", || self.heap.run(id, func, externs));
     }
 
+    /// What [`DebugPlan::run`] goes by for `func` (function `id` as it is given to it) besides
+    /// `func` itself and the declarations it names: what the rest of the program says of it. The
+    /// same answers and the same function make the same code. `named`: all that its code names, of
+    /// which those it calls count.
+    pub fn asked(&self, id: FuncId, func: &Function, named: &[Const]) -> Asked {
+        let mut makes = self.env.twins(named);
+        makes.extend(self.heap.answers(id, named));
+        Asked {
+            done: self.done.get(id.0 as usize) == Some(&true),
+            facts: self.env.facts(func),
+            makes,
+        }
+    }
+
     /// [`DebugPlan::run`] over function `id` in `program` now: whoever needs it whole before the
     /// others are done.
     pub fn run_now(&mut self, program: &mut Program, id: FuncId, t: &mut PassTimings) {
         let i = id.0 as usize;
+        program.funcs[i].unpack();
         let (externs, aggs) = (&program.externs, &program.aggs);
         self.run(externs, aggs, id, &mut program.funcs[i], t);
         self.done[i] = true;
@@ -77,7 +109,7 @@ impl DebugPlan {
     pub(crate) fn run_all(&self, program: &mut Program, t: &mut PassTimings) {
         let (externs, aggs) = (&program.externs, &program.aggs);
         let mut funcs: Vec<(FuncId, &mut Function)> = (program.funcs.iter_mut().enumerate())
-            .filter(|(_, f)| !f.blocks.is_empty())
+            .filter(|(_, f)| f.has_body())
             .map(|(i, f)| (FuncId(i as u32), f))
             .collect();
         let per_thread = parallel::for_each(&mut funcs, PassTimings::new, |t, (id, func)| {
@@ -97,7 +129,7 @@ fn with_inlined(program: &Program, of: Vec<FuncId>) -> Vec<usize> {
     let mut next = 0;
     while let Some(&i) = met.get(next) {
         next += 1;
-        for block in &program.funcs[i].blocks {
+        for block in &program.funcs[i].whole().blocks {
             if let Terminator::Call {
                 callee: Callee::Func(c),
                 ..

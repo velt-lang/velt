@@ -62,14 +62,14 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let span = h.span;
-        self.dyn_fn.entered = false;
+        self.dyn_fn.take_entry();
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if !mark.own_failed(self.cx) {
             self.report_dynamic_throws(exp, span);
             self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
-            let entered = std::mem::take(&mut self.dyn_fn.entered);
-            self.cx.note_dynamic_fn(exp, h.span, entered);
+            let entry = self.dyn_fn.take_entry();
+            self.cx.note_dynamic_fn(exp, h.span, entry);
             return Ok(g);
         }
         self.cx.diags.truncate(diags);
@@ -513,8 +513,10 @@ impl FnCx<'_, '_> {
         self.push_scope();
         let (ty, at) = (h.ty, h.span);
         // A dynamic value's local names it in a call's `TypeError` (`dynamic_as_fn`).
+        let method = std::mem::take(&mut self.dyn_fn.method);
         let held_name = match self.cx.generic_sig(ty) {
             Some(_) => HELD.to_string(),
+            None if method => super::dynamic_fn_views::method::HELD.to_string(),
             None => "the value converted to a function type".to_string(),
         };
         let l = self.new_local(&held_name, ty, false, at, crate::body::LocalKind::Temp);
@@ -571,7 +573,7 @@ impl FnCx<'_, '_> {
             optional: false,
         });
         let arrow = mk(ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: ps,
             ret: None,
             throws: None,
@@ -580,9 +582,12 @@ impl FnCx<'_, '_> {
         });
         let mut value = make(self, &arrow, exp);
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
-        let wrapped = match self.dynamic_entry(&held, &value) {
-            Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
-            None => hir::FnWrapped::Local(l),
+        let wrapped = match method {
+            true => hir::FnWrapped::Method(l),
+            false => match (self.cx.dynamic(ty)).and_then(|_| self.dynamic_entry(&held, &value)) {
+                Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
+                None => hir::FnWrapped::Local(l),
+            },
         };
         self.mark_wraps(&mut value, wrapped);
         self.pop_scope();
@@ -759,7 +764,7 @@ impl FnCx<'_, '_> {
             Err(f) => f,
         };
         let Some(g) = self.cx.generic_sig(f.ty) else {
-            return self.call_value(f, args, span);
+            return self.call_value_as(f, args, exp, span);
         };
         let s = super::iface_call::IfaceSlot {
             on_param: false,
@@ -777,13 +782,15 @@ impl FnCx<'_, '_> {
         &mut self,
         d: DefId,
         prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         let f = self.static_field(d, prop, Want::Borrow, prop.span);
         let f = f.or_else(|| self.inherited_static_field(d, prop, Want::Borrow, prop.span));
         match f {
-            Some(f) => self.call_value(f, args, span),
+            Some(f) => self.call_value_with(f, type_args, args, exp, span),
             None => self.error_expr(span),
         }
     }

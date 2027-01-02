@@ -7,7 +7,7 @@
 
 import "./any_syms";
 import { accessorUncaught } from "./uncaught";
-import { objectPrototypeKey } from "velt/lang/hooks/record";
+import { objectPrototypeKey, recordRefusedSymbol } from "velt/lang/hooks/record";
 import { noInline } from "velt/lang/intrinsics/decorators";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
@@ -20,8 +20,10 @@ import {
   recordViewIs,
   recordViewProxy,
   recordViewSet,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import {
+  MAP_IS_MARKED,
   MAP_MARK,
   RECORD_ACCESSOR,
   RECORD_DEFINE_ACCESSOR,
@@ -43,13 +45,14 @@ import {
   RECORD_MAP,
   RECORD_OWN_KEYS,
   RECORD_OWN_SYMBOLS,
+  RECORD_PUT,
   RECORD_PUT_ACCESSOR,
   RECORD_SET,
   RECORD_SET_KEYED,
   RECORD_SET_SYM,
   RECORD_SYMBOL_BAG,
 } from "velt/lang/hooks/keys";
-import { DEFINES } from "velt/lang/map/layout";
+import { DEFINES, FROZEN } from "velt/lang/map/layout";
 
 /**
  * A property key, as in TypeScript's lib: a string, a number (converted to its string) or a
@@ -80,30 +83,30 @@ extend<K, V> Record<K, V> {
    * write that ran them, which no `try` catches yet (#1637), so it ends the process with Node's
    * `Uncaught` report. `[RECORD_DEFINE_GETTER]` and `[RECORD_DEFINE_SETTER]` define an accessor with only one.
    */
-  [RECORD_DEFINE_ACCESSOR]<E, F>(
+  [RECORD_DEFINE_ACCESSOR](
     key: K | symbol,
-    get: () => V throws E,
-    set: (value: V) => void throws F,
+    get: () => V,
+    set: (value: V) => void,
     configurable: bool,
   ) {
     this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), uncaughtSet(set), configurable, false);
   }
 
   /** `Object.defineProperty(r, key, { get, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
-  [RECORD_DEFINE_GETTER]<E>(key: K | symbol, get: () => V throws E, configurable: bool) {
+  [RECORD_DEFINE_GETTER](key: K | symbol, get: () => V, configurable: bool) {
     this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), null, configurable, false);
   }
 
   /** `Object.defineProperty(r, key, { set, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
-  [RECORD_DEFINE_SETTER]<F>(key: K | symbol, set: (value: V) => void throws F, configurable: bool) {
+  [RECORD_DEFINE_SETTER](key: K | symbol, set: (value: V) => void, configurable: bool) {
     this[RECORD_PUT_ACCESSOR](key, null, uncaughtSet(set), configurable, false);
   }
 
   /**
    * `Object.defineProperty(r, key, { value, enumerable: true, writable: true, configurable: true
-   * })`: the entry `key`, as a write makes it. A property defined before with other attributes
-   * (an accessor, a hidden data property) is replaced, as in Node; one that is not configurable
-   * is Node's `TypeError`.
+   * })`: the entry `key`, whatever the key is: `__proto__` too, which a write doesn't add
+   * (`[RECORD_PUT]`). A property defined before with other attributes (an accessor, a hidden data
+   * property) is replaced, as in Node; one that is not configurable is Node's `TypeError`.
    */
   [RECORD_DEFINE_ENTRY](key: K | symbol, value: V) {
     if (this.accessors != null) {
@@ -115,7 +118,11 @@ extend<K, V> Record<K, V> {
         this[RECORD_DELETE_KEYED](key);
       }
     }
-    this[RECORD_SET_KEYED](key, value);
+    if (typeof key === "symbol") {
+      this[RECORD_SET_SYM](key as symbol, value);
+    } else {
+      this[RECORD_PUT](key as K, value);
+    }
   }
 
   /**
@@ -209,6 +216,9 @@ extend<K, V> Record<K, V> {
       recordViewSet(this, key, value);
       return;
     }
+    if (stdUsed("recordFrozen") && this.entries != null && this.entries[MAP_IS_MARKED](FROZEN)) {
+      recordRefusedSymbol(key, this.symbols?.has(key), false);
+    }
     const t = this.symbols;
     if (t == null) {
       const made: Map<symbol, V> = new Map();
@@ -224,6 +234,9 @@ extend<K, V> Record<K, V> {
     if (recordViewIs(this) && recordViewProxy(this)) {
       recordViewDelete(this, key);
       return true;
+    }
+    if (stdUsed("recordFrozen") && this.entries != null && this.entries[MAP_IS_MARKED](FROZEN)) {
+      recordRefusedSymbol(key, this.symbols?.has(key), true);
     }
     const t = this.symbols;
     if (t != null) {
@@ -405,22 +418,22 @@ function keyText<K>(key: K | symbol): string {
 // An accessor `Object.defineProperty` defines, as the record holds it: an error it throws is
 // uncaught (`[RECORD_DEFINE_ACCESSOR]`). An accessor that throws nothing is wrapped too: the record keeps
 // one function type for every accessor.
-function uncaughtGet<V, E>(get: () => V throws E): () => V {
+function uncaughtGet<V>(get: () => V): () => V {
   return () => {
     try {
       return get();
     } catch (e) {
-      return accessorUncaught<V, E>(e);
+      return accessorUncaught<V>(e);
     }
   };
 }
 
-function uncaughtSet<V, E>(set: (value: V) => void throws E): (value: V) => void {
+function uncaughtSet<V>(set: (value: V) => void): (value: V) => void {
   return (value: V) => {
     try {
       set(value);
     } catch (e) {
-      accessorUncaught<void, E>(e);
+      accessorUncaught<void>(e);
     }
   };
 }

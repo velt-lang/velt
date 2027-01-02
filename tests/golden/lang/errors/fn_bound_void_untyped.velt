@@ -1,0 +1,5 @@
+function bad<T extends () => void>(f: T): string {
+  const w = () => f();
+  return w();
+}
+console.log(bad(() => 1));

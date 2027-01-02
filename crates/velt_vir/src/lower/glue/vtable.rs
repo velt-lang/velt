@@ -33,9 +33,8 @@ const SLOT_DISPLAY: i128 = -9;
 /// The byte offset of `SLOT_DISPLAY`.
 pub(in crate::lower) const DISPLAY_OFFSET: i128 = 8 * (SLOT_DISPLAY + HIDDEN);
 
-/// A `struct` value's `Glue::BitsEq` and `Glue::BitsHash` (`DataBitsEq` and `DataBitsHash` of a
-/// counted one), in its interface tables (#641; 0 in
-/// every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
+/// A `struct` value's `Glue::BitsEq` (`DataBitsEq` of a counted one) and `Glue::DataBitsHash`, in its
+/// interface tables (#641; 0 in every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
 pub(in crate::lower) const SLOT_VALUE_EQ: i128 = -8;
 pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 
@@ -49,6 +48,10 @@ pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 /// `SLOT_VALUE_HASH`: for a class with a `[Symbol.dispose]()` hook that a `using` cleanup
 /// disposes of as one of its bases (glue/drop.rs `drop_disposed`); 0 otherwise.
 pub(in crate::lower) const SLOT_DROP_DISPOSED: i128 = -7;
+
+/// A class's `Glue::AskLast`, in the class table of one whose objects may last
+/// (module_state/lasting_class.rs), which has no dispose hook; 0 until something dispatches it (demand.rs).
+pub(in crate::lower) const SLOT_ASK_LAST: i128 = -7;
 
 /// Memo key of a vtable: the class itself, or `Program::impls[i]` for a concrete type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -107,6 +110,9 @@ impl Cx<'_> {
         let key = VtableKey::Impl(self.hir.any_impl().unwrap_or(0), ty);
         let own = match self.kind(ty) {
             TyKind::Adt(d, _) => !velt_common::std_modules::is_std(&self.adt_def(d).name),
+            // A view of a number array can compare the byte descriptor without ever
+            // putting bytes into an `any`. Leave its methods out until a box needs them.
+            TyKind::Array(_) => self.types.is_byte_array(ty),
             _ => false,
         };
         // A later `velt dev` version may hold one.
@@ -117,8 +123,87 @@ impl Cx<'_> {
         // Its objects are counted where the ones held as `any` are, as the table's glue has them.
         let any = self.any_ty();
         self.note_dyn_identity(any, ty);
-        let made = (self.lay.vtables.get(&key)).or_else(|| self.lay.marks.get(&ty));
-        if let Some(&s) = made {
+        match self.lay.vtables.get(&key) {
+            Some(&s) => s,
+            None => self.mark_of(ty),
+        }
+    }
+
+    /// The table for `key` (built once). The `any` table of a class of the program, or of an object
+    /// type of its whose values are boxes, of which the pass has allocated none yet is its mark
+    /// ([`Self::table_mark`]), and becomes the table where one is allocated ([`Self::note_made`]):
+    /// a value of a type nobody makes is in no `any`.
+    pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        if let VtableKey::Impl(index, ty) = key {
+            if self.is_any_impl(index) {
+                if self.unmade(ty) && !self.lay.vtables.contains_key(&key) {
+                    self.note_table(key);
+                    record::named("table", || key.say());
+                    self.lay.unmade_held.insert(ty);
+                    return self.mark_of(ty);
+                }
+                self.note_dyn_held(ty);
+            }
+        }
+        self.vtable_compared(key)
+    }
+
+    /// Is `ty` a class of the program that no code lowered so far in this pass allocates an object
+    /// of, nor of a class that extends it, or an object type of its whose values are boxes, none
+    /// of which was allocated? (One stored in place is made wherever its fields are written.)
+    /// Std's objects are also made by code that is not lowered with the program, a type of C's by
+    /// C, and a later `velt dev` version may make one of any type.
+    pub(in crate::lower) fn unmade(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return false;
+        };
+        let def = self.adt_def(d);
+        let own = !def.c_type && !velt_common::std_modules::is_std(&def.name);
+        own && (self.is_class(ty) || self.boxed(ty))
+            && !self.glue_slots.keep_all
+            && !self.lay.made.contains(&ty)
+            && !self.lay.made_defs.contains(&d)
+            && !self.mentions_ph(ty)
+    }
+
+    /// Code allocates an object of class `ty`, or the box of one of object type `ty`: the `any`
+    /// tables that were asked for of it and of its bases, which a value of each may now be held
+    /// with, are built.
+    pub(in crate::lower) fn note_made(&mut self, ty: TyId) {
+        if self.lay.made.contains(&ty) || !matches!(self.kind(ty), TyKind::Adt(..)) {
+            return;
+        }
+        let Some(any) = self.hir.any_impl() else {
+            return;
+        };
+        // What building them asks and tells is not the allocating function's.
+        let _apart = record::apart();
+        // Shared code allocates one for each type it stands for.
+        let shared = self.mentions_ph(ty);
+        for c in self.self_and_bases(ty) {
+            self.lay.made.insert(c);
+            let TyKind::Adt(d, _) = self.kind(c) else {
+                continue;
+            };
+            if shared && self.lay.made_defs.insert(d) {
+                let mut held: Vec<TyId> = (self.lay.unmade_held.iter().copied())
+                    .filter(|&h| matches!(self.kind(h), TyKind::Adt(hd, _) if hd == d))
+                    .collect();
+                held.sort();
+                for h in held {
+                    self.lay.unmade_held.remove(&h);
+                    self.vtable(VtableKey::Impl(any, h));
+                }
+            }
+            if self.lay.unmade_held.remove(&c) {
+                self.vtable(VtableKey::Impl(any, c));
+            }
+        }
+    }
+
+    /// The empty static that stands for the `any` table of `ty` until that is built.
+    fn mark_of(&mut self, ty: TyId) -> StaticId {
+        if let Some(&s) = self.lay.marks.get(&ty) {
             return s;
         }
         self.statics.push(StaticData {
@@ -131,19 +216,10 @@ impl Cx<'_> {
         id
     }
 
-    /// The table for `key` (built once).
-    pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
-        if let VtableKey::Impl(index, ty) = key {
-            if self.is_any_impl(index) {
-                self.note_dyn_held(ty);
-            }
-        }
-        self.vtable_compared(key)
-    }
-
     /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
     /// which makes no dynamic value hold one.
     pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
+        self.note_table(key);
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -191,12 +267,12 @@ impl Cx<'_> {
                 if self.value_struct(ty) {
                     // They are called with the data pointers: a counted one's is its box, whose
                     // address the glue would take (same.rs `data_bits_eq`).
-                    let (eq, hash) = match self.boxed(ty) {
-                        true => (Glue::DataBitsEq, Glue::DataBitsHash),
-                        false => (Glue::BitsEq, Glue::BitsHash),
+                    let eq = match self.boxed(ty) {
+                        true => Glue::DataBitsEq,
+                        false => Glue::BitsEq,
                     };
                     let eq = self.func(Work::Glue(eq, ty));
-                    let hash = self.func(Work::Glue(hash, ty));
+                    let hash = self.func(Work::Glue(Glue::DataBitsHash, ty));
                     entries.push((SLOT_VALUE_EQ, Const::Func(eq)));
                     entries.push((SLOT_VALUE_HASH, Const::Func(hash)));
                 }
@@ -225,7 +301,9 @@ impl Cx<'_> {
                 (entries, id)
             }
             VtableKey::Closure(index, targs) => {
-                let ty = self.hir.imp(index).ty;
+                let imp = self.hir.imp(index);
+                let (iface, ty) = (imp.iface, imp.ty);
+                self.note_iface_impl(iface, index, ty);
                 (self.closure_entries(index, ty, targs), 0)
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
@@ -351,6 +429,7 @@ impl Cx<'_> {
             }
         }
         for (slot, target) in targets {
+            self.note_conversion(key, target);
             let t = self.vtable(target);
             let at = (8 * (slot + HIDDEN)) as u32;
             self.statics[id.0 as usize]
@@ -392,7 +471,9 @@ impl Cx<'_> {
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            self.note_class_entry(cls, slot as u32, entry);
+            entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
         if self.dispose_of(d).is_some() {
@@ -417,7 +498,9 @@ impl Cx<'_> {
         if !tracked && traces && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
-        let name = self.type_name(cls);
+        // What the report of an uncaught error shows (entry.rs): a standard library class stands for
+        // the error Node throws.
+        let name = (self.std_error_class(d)).unwrap_or_else(|| self.type_name(cls));
         let mut entries: Vec<(i128, Const)> = entries
             .into_iter()
             .map(|(slot, f)| (slot, Const::Func(f)))
@@ -562,22 +645,23 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            let iface = self.hir.imp(index).iface;
+            let key = (iface, self.impl_iface_args(index, ty), slot as u32);
             if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
                 let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
                 entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let f = self.self_entry(m, targs);
+            self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
+            entries.push((slot as i128, f));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));
         // Clone, format, share and transfer once something dispatches them (demand.rs).
         for (slot, g) in super::demand::ON_DEMAND {
             if self.iface_glue_now(index, slot) {
-                let g = match self.is_any_impl(index) {
-                    true => self.untold_glue(g, ty),
-                    false => g,
-                };
                 entries.push((slot, self.func(Work::Glue(g, ty))));
             }
         }
@@ -600,6 +684,12 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// The address of the `any` table of `ty` as a `Ptr` operand, for code that only compares a value's
+    /// descriptor with it ([`Cx::table_mark`]).
+    pub(in crate::lower) fn table_mark_addr(&mut self, ty: TyId) -> Operand {
+        Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr)
+    }
+
     /// Address of a vtable as a `Ptr` operand.
     pub(in crate::lower) fn vtable_addr(&mut self, key: VtableKey) -> Operand {
         Operand::Const(Const::Static(self.cx.vtable(key)), Ty::Ptr)
@@ -612,7 +702,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(p, Ty::Ptr);
         let entry = Place {
             local: pp.local,
-            proj: vec![Proj::Deref(Ty::Ptr)],
+            proj: [Proj::Deref(Ty::Ptr)].into(),
         };
         self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(entry)))
     }
@@ -624,7 +714,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(p, Ty::Ptr);
         let entry = Place {
             local: pp.local,
-            proj: vec![Proj::Deref(Ty::U64)],
+            proj: [Proj::Deref(Ty::U64)].into(),
         };
         self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(entry)))
     }

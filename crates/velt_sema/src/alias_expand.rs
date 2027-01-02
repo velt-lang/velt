@@ -104,7 +104,7 @@ impl Ctx<'_> {
         let (module, decl) = (info.module, info.decl);
         let outer: Vec<TyId> = args.drain(..info.outer.len().min(args.len())).collect();
         if self.aliases[a as usize].expanding {
-            self.type_level.expanded.self_uses += 1;
+            self.type_level.expanded.unsettled += 1;
             // With its defaults (`type D<T = number> = string | T | D[]`).
             let own = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
             let full = [outer, own].concat();
@@ -116,11 +116,16 @@ impl Ctx<'_> {
             self.error(d);
             return self.ty.error;
         }
-        let args = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
-        if args.len() != decl.generics.len() {
+        let mut args = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
+        let (name, takes) = (&decl.name.name, decl.generics.len());
+        if self.scopes[module].is_std && self.errors_left_out(name, takes, &args, t) {
+            args.truncate(takes);
+        }
+        if args.len() != takes {
             self.arity_error(&decl.name.name, decl.generics.len(), args.len(), t);
             return self.ty.error;
         }
+        self.error_param_args(DefaultsOf::Alias(a), &mut args);
         let args = [outer, args].concat();
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;
@@ -151,14 +156,14 @@ impl Ctx<'_> {
             self.fn_sites.add_resolved(sites);
             return *t;
         }
-        let (reported, met) = (self.diags.len(), self.type_level.expanded.self_uses);
+        let (reported, met) = (self.diags.len(), self.type_level.expanded.unsettled);
         let open = std::mem::replace(&mut self.type_level.open_union, false);
         let (t, sites) = self.resolving_sites(|cx| cx.alias_body(a, args, span));
         let lost = std::mem::replace(&mut self.type_level.open_union, open);
         self.type_level.open_union |= lost;
         let as_anywhere = !lost
             && self.diags.len() == reported
-            && self.type_level.expanded.self_uses == met
+            && self.type_level.expanded.unsettled == met
             && !self.has_type_params(t)
             && !self.ty.has_error(t);
         if as_anywhere {

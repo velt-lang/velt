@@ -68,9 +68,9 @@ impl FnCx<'_, '_> {
                     // `-0` is a number unless an integer is expected: an integer has no `-0`,
                     // and JavaScript keeps its sign (`1 / -0` is `-Infinity`, #562).
                     ast::ExprKind::Lit(ast::Lit::Int {
-                        value: 0,
+                        value,
                         suffix: None,
-                    }) if !int_exp => {
+                    }) if !int_exp && value.get() == 0 => {
                         let zero = ast::Lit::Float {
                             value: 0.0,
                             suffix: None,

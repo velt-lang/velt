@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
                 };
             }
             let decl = ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
                     pattern: pattern.clone(),
                     ty: None,
@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
                     span: pattern.span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span: pattern.span,
             };
             self.stmt(&decl, out);

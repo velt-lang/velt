@@ -8,6 +8,7 @@
 // machine failed 21 times in 60 (about one burst in 110 missed a connection), and every run of
 // the gate and the merge queue adds a try; with the fix, none in 60. (The http-server package's
 // burst test is another guard.)
+import { closeShortClient, reportNoBuffers } from "./short_client.test";
 import { describe, expect, it } from "velt/test";
 import { connect } from "velt/net/connect";
 import { listen } from "velt/net/listen";
@@ -31,6 +32,7 @@ async function readAll(c: TcpStream): Promise<[string, bool]> {
     try {
       got = await timeout(c.readString(), left > 0 ? left as i64 : 1);
     } catch (e) {
+      reportNoBuffers(String(e));
       return [text, false];
     }
     if (got == "") {
@@ -57,32 +59,49 @@ async function serveOne(c: TcpStream): Promise<void> {
       await c.write(`hello ${request.trim()}`);
     }
   } catch (e) {
+    reportNoBuffers(String(e));
     // The limit passed, or the client left: the client says what it missed.
   }
   c.close();
 }
 
-/** Accepts `n` connections on `l`, a task for each. */
-async function acceptAll(l: TcpListener, n: i64): Promise<void> {
+/** Accepts `n` connections on `l`, a task for each: "" once all came, else what it waited for. */
+async function acceptAll(l: TcpListener, n: i64): Promise<string> {
   for (let i = 0; i < n; i++) {
-    const c = await l.accept();
-    spawn(serveOne(c));
+    try {
+      const c = await timeout(l.accept(), LIMIT);
+      spawn(serveOne(c));
+    } catch (e) {
+      reportNoBuffers(String(e));
+      return `accepting connection ${i + 1} of ${n}: ${e}`;
+    }
   }
+  return "";
 }
 
 /** Request `i` on a connection of its own: "" when answered, else what happened instead. */
-async function ask(port: number, i: i64): Promise<string> {
+async function ask(port: number, i: i64, first: bool): Promise<string> {
+  let step = "connecting";
   try {
-    const c = await connect(`127.0.0.1:${port}`);
-    await c.write(`${i}\n`);
+    const c = await timeout(connect(`127.0.0.1:${port}`), LIMIT);
+    step = "writing";
+    await timeout(c.write(`${i}\n`), LIMIT);
+    step = "reading";
     const [reply, ended] = await readAll(c);
-    c.close();
+    // Exercise the ordinary close for one whole burst on Windows too.
+    step = "closing";
+    if (first || !ended) {
+      c.close();
+    } else {
+      closeShortClient(c);
+    }
     if (!ended) {
       return `#${i}: no reply in ${LIMIT} ms after ${reply.length} bytes`;
     }
     return reply == `hello ${i}` ? "" : `#${i}: replied ${JSON.stringify(reply)}`;
   } catch (e) {
-    return `#${i}: ${e}`;
+    reportNoBuffers(String(e));
+    return `#${i}, ${step}: ${e}`;
   }
 }
 
@@ -92,18 +111,24 @@ describe("a burst of connections", () => {
     const n: i64 = platform() == "darwin" ? 100 : 256;
     const missed: string[] = [];
     for (let burst = 0; burst < BURSTS && missed.length === 0; burst++) {
-      const l = await listen("127.0.0.1:0");
+      const l = await listen("127.0.0.1:0").catch((e) => {
+        reportNoBuffers(String(e));
+        throw e;
+      });
       const server = spawn(acceptAll(l, n));
       const asks: Promise<string>[] = [];
       for (let i = 0; i < n; i++) {
-        asks.push(spawn(ask(l.port, i)));
+        asks.push(spawn(ask(l.port, i, burst === 0)));
       }
       for (const r of await Promise.all(asks)) {
         if (r != "") {
           missed.push(`burst ${burst}: ${r}`);
         }
       }
-      await server;
+      const waited = await server;
+      if (waited != "") {
+        missed.push(`burst ${burst}: ${waited}`);
+      }
       l.close();
     }
     expect(missed).toEqual([]);

@@ -14,7 +14,7 @@ use velt_sema::{CheckOptions, Loads, SourceModule, StdLoads};
 
 use crate::{LoadedProgram, ProgramLoader};
 
-fn real_std() -> PathBuf {
+pub(super) fn real_std() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
 }
 
@@ -40,7 +40,12 @@ fn options_for<'a>(
 
 /// The real loader, as `veltc`'s `CliLoader` drives it: a module that can't be served in the
 /// middle of a check is refused, for the analysis to load it up front and check again.
-struct RealLoader(PathBuf);
+pub(super) struct RealLoader(pub(super) PathBuf);
+
+/// The real loader over the repository's std, for a program with an `Error` in it.
+pub(super) fn real_loader() -> impl ProgramLoader {
+    RealLoader(real_std())
+}
 
 impl ProgramLoader for RealLoader {
     fn load(
@@ -64,6 +69,7 @@ impl ProgramLoader for RealLoader {
         let opts = LoadOptions {
             preload,
             refuse_out_of_rule: true,
+            std_root_as_std: true,
             ..options(&self.0, overlay)
         };
         let l = load_program(sm, root, opts, diags)?;
@@ -115,17 +121,17 @@ fn on_demand(paths: impl Iterator<Item = String>) -> BTreeSet<String> {
 
 /// `velt check`'s path: the driver's load, and its check with the load callback.
 fn command_line(std: &Path, root: &Path, overlay: &HashMap<PathBuf, String>) -> Seen {
-    command_line_for(std, root, overlay, None)
+    checked(std, root, overlay, None, (true, false))
 }
 
-/// [`command_line`] for the target triple `target`.
-fn command_line_for(
+/// What a build demands for the target triple `target`: also what lowering alone needs.
+fn build_for(
     std: &Path,
     root: &Path,
     overlay: &HashMap<PathBuf, String>,
     target: Option<&str>,
 ) -> Seen {
-    command_line_linking(std, root, overlay, target, false)
+    checked(std, root, overlay, target, (false, false))
 }
 
 /// Is hook `i` std's float printing (`number_shortest`), which a warm build cache links prebuilt?
@@ -133,14 +139,15 @@ fn prebuilt_shortest(i: usize) -> bool {
     velt_common::std_hooks::HOOKS[i].name == "number_shortest"
 }
 
-/// [`command_line_for`], with std's float printing linked prebuilt when `linked`, as a build
+/// The driver's load and check, `check_only` as `velt check`'s, else a build's; with std's float
+/// printing linked prebuilt when `linked`, as a build
 /// with a warm cache does.
-fn command_line_linking(
+fn checked(
     std: &Path,
     root: &Path,
     overlay: &HashMap<PathBuf, String>,
     target: Option<&str>,
-    linked: bool,
+    (check_only, linked): (bool, bool),
 ) -> Seen {
     let mut sm = SourceMap::default();
     let mut diags = vec![];
@@ -164,6 +171,7 @@ fn command_line_linking(
     let kept = StdLoads::default();
     let opts = CheckOptions {
         require_main: false,
+        check_only,
         ..CheckOptions::default()
     };
     let (_, found) = velt_sema::check_generating(
@@ -182,6 +190,7 @@ fn command_line_linking(
             entry_facts: None,
             known: None,
             same: None,
+            std_before: &[],
         }),
     );
     let (_, _, _, served) = shared.into_inner().unwrap();
@@ -277,9 +286,10 @@ fn the_number_hook_modules_load_only_where_reached() {
     for (k, (src, want)) in PROGRAMS.iter().enumerate() {
         let overlay = HashMap::from([(root.clone(), src.to_string())]);
         let std = real_std();
-        for (errors, modules) in [
-            command_line(&std, &root, &overlay),
-            editor(&std, &root, &overlay),
+        for ((errors, modules), lowers) in [
+            (build_for(&std, &root, &overlay, None), true),
+            (command_line(&std, &root, &overlay), false),
+            (editor(&std, &root, &overlay), false),
         ] {
             assert!(
                 !errors.iter().any(|e| e.contains("is not loaded")),
@@ -289,7 +299,7 @@ fn the_number_hook_modules_load_only_where_reached() {
                 // The first four reach no number hook (the conversion through `any` after them
                 // does, by `Number(s)` and the like).
                 match (want.contains(&h), k < 4) {
-                    (true, _) => assert!(modules.contains(h), "{src}: {modules:?}"),
+                    (true, _) => assert!(!lowers || modules.contains(h), "{src}: {modules:?}"),
                     (false, true) => assert!(!modules.contains(h), "{src}: {modules:?}"),
                     (false, false) => {}
                 }
@@ -321,7 +331,7 @@ fn each_program_demands_what_it_needs() {
     for (src, want) in PROGRAMS {
         let overlay = HashMap::from([(root.clone(), src.to_string())]);
         let want: BTreeSet<String> = want.iter().map(|s| s.to_string()).collect();
-        let (_, modules) = editor(&real_std(), &root, &overlay);
+        let (_, modules) = build_for(&real_std(), &root, &overlay, None);
         assert!(
             want.is_subset(&modules),
             "{src}: {modules:?}, wanted {want:?}"
@@ -345,7 +355,7 @@ fn only_a_float_printed_loads_the_float_writer() {
     ] {
         let src = format!("function main() {{\n{body}\n}}\n");
         let overlay = HashMap::from([(root.clone(), src)]);
-        let (_, modules) = command_line_linking(&real_std(), &root, &overlay, None, true);
+        let (_, modules) = checked(&real_std(), &root, &overlay, None, (false, true));
         assert_eq!(modules.contains(writer), loads, "{body}: {modules:?}");
         assert_eq!(
             modules.contains(integers),
@@ -384,9 +394,9 @@ const EVERY_PROGRAM: [&str; 4] = [
     velt_common::std_module!(lang_hooks_str_core),
 ];
 
-/// The editor checks every body of the prelude, and still demands only what `velt check` would
-/// reach: a conversion to a record in a prelude function nothing calls demands no record hooks.
-/// The modules demanded are those of [`EVERY_PROGRAM`].
+/// The editor demands only what `velt check` would reach: a conversion to a record in a prelude
+/// function nothing calls demands no record hooks, and what only lowering calls ([`EVERY_PROGRAM`])
+/// isn't demanded either.
 #[test]
 fn the_editor_demands_nothing_for_code_that_nothing_reaches() {
     let dir = tempfile::tempdir().unwrap();
@@ -406,7 +416,9 @@ fn the_editor_demands_nothing_for_code_that_nothing_reaches() {
     );
     assert_eq!(cli, ide);
     let demanded: Vec<&str> = ide.1.iter().map(|m| m.as_str()).collect();
-    assert_eq!(demanded, EVERY_PROGRAM, "{:?}", ide.1);
+    assert!(demanded.is_empty(), "{demanded:?}");
+    let (_, built) = build_for(&std, &root, &overlay, None);
+    assert!(built.iter().eq(EVERY_PROGRAM.iter()), "{built:?}");
 }
 
 /// Every program runs std's start-up check of the CPU, std's writer and the string core
@@ -427,7 +439,7 @@ fn the_start_up_check_and_the_writer_load_no_number_printing_on_any_target() {
         "x86_64-pc-windows-msvc",
         "aarch64-pc-windows-msvc",
     ] {
-        let (errs, modules) = command_line_for(&real_std(), &root, &overlay, Some(target));
+        let (errs, modules) = build_for(&real_std(), &root, &overlay, Some(target));
         assert!(errs.is_empty(), "{target}: {errs:?}");
         let demanded: Vec<&str> = modules.iter().map(|m| m.as_str()).collect();
         assert_eq!(
@@ -499,4 +511,36 @@ async function main() {
         a.modules.iter().any(|m| m.path == "std/simd/ops_bytes"),
         "velt/simd's operators were not loaded"
     );
+}
+
+/// The names of locals the analysis of the document `path` (its text `src`, if it isn't the file's)
+/// knows in std's module `module`: it has them of the bodies it checked.
+fn locals_in(path: &Path, src: Option<&str>, module: &str) -> usize {
+    let text = src.map_or_else(|| std::fs::read_to_string(path).unwrap(), str::to_string);
+    let overlay = HashMap::from([(path.to_path_buf(), text)]);
+    let mut folders = Default::default();
+    let a = crate::analysis::analyze(&RealLoader(real_std()), path, &overlay, &mut folders);
+    let file = a.modules[a.module_by_path(module).expect("the module is loaded")].file;
+    let ide = a.ide.as_ref().expect("it is checked");
+    let local = |at: u32| {
+        let def = ide.def_at(file, at);
+        def.is_some_and(|d| d.kind == velt_sema::ide::DefKind::Local)
+    };
+    (0..a.sm.get(file).text().len() as u32)
+        .filter(|&at| local(at))
+        .count()
+}
+
+/// std's bodies are checked where the document reaches them, as in `velt check`: a document that
+/// uses little of std doesn't wait for all of it. In a file of std's own, every body is.
+#[test]
+fn a_document_waits_for_no_body_of_std_it_does_not_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.velt");
+    let date = "std/prelude/date";
+    assert_eq!(locals_in(&main, Some("function main() {}\n"), date), 0);
+    let uses = "function main() {\n  console.log(new Date(0).toISOString());\n}\n";
+    assert!(locals_in(&main, Some(uses), date) > 0);
+    let own = real_std().join("prelude/date.velt");
+    assert!(locals_in(&own, None, date) > locals_in(&main, Some(uses), date));
 }

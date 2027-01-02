@@ -243,7 +243,7 @@ fn std_calling_a_hook_imports_the_modules_loaded_on_use_it_reaches() {
     let listed = on_use_list();
     let mut reached: Vec<(String, String)> = vec![];
     for hook in velt_common::std_hooks::HOOKS {
-        let closure = import_closure(&index, &hook.module());
+        let closure = import_closure(&index, hook.module());
         for on_use in listed.iter().filter(|p| closure.contains(*p)) {
             reached.push((hook.name.to_string(), on_use.clone()));
         }

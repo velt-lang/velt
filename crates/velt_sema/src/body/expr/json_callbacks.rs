@@ -53,7 +53,7 @@ impl FnCx<'_, '_> {
                 .sig
                 .params
                 .get(1)
-                .map(|p| (p.name.clone(), Some(p.ty.clone()))),
+                .map(|p| (p.name.clone(), Some(Box::new(p.ty.clone())))),
             _ => return None,
         };
         let Some((name, ty)) = value else {
@@ -135,7 +135,7 @@ impl FnCx<'_, '_> {
     fn takes_json_value(&mut self, a: &ast::Expr) -> bool {
         let ty = match &a.kind {
             ast::ExprKind::Arrow { params, .. } => params.get(1).and_then(|p| p.ty.clone()),
-            ast::ExprKind::Function(f) => f.sig.params.get(1).map(|p| p.ty.clone()),
+            ast::ExprKind::Function(f) => f.sig.params.get(1).map(|p| p.ty.clone()).map(Box::new),
             _ => None,
         };
         ty.is_some_and(|t| self.names_json_value(&t))

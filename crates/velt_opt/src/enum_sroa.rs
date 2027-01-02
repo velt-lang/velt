@@ -85,14 +85,11 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     let mut sorted: Vec<(&Local, &Vec<Slot>)> = cands.iter().collect();
     sorted.sort_by_key(|(l, _)| l.0);
     for (&e, slots) in sorted {
-        let base = func.locals[e.0 as usize].name.clone();
+        let base = func.locals[e.0 as usize].name().map(str::to_string);
         for &(off, ty) in slots {
             let l = Local(func.locals.len() as u32);
             let name = base.as_ref().map(|n| format!("{n}@{off}"));
-            func.locals.push(LocalDecl {
-                debug: None,
-                ..LocalDecl::new(ty, name)
-            });
+            func.locals.push(LocalDecl::new(ty, name));
             inits.push(Stmt::Assign(
                 Place::local(l),
                 velt_vir::vir::Rvalue::Use(zero(ty)),
@@ -109,7 +106,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         let n = consumed(p);
         *p = Place {
             local: map[&(p.local, s)],
-            proj: p.proj[n..].to_vec(),
+            proj: p.proj.part(n..),
         };
     });
     prepend_stmts(func, 0, inits);

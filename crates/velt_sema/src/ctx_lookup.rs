@@ -25,8 +25,12 @@ impl Ctx<'_> {
     /// Name lookup at a source position of `module`: the innermost nested item whose block
     /// contains `at`, then module level.
     /// A nested type that is only a type (an interface, a type alias) does not hide a value of
-    /// its name further out (`crate::type_meanings`).
+    /// its name further out (`crate::type_meanings`). No item is what a nested declaration names by
+    /// a variable of an enclosing function, which is reported (`crate::taken_names`).
     pub fn lookup_item_at(&self, module: usize, name: &str, at: Span) -> Option<Item> {
+        if self.is_taken(at) {
+            return None;
+        }
         let file = self.modules[module].file;
         let mut nested = self
             .nested

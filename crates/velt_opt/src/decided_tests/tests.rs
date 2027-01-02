@@ -56,7 +56,7 @@ fn program(with: With) -> (Program, [BlockId; 5]) {
     );
     let tag = |n: u32| Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(shape)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(shape)), Proj::Field(n)].into(),
     };
     let blocks: Vec<BlockId> = (0..7).map(|_| fb.block()).collect();
     let [entry, ca, cb, cd, join, yes, no] = blocks[..] else {

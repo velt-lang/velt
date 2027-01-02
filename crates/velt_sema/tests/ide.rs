@@ -173,10 +173,121 @@ fn members_of_values_and_types() {
     assert!(
         arr_members
             .iter()
-            .any(|(n, _, t)| n == "map"
-                && t.starts_with("(f: (arg0: f64, arg1: i64) => U throws E)")),
+            .any(|(n, _, t)| n == "map" && t.starts_with("(f: (arg0: f64, arg1: i64) => U)")),
         "{arr_members:?}"
     );
+}
+
+/// The index a callback gets from the standard library, an integer there, is a number in the body. It is one
+/// name, shown as the body sees it; so is an integer that a loop takes apart.
+#[test]
+fn an_index_of_std_is_one_name() {
+    let arrow =
+        "function main() {\n  [10, 20].forEach((x, i) => { console.log(i, () => i / x); });\n}\n";
+    let annotated = arrow.replace("i)", "i: number)");
+    let entries = "function main() {\n  for (const [i, x] of [10].entries()) { console.log(i, () => i / x); }\n}\n";
+    for (src, first, shown) in [
+        (arrow, "i) =>", "(parameter) i: f64"),
+        (&*annotated, "i: number", "(parameter) i: f64"),
+        (entries, "i, x]", "const i: f64"),
+    ] {
+        let (a, file) = analyze(src);
+        for (needle, delta) in [(first, 0), ("(i, ()", 1), ("i / x", 0)] {
+            let def = a.def_at(file, at(src, needle, 0, delta)).expect(needle);
+            assert_eq!(def.detail, shown, "{needle} in {src}");
+            assert_eq!(a.references(&def).len(), 3, "{needle} in {src}");
+        }
+    }
+}
+
+/// The variable of a `catch` is what its name denotes, whatever type it is given.
+#[test]
+fn a_catch_variable_with_a_type_is_the_variable() {
+    for ty in ["", ": any", ": unknown"] {
+        let src = format!("function main() {{\n  try {{ throw new Error(\"a\"); }} catch (err{ty}) {{ console.log(String(err)); }}\n}}\n");
+        let (a, file) = analyze(&src);
+        for needle in ["err{ty})".replace("{ty}", ty), "err));".into()] {
+            let def = a.def_at(file, at(&src, &needle, 0, 0)).expect(&needle);
+            assert_eq!(
+                (def.name.as_str(), def.kind),
+                ("err", DefKind::Local),
+                "{src}"
+            );
+            assert_eq!(a.references(&def).len(), 2, "{src}");
+        }
+    }
+}
+
+/// `typeof x` in a type names the value `x`: a module's, a local and one of a function around.
+#[test]
+fn a_type_query_is_a_use_of_the_value() {
+    let src = "const top = { a: 1 };
+type Key = keyof typeof top;
+function get(s: string, k: Key, t: typeof top): number { return top[s as keyof typeof top] + t[k]; }
+function main() {
+  const own = { b: 2 };
+  const f = (s: string) => own[s as keyof typeof own];
+  console.log(get(\"a\", \"a\", top), f(\"b\"), own.b);
+}
+";
+    let (a, file) = analyze(src);
+    for (decl, uses) in [("top =", 6), ("own =", 4)] {
+        let def = a.def_at(file, at(src, decl, 0, 0)).expect(decl);
+        assert_eq!(a.references(&def).len(), uses, "{decl}");
+    }
+}
+
+/// The writes that give a function its members, right after its declaration, name it.
+#[test]
+fn a_member_written_to_a_function_names_it() {
+    let src = "interface Runner { (): number; stop: number; go: string; }
+function make(): Runner {
+  const run = (() => 1) as Runner;
+  run.stop = 2;
+  run.go = \"a\";
+  return run;
+}
+function main() { console.log(make().stop); }
+";
+    let (a, file) = analyze(src);
+    let run = a.def_at(file, at(src, "run =", 0, 0)).expect("run");
+    assert_eq!(a.references(&run).len(), 4);
+}
+
+/// A parameter whose default is filled in is one name, also where a later default reads it.
+#[test]
+fn a_parameter_with_a_default_is_one_parameter() {
+    let src = "function f(k: number, u: \"a\" | \"b\" = k > 3 ? \"a\" : \"b\", w: number | string = k > 3 ? 1 : u): string {
+  return `${u}${w}`;
+}
+function main() { const g = (n = 1) => n + n; console.log(f(1), g()); }
+";
+    let (a, file) = analyze(src);
+    for (decl, uses) in [("k: number", 3), ("u: ", 3), ("w: ", 2), ("n = 1", 3)] {
+        let def = a.def_at(file, at(src, decl, 0, 0)).expect(decl);
+        assert_eq!(def.kind, DefKind::Parameter, "{decl}");
+        assert_eq!(a.references(&def).len(), uses, "{decl}");
+    }
+}
+
+/// The names a pattern at the top of a module declares are the module's in its value too.
+#[test]
+fn a_destructured_name_is_used_in_its_own_value() {
+    let src = "const [even, odd] = [
+  (n: number): boolean => (n == 0 ? true : odd(n - 1)),
+  (n: number): boolean => (n == 0 ? false : even(n - 1)),
+];
+function main() { console.log(even(2), odd(2)); }
+";
+    let (a, file) = analyze(src);
+    for (name, decl) in [("even", "even,"), ("odd", "odd]")] {
+        let def = a.def_at(file, at(src, decl, 0, 0)).expect(decl);
+        assert_eq!(a.references(&def).len(), 3, "{name}");
+        let in_value = a
+            .def_at(file, at(src, &format!("{name}(n - 1"), 0, 0))
+            .expect(name);
+        assert!(in_value.same_def(&def), "{in_value:?}");
+    }
 }
 
 #[test]
@@ -450,9 +561,8 @@ fn def_at_resolves_intersection_fields_to_their_operand() {
 }
 
 #[test]
-fn extension_methods_on_function_types_hover_without_the_hidden_error_parameter() {
-    // The error type of `() => R` is a parameter the compiler adds (#1878): the hover lists
-    // only the block's own, and names it apart from the class `E` in scope.
+fn extension_methods_on_function_types_hover_with_their_own_parameters() {
+    // `() => R` says nothing of what it throws, so neither does the hover.
     let src = "class E { name: string = \"e\"; }
 extend<R> (() => R) {
   run(e: E): R { console.log(e.name); return this(); }
@@ -461,26 +571,24 @@ extend<R> (() => R) {
 function main() { const f = () => 1; console.log(f.run(new E()), f.map((x: number) => x)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run(e", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R>(e: E): R throws E1");
+    assert_eq!(run.detail, "(method) run<R>(e: E): R");
     let map = a.def_at(file, at(src, "map<U>", 0, 0)).expect("map");
     assert!(
-        map.detail.starts_with("(method) map<R, U>(g: ") && map.detail.ends_with("): U throws E1"),
+        map.detail.starts_with("(method) map<R, U>(g: ") && map.detail.ends_with("): U"),
         "{}",
         map.detail
     );
 }
 
 #[test]
-fn extension_methods_on_function_types_name_the_hidden_error_apart_from_method_generics() {
-    // A method's own type parameter `E` keeps its name in the hover; the error type the block
-    // adds for `() => R` (#1878) shows as `E1`.
+fn an_extension_methods_own_parameter_on_a_function_type_keeps_its_name() {
     let src = "extend<R> (() => R) {
   run<E>(x: E): R { return this(); }
 }
 function main() { const f = () => 1; console.log(f.run(2)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run<E>", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws E1");
+    assert_eq!(run.detail, "(method) run<R, E>(x: E): R");
 }
 
 /// An array literal of `as const` elements is a `string[]`, and keeps their literal types where

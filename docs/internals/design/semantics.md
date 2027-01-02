@@ -108,18 +108,16 @@ match JavaScript.
   finishes first, the set moves to an orphan task that keeps the process alive until it is done
   (as Node waits for pending work). Only a cancelled task (an HTTP request whose client left)
   cancels its unfinished local promises.
-- Errors are typed ([TypeScript alignment](ts-alignment.md#errors-typed-throw-try-and-catch)).
-  A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
+- Every error is an `Error` ([Errors](errors.md)). A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
-  is called with and what the executor throws (ignored once the promise is settled), which
-  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
-  `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). It rejects with what `reject` is called with and what the
+  executor throws (ignored once the promise is settled).
+  `Promise.withResolvers<T>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -341,7 +339,13 @@ inside (two closures over one signal, #4967): the object becomes counted; a clos
 the variable keeps the error. For the same reason a closure argument that only reads an object
 another argument lends the callee to change shares it, as a `const` bound to it first would
 (`topic.subscribe((d) => handler(d, topic.name))`, #379), even when the call may run the closure
-before it returns: the closure sees what the callee changed by then, as in JavaScript.
+before it returns: the closure sees what the callee changed by then, as in JavaScript. And a
+closure in an object argument, or in another closure, may change a class instance that another
+argument lends the callee to read (`box.match({ ready: () => box.bump() })`): the instance is
+counted then. So may one that is itself the argument (`box.run(() => box.bump())`), also where the
+callee changes the instance too, and one beside a part of the instance (`walk(c.xs, { f: () =>
+c.reset() })`), an array too: the callee keeps the one it was given. Not an array variable that the
+closure itself captures and changes, which the callee may be walking: bind it to a `const` for that.
 
 ### Extern ABI
 
@@ -365,7 +369,11 @@ that is the only remaining user (`makeCounter`) keeps a plain copy. A local asyn
 (`ownership/local_async`) never leaves its task: a variable it assigns, or one assigned after the
 capture, lives in a cell, and each call shares its captured objects. Variables captured by async
 closures that may run on other threads keep their own copies: assigning one after the capture is
-an error.
+an error, and so is writing a field of the object it holds. Elsewhere such a write needs no cell:
+the closure and the function refer to the one object. A `using` variable keeps its cell, so that
+its block's end holds the only other reference. What an installed function, or one a task calls
+through a `const`, captured is checked by where the change is made
+(`ownership/local_async/spawned/handed_over`): a change certain to be missed is an error.
 
 ### Threads
 
@@ -407,7 +415,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
   while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
-  without the lock.
+  without the lock. A module constant that holds a function without captures, or a class, is
+  never changed and has no count: reading it is no use of module state (rt_abi.md "Module state"),
+  what the function reaches is.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
   the value included (it is kept in velt/task's module state), as a clone in one transfer, so
   what the value captures and what module state holds stay one object. Each worker gets its own
@@ -441,14 +451,19 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A closure and an object, a list or a variable that holds it hold each
-  other: references from what the closure itself leads to don't count as held
-  (`std/lang/hooks/transfer_held.velt`, #7219). A variable the closure alone owns lies in its environment: then it is
+  the task doesn't use it again; but what it names on no path after a `spawn` is let go of there
+  (`FnDef::let_go`, velt_sema `moves/going.rs`), a pattern's hidden variable too; one in a cell stays
+  and only isn't counted (`xferDone`). Not one whose end the program may see (velt_vir
+  `lower/end_seen.rs`), nor one a name, a loop or a closure refers into. A closure and an object, a
+  list or a variable that holds it hold each other: references from what the closure itself leads to
+  don't count as held (`std/lang/hooks/transfer_held.velt`, #7219). A variable the closure alone owns
+  lies in its environment: then it is
   the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
-  unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
-  isn't reported at a place whose type says that there is a function, nor is one in what it puts in
-  `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever
-  else the value holds. An arrow in a class field is reported for changing `this` only where the value
+  unless the analysis saw the closure cross. What a spawned call
+  captured, and the object a method is called on, are asked about whatever the arguments are (#7455): `spawn(run(1))` and `spawn(run(counter()))`
+  report a closure `run` captured alike, before the call makes the task's state of it (velt_vir
+  `lower/spawn_args.rs`). An argument the program gives its own `spawn` is reported as
+  anything else that crosses; what it puts in `shared(...)` isn't: that is a copy by design. An arrow in a class field is reported for changing `this` only where the value
   crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
   hold each other, and the task works on a copy of the object, as with a method. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
@@ -456,8 +471,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   only by the analysis.
 - **Changes lost to a copy are errors.** A sync closure that changes what it captured and is sent
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
-  and a library's spawn is checked the same way. A closure the program spawns itself runs on its
-  own copy and may change it. What is installed on the workers is checked further (#5224,
+  and a library's spawn is checked the same way. A closure the program gives its own `spawn`
+  may change what it captured: it moves there, or is reported where its maker still has that. What is installed on the workers is checked further (#5224,
   #5423): a function value that code calls may be one the program keeps in a field, an array, a
   map or a module variable, so one of those that changes what it captured is an error too
   (`ownership/local_async/worker_held.rs`), when it may get to a worker (`holds.rs`). A worker has
@@ -528,7 +543,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   a program that shares pays only for the types it shares (`VELT_DEBUG_COUNTED=1` prints the
   counted types of a build).
 - Count operations appear only where JavaScript semantics require sharing; counts are
-  non-atomic except for strings and `shared<T>`; numbers and Copy structs are never counted;
+  non-atomic except for strings and `shared<T>`; numbers and Copy structs are never counted, nor are
+  objects a module constant holds whose fields never change (rt_abi.md "Module state");
   small strings never touch the heap.
 - **Gate.** A change to the memory model passes, on every primary platform: all end-to-end
   tests in debug and release; `bench/compare.ps1` and `bench/benchmarks-game/compare.ps1`

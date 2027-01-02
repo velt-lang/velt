@@ -1,0 +1,14 @@
+class Item { key = 0; }
+class Row extends Item { cost = 1; }
+interface I { run(x: Item): void }
+interface P { run: (x: Item) => void }
+class Narrow { run(x: Row): void {} }
+type Method<T> = T extends I ? true : false;
+type Field<T> = T extends P ? true : false;
+type Reverse<T> = T extends { run(x: Item): void } ? true : false;
+interface Child extends I { y: string }
+class Other { run(x: Row): void {} }
+const a: Method<Narrow> = true;
+const b: Field<Narrow> = false;
+const c: Reverse<Child> = true;
+console.log(a,b,c);

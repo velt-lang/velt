@@ -54,11 +54,14 @@ pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
 mod impl_sigs;
 pub(crate) mod impls;
-mod imports;
+pub(crate) mod imports;
 mod iterable;
+pub(crate) mod jsx_written;
 mod lookup;
 mod member_halves;
 mod method_fields;
+mod more;
+pub(crate) use more::{collect_more, declare_more, Declared};
 mod narrow_overrides;
 mod nested;
 mod operators;
@@ -75,6 +78,8 @@ pub(crate) mod shapes;
 mod short_overrides;
 pub(crate) mod sigs;
 pub(crate) mod static_this;
+mod std_slots;
+pub use std_slots::OVERRIDDEN_ACROSS_STD;
 mod unsafe_methods;
 mod vector_extends;
 
@@ -153,6 +158,7 @@ pub(crate) struct Added {
 /// Phases 2 to 5 of the module docs, for what starts at `from`.
 fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     crate::gpu::find_types(cx);
+    cx.find_error_params(from);
     // Before signatures: an intrinsic's parameters take their modes from its declaration.
     crate::decorators::intrinsics(cx, from.defs);
     cx.name_symbol_keys();
@@ -162,6 +168,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     c_struct::check_all(cx, items);
     cx.shapes_done = true;
     cx.check_deferred_ts_returns();
+    cx.check_deferred_error_arguments();
     // Before any method key is computed: `get message()` of a class extending `Error`.
     crate::error_message::mark_getters(cx, from.defs);
     sigs::resolve_sigs(cx, items, from);

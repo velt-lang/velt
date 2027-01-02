@@ -332,7 +332,11 @@ impl FnCx<'_, '_> {
             let closure = self.local_closure_const(&id.name);
             return Callee::Value(self.callback_value(arg), closure);
         }
-        Callee::Value(self.callback_value(arg), None)
+        // (What the callee passes is the wrapper's to know, not that of an arrow in `arg`.)
+        let index = self.std_callback.take();
+        let value = self.callback_value(arg);
+        self.std_callback = index;
+        Callee::Value(value, None)
     }
 
     /// The function value `arg` names, read once for a wrapper: a variable still used
@@ -747,11 +751,11 @@ impl FnCx<'_, '_> {
     pub(super) fn is_void_task(
         &self,
         params: &[ast::ArrowParam],
-        ret: &Option<ast::TypeExpr>,
+        ret: Option<&ast::TypeExpr>,
         body: &ast::ArrowBody,
     ) -> bool {
         params.is_empty()
-            && ret.as_ref().is_none_or(super::timer_task::is_void)
+            && ret.is_none_or(super::timer_task::is_void)
             && match body {
                 ast::ArrowBody::Expr(_) => true,
                 ast::ArrowBody::Block(b) => !b.stmts.iter().any(stmt_returns_value),
@@ -765,7 +769,7 @@ impl FnCx<'_, '_> {
         let h = match self.cx.ty.kind(h.ty).clone() {
             TyKind::Promise(v, _) => {
                 self.awaited_using_shares(&h);
-                self.await_throws(&h);
+                self.await_shown(&h);
                 let span = h.span;
                 self.mk(H::Await(Box::new(h)), v, span)
             }

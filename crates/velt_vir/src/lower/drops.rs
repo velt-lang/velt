@@ -185,7 +185,8 @@ impl FnLower<'_, '_> {
             Place::local(t)
         });
         let before = self.carrying_exits;
-        self.finally_body(b);
+        let quiet = c.error && self.closes_iterator(b);
+        self.losing_errors(quiet, |lw| lw.finally_body(b));
         let written = self.carrying_exits != before;
         if !self.dead() {
             if let Some(t) = held {
@@ -427,6 +428,49 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The call given to `spawn` is handed over, its operands evaluated: what the function is done
+    /// with is let go of (velt_sema `moves::going`), where a closure in it could be reported as held
+    /// here. Not a value whose end the program can see. Gives the variables among it that live in a cell,
+    /// which stay, whatever the pass found: the transfer is told of them (`xfer_done`).
+    pub(super) fn let_go_now(&mut self) -> Vec<LocalId> {
+        let mut told = vec![];
+        let going = std::mem::take(&mut self.spawning.going);
+        if self.dead() || !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return told;
+        }
+        for id in going {
+            let info = &self.info[id.0 as usize];
+            let ty = info.ty;
+            let plain = info.droppable && info.weak.is_none() && info.gen.is_none();
+            let there = !matches!(info.state, LState::Moved | LState::Uninit);
+            if !plain || info.gen_object.is_some() || !there {
+                continue;
+            }
+            if info.cell {
+                told.push(id);
+                continue;
+            }
+            // (A closure changes an object as well as a variable: `c.n++`.)
+            if !self.cx.root_holds_counted(ty)
+                || self.cx.end_is_seen(ty)
+                || self.cx.weak_capable(ty)
+            {
+                continue;
+            }
+            self.drop_local(id);
+            self.mark_moved(id);
+        }
+        told
+    }
+
+    /// The call `p` is given to `spawn`: what goes there (`let_go_now`). Gives what was to go before.
+    pub(super) fn start_going(&mut self, p: &velt_sema::hir::Expr) -> Vec<LocalId> {
+        let at = |x: &&(velt_common::Span, LocalId)| x.0 == p.span;
+        let going = self.spawning.let_go.iter().filter(at).map(|x| x.1);
+        let going = going.collect();
+        std::mem::replace(&mut self.spawning.going, going)
+    }
+
     fn drop_local(&mut self, id: LocalId) {
         if self.info[id.0 as usize].cell {
             return self.release_cell(id);
@@ -601,7 +645,7 @@ impl FnLower<'_, '_> {
             return p;
         }
         if self.cx.counted(ty) {
-            self.counted_alloc_of(oa, ty)
+            self.counted_alloc_copy(oa, ty)
         } else {
             self.alloc(oa)
         }
@@ -614,12 +658,7 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            // Out of its owner's set, when it joined one: its slot emptied, in a debug build by a
-            // call, as every class has this code.
-            match self.cx.shapes.wanted {
-                true => self.untrack_sent(ptr.clone()),
-                false => self.untrack(ptr.clone()),
-            }
+            self.leave_set(ptr.clone());
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

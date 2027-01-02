@@ -1,0 +1,2 @@
+jsx_written_raw_type.velt:6:13: error: the JSX provider '_jsx_written_raw_type' exports `RawChildren`, which must be a type of tag names
+write it as `export type RawChildren = "script" | "style";` (docs/internals/contracts/jsx.md "Children that are no markup")

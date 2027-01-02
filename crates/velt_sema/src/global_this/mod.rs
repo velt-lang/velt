@@ -31,6 +31,8 @@
 mod keys;
 mod walk;
 
+pub(crate) use keys::{const_key, names_global};
+
 pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -97,6 +99,11 @@ impl GlobalProps {
         self.homes.retain(|_, m| at(*m).map(|n| *m = n).is_some());
     }
 
+    /// Does the program use none?
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sites.is_empty() && self.defined.is_empty() && self.write_only.is_empty()
+    }
+
     /// Is `d` the variable of a property of `globalThis`?
     pub(crate) fn is_slot(&self, d: DefId) -> bool {
         self.slots.values().any(|&s| s == d)
@@ -120,13 +127,16 @@ pub(crate) fn slot_name(key: &str) -> String {
 /// and the modules rewritten (`None`: no module names `globalThis`).
 pub(crate) fn rewrite(
     modules: &[SourceModule],
+    looks: &crate::to_rewrite::Looks,
 ) -> (GlobalProps, Vec<Diagnostic>, Option<Vec<SourceModule>>) {
     let mut props = GlobalProps::default();
     let mut diags = vec![];
-    let names = |m: &SourceModule| !m.is_std && keys::mentions(&m.ast);
+    let look = looks.of("look: global_this", modules);
+    let names =
+        |i: usize, m: &SourceModule| !m.is_std && look[i].global_this && keys::mentions(&m.ast);
     let typed = |m: &SourceModule| m.ast.items.iter().any(|i| declared_type(i).is_some());
     // Each module scanned on its own (`crate::par`).
-    let scanned = crate::kept_scans::each("global_this", modules, |_, m| (names(m), typed(m)));
+    let scanned = crate::kept_scans::each("global_this", modules, |i, m| (names(i, m), typed(m)));
     if !scanned.iter().any(|s| s.0 || s.1) {
         return (props, diags, None);
     }
@@ -247,7 +257,7 @@ fn slot_item(key: &str, ty: ast::TypeExpr, span: Span) -> ast::Item {
             }),
             span,
         },
-        ty: Some(ty),
+        ty: Some(Box::new(ty)),
         init: Some(ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Lit(ast::Lit::Undefined),

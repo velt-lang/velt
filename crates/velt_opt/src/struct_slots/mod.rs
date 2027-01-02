@@ -35,7 +35,9 @@ mod tests;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_vir::vir::{AggId, AggLayout, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Ty};
+use velt_vir::vir::{
+    AggId, AggLayout, Function, Local, Operand, Place, Proj, ProjPath, Rvalue, Stmt, Ty,
+};
 
 use crate::locals::Usage;
 use crate::srclocs::rewrite_stmts;
@@ -66,9 +68,9 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         if types.contains_key(&member) {
             let rest = match p.proj.as_slice() {
                 // `_s.0`, `*_p as v128`: the whole value.
-                [Proj::Field(_)] | [Proj::Deref(Ty::V128)] => vec![],
-                [] => vec![],
-                [_, rest @ ..] => rest.to_vec(),
+                [Proj::Field(_)] | [Proj::Deref(Ty::V128)] => ProjPath::new(),
+                [] => ProjPath::new(),
+                [_, rest @ ..] => ProjPath::from(rest),
             };
             *p = Place {
                 local: member,

@@ -46,7 +46,7 @@ use super::settled::Asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
-use super::worker_caught::{holds_promise, Caught};
+use super::worker_caught::{holds_promise, says_no_error, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_nested::nested_installs;
 use super::worker_places::place;
@@ -510,7 +510,7 @@ impl Before {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             return None;
         };
-        let h = Rc::new(held_calls(cx, f, end, &errors, (all, given)));
+        let h = Rc::new(held_calls(cx, (d, f), end, &errors, (all, given)));
         self.held.insert(d, h.clone());
         Some(h)
     }
@@ -547,6 +547,9 @@ impl Before {
         while let Some(c) = work.pop() {
             // An error out of the line to the install ends the program.
             if !seen.insert(c) || self.cuts.contains_key(&c) {
+                continue;
+            }
+            if matches!(c, Code::Fn(d) if says_no_error(cx, d)) {
                 continue;
             }
             for u in self.uses.of(c).to_vec() {

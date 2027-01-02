@@ -98,7 +98,7 @@ impl FnCx<'_, '_> {
 /// The number that `h` is, converted or not.
 fn whole(h: &hir::Expr) -> Option<u64> {
     match &h.kind {
-        H::Lit(hir::Lit::Int(n)) => u64::try_from(*n).ok(),
+        H::Lit(hir::Lit::Int(n)) => u64::try_from(n.get()).ok(),
         H::Lit(hir::Lit::Float(x)) if x.fract() == 0.0 && *x >= 0.0 => Some(*x as u64),
         H::Cast(x) => whole(x),
         _ => None,

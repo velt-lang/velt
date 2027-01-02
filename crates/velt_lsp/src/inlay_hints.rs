@@ -184,7 +184,7 @@ impl Collector<'_> {
         if m.this {
             // After the whole signature, written `throws` included, and after an inferred
             // `throws` hint at the same place: `add(x: T): R throws E modifies this`.
-            let end = sig.throws.as_ref().or(sig.ret.as_ref());
+            let end = sig.throws.as_deref().or(sig.ret.as_ref());
             let at = end.map_or(after, |t| t.span.hi);
             let hint = (at, "modifies this".to_string(), InlayHintKind::TYPE);
             self.hints.push(hint);

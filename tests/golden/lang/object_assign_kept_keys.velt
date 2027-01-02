@@ -1,0 +1,36 @@
+// Object.assign onto a record copies the keys an object converted from an `any` keeps beyond its type
+// (#8411).
+interface Small {
+  a?: number;
+}
+interface Mid {
+  b: number;
+  a?: number;
+}
+const parsed = (text: string): any => JSON.parse(text);
+const s = parsed(`{"k1":1,"k2":2}`) as Small;
+const r: Record<string, any> = {};
+Object.assign(r, s);
+console.log(Object.keys(r).join(), JSON.stringify(r), Object.keys(s).join());
+const m = parsed(`{"z":"last","a":5,"b":6,"7":"seven"}`) as Mid;
+const all: Record<string, any> = { b: 0, first: true };
+const back = Object.assign(all, s, m, { k1: "over" });
+console.log(JSON.stringify(all), back === all);
+const plain: Mid = { b: 3 };
+console.log(JSON.stringify(Object.assign({} as Record<string, number>, plain, { a: 4 })));
+const numbers: Record<string, number> = {};
+Object.assign(numbers, parsed(`{"x":1,"y":2}`) as Small);
+console.log(numbers.x + numbers.y, Object.keys(numbers).length);
+const held = parsed(`{"o":{"deep":[1]}}`) as Small;
+const into: Record<string, any> = {};
+Object.assign(into, held);
+into.o.deep.push(2);
+console.log(JSON.stringify(held));
+function merge(...parts: Mid[]): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const p of parts) {
+    Object.assign(out, p);
+  }
+  return out;
+}
+console.log(JSON.stringify(merge(m, plain, parsed(`{"b":9,"extra":null}`) as Mid)));

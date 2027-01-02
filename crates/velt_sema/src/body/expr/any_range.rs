@@ -127,7 +127,11 @@ impl FnCx<'_, '_> {
             _ => {
                 let method = takes(name).map_or(0, |(n, _)| n);
                 let i32_ = self.cx.ty.intern(TyKind::Int(IntTy::I32));
-                let method = self.mk(H::Lit(hir::Lit::Int(method as u128)), i32_, span);
+                let method = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(method as u128))),
+                    i32_,
+                    span,
+                );
                 hooks::any_range_pass(v, ty::I32::of(method), ty::Any::of(boxed[0].clone()))
                     .emit(self, unit, span)
             }
@@ -180,7 +184,11 @@ impl FnCx<'_, '_> {
         let kind = H::Binary {
             op: hir::BinOp::Eq,
             lhs: Box::new(self.intrinsic(Intrinsic::AnyTag, vec![read(arg)], i64_, span)),
-            rhs: Box::new(self.mk(H::Lit(hir::Lit::Int(tag)), i64_, span)),
+            rhs: Box::new(self.mk(
+                H::Lit(hir::Lit::Int(velt_common::U128::new(tag))),
+                i64_,
+                span,
+            )),
         };
         let cond = Box::new(self.mk(kind, bool_, span));
         let (check, none) = (Box::new(check), Box::new(self.unit_expr(span)));

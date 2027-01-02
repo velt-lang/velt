@@ -89,7 +89,7 @@ fn a_string_word_read_out_of_the_object_and_used_after_a_freeing_call_keeps_the_
         let read = match inline {
             true => Place {
                 local: r,
-                proj: vec![Proj::Deref(Ty::Agg(row)), Proj::Field(0), Proj::Field(1)],
+                proj: [Proj::Deref(Ty::Agg(row)), Proj::Field(0), Proj::Field(1)].into(),
             },
             false => field_of(r, k.arr, 1),
         };

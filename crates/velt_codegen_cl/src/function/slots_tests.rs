@@ -6,8 +6,9 @@ use velt_vir::vir::{
     LocalDecl, Operand, Place, Program, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty, STR_AGG,
 };
 
-use super::slots::{plan, plan_counted, WALK_BUDGET};
+use super::slots::{out_beside_loops, plan, plan_counted};
 use crate::tests::{copy_local, int, str_agg, FuncBuilder};
+use velt_vir::slots::WALK_BUDGET;
 
 const S: Ty = Ty::Agg(STR_AGG);
 
@@ -53,7 +54,7 @@ fn callee(param: &str) -> vir::Function {
     let b = fb.block();
     ret(b, &mut fb);
     let mut f = fb.finish();
-    f.locals[0].name = Some(param.into());
+    f.locals[0].set_name(Some(param.into()));
     f
 }
 
@@ -67,7 +68,7 @@ fn str_value() -> Rvalue {
 fn field(l: Local, n: u32) -> Operand {
     Operand::Copy(Place {
         local: l,
-        proj: vec![Proj::Field(n)],
+        proj: [Proj::Field(n)].into(),
     })
 }
 
@@ -79,7 +80,7 @@ fn memory(f: &vir::Function) -> Vec<bool> {
 }
 
 fn slots_of(f: &vir::Function, in_memory: &[bool]) -> (Vec<Option<u32>>, usize) {
-    let p = plan(&program(), f, in_memory, &|i| f.locals[i].debug.is_some()).unwrap();
+    let p = plan(&program(), f, in_memory, &|i| f.locals[i].debug().is_some()).unwrap();
     (p.local_slot, p.slots.len())
 }
 
@@ -275,7 +276,7 @@ fn a_pointer_returned_by_a_call_is_followed() {
         sum,
         Rvalue::Use(Operand::Copy(Place {
             local: q,
-            proj: vec![Proj::Deref(S), Proj::Field(0)],
+            proj: [Proj::Deref(S), Proj::Field(0)].into(),
         })),
     );
     ret(b1, &mut fb);
@@ -302,7 +303,7 @@ fn an_address_stored_in_memory_escapes() {
         Stmt::Assign(
             Place {
                 local: holder,
-                proj: vec![Proj::Field(0)],
+                proj: [Proj::Field(0)].into(),
             },
             Rvalue::Cast(copy_local(p), Ty::U64),
         ),
@@ -322,7 +323,7 @@ fn an_address_stored_in_memory_escapes() {
 #[test]
 fn described_locals_and_params_keep_keyed_slots() {
     let mut f = sequential(3);
-    f.locals[1].debug = Some(Box::new(LocalDebug {
+    f.locals[1].set_debug(Some(LocalDebug {
         decl: SrcLoc {
             file: 0,
             line: 1,
@@ -333,9 +334,9 @@ fn described_locals_and_params_keep_keyed_slots() {
         by_ref: false,
         param: false,
     }));
-    f.locals[1].name = Some("s".into());
+    f.locals[1].set_name(Some("s".into()));
     let p = plan(&program(), &f, &memory(&f), &|i| {
-        f.locals[i].debug.is_some()
+        f.locals[i].debug().is_some()
     })
     .unwrap();
     let own = p.local_slot[1].unwrap() as usize;
@@ -434,6 +435,18 @@ fn an_out_pointer_call_in_a_loop_writes_the_whole_local() {
     let (slots2, count) = slots_of(&f2, &memory(&f2));
     assert_eq!(slots2[2], slots2[u.0 as usize]);
     assert_eq!(count, 1);
+}
+
+/// A caller's temporaries share a slot whether the body of what it calls is put away or not.
+#[test]
+fn a_body_put_away_leaves_its_callers_slots() {
+    let f = call_results(20, MK, true);
+    let slots = |p: &vir::Program| plan(p, &f, &memory(&f), &|_| false).unwrap().slots.len();
+    let whole = program();
+    let mut packed = whole.clone();
+    packed.funcs.iter_mut().for_each(vir::Function::pack);
+    assert!(packed.funcs[0].is_packed());
+    assert_eq!([&whole, &packed].map(slots), [1; 2]);
 }
 
 #[test]
@@ -611,4 +624,69 @@ fn a_local_whose_walk_hits_the_budget_keeps_a_slot_of_its_own() {
         assert!(l == a.0 as usize || *s != own, "local {l} shares a's slot");
     }
     assert!(slots[z.0 as usize].is_some());
+}
+
+/// `f(n, out)`: a loop that calls `use_str`, then the write of the result: `out` is alive over the
+/// loop for that alone, though a way out from its middle writes the result as well. With `named`
+/// the loop's body writes through it, without `calls` the loop makes no call, without `around` the
+/// call stands before the write in no loop.
+fn result_after_a_loop(named: bool, calls: bool, around: bool) -> vir::Function {
+    let mut fb = FuncBuilder::internal("f", &[Ty::Bool, Ty::Ptr], Ty::Unit);
+    let (more, out) = (fb.param(0), fb.param(1));
+    let (entry, body, after, done) = (fb.block(), fb.block(), fb.block(), fb.block());
+    let (leave, on) = (fb.block(), fb.block());
+    let result = |fb: &mut FuncBuilder, b: BlockId| {
+        let to = Place {
+            local: out,
+            proj: [Proj::Deref(Ty::U64)].into(),
+        };
+        fb.push(b, Stmt::Assign(to, Rvalue::Use(int(1, Ty::U64))));
+    };
+    fb.term(entry, Terminator::Goto(body));
+    if named {
+        result(&mut fb, body);
+    }
+    let call = Terminator::Call {
+        callee: Callee::Extern(ExternId(0)),
+        args: vec![int(0, Ty::Ptr)],
+        dest: None,
+        next: after,
+        unwind: None,
+    };
+    fb.term(body, if calls { call } else { Terminator::Goto(after) });
+    let again = Terminator::Branch {
+        cond: copy_local(more),
+        then: if around { body } else { done },
+        els: done,
+    };
+    let middle = Terminator::Branch {
+        cond: copy_local(more),
+        then: leave,
+        els: on,
+    };
+    fb.term(after, middle);
+    result(&mut fb, leave);
+    ret(leave, &mut fb);
+    fb.term(on, again);
+    result(&mut fb, done);
+    ret(done, &mut fb);
+    let mut f = fb.finish();
+    f.locals[1].set_name(Some("ret.out".into()));
+    f
+}
+
+#[test]
+fn the_address_of_the_result_is_no_register_s_over_a_loop_without_it() {
+    let kept = |named, calls, around| out_beside_loops(&result_after_a_loop(named, calls, around));
+    assert_eq!(kept(false, true, true), Some(Local(1)));
+    assert_eq!(kept(true, true, true), None, "the loop writes the result");
+    assert_eq!(
+        kept(false, false, true),
+        None,
+        "nothing takes the registers"
+    );
+    assert_eq!(kept(false, true, false), None, "no loop");
+    let mut other = result_after_a_loop(false, true, true);
+    other.locals[1].set_name(Some("p".into()));
+    assert_eq!(out_beside_loops(&other), None, "a pointer like any other");
 }

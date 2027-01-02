@@ -1,0 +1,10 @@
+// A direct void bound can adapt a callback at the call. A function
+// stored in an object or record still needs its original signature.
+function callAll<T extends { run: () => void }>(o: T): void {
+  o.run();
+}
+const text = (): string => "text".repeat(20);
+callAll({ run: text });
+const texts: { [k: string]: () => string } = { a: text };
+const runs: { [k: string]: () => void } = texts;
+runs["a"]!();

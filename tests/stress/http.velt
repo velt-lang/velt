@@ -4,8 +4,8 @@
 // binary messages through it, some vanishing without a close frame. Verdict: every completed request
 // gets its own answer, every echo comes back whole, the server counts every request, and
 // shutdown completes within a bounded time.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
-import { acceptWebSocket } from "http-server/websocket";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
+import { acceptWebSocket } from "velt/net/http/server/websocket";
 import { connect } from "velt/net";
 import { connectWebSocket } from "velt/net/websocket";
 import { AbortController, timeout, workerCount } from "velt/task";

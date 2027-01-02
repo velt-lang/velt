@@ -42,6 +42,18 @@ impl Style {
     }
 }
 
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The command was told `-v`: what is said shortly otherwise is said in full.
+pub fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the command was told `-v` ([`set_verbose`]).
+pub fn verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether output to `stream` is colored.
 pub fn enabled(stream: Stream) -> bool {
     static STDOUT: OnceLock<bool> = OnceLock::new();
@@ -91,10 +103,34 @@ pub fn paint(stream: Stream, style: Style, text: &str) -> String {
 /// supervisor, its host and a hook library's link share one standard error (#4387). A standard
 /// error that is gone loses the line, as nothing could show it.
 pub fn line(line: std::fmt::Arguments) {
+    write(format!("{line}\n"));
+}
+
+/// Where [`write`] writes once [`by_a_thread`] was called.
+static THREAD: std::sync::OnceLock<crate::dev::Lines> = std::sync::OnceLock::new();
+
+/// From now on a thread writes what is said here, so that nobody waits for a standard error that isn't
+/// read (`velt dev --control`).
+pub fn by_a_thread() {
+    if let Ok(lines) = crate::dev::Lines::to(std::io::stderr()) {
+        let _ = THREAD.set(lines);
+    }
+}
+
+/// Waits a moment until what was said is written, before the process ends.
+pub fn flush() {
+    if let Some(lines) = THREAD.get() {
+        lines.flush(std::time::Duration::from_millis(300));
+    }
+}
+
+/// Writes `text` to stderr as it is, in one write ([`line`]).
+pub fn write(text: String) {
     use std::io::Write;
-    let mut text = line.to_string();
-    text.push('\n');
-    let _ = std::io::stderr().lock().write_all(text.as_bytes());
+    match THREAD.get() {
+        Some(lines) => lines.send(text),
+        None => drop(std::io::stderr().lock().write_all(text.as_bytes())),
+    }
 }
 
 /// Print `error: <msg>` to stderr, in one write ([`line`]).
@@ -105,12 +141,21 @@ pub fn error(msg: &str) {
     ));
 }
 
-/// Print `warning: <msg>` to stderr, in one write ([`line`]).
+/// Print `warning: <msg>` to stderr, in one write ([`line`]). A version that `velt dev` builds ahead says it
+/// once it runs ([`crate::dev::ahead`]).
 pub fn warning(msg: &str) {
+    if crate::dev::ahead::holds(msg) {
+        return;
+    }
     line(format_args!(
         "{} {msg}",
         paint(Stream::Stderr, Style::Warning, "warning:")
     ));
+}
+
+/// Print `note: <msg>` to stderr, in one write ([`line`]).
+pub fn note(msg: &str) {
+    line(format_args!("{} {msg}", "note:"));
 }
 
 /// Print a cargo-style status line to stderr, in one write ([`line`]): the verb right-aligned in

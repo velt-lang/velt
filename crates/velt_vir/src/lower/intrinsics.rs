@@ -114,6 +114,9 @@ impl FnLower<'_, '_> {
             }
             (I::FnAddress, [f]) => self.fn_address(f, ty),
             (I::SlotSize, []) => self.slot_size(ty),
+            (I::PromiseRejects, []) => {
+                Operand::Const(crate::vir::Const::Bool(self.first_rejects()), Ty::Bool)
+            }
             (I::FrameAddress, []) => self.frame_address(ty),
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
@@ -252,7 +255,7 @@ impl FnLower<'_, '_> {
                 };
                 let src = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+                    proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
                 };
                 let out = self.temp(Ty::Agg(STR_AGG));
                 self.str_share(src, Place::local(out));
@@ -264,7 +267,7 @@ impl FnLower<'_, '_> {
                 let hir::ExprKind::Lit(hir::Lit::Int(index)) = a.kind else {
                     ice("`exportedAddress` without its export's index")
                 };
-                let f = self.cx.c_export_address(index as u32);
+                let f = self.cx.c_export_address(index.get() as u32);
                 self.rvalue_temp(Ty::U64, Rvalue::Cast(f, Ty::U64))
             }
             // A C pointer and its address are the same word (#3094).
@@ -288,7 +291,7 @@ impl FnLower<'_, '_> {
                 let t = self.vty(ty);
                 let place = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(t)],
+                    proj: [Proj::Deref(t)].into(),
                 };
                 self.rvalue_temp(t, Rvalue::Use(Operand::Copy(place)))
             }
@@ -373,10 +376,9 @@ impl FnLower<'_, '_> {
             }
             (I::Panic, [a]) => {
                 // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
-                if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
-                    if hir::failed_conversion(s).is_some_and(|m| self.throw_type_error(m)) {
-                        return unit();
-                    }
+                let one = self.cx.hir.types().one_error.is_some();
+                if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
+                    return unit();
                 }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
@@ -496,12 +498,16 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(!alone), Ty::Bool)
             }
             (I::IsExactClass, [a]) => self.exact_class_test(a),
+            (I::IsObject, [a]) => self.object_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)
             }
             (I::NullAs, []) => self.null_as(ty),
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FnMayThrow, [f]) => {
+                Operand::Const(crate::vir::Const::Bool(self.fn_may_throw(f.ty)), Ty::Bool)
+            }
             (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
@@ -521,6 +527,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyIsBuffer, [a]) => self.any_is_buffer(a),
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
@@ -538,6 +545,11 @@ impl FnLower<'_, '_> {
             (I::HoldsDynamic, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.cx.holds_dynamic(t)), Ty::Bool)
+            }
+            (I::OwnHashBySecret, [a]) => {
+                let t = self.sub(a.ty);
+                let b = self.own_hash_by_secret(t);
+                Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::HoldsString, [a]) => {
                 let t = self.sub(a.ty);

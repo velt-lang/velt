@@ -76,7 +76,7 @@ physical core, cores 0..7, and the load generator on the other 16 cores (`taskse
 never share a core. Raw rows: `vm/results-20261010-d48as_v5.jsonl` and, for `velt`,
 `vm/results-20261010-codec-d48as_v5.jsonl`.
 
-These runs predate the `http-server` package and the executor in Velt: `velt` is the server on
+These runs predate the `velt/net/http/server` package and the executor in Velt: `velt` is the server on
 the runtime's HTTP server with the WebSocket codec of the time (on the velt-raw design), and the
 two velt-raw rows ran on the runtime's two schedulers (tokio's work stealing, and a per-core
 prototype, chosen with `VELT_SCHEDULER`). Both schedulers are gone: `vm/bench_vm.py` now runs a

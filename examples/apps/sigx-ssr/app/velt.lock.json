@@ -2,17 +2,17 @@
   "version": 1,
   "packages": [
     {
-      "name": "http-server",
-      "version": "0.1.0",
-      "source": "path+../../../../packages/http-server"
-    },
-    {
       "name": "sigx",
       "version": "0.0.1",
       "source": "path+node_modules/@sigx/velt/velt",
       "dependencies": [
-        "http-server"
+        "velt/net/http/server"
       ]
+    },
+    {
+      "name": "velt/net/http/server",
+      "version": "0.1.0",
+      "source": "path+../../../../packages/http-server"
     }
   ]
 }

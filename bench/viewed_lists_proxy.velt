@@ -1,0 +1,97 @@
+// Hot methods over a class's own `bool[]`, `u32[]` and list of objects, in a program that sees an array
+// of another class through a `Proxy` whose trap may throw, once, at the start. The methods meet no
+// such array and should cost what they cost without that start.
+class Spot {
+  constructor(public x: number, public y: number) {}
+}
+
+class Late {
+  constructor(public left: number) {}
+  get value(): number {
+    if (this.left < 1) {
+      throw new RangeError("late");
+    }
+    return this.left;
+  }
+}
+
+class Field {
+  awake: bool[] = [];
+  marks: u32[] = [];
+  spots: Spot[] = [];
+  near: u32[][] = [];
+  add(spot: Spot, mark: u32): number {
+    const near: u32[] = [mark];
+    this.spots.push(spot);
+    this.awake.push(true);
+    this.marks.push(mark);
+    this.near.push(near);
+    return this.spots.length;
+  }
+  move(i: number, by: number): number {
+    const old = this.spots[i]!;
+    const spot = new Spot(old.x + by, old.y);
+    this.spots[i] = spot;
+    this.awake[i] = spot.x > 10;
+    this.marks[i] = this.marks[i]! + 1;
+    this.near[i]![0] = this.marks[i]!;
+    return this.awake[i] ? spot.x : spot.y;
+  }
+  clear(): void {
+    this.spots.length = 0;
+    this.awake.length = 0;
+    this.marks.length = 0;
+    this.near.length = 0;
+  }
+}
+
+class Page {
+  constructor(public text: string) {}
+}
+
+function saved(): any {
+  return new Proxy([new Page("a"), new Page("b")] as any, {
+    get(pages: any, key: any): any {
+      if (key === "2") {
+        throw new RangeError("no page");
+      }
+      return pages[key];
+    },
+  });
+}
+
+function load(from: any): number {
+  const pages = from as Page[];
+  try {
+    return pages[0]!.text.length + pages[1]!.text.length;
+  } catch {
+    return 5;
+  }
+}
+
+function late(of: any): number {
+  try {
+    return of.value;
+  } catch {
+    return 7;
+  }
+}
+
+function main() {
+  let sum = load(saved()) + late(new Late(7));
+  const field = new Field();
+  for (let round = 0; round < 300; round++) {
+    for (let i = 0; i < 1000; i++) {
+      sum += field.add(new Spot(i % 20, 1), i as u32);
+    }
+    for (let n = 0; n < 4; n++) {
+      for (let i = 0; i < 1000; i++) {
+        sum += field.move(i, n);
+      }
+    }
+    field.clear();
+  }
+  console.log(sum);
+}
+
+main();

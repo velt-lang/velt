@@ -1,0 +1,97 @@
+// A getter that reads `this` is no method a function stored in an object literal could be: the
+// property may have the getter's name, and be called as a method somewhere (#8218).
+class Cell {
+  n: i64 = 3;
+  get value(): i64 {
+    return this.n;
+  }
+  set value(v: i64) {
+    this.n = v;
+  }
+}
+
+// By its name, of `any` and of a type parameter.
+type Slot = { value: any };
+type Job = { value: () => void };
+type Held<T> = { value: T };
+
+function slot(v: any): Slot {
+  return { value: v };
+}
+
+function held<T>(value: T): Held<T> {
+  return { value };
+}
+
+const job: Job = { value: () => console.log("called") };
+job.value();
+const cell = new Cell();
+cell.value = 4;
+console.log(`${cell.value} ${slot(7).value} ${held("h").value}`);
+slot(() => console.log("held")).value();
+
+// A function from a variable, by its type: `() => string` is no type of the getter `label`.
+class Tag {
+  name = "t";
+  get label(): string {
+    return `tag ${this.name}`;
+  }
+}
+
+type Named = { label: () => string };
+
+function named(f: () => string): Named {
+  const label = f;
+  return { label };
+}
+
+console.log(new Tag().label, named(() => "own").label());
+
+// Static, inherited, of an interface's literal, and one whose type may hold a function where the
+// program reads no method as a value.
+class Count {
+  static total: i64 = 1;
+  static get size(): i64 {
+    return this.total;
+  }
+}
+
+class More extends Cell {
+  get twice(): i64 {
+    return this.value * 2;
+  }
+}
+
+interface Row {
+  id: string;
+  readonly key: string;
+}
+
+const row: Row = {
+  id: "r",
+  get key() {
+    return "key " + this.id;
+  },
+};
+
+class Signal<T> {
+  private held: T;
+  constructor(held: T) {
+    this.held = held;
+  }
+  get now(): T {
+    return this.held;
+  }
+}
+
+type All = { size: any; twice: any; key: any; now: any };
+
+function all(v: any): All {
+  return { size: v, twice: v, key: v, now: v };
+}
+
+const made = all(() => "made");
+console.log(made.size(), made.twice(), made.key(), made.now());
+console.log(Count.size, new More().twice, row.key, new Signal(5).now, new Signal("s").now);
+const signal = new Signal(() => "in a signal");
+console.log({ now: signal.now }.now());

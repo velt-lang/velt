@@ -26,12 +26,10 @@
 //! (the one the goldens run), or `VELT_LIVE_CHECK=1`, also gives the set to lowering
 //! (`hir::Program::live`), which asserts that each function it builds, and each constant or module
 //! slot it reads, is in it (`Cx::assert_live`): what is checked and built but not live could have
-//! a construct no hook was demanded for. One thing a release compiler doesn't walk: the forwarders
-//! [`live_defs`] names.
+//! a construct no hook was demanded for. A release compiler walks no forwarders ([`live_defs`]).
 //!
 //! The constructs of `hook_demand::Construct` are evaluated on live code with the operand's
-//! type. A construct present demands the integer hooks, all of them
-//! ([`constructs::demanded_for`]), and they are live.
+//! type; one present makes all the integer hooks live ([`constructs::demanded_for`]).
 
 mod codec;
 
@@ -48,7 +46,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
+pub(crate) use own_json::{all_noted, program_notes, OWN_JSON_MODULE};
 pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
 
@@ -65,10 +63,15 @@ pub(crate) struct Live {
     todo: Vec<DefId>,
     /// The types met in live code.
     types: FxHashSet<TyId>,
+    /// Those of the program's code found to hold no symbol ([`std_uses::joins_symbols`]), and no value
+    /// of a type that says too little ([`std_uses::note_thrown`]).
+    without_symbol: FxHashSet<TyId>,
+    told: FxHashSet<TyId>,
     /// The classes and structs met in live code.
     adts: FxHashSet<DefId>,
-    /// Per class or struct: all its methods and constructors (made when first needed).
-    methods: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// Per class or struct: all its methods and constructors, of how many definitions (made when
+    /// first needed, more added as there are).
+    methods: Option<(FxHashMap<DefId, Vec<DefId>>, usize)>,
     /// Every method of a live class is live, not only those live with it ([`class_methods`]:
     /// a member of an `any` is read).
     all_methods: bool,
@@ -77,7 +80,7 @@ pub(crate) struct Live {
     impl_methods_of: usize,
     /// The implementations, `all_methods` and `texts_generic` when
     /// [`class_methods::open_methods`] last ran.
-    methods_opened: Option<(usize, bool, bool)>,
+    methods_opened: Option<(usize, bool, bool, bool)>,
     /// The operand types of the text conversions in live code ([`class_methods::note_texts`]).
     text_types: FxHashSet<TyId>,
     /// One of them holds a type parameter: every class's `toString()` is live.
@@ -111,9 +114,9 @@ pub(crate) struct Live {
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
     /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
-    pub(super) cycles_asked: ((usize, usize, usize), (usize, usize, ConstructSet)),
-    /// The types that the live closures capture: a function value may hold each of them.
-    pub(super) captured: FxHashSet<TyId>,
+    pub(super) cycles_asked: counted::Asked,
+    pub(super) captured: FxHashMap<DefId, Vec<(TyId, bool)>>, // by live closure ([`counted`])
+    pub(super) functions_from_any: bool,                      // an `any` converted to one
     /// What the program's own code converts an `any` to, and the keys it writes ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
     pub(super) any_written: Vec<Option<String>>,
@@ -135,6 +138,8 @@ pub(crate) struct Live {
     pub(super) error_prints: constructs::ErrorPrints,
     /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
+    /// The jobs live code asks the executor for by name ([`Walk::jobs`]).
+    pub(super) jobs: u32,
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
     pub(super) module_state: bool,
@@ -192,6 +197,8 @@ enum Gate {
     /// a type parameter): lowering calls `velt/sync/epoch` only for those
     /// ([`roots::ref_atomic`]). An `Atomic` of a number or a `bool` needs none of it.
     RefAtomic,
+    /// Besides one of the others an `any`: lowering calls the function for such a value held as one.
+    AndDynamic,
 }
 
 /// What walking live code found.
@@ -219,6 +226,8 @@ pub(crate) struct Walk {
     /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
     /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
+    /// It has a type assertion that may fail, which throws a `TypeError` lowering makes.
+    asserts: bool,
     /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
@@ -238,6 +247,8 @@ pub(crate) struct Walk {
     /// Code that runs on the executor: an async function or closure, or one of the externs the
     /// executor in Velt serves ([`super::sched_hooks`]).
     tasks: bool,
+    /// Which of those externs, and `sleep`: bits of [`super::sched_lists::SCHED_JOBS`].
+    jobs: u32,
     /// A slot of the module state: a stored global ([`super::module_hooks`]).
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
@@ -307,19 +318,6 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     }
 }
 
-/// Start this check with what an earlier round learned too late ([`too_late`]).
-pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
-    cx.lazy.live.present = assumed.constructs;
-    cx.lazy.live.assumed = assumed.defs.clone();
-    cx.lazy.record_conversion = assumed.record_conversion;
-    cx.lazy.live.tasks = assumed.tasks;
-    cx.lazy.live.module_state = assumed.module_state;
-    cx.lazy.live.promises = assumed.promises;
-    cx.lazy.live.host_text = assumed.host_text;
-    cx.lazy.stubs.demand_at_check(&assumed.hooks);
-    cx.lazy.stubs.not_linked = assumed.own.clone();
-}
-
 /// Work out what is live since the last step, checking what enters the set, and demand and check
 /// the hooks its constructs need, and what they reach. Gives the operands of the text conversions
 /// that count for the float hooks ([`constructs::note_program_code`]).
@@ -364,8 +362,8 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
         if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
-        cx.demand_std(&h.module());
-        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
+        cx.demand_std(h.module());
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(h.qualified()) {
             marked = true;
             mark(cx, d);
         }
@@ -408,6 +406,7 @@ fn walk_set(cx: &mut Ctx) {
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
+            guards::read_members(cx, d);
             let start = w.start();
             let (thrown, refs) = (w.thrown.len(), w.refs.len());
             let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
@@ -415,12 +414,21 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            if std_uses::assertion(cx, &mut w)
+                || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+                || std_uses::has_bare_records(cx, d)
+            {
+                std_uses::live_type_error(cx, &mut w);
+            }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
+            sets::leave_out_errors(cx, d, &mut w, targs);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
+            class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
-            extra_keys::note_dynamic(cx, d, &mut w, start.2);
+            extra_keys::note_dynamic(cx, d, &mut w, (start.2, refs));
             let program = program_code(cx, d);
+            std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
                 cx,
@@ -474,9 +482,10 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
-    cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    extra_keys::note_held(cx, &w);
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
+    dynamic::compared_bytes(cx, &w.conversions);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
             let holds = super::holds_string_record_once(cx, t);
@@ -485,6 +494,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     cx.lazy.live.kinds |= w.kinds;
     cx.lazy.live.tasks |= w.tasks;
+    cx.lazy.live.jobs |= w.jobs;
     cx.lazy.live.promises |= w.promises;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
@@ -532,6 +542,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     // `any` slots of object types read std's table of them.
     let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
     cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.settle_refusals();
     cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
@@ -568,10 +579,12 @@ pub(crate) fn finish(cx: &mut Ctx) {
 /// The implementations and gated roots that the live classes, interfaces and kinds open, when
 /// those changed since the last time.
 fn open(cx: &mut Ctx) {
-    if cx.lazy.live.kinds & DYNAMIC != 0 {
+    // Including an `any` found too late in an earlier round.
+    if cx.lazy.live.kinds & DYNAMIC != 0 || cx.lazy.live.present & Construct::Dynamic.bit() != 0 {
         dynamic::dynamic_classes(cx);
     }
     dynamic::held_members(cx);
+    dynamic::generic_bytes(cx);
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
     let now = (
@@ -604,10 +617,13 @@ fn open_gates(cx: &mut Ctx) {
         Gate::Iface(d) => live.ifaces.contains(&d),
         Gate::Kind(bit) => live.kinds & bit != 0,
         Gate::RefAtomic => live.ref_atomic,
+        Gate::AndDynamic => false,
     };
+    let dynamic = live.kinds & DYNAMIC != 0;
+    let waits = |g: &Gate| matches!(g, Gate::AndDynamic) && !dynamic;
     let (now, still): (Vec<_>, Vec<_>) = gated
         .into_iter()
-        .partition(|(_, gates)| gates.iter().any(open));
+        .partition(|(_, gates)| gates.iter().any(open) && !gates.iter().any(waits));
     cx.lazy.live.gated = still;
     for (d, _) in now {
         mark(cx, d);
@@ -661,7 +677,22 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 _ => 0,
             };
             cx.lazy.live.present |= bit;
-            todo.extend(crate::types::contents(&kind));
+            let one = cx.ty.table.one_error;
+            match &kind {
+                // Every function type says the one error type for all: whatever makes the error that
+                // one throws is live code, which has its class.
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                } if one == Some(*throws) => todo.extend(params.iter().chain([ret])),
+                // So does every iterator and generator type, of what its steps throw.
+                TyKind::Adt(d, args) | TyKind::Dyn(d, args) => {
+                    todo.extend(cx.ty.table.args_but_errors(*d, args.clone()))
+                }
+                k => todo.extend(crate::types::contents(k)),
+            }
             if cx.lazy.live.makes_proxies {
                 todo.extend(cx.union_members(t).into_iter().flatten());
             }
@@ -686,7 +717,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                 cx.lazy.live.present |= Construct::View.bit();
             }
         }
-        adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
+        adts.extend(std_uses::subclasses(cx, d));
         for m in class_methods::with_class(cx, d) {
             if loaded_for(cx, m, Some(d)) && !crate::std_known::unseen(cx, m) {
                 mark(cx, m);
@@ -696,34 +727,6 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
     }
 }
 
-/// The module of function `f`.
-fn fn_module(cx: &Ctx, f: DefId) -> Option<usize> {
-    match cx.info.get(f.0 as usize) {
-        Some(DefInfo::Fn(i)) => Some(i.module),
-        _ => None,
-    }
-}
-
-/// May method `m` of `owner` (a class or struct, if any) be live in a walk
-/// of std's unit ([`Live::units_loaded`])? Lazy std has an extension's or implementation's
-/// methods only once it loaded their module: `std/test/suite`'s `extend<T> T` gives every type a
-/// `[SETTLE]` method, which a program that never imports `velt/test` hasn't. A class's own
-/// methods are in its module, which is there with it.
-pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
-    let loaded = &cx.lazy.live.units_loaded;
-    if loaded.is_empty() {
-        return true;
-    }
-    let Some(module) = fn_module(cx, m) else {
-        return true;
-    };
-    let owner_module = owner.and_then(|o| match cx.info.get(o.0 as usize) {
-        Some(DefInfo::Adt(a)) => Some(a.module),
-        _ => None,
-    });
-    owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_own_json.rs"]
@@ -731,8 +734,13 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
+pub(crate) use std_uses::{
+    enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made,
+    never_runs_in, note_facts, note_new_facts, used_before, walk_again,
+};
 
+#[path = "live_changes.rs"]
+mod changes;
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
@@ -742,20 +750,23 @@ mod defs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
 #[path = "live_extra_keys.rs"]
-mod extra_keys;
+pub(crate) mod extra_keys;
+#[path = "live_guards.rs"]
+mod guards;
 #[path = "live_impls.rs"]
 mod impls;
 #[path = "live_kept.rs"]
 pub(crate) mod kept;
 pub(crate) use again::{mark_live, reach_again};
-pub(crate) use class_methods::by_owner as methods_by_owner;
+pub(crate) use class_methods::{by_owner as methods_by_owner, no_any_live};
 pub(crate) use defs::live_defs;
+pub(super) use defs::{fn_module, loaded_for};
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
 pub(super) mod roots;
 pub(super) use constructs::def_name;
-pub(crate) use constructs::{ask_hook, too_late, Assumed};
+pub(crate) use constructs::{ask_hook, assume, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers, own_keepers, takes_dynamic};
 use impls::live_impls;

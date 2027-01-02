@@ -12,7 +12,9 @@
 //! checks what `Mutex.with` callbacks let past the lock, and [`many`] (last) closures callable
 //! from several threads at once that would share one.
 
+pub(crate) mod again;
 mod boundary;
+pub(crate) mod by_program;
 mod cells;
 mod closure_names;
 pub(crate) mod derived;
@@ -33,8 +35,10 @@ pub(crate) mod locked;
 mod many;
 mod mutation;
 mod patch;
+pub(crate) mod reach;
 mod shares;
 mod soft;
+pub(crate) use soft::make_share;
 mod std_callers;
 mod validate;
 mod worklist;
@@ -57,10 +61,12 @@ pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
-    app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
-    infer_local_async, record_changed_captures, subclasses_from, subclasses_now, Crossing,
+    app_props, captures_left, check_changes_after_handover, check_crossing_changes,
+    check_spawned_changes, infer_local_async, libraries_left, literals_tell,
+    record_changed_captures, subclasses_from, subclasses_now, Crossing, KeptCaptures, Libraries,
     ValueInstall, WholeProgram,
 };
+pub(crate) use local_async::{dynamic_classes, made_with, MadeWith};
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{
     check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,

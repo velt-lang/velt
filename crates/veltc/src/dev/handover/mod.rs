@@ -12,13 +12,20 @@
 //! - **Listener handover**: `listen <addr>\n` → `ok…\n` with the listening socket, or
 //!   `err <message>\n`. The supervisor binds an address on its first request and hands the same
 //!   socket to every later program, so the port (even one picked with port 0) stays the same
-//!   across reloads.
+//!   across reloads. `listen#<n> <addr>\n` asks for a further one (`n` from 1), for a program with more
+//!   than one listener open on the address (std/net/fd_handed.velt).
 //! - **Build report** (JIT host): the host compiles while the previous version still runs, then
-//!   sends `built ok\n` or `built failed\n`, one line per source file it read (the hash of what
+//!   sends `built ok\n` or `built failed <its process id>\n`, one line per source file it read (the hash of what
 //!   it read, or `-`, a tab, the path), and an empty line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
-//!   has stopped.
+//!   has stopped. After the empty line of `failed` comes one line more, its diagnostics as JSON.
+//! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
+//!   has for this very process ([`program`], `dev/handed.rs`); 0: none.
+//! - **Changed** (JIT host): `changed\n` → `ok\n`: the sources aren't those of the program it was handed any more.
+//! - **Unlike** (JIT host): `unlike <why>\n` → `ok\n`: that program isn't what its sources give.
+//! - **Read** (JIT host under `velt dev --control`): `read <its process id>\n`, once it has read every file of its build.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
-//!   sends `reload` there, with the files that changed, for every later version ([`reload`]).
+//!   sends `reload` there, with the files that changed, for every later version ([`reload`]). An answer
+//!   that asks for a restart ends in the version to restart into, as a program's reply does.
 //! - **Stop channel** (Windows, which has no SIGTERM): `watch-stop\n` → `ok\n`; the connection
 //!   stays open and the supervisor later writes `stop\n` to ask the program to drain and exit.
 
@@ -28,6 +35,9 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 
+use super::told::Told;
+
+pub mod program;
 pub mod reload;
 #[cfg(unix)]
 mod unix;
@@ -43,22 +53,32 @@ use windows::receive_listener;
 #[cfg(windows)]
 pub use windows::{connect, peer_pid, reply_ok, Server, Stream};
 
+/// Whether the system tells which process is at the other end of a connection ([`peer_pid`]).
+pub const TELLS_WHO: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    windows
+));
+
 /// Longest reply line accepted.
 const MAX_LINE: usize = 4096;
 /// Longest build report accepted (a few hundred paths).
 const MAX_REPORT: u64 = 1 << 20;
+/// Longest line of diagnostics accepted.
+const MAX_DIAGNOSTICS: u64 = 1 << 28;
 
 /// The tests' program side (a program's is std's): ask the supervisor at `socket` for a listener
-/// bound to `addr`.
+/// bound to `addr`, the first or a further one (`listen#<n>`).
 #[cfg(test)]
-fn request(socket: &OsStr, addr: &str) -> io::Result<TcpListener> {
+fn request(socket: &OsStr, listen: &str, addr: &str) -> io::Result<TcpListener> {
     let stream = connect(socket).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("velt dev: cannot reach the supervisor: {e}"),
         )
     })?;
-    (&stream).write_all(format!("listen {addr}\n").as_bytes())?;
+    (&stream).write_all(format!("{listen} {addr}\n").as_bytes())?;
     receive_listener(&stream)
 }
 
@@ -83,17 +103,33 @@ impl From<PathBuf> for ReadFile {
 /// A request the supervisor received.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
-    /// `listen <addr>`: hand over a listener for this address.
-    Listen(String),
+    /// `listen <addr>`, `listen#<n> <addr>`: hand over a listener for this address, the first (0) or
+    /// the `n`th beside it.
+    Listen(String, u32),
     /// `built ok|failed` with the files the build read.
     Built {
         /// Whether the build succeeded (the host then waits for [`reply_go`]).
         ok: bool,
         /// Every source file the build read.
         files: Vec<ReadFile>,
+        /// The diagnostics of a build that failed (`check --json`'s list), if it could say them.
+        diagnostics: Option<String>,
+        /// The process that says so, by its own word, of a build that failed: it ends right after, and
+        /// macOS doesn't tell who was at the other end of a connection that is closed.
+        host: Option<u32>,
     },
+    /// `read <pid>`: every file of the build is read, says this process (as [`Request::Built`]'s `host`).
+    Read(Option<u32>),
+    /// `program`: the version this process is to run ([`program::send`]).
+    Program,
+    /// `changed` or `unlike <why>`: what the check of the program this process was handed found.
+    /// `stale <why>`, with the version that runs after it ([`program::send`]), and `none-left`: whether
+    /// function values keep their old code.
+    Told(Told),
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
+    /// `watch-script`: keep this connection to say when a page's script changed (`dev/script.rs`).
+    WatchScript,
 }
 
 /// Supervisor side: read one request.
@@ -102,17 +138,60 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let first = line.trim_end();
-    if let Some(addr) = first.strip_prefix("listen ") {
-        return Ok(Request::Listen(addr.to_string()));
+    if let Some(rest) = first.strip_prefix("listen") {
+        let (nth, addr) = rest.split_once(' ').unwrap_or((rest, ""));
+        let nth = match nth.strip_prefix('#') {
+            Some(n) => n.parse().ok(),
+            None => nth.is_empty().then_some(0),
+        };
+        if let Some(nth) = nth {
+            return Ok(Request::Listen(addr.to_string(), nth));
+        }
     }
+    if let Some(why) = first.strip_prefix("unlike ") {
+        return Ok(Request::Told(Told::Unlike(why.to_string())));
+    }
+    if let Some(reason) = first.strip_prefix("stale ") {
+        // (Without it the restart is one that builds.)
+        return Ok(Request::Told(Told::Stale {
+            reason: reason.to_string(),
+            program: reload::read_program(&mut reader).unwrap_or(None),
+        }));
+    }
+    if let Some(pid) = first.strip_prefix("read ") {
+        return Ok(Request::Read(pid.parse().ok()));
+    }
+    let failed = first.strip_prefix("built failed ");
     let ok = match first {
         "built ok" => true,
-        "built failed" => false,
+        _ if failed.is_some() => false,
+        "program" => return Ok(Request::Program),
+        "changed" => return Ok(Request::Told(Told::Changed)),
+        "none-left" => return Ok(Request::Told(Told::NoneLeft)),
         "watch-stop" => return Ok(Request::WatchStop),
+        "watch-script" => return Ok(Request::WatchScript),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
     let files = read_files(&mut reader)?;
-    Ok(Request::Built { ok, files })
+    let diagnostics = match ok {
+        true => None,
+        false => read_diagnostics(&mut reader)?,
+    };
+    Ok(Request::Built {
+        ok,
+        files,
+        diagnostics,
+        host: failed.and_then(|pid| pid.parse().ok()),
+    })
+}
+
+/// The line of diagnostics after the files of a build that failed; `None` when it is empty.
+fn read_diagnostics(reader: &mut BufReader<io::Take<&Stream>>) -> io::Result<Option<String>> {
+    reader.get_mut().set_limit(MAX_DIAGNOSTICS);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    line.truncate(line.trim_end().len());
+    Ok((!line.is_empty()).then_some(line))
 }
 
 /// File lines up to an empty line (or the end).
@@ -151,13 +230,54 @@ fn push_files(text: &mut String, files: &[ReadFile]) {
     text.push('\n');
 }
 
-/// Host side: report a build to the supervisor at `socket`. After a good build this blocks
+/// Host side: every file of the build is read.
+pub fn report_read(socket: &OsStr) -> io::Result<()> {
+    (&connect(socket)?).write_all(format!("read {}\n", std::process::id()).as_bytes())
+}
+
+/// Host side: what the check of the program this process was handed found. An error unless the supervisor has
+/// heard it.
+pub fn report_told(socket: &OsStr, told: &Told) -> io::Result<()> {
+    let one_line = |s: &str| s.replace(['\n', '\r'], " ");
+    let line = match told {
+        Told::Changed => "changed\n".into(),
+        Told::Unlike(why) => format!("unlike {}\n", one_line(why)),
+        Told::Stale { reason, .. } => format!("stale {}\n", one_line(reason)),
+        Told::NoneLeft => "none-left\n".into(),
+    };
+    let stream = connect(socket)?;
+    (&stream).write_all(line.as_bytes())?;
+    if let Told::Stale { program, .. } = told {
+        program::send(&stream, program.as_deref())?;
+    }
+    expect_line(&stream, "ok")
+}
+
+/// Supervisor side: it was heard.
+pub fn reply_heard(stream: &Stream) -> io::Result<()> {
+    (&*stream).write_all(b"ok\n")
+}
+
+/// Host side: report a build to the supervisor at `socket`, one that `failed` with its diagnostics.
+/// After a good build this blocks
 /// until the supervisor says `go` (the previous version has stopped), and returns the
 /// connection: the host's reload channel ([`reload`]).
-pub fn report_build(socket: &OsStr, ok: bool, files: &[ReadFile]) -> io::Result<Option<Stream>> {
+pub fn report_build(
+    socket: &OsStr,
+    failed: Option<&str>,
+    files: &[ReadFile],
+) -> io::Result<Option<Stream>> {
     let stream = connect(socket)?;
-    let mut report = format!("built {}\n", if ok { "ok" } else { "failed" });
+    let ok = failed.is_none();
+    let mut report = match ok {
+        true => "built ok\n".into(),
+        false => format!("built failed {}\n", std::process::id()),
+    };
     push_files(&mut report, files);
+    if let Some(diagnostics) = failed {
+        report.push_str(diagnostics);
+        report.push('\n');
+    }
     (&stream).write_all(report.as_bytes())?;
     if !ok {
         return Ok(None);
@@ -239,11 +359,12 @@ mod tests {
         ];
         let (socket, sent) = (name.clone(), files.clone());
         let program = std::thread::spawn(move || {
-            report_build(&socket, false, &sent[..1]).unwrap();
-            report_build(&socket, true, &sent).unwrap();
-            let listener = request(&socket, "127.0.0.1:0").unwrap();
+            report_read(&socket).unwrap();
+            report_build(&socket, Some("[1]"), &sent[..1]).unwrap();
+            report_build(&socket, None, &sent).unwrap();
+            let listener = request(&socket, "listen", "127.0.0.1:0").unwrap();
             assert_eq!(listener.local_addr().unwrap().port(), port);
-            let err = request(&socket, "bad").unwrap_err();
+            let err = request(&socket, "listen#12", "bad").unwrap_err();
             assert_eq!(err.to_string(), "no such host");
             // The program side of the stop channel is std's (std/dev/stop_win32.velt): its lines.
             let stop = connect(&socket).unwrap();
@@ -252,9 +373,14 @@ mod tests {
             assert_eq!(read_line_unbuffered(&stop).unwrap(), "stop");
         });
         let s = server.accept().unwrap();
+        let read = Request::Read(Some(std::process::id()));
+        assert_eq!(read_request(&s).unwrap(), read);
+        let s = server.accept().unwrap();
         let failed = Request::Built {
             ok: false,
             files: files[..1].to_vec(),
+            diagnostics: Some("[1]".into()),
+            host: Some(std::process::id()),
         };
         assert_eq!(read_request(&s).unwrap(), failed);
         let s = server.accept().unwrap();
@@ -262,15 +388,20 @@ mod tests {
         assert_eq!(peer_pid(&s).unwrap(), std::process::id());
         assert_eq!(
             read_request(&s).unwrap(),
-            Request::Built { ok: true, files }
+            Request::Built {
+                ok: true,
+                files,
+                diagnostics: None,
+                host: None,
+            }
         );
         reply_go(&s).unwrap();
         let s = server.accept().unwrap();
-        let listen = |a: &str| Request::Listen(a.to_string());
-        assert_eq!(read_request(&s).unwrap(), listen("127.0.0.1:0"));
+        let listen = |a: &str, nth| Request::Listen(a.to_string(), nth);
+        assert_eq!(read_request(&s).unwrap(), listen("127.0.0.1:0", 0));
         reply_ok(&s, &bound).unwrap();
         let s = server.accept().unwrap();
-        assert_eq!(read_request(&s).unwrap(), listen("bad"));
+        assert_eq!(read_request(&s).unwrap(), listen("bad", 12));
         reply_err(&s, "no such\nhost").unwrap();
         let s = server.accept().unwrap();
         assert_eq!(read_request(&s).unwrap(), Request::WatchStop);
@@ -285,11 +416,16 @@ mod tests {
     fn a_report_from_a_host_that_already_left_is_read() {
         let mut server = Server::bind().unwrap();
         let files: Vec<ReadFile> = vec![PathBuf::from("/a/main.velt").into()];
-        assert!(report_build(server.name(), false, &files)
+        assert!(report_build(server.name(), Some(""), &files)
             .unwrap()
             .is_none());
         let s = server.accept().unwrap();
-        let failed = Request::Built { ok: false, files };
+        let failed = Request::Built {
+            ok: false,
+            files,
+            diagnostics: None,
+            host: Some(std::process::id()),
+        };
         assert_eq!(read_request(&s).unwrap(), failed);
     }
 }

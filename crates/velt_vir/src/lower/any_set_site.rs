@@ -34,7 +34,7 @@ impl super::Cx<'_> {
     /// (`Construct::Refusals`)?
     pub(super) fn write_refusals(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::write_refused;
-        self.hir.hooks_demanded().contains(index)
+        self.demands(index)
     }
 }
 
@@ -138,10 +138,7 @@ impl FnLower<'_, '_> {
             self.any_set_at(&data, &desc, SetKey::Num(num), va, written);
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
         } else {
             self.any_set_at(&data, &desc, SetKey::Str(kv), va, written);
@@ -285,10 +282,9 @@ impl FnLower<'_, '_> {
         self.switch_to(miss);
         let tail = ": an object of a fixed shape gets no new properties through `any` (#924)";
         match k {
-            Some(k) => self.panic_with_key("TypeError: Cannot add property ", k, tail),
-            None => self.panic_msg(&format!("TypeError: Cannot add an element{tail}")),
+            Some(k) => self.type_error_with_key("Cannot add property ", k, tail),
+            None => self.not_added(&format!("Cannot add an element{tail}")),
         }
-        self.terminate(Terminator::Unreachable);
         self.switch_to(other);
         match k {
             Some(k) => {
@@ -296,16 +292,38 @@ impl FnLower<'_, '_> {
                     "TypeError: writing '",
                     "' through `any` is not supported for this value yet (#924)",
                 );
-                self.throw_proto_key(before, k, after);
-                self.panic_with_key(before, k, after);
+                self.throw_refused_key(before, k, after);
+                if !self.dead() {
+                    self.panic_with_key(before, k, after);
+                }
             }
-            None => self.panic_msg(
-                "TypeError: writing an element through `any` is not supported for this value yet (#924)",
+            None => self.refuse_any(
+                "writing an element through `any` is not supported for this value yet (#924)",
             ),
         }
-        self.terminate(Terminator::Unreachable);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
         self.switch_to(good);
         self.proxy_join(done);
+    }
+
+    /// The `TypeError` with the text `before` + the key at `k` + `after`: thrown to the `catch` of this
+    /// function that takes it, else the end of the program. Ends the block.
+    fn type_error_with_key(&mut self, before: &str, k: &Operand, after: &str) {
+        let thrown = |lw: &mut Self| lw.throw_type_error_key(before, (k, None), after);
+        if self.refusing_an_any(thrown) {
+            return;
+        }
+        let (_, text, _) = self.key_message(&format!("TypeError: {before}"), k, after);
+        self.uncaught_type_error_at(text);
+    }
+
+    /// [`Self::type_error_with_key`] of a known message.
+    fn not_added(&mut self, msg: &str) {
+        if !self.refusing_an_any(|lw| lw.throw_type_error(msg)) {
+            self.uncaught_type_error(msg);
+        }
     }
 
     /// Is the answer of a tried write at `w` a `bool`?
@@ -328,7 +346,9 @@ impl FnLower<'_, '_> {
         let text = self.any_unbox(&text, any, str_);
         let at = self.operand_addr(text, Ty::Agg(STR_AGG));
         self.push_scope(super::ScopeKind::Block);
-        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, Some(te));
+        // (`te`, or the one error type of every function.)
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, throws);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }

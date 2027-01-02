@@ -35,7 +35,11 @@
 //!   aggregate is the class the program reads the object as there, which may be a type test's
 //!   conclusion: after `a instanceof B`, `a.inner` is `(*a as B).inner`, and an `A` (or a
 //!   `Small` of a `Small | Wide`, or another class behind an interface) has no such field, so
-//!   the read in front of the loop would read past its object and follow what it found. A type
+//!   the read in front of the loop would read past its object and follow what it found. **A test
+//!   of a header**, whether an array is empty or a view (`velt_vir` array_view.rs), narrows no
+//!   object the read of an array's header goes through, as that read follows the array's own pointer
+//!   and no other: such reads leave a loop with these tests too, and no read of an object does (a
+//!   program's own `x is B` may be told by a length). A type
 //!   test (an `instanceof`'s class id, a union's tag, a `bool` kept from one, `while (a
 //!   instanceof B)`, `j < n && a instanceof B`) compares a value no iteration changes, so it is
 //!   not a counter's test; a test outside the loop that the read relies on also guards the
@@ -108,6 +112,7 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
                 LoopFacts {
                     quiet: false,
                     counted: false,
+                    headers: false,
                     defs: Defs::new(),
                 }
             }
@@ -255,6 +260,7 @@ fn without_kept_reads(
         for li in drop {
             facts[li].quiet = false;
             facts[li].counted = false;
+            facts[li].headers = false;
         }
     }
 }
@@ -302,7 +308,7 @@ impl Cx<'_> {
         let kept = |place: Place| self.target(&around, b, at, &Operand::Copy(place)).is_some();
         let through = Place {
             local: a.local,
-            proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(array)), Proj::Field(1)].into(),
         };
         kept(through)
     }
@@ -497,6 +503,30 @@ pub(crate) fn natural_loops(
     all.then_some(loops)
 }
 
+/// The natural loops of `func` that hold no loop with a second way in, and whether those are all its
+/// loops. (The copy of a loop over arrays that may be views goes on in the middle of the original where it
+/// finds one, velt_vir's `view_unswitch`: the copy is a natural loop, and the original isn't.)
+pub(crate) fn clean_loops(
+    func: &Function,
+    preds: &[Vec<usize>],
+    doms: &Dominators,
+) -> (Vec<Loop>, bool) {
+    let (mut loops, all) = loops_of(func, preds, doms);
+    if !all {
+        let into: Vec<usize> = (0..func.blocks.len())
+            .filter(|&u| doms.dominates(u, u))
+            .flat_map(|u| {
+                let to = successors(&func.blocks[u].term).into_iter();
+                to.map(move |v| (u, v.0 as usize))
+            })
+            .filter(|&(u, v)| doms.rank(v) <= doms.rank(u) && !doms.dominates(v, u))
+            .map(|(_, v)| v)
+            .collect();
+        loops.retain(|l| !into.iter().any(|&v| l.body[v]));
+    }
+    (loops, all)
+}
+
 /// The natural loops of `func`, one per head that every way back to it passes, and whether those are
 /// all its loops: false when the CFG is irreducible.
 fn loops_of(func: &Function, preds: &[Vec<usize>], doms: &Dominators) -> (Vec<Loop>, bool) {
@@ -545,6 +575,8 @@ struct LoopFacts {
     quiet: bool,
     /// Every test in the loop is a counter's ([`counters::counted`]).
     counted: bool,
+    /// Every test is a counter's or one of an array header's own words.
+    headers: bool,
     /// The locals the loop assigns.
     defs: Defs,
 }
@@ -598,10 +630,15 @@ impl LoopFacts {
             }
         }
         // Only a loop that writes nothing but elements is worth the walk.
-        let counted = quiet && counters::counted(aggs, func, usage, lp);
+        let counted = quiet && counters::counted(aggs, func, usage, lp, None);
+        let headers = counted
+            || quiet
+                && kinds.array.is_some()
+                && counters::counted(aggs, func, usage, lp, kinds.array);
         LoopFacts {
             quiet,
             counted,
+            headers,
             defs,
         }
     }
@@ -653,11 +690,15 @@ impl Cx<'_> {
         if !chain(self.aggs, self.kinds, self.func, place) {
             return None;
         }
+        // Is the read of an array header the root points to?
+        let header = matches!((&place.proj[..], self.kinds.array),
+            ([Proj::Deref(Ty::Agg(id)), Proj::Field(_)], Some(array)) if *id == array);
         let mut best = None;
         for &li in around {
             // The block-0 head has no edge from outside to give a block in front.
             let facts = &self.facts[li];
-            if !facts.quiet || !facts.counted || self.loops[li].head == 0 {
+            let tests = facts.counted || header && facts.headers;
+            if !facts.quiet || !tests || self.loops[li].head == 0 {
                 break;
             }
             let Some(root) = self.resolve(li, place.local, (b, at), 0) else {
@@ -716,5 +757,7 @@ mod append_tests;
 mod counters;
 #[cfg(test)]
 mod fresh_tests;
+#[cfg(test)]
+mod header_tests;
 #[cfg(test)]
 mod tests;

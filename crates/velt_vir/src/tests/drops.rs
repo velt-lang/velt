@@ -20,7 +20,7 @@ fn program(src: &str) -> String {
 fn has_flag(f: &crate::vir::Function) -> bool {
     f.locals
         .iter()
-        .any(|l| l.name.as_deref().is_some_and(|n| n.ends_with(".dropflag")))
+        .any(|l| l.name().is_some_and(|n| n.ends_with(".dropflag")))
 }
 
 /// `let s = heap(12); if (c) take(s);`: `s` is dropped at the end only where it was not moved.

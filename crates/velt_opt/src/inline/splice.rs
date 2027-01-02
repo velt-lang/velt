@@ -108,7 +108,7 @@ pub(super) fn inline_call(
     // Inlined variables are not described: without inlined scopes a debugger would show them
     // as the caller's own.
     caller.locals.extend(body.locals.into_iter().map(|mut l| {
-        l.debug = None;
+        l.set_debug(None);
         l
     }));
     caller.blocks.extend(body.blocks);

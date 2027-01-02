@@ -1,10 +1,10 @@
 //! A reload whose version no longer reaches the last `noteStdUse(name)` of the running one: the
 //! counted seed hands the running version's notes to the next lowering (velt_vir
-//! `lower/boxing/seed.rs`), so its `if (stdUsed(name) …)` blocks are still compiled, and the live
-//! walk of a `velt dev` build walks them too (velt_sema `live_walk.rs` `Guarded`). A debug
+//! `lower/boxing/seed.rs`), so its `if (stdUsed(name) …)` blocks are still compiled, and its check is
+//! told of them and walks them too (`velt_sema::Loads::std_before`). A debug
 //! compiler asserts that lowering builds nothing the live set lacks (`Cx::assert_live`). Each
 //! name std guards with is dropped here but `foreignCalls`, which only an `@export` of a package
-//! allowed native code notes.
+//! allowed native code notes. And a reload whose version is the first to note one.
 
 use std::path::Path;
 
@@ -12,8 +12,10 @@ use crate::dev::edits::Snapshot;
 use crate::dev::handover::reload::Reloaded;
 use crate::driver::{self, BuildOptions, Session};
 
-/// Build and load `before` as `velt dev` does, then reload `after`, cold and warm: neither fails.
+/// Build and load `before` as `velt dev` does, then reload `after`, cold and warm: neither fails, nor is it
+/// lowered again without what the running version counted ([`built_after`]).
 fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
+    built_after(Some(before), after);
     let mut out = vec![];
     for warm in [false, true] {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -33,9 +35,12 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
         session.load(&first).expect("load");
         let own = Snapshot::of_build(&sess, &opts.input);
         let mut carried = super::Carried {
+            c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: None,
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(driver::copy_files(&sess.sm)),
@@ -44,12 +49,27 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            lasting: driver::lasting::library(),
+            refused: false,
+            generators: vec![],
+            c_libs: vec![],
+            open_libs: None,
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
+            keeper: Default::default(),
             closures: Default::default(),
         };
         write(&main, after);
         let flags = super::Report {
             verbose: false,
             details: false,
+            hands: false,
+            behind: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(
@@ -77,6 +97,10 @@ fn built_after(before: Option<&str>, after: &str) -> String {
             .unwrap_or_else(|e| panic!("{e:?}\n{}", sess.render_diagnostics()));
         seed = sess.counted_seed.take();
         if std::ptr::eq(src, after) {
+            // A lowering that misses what std's blocks call is done again without the seed
+            // (velt_vir `from_start`), and its values may not go with the running version's.
+            let started = seed.as_ref().is_some_and(|s| s.is_started());
+            assert_eq!(started, before.is_some(), "lowered again without its seed");
             return p.to_string();
         }
     }
@@ -241,6 +265,92 @@ async function main(): Promise<void> {
     let after = replaced(before, "BigInt(3)", "3");
     reload_both(before, &after);
     reload_both(&after, before);
+}
+
+/// A class that extends `RegExp`, then none: std's own methods ask whether an object is of a subclass
+/// (`isExactClass`), which the check notes itself (velt_sema `live_guards.rs`).
+#[test]
+fn a_reload_that_drops_the_last_subclass_lowers_what_is_live() {
+    let before = "class Loud extends RegExp {
+  exec(s: string): RegExpExecArray | null {
+    return super.exec(s.toUpperCase());
+  }
+}
+const kept: RegExp[] = [];
+async function main(): Promise<void> {
+  if (kept.length == 0) kept.push(new Loud(\"A+\", \"g\"));
+  console.log(\"aab\".replace(kept[0], \"c\"), kept[0].test(\"b\"));
+}
+";
+    let class = &before[..before.find("const kept").expect("the class ends")];
+    let after = replaced(&before.replace(class, ""), "new Loud(", "new RegExp(");
+    reload_both(before, &after);
+    reload_both(&after, before);
+}
+
+/// A program whose `main` runs on, and makes a value again and again.
+const RUNS_ON: &str = "const box: any[] = [new Error(\"e\"), [1, \"s\"]];
+const calls: (() => Promise<void>)[] = [];
+function made(): any { return 7; }
+async function pause(): Promise<void> { await sleep(1); }
+async function show(): Promise<void> {
+  const x: any = box.length > 100 ? box[0] : made();
+  await pause();
+  console.log(String(x), `${x}`, x == 7);
+}
+async function main(): Promise<void> {
+  calls.push(async () => { await sleep(1); });
+  while (true) { await show(); }
+}
+";
+
+/// The other way: a save is the first to use a part of std, whose blocks the running version was built
+/// without. What was checked of them is none of the kept check's, and code of the running version may
+/// go on without them: where such code could meet a value of the new version it is a restart, which says so.
+#[test]
+fn a_reload_that_brings_the_first_date_restarts() {
+    let after = replaced(RUNS_ON, "return 7;", "return new Date(1705311000000);");
+    for reloaded in reload_both(RUNS_ON, &after) {
+        let Reloaded::Restart { reason, .. } = reloaded else {
+            panic!("{reloaded:?}");
+        };
+        assert!(reason.contains("Date is now counted"), "{reason}");
+    }
+    let asker = built_after(Some(RUNS_ON), &after);
+    let asker = function_of(&asker, "N12anyPrimitive").expect("anyPrimitive is built");
+    assert!(asker.contains("N15dateToPrimitive("), "{asker}");
+}
+
+/// And where none could, the version is swapped in, with the blocks.
+#[test]
+fn a_reload_that_brings_the_first_yield_goes_on() {
+    let after = replaced(
+        RUNS_ON,
+        "{ await sleep(1); }\nasync",
+        "{ await yieldNow(); }\nasync",
+    );
+    for reloaded in reload_both(RUNS_ON, &after) {
+        assert!(matches!(reloaded, Reloaded::Swapped { .. }), "{reloaded:?}");
+    }
+}
+
+/// The first `spawn` of a program whose executor runs with one worker, as it had none: no other
+/// worker would run the task. One that has a `spawn` already takes another in.
+#[test]
+fn a_reload_that_brings_the_first_spawn_restarts() {
+    let twice = "calls.push(async () => { await sleep(1); });";
+    let one = replaced(RUNS_ON, twice, "spawn(pause());");
+    for reloaded in reload_both(RUNS_ON, &one) {
+        let Reloaded::Restart { reason, .. } = reloaded else {
+            panic!("{reloaded:?}");
+        };
+        assert!(reason.contains("first `spawn`"), "{reason}");
+    }
+    let shows = replaced(RUNS_ON, "await pause();", "spawn(pause());");
+    let more = replaced(&shows, "return 7;", "spawn(pause()); return 7;");
+    for reloaded in reload_both(&shows, &more) {
+        assert!(matches!(reloaded, Reloaded::Swapped { .. }), "{reloaded:?}");
+    }
 }
 
 /// `src` with `from` replaced, which it has.

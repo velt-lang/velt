@@ -58,7 +58,7 @@ pub fn has_while(f: &FnDef) -> bool {
         b.stmts.iter().any(|s| match &s.kind {
             S::While { .. } => true,
             S::Block(b) => in_block(b),
-            S::If { then, els, .. } => in_block(then) || els.as_ref().is_some_and(in_block),
+            S::If { then, els, .. } => in_block(then) || els.as_deref().is_some_and(in_block),
             _ => false,
         })
     }

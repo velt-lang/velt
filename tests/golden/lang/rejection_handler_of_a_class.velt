@@ -1,0 +1,45 @@
+// A handler of a rejection whose parameter has a type of its own runs with a reason of that type; any
+// other reason rejects with a `TypeError` whose `cause` is the reason (#7066).
+class M extends Error {
+  code = 7;
+}
+
+class Q {
+  constructor(public n: number) {}
+}
+
+async function f(v: any): Promise<number> {
+  throw v;
+}
+
+function named(e: M): number {
+  return e.code;
+}
+
+async function main() {
+  console.log(await f(new M("m")).catch((e: M) => e.code));
+  console.log(await f(new M("m")).catch(named));
+  console.log(await f("text").catch((e: string) => e.length));
+  console.log(await f(new Q(3)).then((x) => x, (e: Q) => e.n));
+  console.log(
+    await f(new M("m")).catch(async (e: M) => {
+      await null;
+      return e.code + 1;
+    }),
+  );
+  await f(new M("m")).catch((e: M) => {
+    console.log("void", e.message);
+  });
+  try {
+    await f(new Error("other")).catch((e: M) => e.code);
+  } catch (e) {
+    console.log(e.name, e.message, e.cause instanceof Error, String(e.cause));
+  }
+  try {
+    await f(9).catch((e: string) => e.length);
+  } catch (e) {
+    console.log(e.name, e.message, e.cause);
+  }
+}
+
+await main();

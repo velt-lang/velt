@@ -1,4 +1,4 @@
-// Runs a `velt build --host host-cloudflare` directory under workerd, the open-source Workers
+// Runs a `velt build --host velt/cloudflare/host` directory under workerd, the open-source Workers
 // runtime, through Miniflare (crates/veltc/tests/workerd.rs):
 // `node run.mjs <modules> <worker dir>`, where <modules> is the node_modules of
 // tests/workerd/package.json (the pinned runtime). Every `.mjs` and `.wasm` file of the directory

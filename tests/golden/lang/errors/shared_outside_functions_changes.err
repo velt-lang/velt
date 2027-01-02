@@ -1,0 +1,6 @@
+shared_outside_functions_changes.velt:7:5: error: this closure modifies captured `n`, so it must stay on the task that created it
+shared_outside_functions_changes.velt:28:11: but it reaches `shared(...)` here
+shared_outside_functions_changes.velt:15:5: error: this closure modifies captured `seen`, so it must stay on the task that created it
+shared_outside_functions_changes.velt:31:23: but it reaches `shared(...)` here
+shared_outside_functions_changes.velt:23:5: error: this closure modifies captured `m`, so it must stay on the task that created it
+shared_outside_functions_changes.velt:32:9: but it reaches `shared(...)` here

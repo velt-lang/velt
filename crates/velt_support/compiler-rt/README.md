@@ -19,6 +19,9 @@ call are here, and the headers they include:
   read (`aarch64/fp_mode.c` on Linux arm64, where musl's `printf` and `strtod` call them too);
 - `__popcountdi2` (`popcountdi2.c`), which gcc calls for `__builtin_popcountll` on x86-64 without
   `popcnt`: mimalloc's bitmaps, in the musl target's archive (compiled with musl-gcc, no libgcc);
+- for macOS, `os_version_check.c`: `__isPlatformVersionAtLeast`, which clang's code calls for
+  `@available` and `__builtin_available`, with `__isPlatformOrVariantPlatformVersionAtLeast` and
+  the older `__isOSVersionAtLeast`;
 - `int_util.c`, the `__compilerrt_abort_impl` the headers' checks call;
 - for Linux arm64, the outline-atomics helpers LLVM's code calls there (`-moutline-atomics`):
   `aarch64/lse.S` with `assembly.h`, compiled once per helper as compiler-rt's CMake does
@@ -26,7 +29,9 @@ call are here, and the headers they include:
   `_relax`, `_acq`, `_rel`, `_acq_rel` and `_sync`), and `cpu_model/aarch64.c` with the files
   it includes there (`aarch64.h`, `cpu_model.h`, `aarch64/hwcap.inc`,
   `aarch64/lse_atomics/getauxval.inc`), built with `DISABLE_AARCH64_FMV`: the constructor that
-  sets `__aarch64_have_lse_atomics` from `getauxval(AT_HWCAP)`, without function multiversioning.
+  sets `__aarch64_have_lse_atomics` from `getauxval(AT_HWCAP)`, without function multiversioning;
+  Android's is `aarch64/lse_atomics/android.inc`, which leaves out a processor whose cores differ
+  in it.
 
 Not here: the complex multiplication and division helpers (`__mulsc3`, `__muldc3`, `__multc3`,
 `__divsc3`, ...). wasi-libc's complex functions (`cexp`, `cpow`, `csqrt`, ...) call them, and std

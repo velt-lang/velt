@@ -52,9 +52,15 @@ try {
 
 /// How many rounds the check of `program` takes (those named `of`, all with ""), whole or by units with std's unit in `disk`.
 fn rounds(program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
+    rounds_by(&["check"], program, of, dir, disk)
+}
+
+/// [`rounds`] of the check that `velt <by> main.velt` makes.
+fn rounds_by(by: &[&str], program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
     std::fs::write(dir.join("main.velt"), program).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["check", "main.velt"])
+    cmd.args(by)
+        .arg("main.velt")
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", "off")
         .env("VELT_SEMA_TIMINGS", "1")
@@ -87,7 +93,17 @@ fn both(program: &str, of: &str) -> (usize, usize) {
 #[test]
 fn traps_that_throw_cost_a_check_by_units_no_round_more() {
     let (whole, units) = both(PROGRAM, "");
-    assert!(whole > 2 && units <= whole, "{units} rounds, {whole} whole");
+    assert!(units <= whole, "{units} rounds, {whole} whole");
+}
+
+/// A function of std that gives a type what a call through `any` throws (a `catch` around `String(value)`)
+/// is checked with the program from the start where such calls throw in it: std's unit knows of less, and the
+/// whole program was checked again to widen it.
+#[test]
+fn a_catch_of_std_around_a_call_through_any_costs_no_round() {
+    let program = include_str!("../../../tests/golden/lang/any_call_fn_argument_with_trap.velt");
+    let (whole, units) = both(program, "");
+    assert_eq!(units, whole);
 }
 
 /// A program that writes to records and puts a type parameter's value into an `any`.
@@ -124,15 +140,16 @@ fn a_view_of_an_object_as_a_record_is_told_as_in_a_whole_check() {
     }
 }
 
-/// Views found one after another, a round each (#7578): as many by units as whole, with std's unit
-/// made by that check, and with the one kept, each time.
+/// Views the first round doesn't know of, and others only the round after that finds (#7578): two
+/// rounds for them by units as whole, with std's unit made by that check, and with the one kept, each
+/// time.
 #[test]
 fn views_that_need_a_round_each_get_it_by_units_too() {
-    let program = include_str!("../../../tests/golden/lang/any_given_view_write_catches.velt");
+    let program = include_str!("../../../tests/golden/lang/record_held_as_any_other_reads.velt");
     let late = "views known too late";
     let dir = test_dir::TestDir::new();
     let whole = rounds(program, late, dir.path(), None);
-    assert!(whole > 2, "{whole}");
+    assert_eq!(whole, 2);
     let disk = dir.path().join("units");
     for unit in ["fresh", "kept", "kept again"] {
         assert_eq!(
@@ -140,5 +157,16 @@ fn views_that_need_a_round_each_get_it_by_units_too() {
             whole,
             "{unit}"
         );
+    }
+}
+
+/// `velt dev` keeps its check for the saves after it, and finds the views as early as another check
+/// does: in the round that checks the bodies.
+#[test]
+fn velt_dev_finds_the_views_in_its_first_round() {
+    let program = include_str!("../../../tests/golden/lang/any_view_spread.velt");
+    let dir = test_dir::TestDir::new();
+    for by in [&["check"][..], &["dev", "--host"]] {
+        assert_eq!(rounds_by(by, program, "", dir.path(), None), 1, "{by:?}");
     }
 }

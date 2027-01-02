@@ -4,7 +4,7 @@
 // Closures that change what they captured, thrown to another task by one that is over: each more
 // than once in the thrown value, beside what they change, or through a closure they call. They go
 // along with one copy of the variable, which nothing holds any more where they were made.
-async function list(): Promise<number, any> {
+async function list(): Promise<number> {
   await Promise.resolve();
   const items: number[] = [];
   const add = async () => {
@@ -14,7 +14,7 @@ async function list(): Promise<number, any> {
   throw { a: add, b: add, items } as any;
 }
 
-async function variable(): Promise<number, any> {
+async function variable(): Promise<number> {
   await Promise.resolve();
   let n = 0;
   const one = async () => {
@@ -28,7 +28,7 @@ async function variable(): Promise<number, any> {
   throw { a: one, b: one, c: ten, d: ten } as any;
 }
 
-async function object(): Promise<number, any> {
+async function object(): Promise<number> {
   await Promise.resolve();
   const s = { n: 0 };
   const one = async () => {
@@ -42,7 +42,7 @@ async function object(): Promise<number, any> {
   throw { a: one, b: one, c: ten, d: ten } as any;
 }
 
-async function nested(): Promise<number, any> {
+async function nested(): Promise<number> {
   await Promise.resolve();
   let n = 0;
   const inner = async () => {
@@ -57,7 +57,7 @@ async function nested(): Promise<number, any> {
   throw { outer, again: outer, inner } as any;
 }
 
-async function plain(): Promise<number, any> {
+async function plain(): Promise<number> {
   await Promise.resolve();
   let n = 0;
   const bump = () => {
@@ -75,7 +75,7 @@ async function plain(): Promise<number, any> {
   throw { f, f2: f, g, g2: g } as any;
 }
 
-async function shadowed(): Promise<number, any> {
+async function shadowed(): Promise<number> {
   await Promise.resolve();
   let n = 1;
   {

@@ -29,6 +29,8 @@ mod golden_archive;
 mod graph;
 #[cfg(test)]
 mod growth_tests;
+#[cfg(all(test, unix))]
+mod guided_build_tests;
 mod hook_tests;
 mod hooks;
 mod junit;
@@ -287,7 +289,7 @@ fn run() -> Result<(), String> {
             let (paths, reason) = precheck_paths(&root, &args)?;
             let graph = Graph::load(&root)?;
             let sel = precheck::select(&graph, &paths, |p| root.join(p).exists());
-            precheck::run(&root, &sel, &reason)
+            precheck::run(&root, &graph, &sel, &reason)
         }
         "gen-arch" => {
             // The table's tests compare the files with what it generates; blessed, they rewrite
@@ -448,7 +450,7 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
 /// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), as do the queue's
-/// tests (`queue_test_shards`, `queue_unit_apart`: [`queue_checks`]), and a pull
+/// tests (`queue_test_shards`, `queue_unit_shards`: [`queue_checks`]), and a pull
 /// request's tests and goldens in Linux shards when it selects many (`pr_parts`, `pr_test_shards`,
 /// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_shards`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says

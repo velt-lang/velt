@@ -62,7 +62,7 @@ struct Generic<'a> {
 
 /// What the program's source has of functions and of other names for them.
 #[derive(Default)]
-struct Found<'a> {
+pub(crate) struct Found<'a> {
     generics: Vec<Generic<'a>>,
     /// `const other = name`, `{ other: name }`, `import { name as other }`.
     aliases: Vec<(&'a str, &'a str)>,
@@ -259,12 +259,12 @@ impl<'a> Found<'a> {
         };
         let typed = params
             .iter()
-            .filter_map(|p| Some((p.name.span, p.ty.as_ref()?)));
+            .filter_map(|p| Some((p.name.span, p.ty.as_deref()?)));
         let written = Written {
             name,
             type_params,
             params: typed.collect(),
-            ret: ret.as_ref(),
+            ret: ret.as_deref(),
         };
         self.others.extend(written.params.iter().map(|p| p.0));
         self.generics.extend(written.generics(&|v| match body {
@@ -308,9 +308,15 @@ impl<'a> Visit<'a> for Found<'a> {
 }
 
 impl Wrapped {
+    /// How many parameters are marked.
+    #[cfg(test)]
+    pub(crate) fn marked(&self) -> usize {
+        self.marked.len()
+    }
+
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
-    fn of(found: Found, std: FxHashSet<FileId>) -> Self {
+    pub(crate) fn of(found: Found, std: FxHashSet<FileId>) -> Self {
         // What a name being one of a wrapper's makes one: the functions that name it, and its other
         // names. Each is looked at once, so a chain of functions costs its length.
         let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
@@ -372,12 +378,7 @@ impl Ctx<'_> {
         if let Some(found) = &self.wrapped_params {
             return found.clone();
         }
-        let mut found = Found::default();
-        for m in self.modules.iter().filter(|m| !m.is_std) {
-            visit::walk_module(&m.ast, &mut found);
-        }
-        let std = self.modules.iter().filter(|m| m.is_std).map(|m| m.file);
-        let found = Rc::new(Wrapped::of(found, std.collect()));
+        let found = self.source_facts().wrapped;
         self.wrapped_params = Some(found.clone());
         found
     }
@@ -447,7 +448,7 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        let throws = self.cx.any_type()?;
+        let throws = self.cx.any_error()?;
         // An async wrapper rejects with what it throws.
         let ret = match self.cx.rejection_error(ret) {
             Some(_) => self.cx.with_rejection_error(ret, throws),

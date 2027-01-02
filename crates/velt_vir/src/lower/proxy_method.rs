@@ -36,7 +36,7 @@ impl Cx<'_> {
     /// made (generic, a generator). The value only tells which method it is, and its code never calls it
     /// (module docs), so it doesn't have the method's own type: that one's parameters and result would
     /// all get the glue of what an `any` holds, for every method of every class an `any` may reach.
-    /// It is `() => void` for all.
+    /// It is `() => void` for all, throwing where the program has one error type for all.
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
@@ -46,7 +46,9 @@ impl Cx<'_> {
         if !self.any_boxable(ret) {
             return None;
         }
-        let (ret, throws) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
+        let (ret, never) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
+        // (A call throws: `unbound_thunk`.)
+        let throws = self.hir.types().one_error.unwrap_or(never);
         Some(self.intern(TyKind::FnPtr {
             params: vec![],
             ret,
@@ -57,15 +59,26 @@ impl Cx<'_> {
 
     /// The code of a method read as a value (`ThunkKind::Unbound`), of the type every one has
     /// ([`Self::method_value_ty`]): one of its own for each method, as its address tells which it is.
-    /// It stops, as there is no `this`, and takes its env only: a call has none of the method's arguments.
+    /// It throws its `TypeError`, as there is no `this` (with no error type for all it stops), and takes its
+    /// env only: a call has none of the method's arguments.
     pub(super) fn unbound_thunk(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let name = self.fn_def(def).name.clone();
         let mut lw = FnLower::bare(self, targs.to_vec());
         lw.new_local(Ty::Ptr, Some("env".into()));
         let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&name, targs));
-        lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
-        lw.terminate(Terminator::Unreachable);
-        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
+        let (unit, throws) = (lw.cx.intern(TyKind::Unit), lw.cx.hir.types().one_error);
+        let abi = lw.cx.ret_abi(unit, throws);
+        let mut params = vec![Ty::Ptr];
+        lw.out_ptr = abi.out.map(|out| {
+            lw.cx.note_out(out);
+            params.push(Ty::Ptr);
+            lw.new_local(Ty::Ptr, Some("ret.out".into()))
+        });
+        (lw.ret_ty, lw.throws) = (Some(unit), throws);
+        lw.push_scope(ScopeKind::Block);
+        lw.refuse_any("calling a method read as a value is not supported yet (#823)");
+        lw.scopes.clear();
+        lw.finish(sym, params, abi.ret)
     }
 
     /// The method instances a virtual call at `slot` on a value of class `cls` may run: the
@@ -117,7 +130,9 @@ impl FnLower<'_, '_> {
             .func(Work::Thunk(ThunkKind::Unbound, r.def, r.targs.clone()));
         let ca = self.cx.closure_agg();
         let env = self.unbound_env();
-        let v = self.rvalue_temp(Ty::Agg(ca), Rvalue::Aggregate(ca, vec![cfunc(code), env]));
+        let code = cfunc(code);
+        self.note_value(&code, fty, "a method read as a value");
+        let v = self.rvalue_temp(Ty::Agg(ca), Rvalue::Aggregate(ca, vec![code, env]));
         self.any_box_into(v, fty, out);
         true
     }
@@ -152,6 +167,11 @@ impl FnLower<'_, '_> {
         let t = self.sub(a.ty);
         let v = self.expr(a);
         let (data, desc) = self.any_parts(v, t);
+        self.is_unbound(data, desc)
+    }
+
+    /// Is the `any` of the parts `data`, `desc` a method read as a value (module docs)?
+    pub(super) fn is_unbound(&mut self, data: Operand, desc: Operand) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
         self.assign(
             out.clone(),
@@ -208,7 +228,7 @@ impl FnLower<'_, '_> {
         }
         let name = self.method_name(m);
         let cands = self.cx.proxy_slot_cands(cls, slot);
-        self.proxy_method_get(recv, &name, &cands, Some(entry));
+        self.proxy_method_get(recv, &name, &cands, Some((entry, (d, slot))));
     }
 
     /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
@@ -272,14 +292,14 @@ impl FnLower<'_, '_> {
 
     /// Before a call of the method `name` on the receiver `recv` of a proxiable class (module
     /// docs): a proxy whose handler has a `get` trap reads the method through it, and the
-    /// answer must be one of `cands` read as a value (with `entry`, the one whose `this` entry
-    /// it is).
+    /// answer must be one of `cands` read as a value (with `entry`, read from the slot of the class
+    /// beside it, the one whose entry it is).
     fn proxy_method_get(
         &mut self,
         recv: &Operand,
         name: &str,
         cands: &[(DefId, Vec<TyId>)],
-        entry: Option<&Operand>,
+        entry: Option<(&Operand, (DefId, u32))>,
     ) {
         if self.dead() {
             return;
@@ -292,10 +312,13 @@ impl FnLower<'_, '_> {
             let nothing = |lw: &mut Self, u| lw.view_call_error(&u, name, false);
             return self.proxy_split(&recv, nothing, |_| {});
         }
-        let entry = entry.map(|e| self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone())));
+        let entry = entry.map(|(e, at)| {
+            let e = self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone()));
+            (e, at)
+        });
         self.proxy_split(
             &recv,
-            |lw, u| lw.proxy_method_cold(u, name, cands, entry.as_ref()),
+            |lw, u| lw.proxy_method_cold(u, name, cands, entry),
             |_| {},
         );
     }
@@ -305,7 +328,7 @@ impl FnLower<'_, '_> {
         u: Operand,
         name: &str,
         cands: &[(DefId, Vec<TyId>)],
-        entry: Option<&Operand>,
+        entry: Option<(Operand, (DefId, u32))>,
     ) {
         self.view_call_error(&u, name, false);
         let pty = self.cx.proxy_class_ty();
@@ -318,9 +341,9 @@ impl FnLower<'_, '_> {
         let Some(m) = m else {
             super::ice("the `Proxy` class without `[PROXY_HAS_GET]`")
         };
-        let fid = self.cx.func_for(m.def, vec![]);
-        let b = self.cx.intern(TyKind::Bool);
-        let has = self.finish_call(Callee::Func(fid), vec![u.clone()], b, None);
+        let has = Place::local(self.temp(Ty::Bool));
+        self.call_plain(m.def, vec![], vec![u.clone()], Some(has.clone()));
+        let has = Operand::Copy(has);
         let (trap, done) = (self.new_block(), self.new_block());
         self.branch(has, trap, done);
         self.switch_to(trap);
@@ -359,8 +382,8 @@ impl FnLower<'_, '_> {
                 .func(Work::Thunk(ThunkKind::Unbound, *def, targs.clone()));
             let mut same =
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, code, cfunc(thunk)));
-            if let Some(e) = entry {
-                let own = self.cx.self_entry(*def, targs.clone());
+            if let Some((e, slot)) = &entry {
+                let own = self.cx.class_slot_entry(*slot, (*def, targs.clone()));
                 let at =
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, e.clone(), cfunc(own)));
                 same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, at));

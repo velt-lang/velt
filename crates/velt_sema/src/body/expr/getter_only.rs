@@ -3,11 +3,8 @@
 
 use velt_syntax::ast;
 
+use super::proxy_field_errors::GETTER_ONLY;
 use crate::body::FnCx;
-
-/// The bit of `object_copies.trap_proxies` for the answer, over those of the traps
-/// (`proxy_field_errors`).
-pub(super) const GETTER_ONLY: u16 = 1 << 15;
 
 impl FnCx<'_, '_> {
     /// Has a class or an object literal of the program's own code a getter without a setter of the
@@ -24,23 +21,18 @@ impl FnCx<'_, '_> {
         self.cx.write_refusals |= self.cx.freezes_objects();
         self.program_getter_only() || self.cx.write_refusals
     }
-
-    /// [`Self::program_getter_only`], looked for once: [`GETTER_ONLY`] or 0.
-    pub(super) fn find_getter_only(&self) -> u16 {
-        let mut find = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-            velt_syntax::visit::walk_module(&m.ast, &mut find);
-        }
-        match find.0 {
-            true => GETTER_ONLY,
-            false => 0,
-        }
-    }
 }
 
-struct Find(bool);
+/// Looks for such a getter.
+#[derive(Default)]
+pub(super) struct Find(bool);
 
 impl Find {
+    /// [`GETTER_ONLY`] or 0.
+    pub(super) fn bits(&self) -> u16 {
+        u16::from(self.0) * GETTER_ONLY
+    }
+
     fn accessors<'a>(&mut self, all: impl Iterator<Item = (&'a str, bool)>) {
         let (getters, setters): (Vec<_>, Vec<_>) = all.partition(|a| a.1);
         self.0 |= getters.iter().any(|g| setters.iter().all(|s| s.0 != g.0));
@@ -73,5 +65,15 @@ impl<'a> velt_syntax::visit::Visit<'a> for Find {
                 _ => None,
             }
         }));
+    }
+}
+
+impl crate::ctx::Ctx<'_> {
+    /// After the program's bodies: with one error type for all, a refusal leaves the function it is
+    /// in, to a `catch` of any other.
+    pub(crate) fn settle_refusals(&mut self) {
+        let passes = self.ty.table.one_error.is_some() && self.refusal_and_catch == (true, true);
+        self.write_refusals |= passes;
+        self.refusals_caught |= passes;
     }
 }

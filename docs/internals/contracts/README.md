@@ -9,11 +9,11 @@ and reviewed. When one must change, propose it in an issue or in your pull reque
 | Spans & diagnostics | `crates/velt_common/src/lib.rs` | everyone |
 | Well-known std modules | `crates/velt_common/src/std_modules.rs`: the std modules the compiler names (`std_module!`, `std_item!`, …; docs/internals/design/std-layout.md §5) | std ↔ every compiler crate |
 | Compiler hooks | `crates/velt_common/src/std_hooks.rs`: the std functions and classes the compiler calls (`std_hook!`), with their signatures (docs/internals/design/std-layout.md §10b); `hook_demand.rs`: the HIR constructs whose lowering calls a hook, and the set of hooks sema demands (`hir::Program::hooks_demanded`); `std_hooks/prebuilt.rs`: the `prebuilt` flag (a hook a build may call in its module's object, compiled once and cached, instead of loading the module; only numbers and `&string`s in, a number, `string` or `void` out, `prebuilt::scalar`, checked when the compiler is built), the entry point's symbol `velt_hook_<entry>` (`prebuilt::symbol`), and how values cross: numbers by value, a `&string` as the address of the caller's string, borrowed for the call, a `string` result through a trailing out-pointer the callee fills and the caller owns | std ↔ sema, lowering; `prebuilt`: velt_common ↔ sema, veltc and the cached objects |
-| AST | `crates/velt_syntax/src/ast.rs` (with `ast/blocks.rs`, `ast/type_parts.rs`, `ast/type_level.rs`, `ast/jsx.rs`, `ast/num_array.rs`: `ExprKind::NumArray`, a packed array literal of 16 or more number literals, `Expr::unpacked` giving back the `Array` it stands for) + `parse_file` (`parse_file_unpacked`: the same without packing, for the formatter; `parse_with` for the loader: `define`, ambient declarations; `encode_module`/`decode_module`: a module in a compact binary form, `AST_FORMAT` first, spans stored without their file and decoded for the file id given, a damaged value `None`) | frontend → sema |
+| AST | `crates/velt_syntax/src/ast.rs` (with `ast/blocks.rs`, `ast/type_parts.rs`, `ast/type_level.rs`, `ast/jsx.rs`, `ast/num_array.rs`: `ExprKind::NumArray`, a packed array literal of 16 or more number literals, `Expr::unpacked` giving back the `Array` it stands for) + `parse_file` (`parse_file_unpacked`: the same without packing, for the formatter; `parse_with` for the loader: `define`, ambient declarations; `encode_module`/`decode_module`: a module in a compact binary form, `AST_FORMAT` first, spans stored without their file and decoded for the file id given, a damaged value `None`). A program holds hundreds of thousands of nodes and an enum is as large as its largest variant, so what only rare kinds have is behind a `Box`, or a `Few` for a list (`ast/few.rs`); `ast/size_tests.rs` holds the sizes | frontend → sema |
 | Program loader | `crates/velt_loader/src/lib.rs`: `load_program(sm, root, LoadOptions, diags) -> Result<Loaded, String>` and the resolution rules a tool must share with it (§ Program loader below) | loader → driver, language server, tests and tools that load programs as `velt build` does |
 | HIR | `crates/velt_sema/src/hir/mod.rs`, `hir/intrinsic.rs`, `hir/module_state.rs`, `hir/const_array.rs` (`ExprKind::ConstArray`: an array of number literals of one number type, as the `ArrayLit` of its elements) + `hir_encodings.md` + `check`, `SourceModule` (`is_std`: loaded from the std root; `package`: the name of the package the program depends on that it was loaded from, which makes it a library like std for the analyses that report at the program's call into one (`is_dependency()`), with no privilege; drivers set both, sema never derives them from the path; `extra`, additive: a std module in the load only because a check by units, or one that loads up front what a check demands, holds it; with `CheckOptions::std_stubs` (additive) a std module the program does not load may be a stub: its path, `is_std` and file with its text, an empty `ast` and no `imports`, which std's unit on disk serves, #2943), `effects::may_change_memory` (can evaluating an expression run code that changes memory: a call other than an intrinsic, an intrinsic handed a place to modify or move, an assignment, `new`, `await`; IR lowering holds earlier operands and re-forms element addresses on it) | sema → IR |
 | VIR | `crates/velt_vir/src/vir.rs` + `lower`, `verify`, `fingerprint::{Canon, Mode, Fingerprint, fingerprint, attrs_hold, is_state_layout}` (function fingerprints for `velt dev` and the cached std object; `Canon::reaches_mutable_static`); values are built with `Function::new`, `LocalDecl::new` and `Program::default()` (struct update for the rest), where a new field gets its "no information" default, an integer constant with `Const::int` (read with `Int::get`; `Const::ZERO` and `Const::ONE` in patterns) and an indirect call with `Callee::ptr`. A lowered program is the most memory a build holds, so what few statements or locals have is behind a pointer, and nothing in an operand is aligned to more than 8 bytes (a test in `vir/int.rs` holds the sizes) | IR → codegen |
-| Codegen API | `crates/velt_codegen_cl/src/lib.rs` (`emit_object`, `emit_object_cached`, `emit_object_timed`, `emit_entry_object`, `host_triple`), `crates/velt_codegen_llvm/src/lib.rs` (`emit_object`, `emit_objects_timed`, `emit_objects_cached`, `emit_ir`, `required_features`, `host_triple`) | codegen → driver |
+| Codegen API | `crates/velt_codegen_cl/src/lib.rs` (`emit_object`, `emit_object_cached`, `emit_object_timed`, `emit_entry_object`, `host_triple`), `crates/velt_codegen_llvm/src/lib.rs` (`emit_object`, `emit_objects_timed`, `emit_objects_cached`, `emit_objects_packing` (the caller is done with the program: its functions are put away, `vir::Function::pack`, before the clang processes start), `emit_ir`, `required_features`, `host_triple`) | codegen → driver |
 | Link API | `crates/velt_link/src/lib.rs` (`link`, `link_bundled`, `find_runtime_lib`, `linker_report`, `linker_identity`, `link_hook_library`, `hook_library_extension`), `velt_link::wasm::link` | tooling → driver |
 | Runtime ABI | `docs/internals/contracts/rt_abi.md` + `rt_abi_async.md` | runtime ↔ IR lowering |
 | CLI | `docs/internals/contracts/cli.md` | tooling ↔ golden tests |
@@ -34,6 +34,7 @@ velt build main.velt
       ├─ velt_vir::lower_checked (+ verify)           → vir::Program (with source locations)
       │    (`velt dev`: velt_vir::lower_seeded, with LowerOptions::counted_seed: the previous
       │     version's counted types in, the new version's out; design/dev-warm-front-end.md;
+      │     debug builds: velt_vir::lower_started, the last build's from the build cache;
       │     `velt check --perf`: velt_vir::lower_with_cycle_sites, the cycle-capable entries
       │     for the `perf/cycle-capable` lint, design/cycles.md "The lint")
       ├─ velt_opt::optimize                           → vir::Program (release: all passes)
@@ -105,7 +106,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   last one for the terminator; empty = no information (vir.rs invariant 8, checked by `verify`).
   Helpers: `Function::loc(block, stmt)`, `term_loc(block)`, `first_loc()`.
 - `velt_vir::lower_with(&hir, &LowerOptions { source_map, std_root, .. })` fills them
-  (`LowerOptions` also holds `cell_checks`, `debug_info`, `target`, `shapes`,
+  (`LowerOptions` also holds `file_names`, `debug_as_shown`, `cell_checks`, `debug_info`, `target`, `shapes`,
   `no_cpu_extensions`, `counted_seed`, `jit`, `heap_hooks`, `heap_checks`, `cycle_sites` and
   `debug_report` (additive); each
   defaults to off; the driver
@@ -114,7 +115,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   With a source map, compiler-emitted panics end in ` at <path>:<line>:<col>` (bounds checks,
   division by zero, `panic()`, and standard-library helpers such as `unwrap()`/`assert*` report
   their caller; a location in a standard-library file reads `std/<path below the std root>`, the
-  same on every machine, while debug info keeps the path as loaded), and an uncaught error reports
+  same on every machine; `LowerOptions::file_names` names the other files, for the texts and for debug
+  info (cli.md); `debug_as_shown` gives debug info the names of the texts), and an uncaught error reports
   the location of its `throw` (std's `setThrownAt`/`thrownAt`, std/lang/hooks/uncaught.velt;
   rt_abi.md "Control").
 - `velt_opt` keeps `locs` aligned with every statement it moves, splits or deletes; inlined code
@@ -314,7 +316,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 | optimizer | `crates/velt_opt` |
 | codegen | `crates/velt_codegen_cl`, `crates/velt_codegen_llvm` |
 | runtime | `std/**`, `crates/velt_support` |
-| tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
+| tooling | `crates/veltc` (except `tests/golden.rs`), `crates/velt_loader`, `crates/velt_link`, `crates/vpm`, `crates/velt_build_cache`, `crates/velt_toolchain`, `crates/velt_doc`, `crates/velt_tscompat`, `crates/velt_lint`, `crates/velt_js`, `crates/velt_lsp`, `crates/velt_fmt`, `crates/xtask` |
 | the CLI and package manager | `packages/velt-cli`, `packages/vpm`, `packages/velt-launcher`, `packages/registry-server`, `packages/registry-core` |
 | packages | the rest of `packages/**` |
 | the archive programs link | `crates/velt_support` |
@@ -348,7 +350,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   `dereferenceable: u64`), only on `Ptr` params. `Function::param_attr(i)` tolerates the empty list.
 - Invariant (vir.rs 9): set only where sema's exclusivity guarantees hold, and every caller
   upholds them. Lowering sets them on user functions: `BorrowMut` (inferred-modified) aggregate
-  (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
+  other than `string` (or class `this` borrowed mutably) → `noalias`; `Borrow` aggregate → `readonly` (not for
   values holding a `Mutex` inline, nor params the body modifies — `LocalDef::mutable`, e.g.
   closure params); the same `Borrow` params → `frozen` also when the value holds an `Atomic`
   (nothing changes the pointee during the call but atomics' words, which only `velt_atomic_*`
@@ -365,9 +367,10 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). The Cranelift backend relies on this to share stack slots
-  (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
-  call, or up to the last use of a `Ptr` the call returns.
+  through its out-pointer). Both backends rely on this to let locals share stack slots
+  (`velt_vir::slots`: `velt_codegen_cl` `function/slots`, `velt_codegen_llvm`
+  `function/lifetimes.rs`): a local whose address a call receives is live up to the call, or up
+  to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
   the caller has not initialized: the callee writes its whole result there before it reads it,
   so a call that passes `&x` there writes all of `x` (lowering passes a local of the result's type).

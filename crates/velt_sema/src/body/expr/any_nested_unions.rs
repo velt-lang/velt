@@ -112,7 +112,7 @@ impl FnCx<'_, '_> {
 /// Refuse the conversions whose every value throws (module docs), once every body is checked.
 pub(crate) fn check(cx: &mut Ctx) {
     // std's stage alone sees part of the program: its unit keeps the sites for the app's stage.
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     let sites = std::mem::take(&mut cx.object_impls.nested_unions.sites);

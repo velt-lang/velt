@@ -497,6 +497,10 @@ impl FnCx<'_, '_> {
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
+            // One written as a number names a new key of an object too (`o[7] = v`).
+            if let Some(name) = whole_number(&k) {
+                self.note_dynamic_write(&name, index.span);
+            }
             if !self.cx.scopes[self.module].is_std {
                 let kind = self.cx.ty.kind(kt);
                 let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
@@ -535,20 +539,23 @@ impl FnCx<'_, '_> {
         Err(None)
     }
 
-    /// Notes the write `target` of a `key` the program names to the object `obj`
-    /// (`extra_keys::named`).
+    /// Notes the write `target` of `key` to the object `obj` (`extra_keys::named`): one the program
+    /// names, or one known only when it runs (`o[k] = v`, #8399), which may be a key the object
+    /// lacks.
     pub(super) fn note_named_write(&mut self, obj: &hir::Expr, target: &ast::Expr, key: &WriteKey) {
-        let (WriteKey::Str(k) | WriteKey::Sym(k, _)) = key else {
-            return;
-        };
-        let name = name_of(k);
-        if name.is_empty() || self.cx.scopes[self.module].is_std {
+        if self.cx.scopes[self.module].is_std {
             return;
         }
+        let name = match key {
+            WriteKey::Str(k) | WriteKey::Sym(k, _) => name_of(k),
+            WriteKey::Num(_) | WriteKey::Keyed(_) => String::new(),
+        };
         if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
             &strip(target).kind
         {
-            self.cx.note_named_write(obj, object, &name, self.body_def);
+            let at = self.made_of_local(obj);
+            self.cx
+                .note_named_write(obj, object, &name, (self.body_def, at));
         }
     }
 
@@ -585,6 +592,17 @@ impl FnCx<'_, '_> {
             )
             .with_note("assign it instead (`x.f = v`), or convert the value to its type first (`const o = x as T;`)"),
         );
+    }
+}
+
+/// The key that the number literal `k` names, a whole one.
+fn whole_number(k: &hir::Expr) -> Option<String> {
+    match k.kind {
+        H::Lit(Lit::Int(n)) => Some(n.to_string()),
+        H::Lit(Lit::Float(x)) if x >= 0.0 && x.fract() == 0.0 && x < 9_007_199_254_740_992.0 => {
+            Some((x as u64).to_string())
+        }
+        _ => None,
     }
 }
 

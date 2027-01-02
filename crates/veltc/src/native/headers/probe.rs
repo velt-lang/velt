@@ -26,6 +26,9 @@ fn probe_source(includes: &str, names: &[&str]) -> String {
     source
 }
 
+/// What clang says of each name, the files it read, and where it could newly find others (`super::sought`).
+pub(super) type Probed = (BTreeMap<String, Probe>, Vec<PathBuf>, Vec<PathBuf>);
+
 /// What clang says about `names` in a library's headers (of the package at `root`), with its
 /// `defines`, on `zig_target`, run in `dir`, and every file it read.
 #[allow(clippy::too_many_arguments)]
@@ -37,7 +40,7 @@ pub(super) fn run_clang(
     names: &[&str],
     zig_target: &str,
     long_bits: u32,
-) -> Result<(BTreeMap<String, Probe>, Vec<PathBuf>), String> {
+) -> Result<Probed, String> {
     let headers = read_with.headers;
     let includes = super::includes(root, headers)?;
     let file = dir.join(SOURCE);
@@ -65,6 +68,7 @@ pub(super) fn run_clang(
     let dependencies = std::fs::read_to_string(dir.join(super::DEPENDENCIES))
         .map_err(|e| format!("clang wrote no list of the files it read: {e}"))?;
     let read = super::files_read(dir, &dependencies);
+    let places = super::sought::places(root, &cc1, &read);
     let (types, values) = read_dump(&json);
     let mut probes = BTreeMap::new();
     let mut floats = Vec::new();
@@ -113,7 +117,7 @@ pub(super) fn run_clang(
             }
         }
     }
-    Ok((probes, read))
+    Ok((probes, read, places))
 }
 
 /// The value clang evaluated, as what it crosses as; `None` for a type no constant crosses as.

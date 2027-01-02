@@ -11,7 +11,7 @@
 // object's own fields are the request's (std/http_server/handler_new_ctx_from_capture and its
 // neighbours). Reads stay quiet: also through a user function reading a captured `Headers`
 // (whose `get` fills a cache), a function that changes another object, and a `shared` count.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { BTreeMap } from "velt/collections";
 
 class C {

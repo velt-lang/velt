@@ -142,7 +142,7 @@ fn with_spreads(
     for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         visit_ref::def_exprs(cx, DefId(d as u32), &mut |e: &Expr| {
             if let E::AdtLit { def, spread, .. } = &e.kind {
-                let kept = spread.as_deref().map_or(&[][..], |s| &s.kept);
+                let kept = spread.as_deref().map_or(&[][..], |s| &*s.kept);
                 let into = [Some(*def), twin_of(cx, *def)].into_iter().flatten();
                 for d in into.filter(|d| !kept.is_empty() && keeps(cx, *d)) {
                     spreads.push((d, crate::key_order::plan_sources(kept).collect()));
@@ -269,13 +269,13 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
-/// Is `d` a class of the program's (not an object literal's), whose instances can keep a key a view
-/// adds to them ([`extended`])? The field that holds them comes after all others, a base class of
-/// std's included.
+/// Is `d` a class (not an object literal's), whose instances can keep a key a view adds to them
+/// ([`extended`])? The field that holds them comes after all others, a base class of std's included. Not a
+/// record, which has any key.
 pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
     !cx.literal_structs.contains(&d)
-        && !crate::any_iface_sites::std_def(cx, d)
         && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+        && cx.prelude_adt("Record") != Some(d)
 }
 
 /// The names of the classes among `types`, which a view adds a field to, and of those that extend
@@ -295,8 +295,20 @@ pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
 }
 
 impl Ctx<'_> {
-    /// May a view add a field to an instance of class `d` ([`added_classes`])?
+    /// May a view add a field to an instance of class `d` ([`added_classes`])? A `no` is noted: the
+    /// round may find that one does (`crate::view_refusal::early`).
+    #[track_caller]
     pub(crate) fn may_gain_field(&self, d: DefId) -> bool {
+        let may = self.gains_field(d);
+        if !may {
+            let who = std::panic::Location::caller();
+            crate::view_refusal::early::told_no_field(self, d, who);
+        }
+        may
+    }
+
+    /// [`Self::may_gain_field`], for who leaves the noting to others.
+    pub(crate) fn gains_field(&self, d: DefId) -> bool {
         let names = &self.object_impls.views.added_classes;
         !names.is_empty()
             && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok())
@@ -304,6 +316,7 @@ impl Ctx<'_> {
 
     /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
     /// instance where no class extends it: the copy has the fields of the type written.
+    #[track_caller]
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
         may_get_keys(self, d)
             || self.may_gain_field(d) && crate::ownership::subclasses_now(self, d).is_empty()

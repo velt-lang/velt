@@ -1,0 +1,5 @@
+error_cause_any_ways_sent.velt:19:5: error: this async closure modifies captured `byTextN`, so it must stay on the task that created it
+error_cause_any_ways_sent.velt:30:5: error: this async closure modifies captured `byKeyN`, so it must stay on the task that created it
+error_cause_any_ways_sent.velt:41:5: error: this async closure modifies captured `byReflectN`, so it must stay on the task that created it
+error_cause_any_ways_sent.velt:52:5: error: this async closure modifies captured `byProxyN`, so it must stay on the task that created it
+error_cause_any_ways_sent.velt:64:5: error: this async closure modifies captured `byViewOfAnyN`, so it must stay on the task that created it

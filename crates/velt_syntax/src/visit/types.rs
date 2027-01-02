@@ -5,7 +5,7 @@ use crate::ast::{self, TypeExprKind as T};
 use super::Visit;
 
 /// Visit `t` and every type inside it.
-pub(super) fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
+pub fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
     v.ty(t);
     match &t.kind {
         T::Named { args, .. } => args.iter().for_each(|a| walk_type(a, v)),
@@ -77,19 +77,20 @@ pub(super) fn opt_type<'a>(t: Option<&'a ast::TypeExpr>, v: &mut dyn Visit<'a>) 
     }
 }
 
-/// The bounds of type parameters (`T extends A & B`).
+/// The bounds and the defaults of type parameters (`T extends A & B = C`).
 pub(super) fn walk_generics<'a>(generics: &'a [ast::GenericParam], v: &mut dyn Visit<'a>) {
     for g in generics {
         g.bounds.iter().for_each(|b| walk_type(b, v));
+        opt_type(g.default.as_ref(), v);
     }
 }
 
 /// The types of a signature: type parameter bounds, parameters, return and `throws` types.
-pub(super) fn walk_sig_types<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
+pub fn walk_sig_types<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
     walk_generics(&sig.generics, v);
     sig.params.iter().for_each(|p| walk_type(&p.ty, v));
     opt_type(sig.ret.as_ref(), v);
-    opt_type(sig.throws.as_ref(), v);
+    opt_type(sig.throws.as_deref(), v);
 }
 
 /// The types written inside expression `e` itself (not in its sub-expressions).
@@ -104,15 +105,36 @@ pub(super) fn expr_types<'a>(e: &'a ast::Expr, v: &mut dyn Visit<'a>) {
             ..
         } => {
             walk_generics(type_params, v);
-            params.iter().for_each(|p| opt_type(p.ty.as_ref(), v));
-            opt_type(ret.as_ref(), v);
-            opt_type(throws.as_ref(), v);
+            params.iter().for_each(|p| opt_type(p.ty.as_deref(), v));
+            opt_type(ret.as_deref(), v);
+            opt_type(throws.as_deref(), v);
         }
         E::Call { type_args, .. } => type_args.iter().for_each(|t| walk_type(t, v)),
         E::New { class: ty, .. }
         | E::Cast { ty, .. }
         | E::InstanceOf { ty, .. }
         | E::StructLit { name: ty, .. } => walk_type(ty, v),
+        E::Jsx(el) => element_types(el, v),
         _ => {}
+    }
+}
+
+/// The type arguments of `el` (`<List<Item> …>`) and of the elements in it, which are no expressions of
+/// their own.
+fn element_types<'a>(el: &'a ast::JsxElement, v: &mut dyn Visit<'a>) {
+    el.type_args.iter().for_each(|t| walk_type(t, v));
+    for attr in &el.attrs {
+        if let ast::JsxAttr::Named {
+            value: Some(ast::JsxAttrValue::Element(inner)),
+            ..
+        } = attr
+        {
+            element_types(inner, v);
+        }
+    }
+    for child in &el.children {
+        if let ast::JsxChild::Element(inner) = child {
+            element_types(inner, v);
+        }
     }
 }

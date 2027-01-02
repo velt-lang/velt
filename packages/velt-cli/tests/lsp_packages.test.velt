@@ -1,0 +1,130 @@
+// `velt lsp` and where a program's packages come from: a package.local.velt that appears, changes or goes
+// counts for the open documents, as a change of package.velt does.
+
+import { ChildProcess, spawn } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { rmSync } from "velt/fs";
+import { Sandbox } from "./support/sandbox";
+
+/** A `velt lsp` in the sandbox. Every text is ASCII, so a length in bytes is one in characters. */
+class Editor {
+  #child: ChildProcess;
+  #read: string = "";
+  #asked: number = 0;
+
+  constructor(s: Sandbox) {
+    this.#child = spawn(s.velt, ["lsp"], {
+      cwd: s.path("app"),
+      env: new Map<string, string>(Object.entries(s.env)),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+  }
+
+  async tell(method: string, params: string): Promise<void> {
+    await this.#send(`"method":"${method}","params":${params}`);
+  }
+
+  async ask(method: string, params: string): Promise<string> {
+    this.#asked++;
+    const id = this.#asked;
+    await this.#send(`"id":${id},"method":"${method}","params":${params}`);
+    while (true) {
+      const said = await this.#next();
+      if (said.includes(`"id":${id}`) && !said.includes(`"method":`)) {
+        return said;
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.ask("shutdown", "null");
+    await this.tell("exit", "null");
+    await this.#child.wait();
+    this.#child.close();
+  }
+
+  async #send(fields: string): Promise<void> {
+    const body = `{"jsonrpc":"2.0",${fields}}`;
+    await this.#child.write(`Content-Length: ${body.length}\r\n\r\n${body}`);
+  }
+
+  /** The next message. */
+  async #next(): Promise<string> {
+    while (true) {
+      const head = this.#read.indexOf("\r\n\r\n");
+      if (head >= 0) {
+        const from = head + 4;
+        const length = Number(this.#read.slice("Content-Length: ".length as i64, head));
+        if (this.#read.length >= from + length) {
+          const said = this.#read.slice(from, from + length);
+          this.#read = this.#read.slice(from + length);
+          return said;
+        }
+      }
+      const more = await this.#child.readStdout(4096);
+      if (more == "") {
+        throw new Error("velt lsp ended");
+      }
+      this.#read += more;
+    }
+  }
+}
+
+function manifest(name: string, fields: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "0.1.0", ${fields} };\n`;
+}
+
+describe("velt lsp", () => {
+  it("takes in a package.local.velt that appears, changes or goes", async () => {
+    const s = await Sandbox.make();
+    for (const dir of ["one", "two", "three"]) {
+      s.write(`${dir}/package.velt`, manifest("lib"));
+      s.write(`${dir}/src/lib.velt`, `export const said: string = "${dir}";\n`);
+    }
+    s.write("app/package.velt", manifest("app", `dependencies: { lib: { path: "../one" } }`));
+    const text = `import { said } from "lib";\n\nconsole.log(said);\n`;
+    s.write("app/src/main.velt", text);
+    const main = s.path("app/src/main.velt").replaceAll("\\", "/");
+    const uri = `file://${main.startsWith("/") ? "" : "/"}${main}`;
+    const editor = new Editor(s);
+    await editor.ask("initialize", `{"capabilities":{}}`);
+    await editor.tell("initialized", "{}");
+    const doc = `"uri":${JSON.stringify(uri)}`;
+    await editor.tell(
+      "textDocument/didOpen",
+      `{"textDocument":{${doc},"languageId":"velt","version":1,"text":${JSON.stringify(text)}}}`,
+    );
+    let version = 1;
+    /** The folder of the package that `said` is from, after an edit. */
+    const from = async (): Promise<string> => {
+      version++;
+      // A comment alone would be no reason to look again.
+      const edited = `${text}console.log(${version});\n`;
+      await editor.tell(
+        "textDocument/didChange",
+        `{"textDocument":{${doc},"version":${version}},"contentChanges":[{"text":${JSON.stringify(edited)}}]}`,
+      );
+      const said = await editor.ask(
+        "textDocument/definition",
+        `{"textDocument":{${doc}},"position":{"line":2,"character":13}}`,
+      );
+      return said.match(/([a-z]+)\/src\/lib\.velt"/)?.[1] ?? said;
+    };
+    const local = (at: string, path: string): void => s.write(
+      `${at}package.local.velt`,
+      `export const local: LocalPackage = { dependencies: { lib: { path: "${path}" } } };\n`,
+    );
+    expect(await from()).toBe("one");
+    local("", "two");
+    expect(await from()).toBe("two");
+    local("app/", "../three");
+    expect(await from()).toBe("three");
+    rmSync(s.path("app/package.local.velt"));
+    expect(await from()).toBe("two");
+    rmSync(s.path("package.local.velt"));
+    expect(await from()).toBe("one");
+    await editor.stop();
+  });
+});

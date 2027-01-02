@@ -233,8 +233,16 @@ impl FnCx<'_, '_> {
     ) -> hir::Stmt {
         let (usize_, bool_, unit) = (self.cx.ty.usize, self.cx.ty.bool_, self.cx.ty.unit);
         let i = self.new_local("<i>", usize_, true, span, LocalKind::Temp);
-        let zero = self.mk(H::Lit(hir::Lit::Int(0)), usize_, span);
-        let one = self.mk(H::Lit(hir::Lit::Int(1)), usize_, span);
+        let zero = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+            usize_,
+            span,
+        );
+        let one = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(1))),
+            usize_,
+            span,
+        );
         let lt = H::Binary {
             op: BinOp::Lt,
             lhs: Box::new(self.mk(H::Local(i, UseMode::Copy), usize_, span)),
@@ -265,9 +273,9 @@ impl FnCx<'_, '_> {
             hir::Stmt {
                 kind: S::While {
                     label: None,
-                    cond,
-                    body,
-                    step: Some(step),
+                    cond: Box::new(cond),
+                    body: Box::new(body),
+                    step: Some(Box::new(step)),
                 },
                 span,
             },

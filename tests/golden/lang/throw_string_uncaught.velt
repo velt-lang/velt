@@ -3,7 +3,7 @@
 // nothing catches it (#1265): `throw "a string"` reports `a string`, not its type.
 function check(n: number) {
   if (n > 1) {
-    throw "too big: " + n;
+    throw ("too big: " + n) as any;
   }
   console.log("ok", n);
 }

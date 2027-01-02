@@ -105,3 +105,48 @@ fn a_program_that_only_reads_has_no_views() {
         "the table of views in a program without views"
     );
 }
+
+/// A program whose `JSON.stringify` meets a `Map` held as `any`.
+const WRITES_JSON: &str = "
+type Named = { name?: string };
+const map: any = new Map<string, number>([[\"k\", 1]]);
+console.log(JSON.stringify(map));
+";
+
+/// Only a program that adds a field to an object of a class of std's has the code that lists it (#8079). Where
+/// `JSON.stringify` looked for one by itself, every program that writes JSON had the member slots of
+/// each type's `any` table.
+#[test]
+fn only_a_program_that_adds_a_field_to_a_map_looks_for_one() {
+    let without = vir_of(WRITES_JSON);
+    for name in ["writeAdded", "_Ganyget_", "_Ganykeys_"] {
+        assert!(
+            !without.contains(name),
+            "`{name}` in a program that adds no field"
+        );
+    }
+    let with = vir_of(&format!("{WRITES_JSON}(map as Named).name = \"map\";\n"));
+    assert!(
+        calls(&with, "writeAdded"),
+        "`JSON.stringify` doesn't look for the field"
+    );
+}
+
+/// A write by a number through an `any` may be to a field of any object, and `items` has a type with one. A
+/// record has every key anyway: its object gets no room for fields added to it, as a class of std's may.
+#[test]
+fn a_record_has_no_room_for_added_fields() {
+    let program = |rest: &str| {
+        vir_of(&format!(
+            "const row: Record<string, i32> = {{ p: 1 }};\nconst held: any = row;\nclass Empty {{}}\nconst empty: any = new Empty();\nempty.list[0] = Math.round(2.5);\n{rest}"
+        ))
+    };
+    let record = |vir: &str| {
+        let line = vir.lines().find(|l| l.contains(" Record object size="));
+        let line = line.expect("the record's object");
+        line.split_once(" Record").unwrap().1.to_owned()
+    };
+    let alone = record(&program(""));
+    let beside = "class Items {\n  items: { n: i32 }[] = [];\n}\nconst items: any = new Items();\n";
+    assert_eq!(record(&program(beside)), alone);
+}

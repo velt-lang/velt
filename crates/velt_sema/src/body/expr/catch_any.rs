@@ -164,6 +164,7 @@ impl FnCx<'_, '_> {
         let caught = self.f.catch_depth > 0;
         self.cx.write_refusals |= caught;
         self.cx.refusals_caught |= caught;
+        self.cx.refusal_and_catch.0 = true;
     }
 
     /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.
@@ -778,11 +779,11 @@ pub(super) fn wrap(blk: &ast::Block) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(blk.clone()),
+            body: ast::ArrowBody::Block(Box::new(blk.clone())),
             is_async: false,
         },
         span: blk.span,

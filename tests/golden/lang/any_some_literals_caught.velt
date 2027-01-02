@@ -1,0 +1,57 @@
+// A string outside the type's literals, written through the `any` after the cast: the read of the
+// field through the type is a TypeError, which a `catch` in any caller takes (#8084).
+type Tree = { v: number; next: Tree | "end" };
+type Size = { v: number; size: "auto" | number };
+
+function told(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, e instanceof TypeError ? "TypeError" : e);
+  }
+}
+
+function sizeOf(s: Size): string {
+  return String(s.size);
+}
+
+function depth(n: Tree): number {
+  let c = 0;
+  let m: Tree | "end" = n;
+  while (m !== "end") {
+    c++;
+    m = m.next;
+  }
+  return c;
+}
+
+async function later(s: Size): Promise<string> {
+  await Promise.resolve();
+  return sizeOf(s);
+}
+
+const b: any = { v: 1, next: "end" };
+const t = b as Tree;
+t.v = 5;
+told("tree", () => depth(t));
+b.next = "stop";
+told("tree", () => depth(t));
+told("typeof", () => typeof t.next);
+
+const a: any = { v: 1, size: "auto" };
+const x = a as Size;
+x.v = 2;
+a.size = "wide";
+told("read", () => x.size);
+told("compared", () => x.size === "auto");
+told("in a function", () => sizeOf(x));
+told("in a list", () => [x, x].map((i) => i.size).join());
+try {
+  console.log("async", await later(x));
+} catch (e) {
+  console.log("async", e instanceof TypeError ? "TypeError" : e);
+}
+console.log(a.size, a.v, x.v);
+
+a.size = "auto";
+told("read", () => x.size);

@@ -139,6 +139,9 @@ impl FnLower<'_, '_> {
         if self.spread_result(base) {
             return self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
         }
+        if matches!(&v, Operand::Copy(p) if self.is_new_this(p)) {
+            return v;
+        }
         if self.may_write(value) {
             let s = self.share_value(v, bty);
             let o = self.own_value(s, bty);

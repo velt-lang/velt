@@ -1,0 +1,63 @@
+// A program that makes no proxy: what is thrown beside an array of an `any`, by a getter, a comparator or
+// a callback of the types a proxy's traps have, is caught, and the array's own operations run on.
+const loud: any = {
+  get no(): any {
+    throw new RangeError("no");
+  },
+};
+const own = (target: any): any => {
+  if (target === null) {
+    throw new TypeError("nothing");
+  }
+  return target;
+};
+const has = (target: any, key: any): boolean => {
+  if (key === "x") {
+    throw new TypeError("x");
+  }
+  return target !== key;
+};
+
+function told(f: () => unknown): string {
+  try {
+    return String(f());
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
+
+class Buffer {
+  constructor(public size: number) {}
+}
+
+const held: any = {
+  counts: [3, 1, 2] as any[],
+  flags: [true, false] as any[],
+  made: [new Buffer(1)] as any[],
+};
+const counts = held.counts as u32[];
+const flags = held.flags as boolean[];
+const made = held.made as Buffer[];
+
+function work(xs: u32[], on: boolean[]): number {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) {
+    xs[i] += 1;
+    sum += xs[i];
+  }
+  on[0] = !on[0];
+  xs.push(sum as u32);
+  return sum;
+}
+
+console.log(work(counts, flags), held.counts.join(), held.flags.join());
+made.push(new Buffer(2));
+console.log(made.map((b) => b.size), held.made.length);
+console.log(
+  told(() => loud.no),
+  told(() => own(null)),
+  told(() => has(1, "x")),
+  told(() => has(1, 2)),
+);
+console.log(told(() => counts.toSorted((a, b) => (a as number) - (b as number)).join()));
+console.log(told(() => [own, loud.no].length));

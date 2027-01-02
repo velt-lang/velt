@@ -317,12 +317,12 @@ fn a_debug_build_for_arm64_linux_has_a_finder_where_x86_64_linux_has() {
 }
 
 /// Store a stand-in object of the module of `hook` in `finder`'s cache, its manifest listing
-/// `statics`.
+/// `statics`, and `held`.
 fn store_stand_in(
     finder: &Finder,
     dir: &Path,
     hook: usize,
-    (tls, statics): (Vec<String>, Vec<String>),
+    [tls, statics, held]: [Vec<String>; 3],
 ) {
     let key = finder.lookup_key(HOOKS[hook].module_entry);
     let object_key = object_key(&key, &[]);
@@ -335,9 +335,34 @@ fn store_stand_in(
         files: vec![],
         tls,
         statics,
-        held: vec![],
+        held,
     };
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
+}
+
+/// Of several builds that miss an object one makes it: another doesn't wait, one that comes when it is there makes
+/// none, and where the directory can't be locked each makes its own.
+#[test]
+fn one_build_makes_an_object() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+    let module = HOOKS[hook].module_entry;
+    let (one, other) = (finder(tmp.path()), finder(tmp.path()));
+    let made = one.unless_made(module, || {
+        assert_eq!(other.unless_made(module, || "twice"), None);
+        "once"
+    });
+    assert_eq!(made, Some("once"));
+    // It made none: the next one tries.
+    assert_eq!(other.unless_made(module, || "again"), Some("again"));
+    store_stand_in(&one, tmp.path(), hook, [vec![], vec![], vec![]]);
+    assert_eq!(other.unless_made(module, || "anew"), None);
+
+    let mut nowhere = finder(tmp.path());
+    let file = tmp.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    nowhere.manifests = file.join("hooks");
+    assert_eq!(nowhere.unless_made(module, || "its own"), Some("its own"));
 }
 
 /// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
@@ -357,35 +382,144 @@ fn a_jit_finder_misses_what_its_library_cannot_hold() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let unlinkable = jit(tmp.path());
-    store_stand_in(&unlinkable, tmp.path(), hook, (vec![], vec![]));
-    let (found, key) = unlinkable.qualifying().unwrap();
-    assert_eq!(found.len(), 1);
+    store_stand_in(&unlinkable, tmp.path(), hook, [vec![], vec![], vec![]]);
+    let (found, lasting) = unlinkable.qualifying();
+    assert_eq!((found.len(), lasting.len()), (1, 0));
+    let key = unlinkable.key_of("test", &found).unwrap();
     let objects: Vec<PathBuf> = found.iter().map(|(_, f)| f.object.clone()).collect();
     let cache = unlinkable.cache.unwrap();
-    let why = jit::link(&unlinkable.target, cache, &key, &objects, &[]).unwrap_err();
+    let why = jit::link(&unlinkable.target, cache, &key, &objects, [&[], &[]]).unwrap_err();
     assert!(why.contains("linker"), "{why}");
-    let why = unlinkable.library().err().unwrap_or_default();
+    let why = unlinkable.library(found).err().unwrap_or_default();
     assert!(why.contains("being linked"), "{why}");
     assert!(!unlinkable.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let shared = jit(tmp.path());
     let tls = "velt_tls_get_11522480141130477179_64_0".to_string();
-    store_stand_in(&shared, tmp.path(), hook, (vec![tls.clone()], vec![]));
-    let (found, _) = shared.qualifying().unwrap();
+    store_stand_in(
+        &shared,
+        tmp.path(),
+        hook,
+        [vec![tls.clone()], vec![], vec![]],
+    );
+    let (found, _) = shared.qualifying();
     assert_eq!(jit::thread_locals(&found), std::slice::from_ref(&tls));
     let set = "velt_tls_set_11522480141130477179_64_0".to_string();
     assert_eq!(jit::accessors(&[tls.clone(), set.clone()]), [tls, set]);
     let tmp = tempfile::tempdir().unwrap();
     let foreign = jit(tmp.path());
     let other = "velt_process_not_velts".to_string();
-    store_stand_in(&foreign, tmp.path(), hook, (vec![], vec![other]));
-    let why = foreign.qualifying().err().unwrap_or_default();
+    store_stand_in(&foreign, tmp.path(), hook, [vec![], vec![other], vec![]]);
+    let (found, lasting) = foreign.qualifying();
+    assert!(found.is_empty() && lasting.is_empty());
+    let why = foreign.library(found).err().unwrap_or_default();
     assert!(why.contains("none of their objects"), "{why}");
     assert!(!foreign.linked(hook));
     let tmp = tempfile::tempdir().unwrap();
     let hosted = jit(tmp.path());
     let epoch = "velt_process_str_epoch".to_string();
-    store_stand_in(&hosted, tmp.path(), hook, (vec![], vec![epoch]));
-    let (found, _) = hosted.qualifying().unwrap();
+    store_stand_in(&hosted, tmp.path(), hook, [vec![], vec![epoch], vec![]]);
+    let (found, _) = hosted.qualifying();
     assert_eq!(found.len(), 1);
+}
+
+/// The lasting modules (`prebuilt_lasting.rs`) are told by what their objects hold: a word of state or a function's
+/// address, or a thread-local value of such a module. The words they take from a program are the library's.
+#[test]
+fn a_module_lasts_for_what_its_object_holds() {
+    let named = |held: &[&str], tls: &[u64], statics: &[&str]| {
+        let tmp = tempfile::tempdir().unwrap();
+        let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+        let finder = finder(tmp.path());
+        let owned = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tls = tls.iter().map(|id| format!("velt_tls_get_{id}_64_0"));
+        let kept = [tls.collect(), owned(statics), owned(held)];
+        store_stand_in(&finder, tmp.path(), hook, kept);
+        std::sync::Arc::new(finder.find(HOOKS[hook].module_entry).unwrap())
+    };
+    let word = "velt_word_00000000000000ab 0700000000000000";
+    let not_velts = (HOOKS.iter())
+        .filter(|h| matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic))
+        .map(prebuilt::static_symbol)
+        .find(|s| !crate::dev::process_statics::defines(s))
+        .expect("one `velt` has no word of");
+    let found = vec![
+        ("plain", named(&[], &[1], &[])),
+        (
+            "state",
+            named(&["state 00000000000000ab"], &[2, 3], &[word]),
+        ),
+        ("address", named(&["address f"], &[], &[&not_velts])),
+        ("shares", named(&[], &[3, 4], &["velt_process_str_epoch"])),
+        ("shares its", named(&[], &[4], &[])),
+    ];
+    let mut lasting = jit::lasting::which(&found);
+    lasting.sort_unstable();
+    assert_eq!(lasting, ["address", "shares", "shares its", "state"]);
+    // (`velt` has the epoch's word.)
+    assert_eq!(
+        jit::lasting::words(&found),
+        [
+            &format!("{not_velts}=0000000000000000"),
+            "velt_word_00000000000000ab=0700000000000000",
+        ]
+    );
+}
+
+/// The first check takes the finder that was at work beside the load, with what it found; one after it looks for
+/// itself.
+#[test]
+fn a_finder_at_work_goes_to_one_check() {
+    let opts = BuildOptions::default();
+    let ahead = jit::Ahead::begin(&opts, false);
+    let looked = || {
+        let finder = Finder::for_jit(&opts, false, Some(&ahead)).expect("std and a build cache");
+        finder.jit.expect("for the JIT").has_looked()
+    };
+    assert_eq!([looked(), looked()], [true, false]);
+}
+
+/// A library is kept while its modules are what it was linked from: a module found later says nothing of it, and one
+/// that is another or that isn't found any more does.
+#[test]
+fn a_library_has_its_modules_while_they_are_as_it_was_linked() {
+    let found = |hook: &str, text: &str| {
+        let hook = prebuilt::of_symbol(hook).unwrap();
+        let f = Found {
+            object: PathBuf::new(),
+            entries: vec![],
+            files: vec![
+                format!("file {text} 1 2\tstd/a.velt"),
+                "file same\tstd/b.velt".into(),
+            ],
+            tls: vec![],
+            statics: vec![],
+            held: vec![],
+            shipped: false,
+            _pinned: None,
+        };
+        let object = prebuilt::object_of(HOOKS[hook].module_entry, false);
+        (object, Arc::new(f))
+    };
+    // (The executor's object serves this one of another module.)
+    let [one, other] = ["velt_hook_program_thread", "velt_hook_string_trim"];
+    assert_eq!(found(one, "was").0, prebuilt::EXECUTOR);
+    let library = jit::HookLibrary {
+        key: String::new(),
+        file: PathBuf::new(),
+        symbols: vec![one.into()],
+        entries: vec![
+            "file was\tstd/a.velt".into(),
+            "file same 3 4\tstd/b.velt".into(),
+        ],
+    };
+    let has = |found: &[(&'static str, Arc<Found>)]| {
+        let has = library.still_has(&found.to_vec())?;
+        Some(has.iter().map(|(m, _)| *m).collect::<Vec<_>>())
+    };
+    let (was, more) = (found(one, "was"), found(other, "was"));
+    assert_eq!(has(std::slice::from_ref(&was)), Some(vec![was.0]));
+    assert_eq!(has(&[more.clone(), was.clone()]), Some(vec![was.0]));
+    assert_eq!(has(&[more.clone(), found(one, "now")]), None);
+    assert_eq!(has(&[more]), None);
 }

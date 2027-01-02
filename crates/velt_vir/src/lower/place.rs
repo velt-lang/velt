@@ -17,7 +17,9 @@ use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
     pub(super) fn field_place(&mut self, base: &Place, ty: TyId, index: u32) -> Place {
-        if matches!(self.cx.kind(ty), TyKind::Adt(..) | TyKind::Tuple(_)) && self.cx.proxiable(ty) {
+        if matches!(self.cx.raw_kind(ty), TyKind::Adt(..) | TyKind::Tuple(_))
+            && self.cx.proxiable(ty)
+        {
             self.proxy_field_guard(base, ty, index);
         }
         self.unguarded_field_place(base, ty, index)
@@ -25,7 +27,7 @@ impl FnLower<'_, '_> {
 
     /// [`Self::field_place`] where the value isn't a proxy, or the place is not read.
     pub(super) fn unguarded_field_place(&mut self, base: &Place, ty: TyId, index: u32) -> Place {
-        match self.cx.kind(ty) {
+        match *self.cx.raw_kind(ty) {
             TyKind::Adt(..) if self.cx.is_class(ty) => {
                 let obj = self.cx.obj_agg(ty);
                 let base = self.retained_hop(base, ty);
@@ -42,7 +44,7 @@ impl FnLower<'_, '_> {
                 let v = proj(&p, Proj::Field(1));
                 self.field_place(&v, inner, index)
             }
-            k => ice(format_args!("field access on {k:?}")),
+            ref k => ice(format_args!("field access on {k:?}")),
         }
     }
 
@@ -53,6 +55,9 @@ impl FnLower<'_, '_> {
         index: u32,
         mode: UseMode,
     ) -> Operand {
+        if let Some(part) = self.fixed_part(base, index) {
+            return part;
+        }
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
         if self.cx.is_set_fn(bty, index) {
@@ -104,6 +109,11 @@ impl FnLower<'_, '_> {
                 return self.take_part(fp, fty);
             }
         }
+        if mode == UseMode::Copy && !write {
+            if let Some(v) = self.read_through_cast(base, bty, index) {
+                return v;
+            }
+        }
         if mode == UseMode::Copy {
             if let Some(v) = self.any_field_read(base, bty, index) {
                 return v;
@@ -123,7 +133,7 @@ impl FnLower<'_, '_> {
             None => BoxHold::No,
         };
         let at = self.owner_write_down(write, base, bty);
-        let v = self.projection_base(base, hold);
+        let v = self.field_base(base, |lw| lw.cx.member_ty(bty, index), hold);
         let bp = self.place_of(v, bty);
         if bp.proj.is_empty() && matches!(base.kind, hir::ExprKind::Call { .. }) {
             self.note_plain_tuple(bp.local, base, bty);
@@ -185,7 +195,7 @@ impl FnLower<'_, '_> {
             _ => ty,
         };
         let field = match self.cx.kind(base) {
-            TyKind::Adt(..) => self.cx.adt_field_tys(base)[index as usize],
+            TyKind::Adt(..) => self.cx.fields_of(base)[index as usize],
             TyKind::Tuple(es) => es[index as usize],
             _ => return false,
         };
@@ -525,12 +535,24 @@ impl FnLower<'_, '_> {
             return held;
         }
         use hir::ExprKind as K;
+        if let K::Field { base, index, .. } = &e.kind {
+            if let Some(part) = self.fixed_part(base, *index) {
+                let ty = self.sub(e.ty);
+                let ty = self.cx.ty(ty);
+                return self.operand_place(part, ty);
+            }
+        }
         match &e.kind {
             K::Local(id, _) => self
                 .local_target(*id)
                 .unwrap_or_else(|| ice("place of a Unit local")),
             K::Global(d) if self.slot_of(*d).is_some() => {
                 let slot = self.slot_of(*d).unwrap_or_default();
+                if let Some(f) = self.fixed_slot(*d, slot) {
+                    let ty = self.sub(e.ty);
+                    let ty = self.cx.ty(ty);
+                    return self.operand_place(f, ty);
+                }
                 self.module_slot(slot)
             }
             K::Global(d) if self.is_static_atomic(*d) => self

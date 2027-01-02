@@ -14,15 +14,15 @@
 use velt_common::{Diagnostic, FileId, Fix, Label, Severity};
 
 use super::{Arena, Codec, Frags, Reader, Writer};
+use crate::ctor_reads::{Target, ThisCall};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyTable};
-use crate::types::Types;
+use crate::units::disk::bytes::Bytes;
 use crate::units::imports::Kept;
 use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc9";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xf6";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -69,6 +69,35 @@ macro_rules! unit_fields {
             $(special::dec(stringify!($sp), &mut cx.$sp, r);)*
         }
 
+        /// The fields of `cx` a unit does not save for being the caller's, std's own or one pass's
+        /// (`skip`, `empty`), each with its shape ([`Fresh`]; none for a type that has none).
+        pub(crate) fn left_out(cx: &Ctx) -> Vec<(&'static str, Option<String>)> {
+            use shapes::{Known as _, Shape, Unknown as _};
+            vec![
+                $((stringify!($s), (&Shape(&cx.$s)).shape_of()),)*
+                $((stringify!($e), (&Shape(&cx.$e)).shape_of()),)*
+            ]
+        }
+
+        /// A number for what each field a unit saves holds, but the definitions.
+        pub(crate) fn contents_of_all(cx: &Ctx) -> Vec<(&'static str, u64)> {
+            let mut out = vec![];
+            $(
+                if !matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks") {
+                    out.push((stringify!($p), content_of(&cx.$p)));
+                }
+            )*
+            out
+        }
+
+        /// How many entries each list in the fields a unit saves holds, by its place; a flag, whose
+        /// place ends in `?`, one when it is set.
+        pub(crate) fn saved_lists(cx: &Ctx) -> Vec<(String, usize)> {
+            let mut out = vec![];
+            $(Codec::lists(&cx.$p, stringify!($p), &mut out);)*
+            out
+        }
+
         /// The `empty` fields of a finished unit `cx` that are not as in `fresh` (a context
         /// `Ctx::over` made): name, then each one's shape ([`Fresh`]).
         #[cfg(test)]
@@ -106,9 +135,16 @@ unit_fields! {
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
-        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
-        widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
+        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, tested_reads,
+        hidden_throws,
+        type_defaults, diags,
+        widening_values, recursive_union_instances, glue_bodies, method_writes,
         var_union_matches,
+        // What the bodies of the unit's packages noted that a check matches with the program's own
+        // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.
+        ctor_this_calls, param_field_writes, any_generator_casts, protected_names, method_filled,
+        union_written, write_refusals, refusals_caught, refusal_and_catch, kept_lists, whole,
+        keys_given,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],
@@ -116,25 +152,24 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
+        modules, root, units, library, wasm32, import_targets, unit_imports, loads, std_known, rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, package_var_sets, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
-        // std has none.
-        protected_names,
         never_call_memo, open_unions,
         missing_hooks,
+        // Of the bodies checked in this check; a later one asks the unit's facts.
+        locks_held,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
-        unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
+        unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, taken_names, closure_groups, group_names,
         has_overloads, gen_throw, void_members_kept, in_keys, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,
@@ -142,8 +177,6 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, by_place, checked,
-        // No class of std fills an interface's field with a method.
-        method_filled,
         // The marks and calls of the unit being checked: std has none.
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
@@ -157,9 +190,9 @@ unit_fields! {
         decorated_checked,
     ],
     memo: [
-        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        throwing_to_json, marked_aliases, wrapped_params, source_facts, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, local_async, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -170,34 +203,55 @@ unit_fields! {
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
-        assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth, any_generator_casts, types_shown, cast_range,
+        assigned_objects, unset_fields, replaced_unions, module_slots, global_cycles,
+        fn_value_depth, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
-        checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
-        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
-        any_endings, held_errors,
-        param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
+        checking, ret_checks,
+        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding,
+        any_calls_off_at, own_catches, returns_caught, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
+        param_proxy_targets, deferred_arguments, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
-        jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes, never_seen, kept_lists, whole,
+        jsx, once_diags, poisoned, added_defs, decl_spelling,
+        shared_shapes, never_seen, one_types,
     ],
 }
 
 /// A field's shape, to tell it from a fresh context's ([`empty_fields_differing`]): how many
 /// entries a collection holds, a flag's or a counter's value.
-#[cfg(test)]
 pub(crate) trait Fresh {
     fn shape(&self) -> String;
 }
 
-#[cfg(test)]
+/// The [`Fresh::shape`] of a field whose type may have none ([`left_out`]).
+mod shapes {
+    pub(super) struct Shape<'a, T>(pub(super) &'a T);
+
+    pub(super) trait Known {
+        fn shape_of(&self) -> Option<String>;
+    }
+
+    impl<T: super::Fresh> Known for Shape<'_, T> {
+        fn shape_of(&self) -> Option<String> {
+            Some(self.0.shape())
+        }
+    }
+
+    /// Found by one more reference, so only where [`Known`] isn't.
+    pub(super) trait Unknown {
+        fn shape_of(&self) -> Option<String> {
+            None
+        }
+    }
+
+    impl<T> Unknown for &Shape<'_, T> {}
+}
+
 mod fresh {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -243,6 +297,12 @@ mod fresh {
             format!("{} {}", self.same.len(), self.wrapping.len())
         }
     }
+    impl Fresh for crate::ts_protocol::DeferredArguments {
+        fn shape(&self) -> String {
+            let (r, t) = (self.ts_returns.len(), self.return_types.len());
+            format!("{r} {t} {}", self.errors.len())
+        }
+    }
     impl Fresh for crate::body::expr::jsx::Runtimes {
         fn shape(&self) -> String {
             format!("{} {}", self.providers.shape(), self.refusals.shape())
@@ -259,6 +319,13 @@ mod fresh {
     impl Fresh for crate::infer::Matching {
         fn shape(&self) -> String {
             matches!(self, crate::infer::Matching::No).to_string()
+        }
+    }
+    /// Only a copy of a check that `velt dev` keeps asks for anything (`kept_rules::of`, a reload), and
+    /// no unit is made of one.
+    impl Fresh for crate::kept_rules::Asked<'_> {
+        fn shape(&self) -> String {
+            matches!(self, crate::kept_rules::Asked::Nothing).to_string()
         }
     }
     impl Fresh for crate::infer::MatchWalk {
@@ -475,21 +542,47 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// Runs on a thread with sema's stack (`SEMA_STACK_BYTES`): decoding nests as deep as the
 /// unit's expressions, the fragments are decoded right there (`velt_syntax::with_stack_of`),
 /// and the unit's decode stack is sema's (`with_decode_stack`). A unit whose checksum does not
-/// match is `None`.
+/// match is `None`: with a thread to spare it is taken while this one decodes, which ends on
+/// damaged bytes too, and nothing decoded is used before the sum is known.
 ///
 /// # Safety
 ///
 /// `arena` must outlive the context returned and every copy of it ([`Arena`]).
 pub(crate) unsafe fn decode_unit<'m>(
-    bytes: &std::rc::Rc<Vec<u8>>,
+    bytes: &std::rc::Rc<Bytes>,
     arena: &Arena,
     modules: Vec<&'m SourceModule>,
 ) -> Option<(Ctx<'m>, Opened)> {
     let sealed = bytes.strip_prefix(FORMAT.as_slice())?;
     let (sum, rest) = sealed.split_at_checked(8)?;
-    if u64::from_le_bytes(sum.try_into().ok()?) != checksum(rest) {
-        return None;
-    }
+    let sum = u64::from_le_bytes(sum.try_into().ok()?);
+    let is_whole = || sum == checksum(rest);
+    // SAFETY: as the caller of this function promises.
+    let decoded = || unsafe { decode_sealed(bytes, rest, arena, modules) };
+    std::thread::scope(|s| {
+        let summing = (crate::par::threads() > 1).then(|| {
+            let thread = std::thread::Builder::new().name("velt-unit-sum".into());
+            thread.spawn_scoped(s, is_whole)
+        });
+        let Some(Ok(summing)) = summing else {
+            return is_whole().then(decoded).flatten();
+        };
+        let decoded = decoded();
+        decoded.filter(|_| summing.join().is_ok_and(|whole| whole))
+    })
+}
+
+/// [`decode_unit`] of `bytes`, whose part after the checksum is `rest`.
+///
+/// # Safety
+///
+/// As [`decode_unit`]'s.
+unsafe fn decode_sealed<'m>(
+    bytes: &std::rc::Rc<Bytes>,
+    rest: &[u8],
+    arena: &Arena,
+    modules: Vec<&'m SourceModule>,
+) -> Option<(Ctx<'m>, Opened)> {
     let mut head = Reader::bare(rest, &[]);
     let n = head.len();
     let nfiles = head.len();
@@ -526,7 +619,7 @@ pub(crate) unsafe fn decode_unit<'m>(
 /// A unit whose bytes were found whole ([`decode_unit`]), to decode again for a later round of the
 /// check: over the same declarations, which are decoded once for all rounds.
 pub(crate) struct Opened {
-    bytes: std::rc::Rc<Vec<u8>>,
+    bytes: std::rc::Rc<Bytes>,
     files: std::rc::Rc<Vec<FileId>>,
     frags: std::rc::Rc<Frags>,
     /// In the arena.
@@ -576,125 +669,12 @@ impl Opened {
         if !done {
             return None;
         }
+        crate::any::give_one_error(&mut cx);
         cx.freeze_defs();
         Some(cx)
     }
 }
 
-/// The type table as its kinds in order: decoding interns them again, which gives each its id
-/// back (a damaged table that does not is refused) and rebuilds the intern map.
-impl Codec for Types {
-    fn enc(&self, w: &mut Writer) {
-        let Types {
-            table,
-            unit,
-            never,
-            error,
-            bool_,
-            str_,
-            i32,
-            i64,
-            u64,
-            usize,
-            f64,
-            bigint_named,
-            inferred_fns,
-            // The inverse of `readonly_elems`: built again when decoding.
-            readonly_arrays: _,
-            readonly_elems,
-            array_rests,
-            // From `array_rests` and `readonly_elems`: built again when decoding.
-            array_rest_ids: _,
-            // The inverse of `void_plains`: built again when decoding.
-            void_unions: _,
-            void_plains,
-            // The inverse of `any_fallbacks`: built again when decoding.
-            any_twins: _,
-            // Only the program's code makes one, never std's.
-            overload_anys: _,
-            any_fallbacks,
-        } = self;
-        // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
-        // `T | void` one of `T | undefined`, which interning its kind again would not give back.
-        readonly_elems.enc(w);
-        array_rests.enc(w);
-        void_plains.enc(w);
-        any_fallbacks.enc(w);
-        w.uint(table.len() as u64);
-        for i in 0..table.len() as u32 {
-            table.kind(TyId(i)).enc(w);
-        }
-        for t in [unit, never, error, bool_, str_, i32, i64, u64, usize, f64] {
-            t.enc(w);
-        }
-        bigint_named.enc(w);
-        inferred_fns.enc(w);
-    }
-
-    fn dec(r: &mut Reader) -> Self {
-        let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let array_rests: rustc_hash::FxHashMap<TyId, crate::array_rest::ArrayRest> = Codec::dec(r);
-        let readonly_arrays = (readonly_elems.iter())
-            .filter(|(a, _)| !array_rests.contains_key(a))
-            .map(|(&a, &e)| (e, a))
-            .collect();
-        let array_rest_ids = (array_rests.iter())
-            .filter_map(|(t, parts)| Some(((*readonly_elems.get(t)?, parts.clone()), *t)))
-            .collect();
-        let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
-        let any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)> = Codec::dec(r);
-        let any_twins = any_fallbacks.iter().map(|(&t, &(_, f))| (f, t)).collect();
-        let n = r.len();
-        let mut table = TyTable::new();
-        for i in 0..n as u32 {
-            let k = Codec::dec(r);
-            if r.failed {
-                break;
-            }
-            let twin = readonly_elems.contains_key(&TyId(i))
-                || void_plains.contains_key(&TyId(i))
-                || any_fallbacks.contains_key(&TyId(i));
-            let id = match twin {
-                true => table.twin(k),
-                false => table.intern(k),
-            };
-            if id != TyId(i) {
-                r.fail();
-                break;
-            }
-        }
-        let mut ids = [TyId(0); 10];
-        for t in &mut ids {
-            *t = TyId::dec(r);
-        }
-        let [unit, never, error, bool_, str_, i32, i64, u64, usize, f64] = ids;
-        Types {
-            table,
-            unit,
-            never,
-            error,
-            bool_,
-            str_,
-            i32,
-            i64,
-            u64,
-            usize,
-            f64,
-            bigint_named: Codec::dec(r),
-            inferred_fns: Codec::dec(r),
-            readonly_arrays,
-            readonly_elems,
-            array_rests,
-            array_rest_ids,
-            void_unions,
-            void_plains,
-            any_twins,
-            any_fallbacks,
-            overload_anys: Default::default(),
-        }
-    }
-}
 super::structs! {
     Diagnostic { severity, message, labels, notes, code, fixes }
     Label { span, message }
@@ -738,4 +718,38 @@ pub(crate) fn unit_module_paths(bytes: &[u8]) -> Option<Vec<String>> {
     let paths = (0..n).map(|_| String::dec(&mut head)).collect();
     // (each module's imports follow)
     (!head.failed).then_some(paths)
+}
+
+super::structs! {
+    ThisCall { class, target, unassigned, escapes }
+}
+
+super::enums! {
+    @fielded Target {
+        0 => Method(method),
+        1 => Slot(slot),
+        2 => Ctor(ctor),
+    }
+}
+
+/// [`content_of`] but for places in the source, and for the source itself.
+pub(crate) fn shape_of<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    w.placeless = true;
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.finish()
+}
+
+/// A number for what `x` holds: that of its encoding.
+pub(crate) fn content_of<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.write(&w.frags);
+    h.finish()
 }

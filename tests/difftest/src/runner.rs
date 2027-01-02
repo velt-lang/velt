@@ -65,6 +65,7 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Agree => "agree",
+        Verdict::Stopped => "stopped",
         Verdict::NodeRejected(_) => "node-rejected",
         Verdict::OracleTimeout => "oracle-timeout",
         Verdict::VeltRejected { .. } => "velt-rejected",

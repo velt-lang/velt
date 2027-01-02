@@ -1,0 +1,2 @@
+action: start
+get /both: 2 5, 2 5

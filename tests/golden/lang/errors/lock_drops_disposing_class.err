@@ -1,0 +1,5 @@
+lock_drops_disposing_class.velt:23:20: error: the function passed to `with` may use module state: it uses `held` (through `Lent.[Symbol.dispose]`)
+lock_drops_disposing_class.velt:31:14: error: the function passed to `with` may use module state: it uses `held` (through `Lent.[Symbol.dispose]`)
+lock_drops_disposing_class.velt:18:10: an `any` is converted to `Book` here, so a value of that type may be an object of any class
+lock_drops_disposing_class.velt:34:14: error: the function passed to `with` may use module state: it uses `held` (through `Lent.[Symbol.dispose]`)
+lock_drops_disposing_class.velt:18:10: an `any` is converted to `Book` here, so a value of that type may be an object of any class

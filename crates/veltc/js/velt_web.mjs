@@ -9,6 +9,9 @@
 //   hosted()                 the root was handed to the turns: their `done` is the end
 //   set_timer(ms)            call velt_turn() in `ms` milliseconds, replacing the last request
 //                            (none when `ms` is negative)
+//   again()                  call velt_turn() at once, behind what the event loop has now
+//   gives_way()              whether a long turn is to end early and ask for `again`: not where the
+//                            host sets the program's timers (`host.setTimer`)
 //   done(code)               the program ended with `code`
 //   take(id, out)            write how host promise `id` settled to `out`, and forget it
 //   forget(id)               forget host promise `id`
@@ -81,7 +84,17 @@ export async function runVelt(source, host = {}) {
  * `done`: the outcome, told at once in the context that ended the program.
  */
 export async function loadVelt(source, host = {}) {
-  const write = host.write ?? defaultWrite();
+  // The turn asked for at once (`again`): one, however many turns ask before it comes, as each
+  // promise that settles meanwhile runs one of its own.
+  let coming = false;
+  let channel;
+  let asks = 0;
+  const come = () => {
+    coming = false;
+    rt.enter(() => rt.exports.velt_turn());
+  };
+  const consoleOut = host.write ? undefined : defaultWrite();
+  const write = host.write ?? consoleOut;
   const refs = host.refs ?? new HostRefs();
   let resolve, reject, timer;
   const rt = {
@@ -105,6 +118,16 @@ export async function loadVelt(source, host = {}) {
       host.setTimer?.(-1, null);
       for (const p of rt.promises.values()) host.released?.(p.owner);
       rt.promises.clear();
+      if (channel) {
+        channel.port1.onmessage = null;
+        channel.port1.close();
+        channel.port2.close();
+      }
+      try {
+        consoleOut?.finish();
+      } catch (e) {
+        error ??= e;
+      }
       if (host.ended) host.ended(code, error);
       else if (error === undefined) resolve(code);
       else reject(error);
@@ -116,8 +139,25 @@ export async function loadVelt(source, host = {}) {
         f();
       } catch (e) {
         if (e instanceof VeltExit) return rt.end(e.code);
-        if (e instanceof WebAssembly.RuntimeError) {
-          write(2, new TextEncoder().encode(`wasm trap: ${e.message}\n`));
+        const trap = e instanceof WebAssembly.RuntimeError;
+        const message = trap ? host.trapped?.() ?? e.message : undefined;
+        // An engine can run out of stack before the program does and throw a JS error
+        // instead of a trap. In either case the calls unwound but their shadow stack
+        // may even have wrapped below zero. Only reset it on the outermost way out.
+        if (rt.depth === 1 && rt.exports.velt_flush) {
+          try {
+            rt.exports.__stack_pointer.value = rt.stackTop;
+            rt.exports.velt_flush();
+          } catch {
+            // A second fault in the writer must leave the original failure visible.
+          }
+        }
+        if (trap) {
+          // A console holds its own unfinished lines. Show them before the
+          // report, also when the page is collecting output from workers.
+          consoleOut?.finish();
+          host.beforeTrap?.();
+          write(2, new TextEncoder().encode(`wasm trap: ${message}\n`));
           return rt.end(134);
         }
         rt.end(0, e);
@@ -141,6 +181,23 @@ export async function loadVelt(source, host = {}) {
       if (host.setTimer) host.setTimer(delay, fire);
       else if (delay >= 0) timer = setTimeout(fire, delay);
     },
+    // The next turn at once, behind what the event loop has now: settled promises, input, pictures.
+    again() {
+      clearTimeout(timer);
+      if (coming) return;
+      coming = true;
+      if (globalThis.setImmediate) return setImmediate(come);
+      // `setTimeout` waits 4 ms from its fifth call in a row on; a message does not wait. But WebKit
+      // runs a worker's messages before its timers and pictures for as long as there are any: each
+      // fourth turn comes by a timer, among them.
+      if (++asks % 4 === 0) return setTimeout(come);
+      if (!channel) {
+        channel = new MessageChannel();
+        channel.port1.onmessage = come;
+      }
+      channel.port2.postMessage(0);
+    },
+    gives_way: () => !host.setTimer,
     done: (code) => rt.end(code),
     take(id, out) {
       const p = rt.promises.get(id);
@@ -157,6 +214,7 @@ export async function loadVelt(source, host = {}) {
   };
   const out = {
     write(stream, ptr, len) {
+      host.seen?.(ptr + len);
       write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
     },
     exit(code) {
@@ -178,17 +236,46 @@ export async function loadVelt(source, host = {}) {
     "velt:out": out,
     ...host.imports,
   };
-  const instance = await WebAssembly.instantiate(module, hostImports(module, provided, rt));
+  const imports = hostImports(module, provided, rt);
+  // A program of several threads (velt_threads.mjs) shares the memory it is given.
+  if (host.memory) imports.env = { memory: host.memory, behind: host.behind };
+  const instance = await WebAssembly.instantiate(module, imports);
   rt.exports = {
     ...instance.exports,
+    ...programExports(instance.exports, host),
     velt_start() {
       const code = instance.exports.velt_start();
       // `main` returned: the end, unless it handed its root to the turns, which tell theirs.
       if (!rt.hosted) rt.end(code);
     },
   };
-  rt.memory = instance.exports.memory;
+  rt.stackTop = instance.exports.__stack_pointer?.value;
+  rt.memory = host.memory ?? instance.exports.memory;
   return rt;
+}
+
+/**
+ * The program's own exports (`@export`), which JavaScript calls directly. A call that ends with a throw,
+ * of a panic or a trap, leaves the stack pointer where it was then: it is set back to where the call
+ * began, so that the next call has the whole stack again.
+ */
+function programExports(exports, host) {
+  const own = {};
+  const pointer = exports.__stack_pointer;
+  for (const [name, f] of Object.entries(exports)) {
+    if (typeof f !== "function" || name.startsWith("velt_")) continue;
+    own[name] = (...args) => {
+      const before = pointer.value;
+      try {
+        return f(...args);
+      } catch (e) {
+        const message = e instanceof WebAssembly.RuntimeError ? host.trapped?.() : undefined;
+        pointer.value = before;
+        throw message === undefined ? e : new WebAssembly.RuntimeError(message, { cause: e });
+      }
+    };
+  }
+  return own;
 }
 
 async function compile(source) {
@@ -319,7 +406,10 @@ const INT_RANGES = {
  * converted back. A result that does not fit the declared type is a TypeError, never wrapped.
  */
 function hostFunction(label, fn, params, result, rt) {
-  const bytes = (ptr, len) => new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  const bytes = (ptr, len) => {
+    rt.host.seen?.((ptr >>> 0) + (len >>> 0));
+    return new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  };
   const fromWasm = {
     i8: (v) => (v << 24) >> 24,
     i16: (v) => (v << 16) >> 16,
@@ -331,7 +421,11 @@ function hostFunction(label, fn, params, result, rt) {
     u64: (v) => BigInt.asUintN(64, v),
     f64: (v) => v,
     bool: (v) => (v & 1) === 1,
-    str: (s) => utf8.decoder.decode(bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s))),
+    str: (s) => {
+      const text = bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s));
+      // Browsers decode no bytes of a shared memory.
+      return utf8.decoder.decode(rt.host.memory ? text.slice() : text);
+    },
     ref: (slot) => rt.refs.get(slot >>> 0),
     "ref?": (slot) => (slot === 0 ? null : rt.refs.get(slot >>> 0)),
   };
@@ -415,6 +509,7 @@ function hostFunction(label, fn, params, result, rt) {
     ref: "setUint32", "ref?": "setUint32",
   };
   const store = (v, at) => {
+    rt.host.seen?.(at + 8);
     const setter = SETTERS[promised];
     if (setter) {
       const w = toWasm[promised](v);
@@ -457,6 +552,8 @@ function hostFunction(label, fn, params, result, rt) {
     try {
       result = fn(...args(raw)[0]);
     } catch (e) {
+      // The program's end, not the promise's (velt_threads.mjs).
+      if (e instanceof VeltExit) throw e;
       result = Promise.reject(e);
     }
     if (result instanceof Deferred) {
@@ -665,15 +762,23 @@ export function fetchHost(hostFetch = (url, init) => globalThis.fetch(url, init)
 }
 
 /** console-based output for browsers: decodes UTF-8 per stream and logs whole lines. */
-function defaultWrite() {
+export function defaultWrite() {
   const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
   const pending = { 1: "", 2: "" };
-  return (stream, bytes) => {
+  const write = (stream, bytes) => {
     const text = pending[stream] + decoders[stream].decode(bytes, { stream: true });
     const lines = text.split("\n");
     pending[stream] = lines.pop();
     for (const line of lines) (stream === 2 ? console.error : console.log)(line);
   };
+  write.finish = () => {
+    for (const stream of [1, 2]) {
+      const tail = pending[stream] + decoders[stream].decode();
+      pending[stream] = "";
+      if (tail) (stream === 2 ? console.error : console.log)(tail);
+    }
+  };
+  return write;
 }
 
 async function main(fs) {
@@ -682,10 +787,31 @@ async function main(fs) {
     process.stderr.write("usage: node velt_web.mjs <program.wasm> [args...]\n");
     process.exit(2);
   }
-  const code = await runVelt(fs.readFileSync(file), {
+  return runVelt(fs.readFileSync(file), {
     write: (stream, bytes) => fs.writeSync(stream, bytes),
   });
-  process.exit(code);
+}
+
+/**
+ * Ends node with the exit code `run` settles with: for a file named on node's command line. One that
+ * nothing can settle any more is told, with 13, node's code for an `await` left so at a module's top.
+ *
+ * There is none at the top of this file or of velt_threads.mjs, which every worker loads: node 22 dies
+ * ("Check failed: (location_) != nullptr") when a worker is stopped just as it goes on from the
+ * `await` of a module it imports.
+ */
+export function endNode(run) {
+  let waits = true;
+  process.exitCode = 13;
+  process.on("exit", (code) => {
+    if (waits && code === 13) {
+      node("node:fs").writeSync(2, "velt: the program ended while it still waited for something\n");
+    }
+  });
+  run.then((code) => {
+    waits = false;
+    process.exit(code);
+  });
 }
 
 // Node's modules come from `process.getBuiltinModule` (node 20.16 and newer), not an `import`, so
@@ -696,7 +822,7 @@ if (
   process.argv?.[1] &&
   import.meta.url === node("node:url").pathToFileURL(process.argv[1]).href
 ) {
-  await main(node("node:fs"));
+  endNode(main(node("node:fs")));
 } else if (typeof node !== "function" && globalThis.process?.argv?.[1]?.endsWith("velt_web.mjs")) {
   process.stderr.write("velt_web.mjs needs node 20.16 or newer (process.getBuiltinModule)\n");
   process.exit(2);

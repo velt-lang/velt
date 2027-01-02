@@ -25,7 +25,15 @@ pub(super) fn converts_with_hooks(cx: &Ctx, t: TyId) -> bool {
         TyKind::Array(_) | TyKind::Tuple(_) => false,
         TyKind::Option(inner, _) => converts_with_hooks(cx, *inner),
         // A class or struct; an enum may be a union of classes.
-        TyKind::Adt(d, _) if cx.adt(*d).is_some() => cx.hooked_classes.contains(d),
+        // In the check of a unit the classes a program derives from the unit's are not known: one of
+        // them may have a hook.
+        TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
+            let derived = || {
+                cx.adt(*d)
+                    .is_some_and(|a| a.kind == crate::hir::AdtKind::Class)
+            };
+            cx.hooked_classes.contains(d) || cx.makes_unit() && derived()
+        }
         _ => true,
     }
 }
@@ -65,9 +73,22 @@ pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
     written_from(cx, has, types, ifaces)
 }
 
+/// Does function `d` change what it only borrows ([`borrowed_writes`])?
+pub(super) fn writes_borrowed(cx: &Ctx, d: DefId) -> bool {
+    !borrowed_writes(cx, d).is_empty()
+}
+
 /// The part of [`code_written`] that no mode shows: what functions change while they only borrow
 /// it. Not what a hook changes of its own object, which `overlap::Replaced` knows field by field.
+///
+/// In the check of a unit, before a program's functions are known, everything.
 pub(super) fn borrowed_code_written(cx: &Ctx) -> CodeWritten {
+    if cx.makes_unit() {
+        return CodeWritten {
+            any: true,
+            ..CodeWritten::default()
+        };
+    }
     let (types, ifaces) = all_borrowed_writes(cx, |_| true);
     written_from(cx, |_| false, types, ifaces)
 }
@@ -86,7 +107,7 @@ fn all_borrowed_writes(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FnValueWrites 
 }
 
 /// What code not known where it runs may write ([`code_written`]).
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct CodeWritten {
     /// The classes and structs.
     pub classes: FxHashSet<DefId>,

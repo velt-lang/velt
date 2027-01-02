@@ -1,0 +1,58 @@
+// A value of a cast record, or a field of an object that is spread, that isn't of its type is refused
+// with an error that a `try` around the call takes (#8084). The program's only casts are to these.
+type I = { n: number };
+
+function attempt(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "refused", e instanceof TypeError, (e as Error).message);
+  }
+}
+
+function record(text: string): Record<string, number> {
+  const v: any = JSON.parse(text);
+  return v as Record<string, number>;
+}
+const good = '{"n":4}';
+const bad = '{"n":"long enough to have memory of its own"}';
+for (const text of [good, bad]) {
+  attempt("key", () => record(text)["n"]);
+  attempt("name", () => record(text).n);
+  attempt("values", () => Object.values(record(text)).length);
+  attempt("entries", () => Object.entries(record(text)).join());
+  attempt("json", () => JSON.stringify(record(text)));
+  attempt("record spread", () => ({ ...record(text) })["n"]);
+  attempt("for in", () => {
+    const r = record(text);
+    let sum = 0;
+    for (const k in r) {
+      sum += r[k]!;
+    }
+    return sum;
+  });
+}
+
+function object(text: string): I {
+  const v: any = JSON.parse(text);
+  return v as I;
+}
+function spread(c: I): number {
+  return { ...c }.n;
+}
+function more(c: I): string {
+  return JSON.stringify({ ...c, m: 1 });
+}
+for (const text of [good, bad]) {
+  attempt("spread", () => spread(object(text)));
+  attempt("spread with more", () => more(object(text)));
+}
+
+// Refused, the record is what it was.
+const kept: any = JSON.parse('{"a":1,"b":2}');
+const seen = kept as Record<string, number>;
+kept.a = "x";
+attempt("changed", () => Object.values(seen).length);
+kept.a = 5;
+attempt("changed back", () => Object.values(seen).join());
+console.log("end");

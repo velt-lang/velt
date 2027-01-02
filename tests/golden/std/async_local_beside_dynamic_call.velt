@@ -1,0 +1,42 @@
+import { openRead, removeSync, writeFileSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+
+class Handle {
+  value = 42;
+  [Symbol.dispose](): void {}
+}
+function display(h: Handle) {
+  return { show: () => h.value };
+}
+
+type Work = () => Promise<void>;
+async function run(): Promise<void> {
+  const d = display(new Handle());
+  const jobs: Work[] = [];
+  const text = Promise.withResolvers<string>();
+  // The reader shares a resolver of void. Neither it nor the text resolver
+  // on this object can take the job passed to add.
+  const sink: any = {
+    text: text.resolve,
+    add: (job: Work) => {
+      jobs.push(job);
+    },
+  };
+  sink.text("one");
+  sink.add(async (): Promise<void> => {
+    await null;
+    console.log(d.show());
+  });
+  for (const job of jobs) await job();
+}
+
+const file = `${tmpdir()}/velt-file-${uuidv4()}.txt`;
+writeFileSync(file, "");
+try {
+  const reader = await openRead(file);
+  reader.close();
+} finally {
+  removeSync(file);
+}
+await run();

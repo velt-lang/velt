@@ -15,19 +15,40 @@
 //! So is a string at a type with its `length`, where only members of the result are read
 //! (`ObjectViews::strings`): anything else would tell the new object from the string.
 
-use velt_sema::hir::{self, TyId};
+use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
+use super::any_has::{HAS_YES, SLOT_HAS};
+use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, Work};
+use super::{cint, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Where a cast boxed a value of a known type ([`FnLower::any_object_fill`]): that type, and the
 /// target's members that are getters of its class.
 type FillSource<'a> = Option<(TyId, &'a [(String, Getter)])>;
+
+/// The `stdUsed` name of "a conversion asks whether a key that reads as `undefined` is there".
+pub(super) const KEEPS_UNDEFINED: &str = "anyKeepsUndefined";
+
+impl Cx<'_> {
+    /// May a conversion meet a proxy with a `has` trap: one the program makes? (Of a view of an object,
+    /// which has none, `ViewSource` tells.)
+    pub(super) fn asks_proxies(&self) -> bool {
+        self.boxing.proxies_anywhere.get() && self.boxing.proxy_class.get().is_some()
+    }
+
+    /// Is `t` the type of a proxy, whose `has` trap says what keys it has?
+    pub(super) fn is_prelude_proxy(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return false;
+        };
+        matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == super::any_proxy::PRELUDE_PROXY)
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Where the `any` at `p` (of type `from`, owned) holds an object and `ty` is an object type
@@ -148,18 +169,40 @@ impl FnLower<'_, '_> {
             let ta = self.addr(tmp.clone());
             let key = self.str_lit(name);
             let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
+            // Whether the object has the key is told with the value (any_member.rs `ST_HOLDS`).
+            let keyed = *optional && !strings && self.cx.presence_slot(ty, i as u32).is_some();
+            let mut holds = Operand::Const(Const::Bool(false), Ty::Bool);
             match src {
                 Some((s, getters)) => {
                     // What the glue doesn't answer (`unsupported`) reads `undefined`.
                     self.any_nothing_into(hir::Nothing::Undefined, &tmp);
-                    match getters.iter().find(|(n, _)| n == name) {
-                        Some(&(_, g)) => self.fill_getter(&data, s, (name, g), &tmp),
-                        None => {
-                            self.direct_glue(Glue::AnyGet, s, vec![data.clone(), ka, ta]);
+                    holds = match getters.iter().find(|(n, _)| n == name) {
+                        Some(&(_, g)) => {
+                            self.fill_getter(&data, s, (name, g), &tmp);
+                            Operand::Const(Const::Bool(true), Ty::Bool)
                         }
-                    }
+                        None => {
+                            if keyed {
+                                self.cx.note_std_use(KEEPS_UNDEFINED);
+                            }
+                            let args = vec![data.clone(), ka.clone(), ta];
+                            let st = self.direct_glue(Glue::AnyGet, s, args);
+                            let held = cint(super::any_member::ST_HOLDS, Ty::U8);
+                            self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, held))
+                        }
+                    };
                 }
-                None => self.any_get_name(&data, &desc, name, (ka, ta)),
+                None => {
+                    let told = keyed.then(|| Place::local(self.temp(Ty::Bool)));
+                    if let Some(t) = &told {
+                        self.cx.note_std_use(KEEPS_UNDEFINED);
+                        self.assign(t.clone(), Rvalue::Use(holds));
+                        holds = Operand::Copy(t.clone());
+                    }
+                    let outer = std::mem::replace(&mut self.holds, told);
+                    self.any_get_name(&data, &desc, name, (ka.clone(), ta));
+                    self.holds = outer;
+                }
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -194,10 +237,12 @@ impl FnLower<'_, '_> {
                 None => self.none_value(fty),
             };
             self.assign(val.clone(), Rvalue::Use(none));
-            self.assign(
-                flag.clone(),
-                Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
-            );
+            // A key that holds `undefined` is one of the object's all the same (#7512).
+            let is = match keyed && src.is_none() {
+                true => self.converted_has((&data, &desc), &ka, holds),
+                false => holds,
+            };
+            self.assign(flag.clone(), Rvalue::Use(is));
             self.goto(join);
             self.switch_to(present);
             let v = match self.cx.cell_field(ty, i as u32) {
@@ -271,6 +316,16 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// The members of the union `ty` (`n` variants) that an object of another type may be built as.
+    pub(super) fn filled_members(&mut self, ty: TyId, n: u32) -> Vec<(u32, TyId)> {
+        (0..n)
+            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
+                [pt] if self.object_fills(pt, false) => Some((v, pt)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
     /// that holds none of its members, in a program without proxies: an object of another type
     /// built as the first member it fits (any_union_object.rs) of those [`Self::any_object_fill`]
@@ -287,17 +342,25 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let members: Vec<(u32, TyId)> = (0..n)
-            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
-                [pt] if self.object_fills(pt, false) => Some((v, pt)),
-                _ => None,
-            })
-            .collect();
+        let members = self.filled_members(ty, n);
+        let wide = members.len() > WIDE && from == self.cx.any_ty();
         self.union_object_member(p, ty, &members, |lw, v, pt| {
             let vt = lw.cx.ty(pt);
             let val = Place::local(lw.temp(vt));
             let made = lw.new_block();
-            lw.any_object_fill(p, (from, None), pt, &val, made);
+            match wide.then(|| lw.fills_by_tag(p, pt)).flatten() {
+                Some(is) => {
+                    let (fill, no) = (lw.new_block(), lw.new_block());
+                    lw.branch(is, fill, no);
+                    lw.switch_to(fill);
+                    lw.converted_by(ConvertedBy::Fill, p, pt, &val, made);
+                    if !lw.dead() {
+                        lw.goto(no);
+                    }
+                    lw.switch_to(no);
+                }
+                None => lw.any_object_fill(p, (from, None), pt, &val, made),
+            }
             let other = lw.new_block();
             lw.goto(other);
             lw.switch_to(made);
@@ -308,7 +371,34 @@ impl FnLower<'_, '_> {
     }
 }
 
+/// A union of more object types than this converts to each by a function of its own (`Glue::AnyFill`):
+/// written out, a hundred of them were one function of 100,000 lines, which the code generator holds
+/// whole.
+const WIDE: usize = 8;
+
 impl FnLower<'_, '_> {
+    /// Is the `any` at `p` one that [`Self::any_object_fill`] builds a `ty` from? `None` where it builds
+    /// none, or one of a function with properties.
+    fn fills_by_tag(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
+        let (d, _) = self.plain_adt(ty)?;
+        let (objects, functions) = (
+            self.object_fills(ty, false),
+            self.fills_with(ty, false, true),
+        );
+        let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
+        if callable || !objects {
+            return None;
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        // The last two (any.rs).
+        let (op, least) = match functions {
+            true => (BinOp::Ge, TAG_FUNCTION),
+            false => (BinOp::Eq, TAG_OBJECT),
+        };
+        let least = cint(least as i128, Ty::U64);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, least)))
+    }
+
     /// In a conversion's glue, before the members of the object at `data` are converted to build
     /// a `ty` (boxed): a new box, recorded in the memo (any_memo.velt), which the members'
     /// conversions find if they reach the object again (a cycle, #2422), and which
@@ -333,6 +423,9 @@ impl FnLower<'_, '_> {
             Ty::U64,
         );
         let payload = self.cx.payload_ty(ty);
+        if !self.dead() {
+            self.cx.note_made(ty);
+        }
         let b = self.counted_alloc_of(payload, ty);
         let made = self.as_usize(b.clone());
         let found = hooks::any_memo_take(
@@ -390,10 +483,9 @@ impl FnLower<'_, '_> {
     /// Release the reference to the unfilled box `b` of the boxed type `ty`, freeing the box
     /// (not its contents) with the last.
     fn release_unfilled(&mut self, b: Operand, ty: TyId) {
-        let payload = self.cx.payload_ty(ty);
         let weak = self.cx.weak_capable(ty);
         let q = b.clone();
-        self.release_of(b, ty, weak, |lw| lw.counted_free(q, payload));
+        self.release_of(b, ty, weak, |lw| lw.boxed_free(q, ty));
     }
 
     /// The box `b` of [`Self::fill_memo_or_box`], given its fields `ops` (as `filled_object`).
@@ -471,14 +563,39 @@ impl FnLower<'_, '_> {
             let this = self.any_this(obj, src);
             return self.any_invoke(&r, this, vec![], out);
         };
-        let modes: Vec<hir::PassMode> = (self.cx.fn_def(def).params.iter())
-            .map(|p| p.mode)
-            .collect();
+        let modes = self.cx.passed_modes(def);
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
         let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
+    }
+
+    /// Has the object `data` of the table `desc` that is converted the key at `key`, which reads as
+    /// `undefined`? `holds`, which its read told, but for a proxy, whose `has` trap says it.
+    fn converted_has(
+        &mut self,
+        (data, desc): (&Operand, &Operand),
+        key: &Operand,
+        holds: Operand,
+    ) -> Operand {
+        if !self.cx.asks_proxies() {
+            return holds;
+        }
+        let has = Place::local(self.copy_to_temp(holds, Ty::Bool));
+        let table = self.proxy_table();
+        let proxy = Rvalue::Binary(BinOp::Eq, desc.clone(), table);
+        let proxy = self.rvalue_temp(Ty::Bool, proxy);
+        let (ask, done) = (self.new_block(), self.new_block());
+        self.branch(proxy, ask, done);
+        self.switch_to(ask);
+        let args = vec![data.clone(), key.clone(), cint(0, Ty::Ptr)];
+        let st = self.any_slot(desc.clone(), SLOT_HAS, args, vec![Ty::Ptr; 3]);
+        let yes = Rvalue::Binary(BinOp::Eq, st, cint(HAS_YES, Ty::U8));
+        self.assign(has.clone(), yes);
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(has)
     }
 
     /// Call the glue `g` of the type `src` directly, not through an `any`'s descriptor; its

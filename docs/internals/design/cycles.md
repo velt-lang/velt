@@ -218,6 +218,15 @@ instance with one owner, which the compiler does not count) is walked inline: it
 references are reported as its owner's, since the owner holds the only reference, so a closure
 that reaches a key through an uncounted object holding a function value is traced too.
 
+A generic closure has no key of its own, but its value does: it is filed under each generic function
+type a table was built for it at (`closures_by_key`). Such a value is an interface value whose data
+is a box holding the closure, as is a function held as `any` or `unknown`. The box is a counted
+block, so the glue visits it (`Glue::FnBoxTrace`) and goes on from it to the environment; an `any`
+table of a function type names that glue in its trace word, as the table of an object type does.
+A box that the reference leading to it is the only one of is walked in place, as an array is.
+With weak maps, or in a program with a lock set, a box belongs to its value alone and is walked in
+place.
+
 **Trace glue for class hierarchies and interface values**
 (`crates/velt_vir/src/lower/glue/trace_dyn.rs`). An object of a class with a vtable may be any class
 of its hierarchy, so the walk follows the fields of every built class of it
@@ -316,6 +325,39 @@ garbage: the first release that leaves an object shared adds it to the set, and 
 is alive. A tree of 1,000,000 objects with a link to the parent takes 3.5 times the instructions to
 build, twice the time and 23% more memory (#6963).
 
+**Object types.** An object of a program's object type or interface that is stored as a counted box is
+tracked as one of a class is (`CycleCapable::objects`, by type and not by hierarchy: there is none), so a
+props object whose callback reads the props is freed. Its descriptor's glue drops the box's value, its
+block is zeroed as it is made, and it leaves its set before it is freed (`FnLower::boxed_free`). Not
+std's own object types: nearly every program has some, and none makes a cycle by itself. Nor an object
+that its holder keeps in place or alone, as most are: it is no block of its own, and what holds it is
+traced through it.
+
+**Arrays.** Many programs share some array, and few make a cycle of one, so an array type is tracked only
+where it lies on a cycle that no tracked class or object type is on, and no dynamic value (`walked_roots`
+looks once more at what those leave): a list whose function reads the list. Its box is an object type's in
+every other way. The type says what may be in it, not what is: an emitter whose `emit` has the type of its
+handlers has a tracked list, though nobody puts `emit` into it. Nor an array that may be a view, nor any in
+a program that holds `undefined` as an array (`undefined_array.rs`).
+
+`Map` and `Set` are classes of std, which the collector tracks anyway: sema asks for it where their type
+arguments lead back to them (`live_counted.rs` `Node::Of`), by which a cycle through the values of one goes.
+
+**Captured variables.** A variable that closures share is a cell, a counted block, and a cell that gets its
+value once a closure is made may come to hold that closure: `let f = null; f = () => f()`, two constants
+whose functions call each other (the first is made while the second has no value), `let p = { call: () =>
+p.n }`. Sema marks such a capture (`Capture::late`: a `let`, or a `const` whose initializer is running) and
+asks for the collector where one leads back to a closure that captures it (`live_counted.rs`
+`Node::Cell`). Lowering tracks the cell itself, by the type of its value, only where the cycle is one that
+no tracked class, object type or array is on (`walked_roots`, the third look; `CycleCapable::cells`,
+`Cx::cycle_cell`): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
+value, and the end of its scope is the release that adds it to the set (`release_tracked_cell`). Before
+such a variable gets its cell a due collection may start, as before an object literal. Never a cell the
+weak core may come to, whose count word gets its marks: one of a closure that a weak map's key or value
+leads to, and so every variable of that type (`Boxing::weak_cells`, listed by the walk of `close_weak`).
+In a program with a `WeakMap<Key, string>` all are tracked; with a `WeakMap<Key, () => number>`, none of
+the variables of any type that a `() => number` captures.
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
@@ -327,14 +369,14 @@ those code only compares one with (`x as any[]`).
 And one of the cycle's links has to be written once others see the object it is in (`Link::later`,
 `boxing/refs.rs`): an array's element, a captured variable's cell, a field that some code writes
 after the constructor or that the constructor writes once it gave `this` away
-(`Cx::field_rewritten`). Any other link, a field only constructors set or a value a closure captured,
+(`Cx::field_given_late`; a move out of the field is none, as it leaves no reference). Any other link, a field only constructors set or a value a closure captured,
 leads to an object that was there before its holder was known, and a cycle can't have only those. So
 an iterator helper (`src.keys().map(f)`), whose class holds closures it was made with, costs nothing
 until one is stored where its closure finds it (`this.walk = src.keys().map((k) => this.size(k))`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
-counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
-classes by the types of their fields, or leads to one. Its edges are the same links, so a program
+counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class or object type lies on a
+cycle of them by the types of their fields, or leads to one. Its edges are the same links, so a program
 whose classes hold one another in one direction only, or hold callbacks, loads,
 checks and links nothing of the collector. A dynamic value leads to every class that live code puts
 into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
@@ -355,6 +397,17 @@ that leaves its count above zero. Only such a release can leave a cycle behind (
 cyclic garbage group's last reference from outside leaves its member shared), so the set holds at
 least one member of every garbage group; a collection adds the rest as it counts (below). An
 object whose references are all moved, never released while shared, never joins.
+
+A captured variable's cell is a counted block, not a tracked object, and it may be the only holder outside
+a cycle: of `const a = new A(() => a.n)` only the cell is ever released while shared. So a scope that
+ends and leaves such a cell to a closure adds the tracked object in it to the set
+(`FnLower::held_by_cell`, rc_tracked.rs), for a class whose cycles go through a closure that captures
+one (`held_in_cells`, boxing/cycles_parts.rs). Where only such cells can hold an object of the class on a
+cycle (`CellHeld::only`), one with a count above 1 is held from outside as well, and
+the release of that holder adds it: rows that go into a list with a closure of their own variable join
+nothing. Where nothing shares the objects of such a class it would not
+even be counted, and the cycle would have no object to track; the analysis has it counted then
+(`held_by_cells`, boxing/cycles_parts.rs).
 
 ```text
 c = *rc
@@ -499,6 +552,12 @@ a function in `shared(...)`; `cycle_safepoint_copying`): the copy of a cycle is 
 is over, and a program that only calls such a function, a server's request handler say, makes no
 `new` of a tracked class itself. It is as good a place as a `new`: the callee's first statement might
 be one, and sema takes the call for code that may be.
+An object literal of a tracked type asks too, as its type may have no class and its program no `new`.
+Sema doesn't take a literal for code of the program, so where a collection may run some
+(`Cx::collections_run_code`) it asks with `cycleSafepointKeeping`: garbage whose end may run code of the
+program (its descriptor says) and what that holds count as live, and wait for one of the other places.
+Such a collection leaves a mark (`KEPT`, and `TS_KEPT` of its set): the next of the other places collects
+what was left whatever joined since, and literals start no more until the set reached its threshold anew.
 While a drop runs code of the program (a dispose, the `finally` of a dropped generator), which may
 itself allocate, collections are held off (`cycleHold`; an unwind pad lets go after a panic).
 std's own `new`s are no safe points: its hooks allocate where the compiler takes them as running no
@@ -512,8 +571,9 @@ release has no such rule, one more reason why it never collects.
 
 It also runs when the task ends (until
 it frees nothing; what is left stays allocated, in no set). At exit, the process collects only
-when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a cycle-capable type has a
-`[Symbol.dispose]()` the program can observe; otherwise it exits with its sets as they are, as
+when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a tracked object, or one it
+holds, may have a `[Symbol.dispose]()` the program can observe (`Cx::end_of_any_is_seen`); otherwise
+it exits with its sets as they are, as
 Node runs no finalizers at exit.
 
 1. Compact the set (drop the emptied slots), and take each object's count.
@@ -634,18 +694,21 @@ Trace glue then visits what a dynamic value holds as a field of that type; elsew
 and the tables are as they were.
 
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
-record, a tuple, a dynamic value or an object of an object type between objects of tracked classes, once one of those
+record, a tuple, a dynamic value or an object its holder keeps between objects of tracked classes and object types, once one of those
 objects was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
-| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
-| a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
-| a function in an `any` | its trace glue reports nothing here |
+| arrays alone that hold each other through a dynamic value (`const a: unknown[] = []; a.push(a)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; a function of the cycle sent to another task, and dropped there) | as above: no member joined a set |
+| an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
+| closures and the variables they capture alone, where a weak map's key or value leads to a closure that captures a variable of the same type (`new WeakMap<Key, () => number>()` and `let f: (() => number) \| null = null; f = () => f!()`) | the weak core may come to such a cell and mark its count word, so none of that type is tracked |
+| a class whose dispose is also called explicitly or may keep `this`, as one does that makes a closure over it, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
+| a function in an `any`, in a program where any object may be a weak map's key (`WeakMap<object, V>`) | every type an `any` holds is weakly held there, so none of its classes is tracked |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
-| a promise | its frame is not traced |
+| objects of object types only, in a program that makes no tracked class and copies no closure, where what the collection would free may run code of the program: a callback of the same type captures something with a dispose | no place to run it at: a literal is none, so it waits for the task's end |
+| a promise, also one in a list, whose value or callback leads back to what holds it (`ps.push(Promise.resolve(() => ps.length))`) | its frame is not traced (#8464) |
+| a list of a type that a `WeakRef` refers to anywhere in the program (`WeakRef<F[]>`) | not tracked: what refers to it weakly has its count word |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
@@ -653,7 +716,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold(before)` around code a drop runs, `cycleLocked(at, open)` and `cycleUnlocked(before)` around a `with`,
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, it or `cycleSafepointKeeping()` at an object literal, `cycleHold()` and `cycleUnhold(before)` around code a drop runs, `cycleLocked(at, open)` and `cycleUnlocked(before)` around a `with`,
 `cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
 `cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through
@@ -837,6 +900,7 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 | Tracked, shared release of an object in a set | a compare of its count word |
 | Tracked, a `new` in the program's code | a compare of a thread-local word |
 | Tracked, first shared release | a cold call and a slot |
+| A captured variable that may hold a tracked object, at the end of its scope | a compare of the cell's count; where a closure keeps it, of the object's count word too, and the first time a cold call and a slot |
 | Tracked, freed | a compare and a store into its slot (when it has one) |
 | Tracked, in a collection | its share of the traversal: trace, its slot's count, the frees |
 

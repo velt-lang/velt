@@ -1,0 +1,281 @@
+// What an element holds runs in the order it is written, further forms: elements in elements, conditions, lists,
+// spreads and keys, reads of what a component changes, one value in many places, throws and awaits. The output is
+// Node's, through tsc's jsx() calls and a runtime that calls components at once.
+import { renderToStringSync } from "velt/jsx";
+
+const log: string[] = [];
+const s = (v: string): string => {
+  log.push(v);
+  return v;
+};
+const n = (v: number): number => {
+  log.push(`${v}`);
+  return v;
+};
+const o = (k: string): { title: string; id: string } => {
+  log.push(k);
+  return { title: k + "t", id: k + "i" };
+};
+
+function Leaf(p: { n: string; k?: number }) {
+  log.push(`L(${p.n})`);
+  return <i>{p.n}</i>;
+}
+
+function Box(p: { t: string; children: JSX.Element }) {
+  log.push(`B(${p.t})`);
+  return <b title={p.t}>{p.children}</b>;
+}
+
+const st = { v: "old", c: 0, m: null as string | null };
+const set = (v: string): string => {
+  st.v = v;
+  st.c++;
+  st.m = v;
+  log.push(`v=${v}`);
+  return v;
+};
+
+function show(name: string, el: JSX.Element): void {
+  console.log(`${name}: ${log.join(" ")} | ${renderToStringSync(el)}`);
+  log.length = 0;
+}
+
+function deep() {
+  show(
+    "deep",
+    <div id={s("1")}>
+      {s("2")}
+      <Box t={s("3")}>
+        <section title={s("4")}>
+          {s("5")}
+          <Box t={s("6")}>
+            <p id={s("7")}>
+              <Leaf n={s("8")} />
+              {s("9")}
+              <em>{n(10)}</em>
+              <Leaf n={s("11")} />
+              {s("12")}
+            </p>
+          </Box>
+          {s("13")}
+        </section>
+      </Box>
+      {s("14")}
+    </div>,
+  );
+}
+
+function conds(b: boolean) {
+  show(
+    "and",
+    <div>
+      {b && <Leaf n={s("f")} />}
+      {s("g")}
+      {b && s("h")}
+      <Leaf n={s("i")} />
+      {!b && <Leaf n={s("no")} />}
+      {s("j")}
+    </div>,
+  );
+  show(
+    "tern",
+    <div>
+      {b ? <Leaf n={s("f")} /> : <p>{s("e")}</p>}
+      {b ? s("x") : s("y")}
+      <u>{b ? n(1) : n(2)}</u>
+      {s("z")}
+    </div>,
+  );
+}
+
+function lists(xs: string[]) {
+  show(
+    "map",
+    <ul title={s("ul")}>
+      {xs.map((x, i) => (
+        <li key={s("k" + i)} id={s(x)}>
+          {x}
+          <Leaf n={s(x + i)} />
+          {s(x + "!")}
+        </li>
+      ))}
+      {s("end")}
+      {xs.map((x) => x).join()}
+    </ul>,
+  );
+}
+
+function spreads() {
+  show(
+    "sp1",
+    <div id={s("a")} {...o("o")} title={s("t")}>
+      <Leaf n={s("l")} />
+      {s("c")}
+    </div>,
+  );
+  show(
+    "sp2",
+    <div {...o("o")} {...o("q")} id={s("z")}>
+      {s("c")}
+    </div>,
+  );
+  show(
+    "sp3",
+    <div class={s("a")} {...o("o")} lang={s("b")} key={s("k")}>
+      {s("c")}
+    </div>,
+  );
+  show(
+    "sp5",
+    <div>
+      <Box {...{ t: s("bt") }}>
+        <p {...o("in")} class={s("cl")}>
+          {s("c")}
+        </p>
+      </Box>
+      {s("after")}
+    </div>,
+  );
+  show(
+    "key1",
+    <div key={s("k")} {...o("o")} id={s("i")}>
+      {s("c")}
+    </div>,
+  );
+  show(
+    "key2",
+    <div id={s("i")} key={s("k")}>
+      <Leaf n={s("l")} />
+      {s("c")}
+    </div>,
+  );
+}
+
+function reads() {
+  st.v = "old";
+  show(
+    "read",
+    <div title={st.v}>
+      {st.v}
+      <Leaf n={set("n1")} />
+      {st.v}
+      <p title={st.v}>
+        {st.v}
+        <Leaf n={set("n2")} />
+        {st.v}
+      </p>
+      {st.v}
+      {st.c}
+    </div>,
+  );
+  st.m = "start";
+  const m = st.m;
+  if (st.m !== null) {
+    show(
+      "narrow",
+      <div>
+        {st.m}
+        <Leaf n={set("nn")} />
+        {st.m}
+        {m}
+      </div>,
+    );
+  }
+  let local = "l0";
+  const bump = (): string => {
+    local = local + "+";
+    log.push(local);
+    return local;
+  };
+  show(
+    "local",
+    <div>
+      {local}
+      <Leaf n={bump()} />
+      {local}
+      <Leaf n={bump()} />
+      {local}
+    </div>,
+  );
+}
+
+function twice() {
+  const kid = <Leaf n={s("kid")} />;
+  const long = "a text long enough to live on the heap " + st.c;
+  const parts = [<b>1</b>, <Leaf n={s("p")} />];
+  show(
+    "twice",
+    <div>
+      {kid}
+      {long}
+      {kid}
+      <Leaf n={long} />
+      {long}
+      <p title={long}>
+        {kid}
+        {parts}
+      </p>
+      {parts}
+      {long}
+    </div>,
+  );
+  console.log(long, parts.length);
+}
+
+function throwing() {
+  const bad = (v: string): string => {
+    log.push(v);
+    throw new Error(v + " long enough to live on the heap, too");
+  };
+  try {
+    show(
+      "t",
+      <div id={"x" + s("h")}>
+        {"kept " + s("a")}
+        <Leaf n={s("ok")} />
+        <Leaf n={bad("b")} />
+        {s("never")}
+      </div>,
+    );
+  } catch (e) {
+    console.log("threw", (e as Error).message, log.join(" "));
+    log.length = 0;
+  }
+}
+
+const wait = async (v: string): Promise<string> => {
+  await Promise.resolve();
+  return s(v);
+};
+
+async function waits() {
+  show(
+    "wait",
+    <div title={s("t")}>
+      {s("a") + " heap heap heap heap heap"}
+      <Leaf n={await wait("b")} />
+      {s("c")}
+      <p>
+        {await wait("d")}
+        <Leaf n={s("e")} />
+        {await wait("f")}
+      </p>
+      {st.v}
+    </div>,
+  );
+}
+
+async function main() {
+  deep();
+  conds(true);
+  conds(false);
+  lists(["x", "y"]);
+  spreads();
+  reads();
+  twice();
+  throwing();
+  await waits();
+}
+
+await main();

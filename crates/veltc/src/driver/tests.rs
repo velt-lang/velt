@@ -84,15 +84,11 @@ fn each_stage_frees_its_input_when_done() {
 #[test]
 fn codegen_does_not_verify_what_the_driver_verified() {
     let dir = tempfile::tempdir().unwrap();
+    // A number of its own each time: a function whose code the build cache has is not verified.
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() % (1 << 52);
     let opts = BuildOptions {
         input: dir.path().join("main.velt"),
-        root_source: Some(
-            "function main() {
-  console.log(\"hi\");
-}
-"
-            .into(),
-        ),
+        root_source: Some(format!("function main() {{\n  console.log({since});\n}}\n")),
         output: Some(dir.path().join("main.o")),
         emit: Emit::Obj,
         ..Default::default()

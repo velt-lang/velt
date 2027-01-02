@@ -10,7 +10,34 @@ use velt_common::Span;
 
 use crate::body::places::set_place_mode;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::{self, Intrinsic, TyId, TyKind, UseMode};
+
+impl Ctx<'_> {
+    /// Is an object of another type converted to object type `t` member by member, for the fields of `t`
+    /// (module docs)? A cast of one to any other is a view, or stops.
+    pub(crate) fn filled_by_members(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return false;
+        };
+        let fields = self.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+        let fill = fields.iter().any(|f| {
+            // No value is a `never` (#3121): an object never has the type exactly. At its type
+            // arguments: `Box<never>` of `interface Box<T> { v: T }`.
+            let never = self.subst(f.ty, &args) == self.ty.never;
+            never
+                || f.optional
+                || f.name == "#call"
+                || self.lit_value(f.declared).is_some()
+                || self.dynamic(f.ty).is_some()
+                || self.ty.opt_payload(f.ty).is_some()
+                || self.union_def(f.ty).is_some()
+        });
+        // An `{}` has none, but may keep the value's keys (`crate::extra_keys`).
+        let anon = (self.adt(d)).is_some_and(|a| a.kind == hir::AdtKind::Anon);
+        fill || fields.is_empty() && anon
+    }
+}
 
 impl FnCx<'_, '_> {
     /// Note that `exp`, the target of a conversion of a dynamic value, may be built from the
@@ -20,26 +47,20 @@ impl FnCx<'_, '_> {
             return;
         };
         let fields = self.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
-        let fill = fields.iter().any(|f| {
-            // No value is a `never` (#3121): an object never has the type exactly. At its type
-            // arguments: `Box<never>` of `interface Box<T> { v: T }`.
-            let never = self.cx.subst(f.ty, &args) == self.cx.ty.never;
-            never
-                || f.optional
-                || f.name == "#call"
-                || self.cx.lit_value(f.declared).is_some()
-                || self.cx.dynamic(f.ty).is_some()
-                || self.cx.ty.opt_payload(f.ty).is_some()
-                || self.cx.union_def(f.ty).is_some()
-        });
-        // An `{}` has none, but may keep the value's keys (`crate::extra_keys`).
-        let anon = (self.cx.adt(d)).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon);
-        let bare = fields.is_empty() && anon;
-        if fill || bare {
+        if self.cx.filled_by_members(exp) {
             self.cx.fills_early.members_asked |= !self.cx.modules[self.module].is_std;
             self.cx.note_dyn_members(self.body_def);
         } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
             self.note_wider_fill(vec![exp]);
+        } else if !self.cx.modules[self.module].is_std
+            && fields.iter().any(|f| {
+                let t = self.cx.subst(f.ty, &args);
+                self.made_otherwise(t, 0)
+            })
+        {
+            let wider = self.cx.object_impls.views.fills_wider;
+            self.note_wider_fill(vec![exp]);
+            self.cx.object_impls.views.fills_wider = wider;
         }
     }
 
@@ -50,7 +71,7 @@ impl FnCx<'_, '_> {
         if self.cx.modules[self.module].is_std {
             return;
         }
-        let core = self.cx.ty.opt_payload(exp).unwrap_or(exp);
+        let core = self.cx.present(exp);
         let mut types = self.cx.union_members(core).unwrap_or_default();
         types.push(core);
         types.retain(|&t| match self.cx.ty.kind(t) {
@@ -69,10 +90,34 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.object_impls.views.fills.extend(types);
+        self.cx.object_impls.views.fills_wider = true;
         match self.cx.modules[self.module].is_std {
             true => self.cx.note_dyn_members(self.body_def),
             // Taken back where such a conversion stops (`view_refusal/early_fills.rs`).
             false => self.cx.give_dyn_members(),
+        }
+    }
+
+    /// Is `t` a type whose value an object literal under `any` makes with another type: a sized
+    /// number (`f32`, `i32`: a literal's numbers are `number`s), an array or a record of them
+    /// (`{ places: [1.5] }` holds a `number[]`), an object type with such a field, or an
+    /// [`Self::array_of_wider`]?
+    fn made_otherwise(&mut self, t: TyId, depth: u32) -> bool {
+        if self.array_of_wider(t) {
+            return true;
+        }
+        match self.cx.ty.kind(t).clone() {
+            TyKind::Int(_) => true,
+            TyKind::Float(_) => t != self.cx.ty.f64,
+            TyKind::Array(e) => self.made_otherwise(e, depth),
+            TyKind::Adt(d, args) if depth < 8 && self.cx.is_object_type(t) => {
+                let fields = self.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+                fields.iter().any(|f| {
+                    let t = self.cx.subst(f.ty, &args);
+                    self.made_otherwise(t, depth + 1)
+                })
+            }
+            _ => false,
         }
     }
 

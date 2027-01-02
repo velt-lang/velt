@@ -1,0 +1,12 @@
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '\x00ab' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'a\x00b' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'ab\x00' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '\x00' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'é漢😀\x00' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'a/folder/with/a/name/longer/than/a/string/holds/in/itself\x00' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '\x00a/folder/with/a/name/longer/than/a/string/holds/in/itself' false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received "it's\x00" false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received `"it's"\x00` false
+TypeError The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '`"\'\x00' false
+ENOENT: no such file or directory
+ENOENT: no such file or directory

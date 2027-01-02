@@ -29,7 +29,7 @@ a walk over checked code that checks each definition as it enters the set:
   or not code reads it. A dependency package's definitions are live, as std's, once live code
   names them (they are checked whole either way), except the functions C calls (`@export`), which
   lowering builds whatever the program calls: what a package can do and the program never asks
-  of it demands nothing (`http-server`'s TLS server, for options written without `tls`);
+  of it demands nothing (`velt/net/http/server`'s TLS server, for options written without `tls`);
 - what lowering looks up by name ([Roots](#roots));
 - closed over: every definition live code names (a call, a function value, a closure, a constant);
 - the methods lowering builds for each class or struct a live type mentions, with its fields'
@@ -69,11 +69,15 @@ builds is live, so it never compiles a block the walk left out; the function is 
 whole, once the name is noted. The block's expressions are left out, not the function's locals,
 so std declares none in it. `anyPrimitive`'s test for a `Date` is such a block, noted by `Date`'s
 constructor: a program that operates on objects held as `any` and makes no `Date` has neither
-`Date`'s text nor its zone names (#4204). A `velt dev` build (`CheckOptions::jit`) walks every
-such block: its lowering is seeded with the running version's notes (`velt_vir`
-`lower/boxing/seed.rs`), so a reload still compiles the block of a name the edit stopped noting,
-and must, because the running version's values are kept over a swap: a `Date` in module state
-still reaches `anyPrimitive`'s test (veltc `dev/swap/std_use_tests.rs`).
+`Date`'s text nor its zone names (#4204). Checking the function that has such a block doesn't
+check what the block calls either, nor what follows `stdUsed("name") &&` (`enter_unnoted`): both wait
+for the walk. Std writes `if (stdUsed("name")) { … }`; after `if (!stdUsed("name")) { return … }` the
+rest of the function is live in every program. Some names the check notes itself, of the program or of the
+build: `veltDev` is on in what `velt dev` runs (`CheckOptions::supervised`). A `velt dev` build also walks
+the blocks of the names the versions before it noted (`Loads::std_before`): its lowering is seeded with their
+notes (`velt_vir` `lower/boxing/seed.rs`), so a reload still compiles the block of a name the edit stopped
+noting, and must, because the running version's values are kept over a swap: a `Date` in module state still
+reaches `anyPrimitive`'s test (veltc `dev/swap/std_use_tests.rs`).
 
 A deferred function that a call names is also checked before the call is
 (`body::returns::ret_of`, which every call asks for the callee's result), so what a caller's check
@@ -107,6 +111,8 @@ is live once live code has a value of that type (`live_roots.rs` `gate`): loweri
 `stableSort` for an array's `sort()`, `uncaughtHeader` for an uncaught `Error`, `anyArr_push` for
 an `any`. One that mentions an `any` waits for an `any`, whatever else it takes: `anyArr_push` also
 takes an array, and every program that prints an integer has one, in a table of powers of ten.
+The `anyBytes_` hooks also wait for a `u8[]` among the types an `any` may hold. This keeps
+the encoders out of a program that calls `toString` on a plain array through `any`.
 Methods need no root: lowering calls them only where it has a value of their type, which makes
 them live.
 
@@ -346,6 +352,13 @@ the same in every program for most of std, so a check of all of std writes it do
 A wrong answer would be an error a program doesn't get, so
 `crates/veltc/tests/std_known.rs` compares the diagnostics of the goldens with and without the
 table: a sample on every pull request, all of them each night (`std-known` in nightly.yml).
+
+A check that nothing lowers makes no program for lowering either (`velt_sema::program::gives_none`),
+where neither the program nor a package of it declares anything from outside (C functions,
+variables and constants, `declare function`): those declarations are all that is read of it then.
+What making it reports is found without it (`finalize::check_slots`) or has the program made
+(`program::asks_nothing`), and a debug compiler stops at a build or a check that shows something else.
+A fault of the compiler in that step, an internal error, shows in `velt build` alone.
 
 ### The editor and full checks
 

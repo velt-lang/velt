@@ -1,0 +1,219 @@
+// velt-cli: `velt update` moves velt's own packages to this velt's release, in the `package.velt` of
+// each package it updates, and says what it changed. The project's `velt` field is raised too where it asks
+// for an older velt: the update is this one's by the user's word (`velt +<version> update`), and by the field the launcher
+// would go on with the older one, which can't build this release's packages.
+
+import { line, status } from "../terminal/style";
+import { MANIFEST_FILE, Version, WORKSPACE_FILE } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { basename, dirname, join } from "velt/path";
+import {
+  DATABASES,
+  findPin,
+  OlderPackage,
+  pinFor,
+  VpmError,
+  withRaisedPin,
+  withReleaseTags,
+  Workspace,
+  writeAtomic,
+} from "vpm";
+
+type Edited = {
+  path: string;
+  original: string;
+  text: string;
+  packages: OlderPackage[];
+  /** The `velt` field, where that was raised. */
+  raised: { from: string; to: string } | null;
+};
+
+function read(path: string): string throws VpmError {
+  try {
+    return readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * The files that say what the package at `root` depends on: its own, and its workspace's, which has what
+ * its members call `"workspace"`.
+ */
+function manifestsOf(root: string): string[] throws VpmError {
+  const own = [join(root, MANIFEST_FILE)];
+  const workspace = Workspace.find(root);
+  if (workspace == null || workspace.memberAt(root) == null) {
+    return own;
+  }
+  return [...own, join(workspace.root, WORKSPACE_FILE)];
+}
+
+/**
+ * What to do about the package `p` of an older release, which has moved to `moved`. `file` has it, and `first`
+ * is a command that has to run before the new one is added, or null.
+ */
+function movedNote(p: OlderPackage, moved: string, file: string, first: string | null): string {
+  const run = first == null ? "run" : `run \`${first}\`, then`;
+  return (
+    `note: \`${p.name}\` of velt ${p.tag} has moved to ${DATABASES} and is now \`${moved}\`: take ` +
+    `this entry out of ${file}, ${run} \`velt add ${moved}\`, and import from "${moved}"`
+  );
+}
+
+/** What to do about the package `p` of an older release, which this one calls `now`; as `movedNote`. */
+function renamedNote(p: OlderPackage, now: string, file: string, update: string): string {
+  return (
+    `note: \`${p.name}\` of velt ${p.tag} is now \`${now}\`: write that name for it in ${file} ` +
+    `and in the imports, then run \`${update}\``
+  );
+}
+
+/** What there is to say of `p`, beside that it has the new tag now: null. */
+function noteOf(p: OlderPackage, file: string, first: string | null): string | null {
+  if (p.moved != null) {
+    return movedNote(p, p.moved, file, first);
+  }
+  return p.renamed == null ? null : renamedNote(p, p.renamed, file, first ?? "velt update");
+}
+
+/**
+ * `why` the packages at `roots` can't be installed, and after it what to do about those of velt's own that
+ * have moved since: an older release's may be one that this velt can't install at all. `releaseTag` is
+ * this velt's, "" for one that is no release.
+ */
+export function withMoved(why: Error, roots: string[], releaseTag: string): Error {
+  // Nothing was changed, the `velt` field neither: by it a plain `velt add` may be an older velt's.
+  const first = `velt +${releaseTag.slice(1)} update`;
+  const notes: string[] = [];
+  for (const root of roots) {
+    try {
+      for (const path of manifestsOf(root)) {
+        const file = basename(path);
+        for (const p of withReleaseTags(read(path), releaseTag, file).packages) {
+          const note = noteOf(p, file, first);
+          if (note != null && !notes.includes(`\n${note}`)) {
+            notes.push(`\n${note}`);
+          }
+        }
+      }
+    } catch (e) {
+      // What is wrong with the manifest is `why` already.
+    }
+  }
+  return notes.length == 0 ? why : new VpmError(why.message + notes.join(""));
+}
+
+/** The manifests of an update with velt's own packages in them. */
+export class ReleaseTags {
+  private readonly releaseTag: string;
+  private readonly manifests: Edited[] = [];
+
+  private constructor(releaseTag: string) {
+    this.releaseTag = releaseTag;
+  }
+
+  /** Moves them in the packages at `roots` to `releaseTag`, "" for a velt that is no release. */
+  static move(roots: string[], releaseTag: string): ReleaseTags throws VpmError {
+    const tags = new ReleaseTags(releaseTag);
+    // All are read before one is written: a manifest with a mistake changes none.
+    for (const root of roots) {
+      for (const path of manifestsOf(root)) {
+        const original = read(path);
+        const { text, packages } = withReleaseTags(original, releaseTag, basename(path));
+        // A workspace's file is that of each of its members.
+        if (packages.length > 0 && !tags.manifests.some((m) => m.path == path)) {
+          tags.manifests.push({ path, original, text, packages, raised: null });
+        }
+      }
+      if (releaseTag != "") {
+        tags.raise(root);
+      }
+    }
+    try {
+      for (const m of tags.manifests) {
+        if (m.text != m.original) {
+          writeAtomic(m.path, m.text);
+        }
+      }
+    } catch (e) {
+      tags.undo(e);
+    }
+    return tags;
+  }
+
+  /** Raises the `velt` field that the package at `root` goes by, its own or its workspace's, if it has to be. */
+  private raise(root: string): void throws VpmError {
+    const pin = findPin(root);
+    if (pin == null) {
+      return;
+    }
+    const path = pin.manifest;
+    const at = this.manifests.findIndex((m) => m.path == path);
+    const known = at >= 0 ? this.manifests[at] : null;
+    const original = known?.original ?? read(path);
+    const version = this.version();
+    const text = withRaisedPin(path, known?.text ?? original, version);
+    if (text == null) {
+      return;
+    }
+    const raised = { from: pin.requirement.text, to: pinFor(version) };
+    const edited: Edited = { path, original, text, packages: known?.packages ?? [], raised };
+    if (at >= 0) {
+      this.manifests[at] = edited;
+    } else {
+      this.manifests.push(edited);
+    }
+  }
+
+  /** The release's version. */
+  private version(): Version throws VpmError {
+    try {
+      return Version.parse(this.releaseTag.slice(1));
+    } catch (e) {
+      throw new VpmError(`\`${this.releaseTag}\` is not a release's tag`);
+    }
+  }
+
+  /** Puts the manifests back as they were, since `why`, which is thrown. */
+  undo(why: Error): never {
+    let left = "";
+    for (const m of this.manifests) {
+      try {
+        if (m.text != m.original) {
+          writeAtomic(m.path, m.original);
+        }
+      } catch (e) {
+        left += `\n\`${m.path}\` still has the new tags: ${(e as Error).message}`;
+      }
+    }
+    throw left == "" ? why : new VpmError(why.message + left);
+  }
+
+  /**
+   * A line for each package that was moved, for each that is somewhere else or has another name now, and for each `velt` field
+   * that was raised.
+   */
+  say(): void {
+    for (const m of this.manifests) {
+      const name = basename(m.path);
+      // In a workspace, whose.
+      const file =
+        this.manifests.length == 1 || name != MANIFEST_FILE
+          ? name
+          : `${basename(dirname(m.path))}/${name}`;
+      for (const p of m.packages) {
+        const note = noteOf(p, file, null);
+        if (note == null) {
+          status("Updated", `\`${p.name}\` from ${p.tag} to ${this.releaseTag} in ${file}`);
+        } else {
+          line(note);
+        }
+      }
+      if (m.raised != null) {
+        const { from, to } = m.raised;
+        status("Updated", `\`velt\` from "${from}" to "${to}" in ${file}`);
+      }
+    }
+  }
+}

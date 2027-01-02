@@ -1,0 +1,85 @@
+// A field can lend its object to a single checked scalar read. The next
+// read must see the current field, and a saved reference must keep its own object.
+interface Geometry {
+  area(): number;
+}
+
+class Rect implements Geometry {
+  constructor(public width: number, public height: number) {}
+  area(): number {
+    return this.width * this.height;
+  }
+}
+
+class Point implements Geometry {
+  area(): number {
+    return 1;
+  }
+}
+
+class Draw {
+  constructor(public geometry: Geometry) {}
+  set next(p: Geometry) {
+    this.geometry = p;
+  }
+  get changed(): number {
+    this.geometry = new Rect(8, 9);
+    return 0;
+  }
+}
+
+function width(d: Draw): number {
+  return (d.geometry as Rect).width;
+}
+
+function height(d: Draw): number {
+  return (d.geometry as Rect).height;
+}
+
+function replace(d: Draw, p: Geometry): void {
+  d.geometry = p;
+}
+
+function around(d: Draw, change: () => void): void {
+  const saved = d.geometry as Rect;
+  const w = (d.geometry as Rect).width;
+  change();
+  console.log(w, (d.geometry as Rect).height, saved.height);
+}
+
+function main() {
+  const commands: any[] = [new Draw(new Rect(2, 3)), new Draw(new Rect(4, 5))];
+  for (const command of commands) {
+    const d = command as Draw;
+    console.log((d.geometry as Rect).width * (d.geometry as Rect).height);
+  }
+
+  const d = new Draw(new Rect(1, 2));
+  let w = width(d);
+  d.geometry = new Rect(3, 4);
+  console.log(w, height(d));
+  w = width(d);
+  replace(d, new Rect(5, 6));
+  console.log(w, height(d));
+  w = width(d);
+  d.next = new Rect(7, 8);
+  console.log(w, height(d));
+  console.log(width(d) + d.changed + height(d));
+  const other = d;
+  w = width(d);
+  other.geometry = new Rect(10, 11);
+  console.log(w, height(d));
+  around(d, () => { other.geometry = new Rect(12, 13); });
+
+  let owner = new Draw(new Rect(14, 15));
+  const held = owner.geometry as Rect;
+  owner = new Draw(new Rect(16, 17));
+  console.log(held.height, height(owner));
+  const wrong = new Draw(new Point());
+  try {
+    console.log(width(wrong));
+  } catch (e) {
+    console.log(e.message, wrong.geometry.area());
+  }
+}
+main();

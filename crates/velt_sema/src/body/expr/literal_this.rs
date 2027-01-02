@@ -242,6 +242,7 @@ impl FnCx<'_, '_> {
             span,
             methods,
             sig,
+            own: self.fn_sig(h.ty),
             dynamic,
             plain,
             partial_of: None,
@@ -301,9 +302,10 @@ impl FnCx<'_, '_> {
 
 /// Why a function stored as an object-literal property is refused (`crate::iface_method_values`):
 /// a method of that name may read `this` (the property's name, or the method the value reads),
-/// or one of that function type does.
+/// a getter of that name may return such a method, or one of that function type does.
 pub(crate) enum StoredWhy<'n> {
     Named(&'n str),
+    Getter(&'n str),
     Typed(&'n str),
 }
 
@@ -321,6 +323,9 @@ pub(crate) fn stored_method_error(
     };
     let why = match why {
         StoredWhy::Named(m) => format!("a method named `{m}` may use `this`"),
+        StoredWhy::Getter(m) => {
+            format!("the getter `{m}` may return a method that uses `this`")
+        }
         StoredWhy::Typed(m) => format!("it has the type of method `{m}`, which may use `this`"),
     };
     Diagnostic::error(

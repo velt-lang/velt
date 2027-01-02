@@ -1,0 +1,45 @@
+type Shape = { size: number };
+type Box = { width: number };
+
+class Loud {
+  get size(): number {
+    console.log("the size is asked for");
+    return 3;
+  }
+}
+
+class Wide {
+  of = 1;
+  get width(): number {
+    console.log("the width is asked for");
+    return this.of;
+  }
+  set width(n: number) {
+    this.of = n;
+  }
+}
+
+function ofShape(s: Shape): () => number {
+  const size = s.size;
+  return () => size;
+}
+
+function ofBox(b: Box): number {
+  return b.width;
+}
+
+const loud: any = new Loud();
+const shape = loud as Shape;
+const wide: any = new Wide();
+const box = wide as Box;
+const plain: Shape = { size: 2 };
+
+// Nothing reads these. The first two ask a getter of the object the `any` held.
+export const asks = ofShape(shape);
+export const asksToo = ofBox(box);
+export const quiet = ofShape(plain);
+
+export function widen(b: Box): string {
+  b.width = 4;
+  return "widened";
+}

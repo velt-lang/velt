@@ -18,6 +18,7 @@ use super::graph::{Graph, Home, Node, CROSSES, STORED};
 use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
+#[derive(Clone, PartialEq)]
 pub(super) struct Indirect {
     /// The callee's type.
     pub ty: TyId,
@@ -35,7 +36,7 @@ pub(super) struct Indirect {
 }
 
 /// Where values go that the graph's edges don't show, for [`held_in_locals`].
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Held {
     /// The functions used as values (`E::FnRef`), which may be called with any type arguments,
     /// and those named by code outside every function body (module-level and field initializers,
@@ -174,8 +175,12 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
+        let lit = g.ids.get(&Node::Lit(c));
         let calls = (g.indirect_by_ty.iter())
             .filter(|(cty, _)| types::may_be(cx, ty, *cty))
+            // At the limits of `instances`, a generic resolver still matches any argument.
+            // Ask what the call itself can settle, as for a wired call (`stays_wired`).
+            .filter(|(cty, _)| !lit.is_some_and(|&n| p.settles_here(cx, n, param, *cty)))
             .flat_map(|(_, calls)| calls.iter())
             // A wired call's arguments flow into the parameters of the closures it may reach
             // (`graph::wire`): a crossing parameter makes its argument cross along that edge.
@@ -416,7 +421,7 @@ impl Visit for Named<'_> {
             E::New { def, type_args, .. } | E::AdtLit { def, type_args, .. }
                 if !type_args.is_empty() =>
             {
-                let site = (self.owner, type_args.clone());
+                let site = (self.owner, type_args.to_vec());
                 self.news.entry(*def).or_default().push(site);
             }
             _ => {}

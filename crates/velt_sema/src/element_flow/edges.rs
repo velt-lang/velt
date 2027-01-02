@@ -1,7 +1,7 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
 use crate::units::asked::Question;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -31,6 +31,9 @@ pub(super) struct Edges<'a, 'm> {
     pub f: Run,
     /// The program's own functions.
     pub fns: FxHashMap<DefId, &'a FnDef>,
+    /// The program's methods by name in definition order. Only calls through
+    /// interfaces need this index. The function set is fixed for this flow.
+    methods_by_name: OnceCell<FxHashMap<&'a str, Vec<DefId>>>,
     pub runs: Table,
     /// The function values whose calls are followed: given to std or to a run of its own, called
     /// where they stand, or held by a `const`.
@@ -69,6 +72,7 @@ pub(super) fn flow(
         with_rows,
         f: (DefId(0), 0),
         fns,
+        methods_by_name: OnceCell::new(),
         runs: Table::default(),
         followed: FxHashSet::default(),
         held,
@@ -332,6 +336,7 @@ impl<'a> Edges<'a, '_> {
                 match i {
                     Intrinsic::AnyTo | Intrinsic::AnyToExact
                         if self.container(e.ty)
+                            || self.may_be_container(e.ty)
                             || self.element_cast(args)
                             || self.with_rows.contains(&self.core(e.ty)) =>
                     {
@@ -388,14 +393,23 @@ impl<'a> Edges<'a, '_> {
                 else {
                     return vec![];
                 };
-                // (A std class's methods are not among the program's.)
-                (self.cx.defs_outside_std_unit(Question::Pass))
-                    .filter_map(|d| match &self.cx.info[d.0 as usize] {
-                        DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
-                        _ => None,
-                    })
-                    .filter(|d| self.fns.contains_key(d))
-                    .collect()
+                let by_name = self.methods_by_name.get_or_init(|| {
+                    let mut methods: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+                    let mut scanned = 0;
+                    for d in self.cx.defs_outside_std_unit(Question::Pass) {
+                        scanned += 1;
+                        if let DefInfo::Adt(a) = &self.cx.info[d.0 as usize] {
+                            for (name, method) in &a.methods {
+                                if self.fns.contains_key(&method.def) {
+                                    methods.entry(name).or_default().push(method.def);
+                                }
+                            }
+                        }
+                    }
+                    super::count(scanned);
+                    methods
+                });
+                by_name.get(m.name.as_str()).cloned().unwrap_or_default()
             }
             _ => vec![],
         }
@@ -459,6 +473,15 @@ impl<'a> Edges<'a, '_> {
             || record_args(self.cx, t).is_some()
     }
 
+    /// Is `t` a type parameter, or made of one: a list where the function is called for one
+    /// (`cast<Row[]>`)?
+    fn may_be_container(&self, t: TyId) -> bool {
+        matches!(
+            self.cx.ty.kind(self.core(t)),
+            TyKind::Param(_) | TyKind::Op(..)
+        )
+    }
+
     fn flow(&mut self, from: &Expr, to: Place) {
         for p in self.of(from) {
             self.flow.link(p, to);
@@ -486,7 +509,8 @@ impl<'a> Edges<'a, '_> {
 
     /// Does the method `d` of std's arrays move elements within its array?
     fn reorders(&self, d: DefId) -> bool {
-        const NAMES: [&str; 3] = ["reverse", "splice", "copyWithin"];
+        const CUT: &str = velt_common::std_key!(array_cut);
+        const NAMES: [&str; 4] = ["reverse", "splice", "copyWithin", CUT];
         let Some(Some(Def::Fn(f))) = self.cx.defs.get(d.0 as usize) else {
             return false;
         };
@@ -628,14 +652,13 @@ impl Visit for Edges<'_, '_> {
                     self.followed.insert(peel(e));
                 }
             }
-            S::LetPat { pat, init: e }
-            | S::ForOf {
-                binding: pat,
-                iter: e,
-                ..
-            } => {
-                let from = self.of(e);
+            S::LetPat { pat, init } => {
+                let from = self.of(init);
                 self.bind(pat, &from);
+            }
+            S::ForOf { binding, iter, .. } => {
+                let from = self.of(iter);
+                self.bind(binding, &from);
             }
             S::Return(Some(e)) => self.flow(e, Place::Ret(f)),
             S::Try {

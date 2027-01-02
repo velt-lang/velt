@@ -8,26 +8,13 @@
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{self, AdtKind, DefId, IntTy, TyId, TyKind};
+pub(crate) use crate::known_classes::{PreludeClass, PreludeClasses};
 use crate::type_reach::Look;
 use velt_common::std_hooks::Hook;
 use velt_common::Span;
 
 /// The method of the prelude's `Comparable<T>`; `a < b` on a bounded `T` calls it.
 pub(crate) const COMPARE_TO: &str = "compareTo";
-
-/// The prelude classes the checker asks for most (at every method call, every Copy check),
-/// remembered by [`Ctx::prelude_class`] once found instead of looked up by name each time.
-#[derive(Clone, Copy)]
-pub(crate) enum PreludeClass {
-    Generator,
-    AsyncGenerator,
-    Mutex,
-    RwLock,
-}
-
-/// The defs of the [`PreludeClass`]es found so far.
-#[derive(Clone, Default)]
-pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
 
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
 pub const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
@@ -180,10 +167,10 @@ impl Ctx<'_> {
     /// either: it is refused, `Ctx::std_missed`.)
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
-        if self.loads_std() && self.std_def(&qualified).is_none() {
-            self.demand_std(&hook.module());
+        if self.loads_std() && self.std_def(qualified).is_none() {
+            self.demand_std(hook.module());
         }
-        match self.std_def(&qualified) {
+        match self.std_def(qualified) {
             Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),
             _ => {
                 // A refused demand throws this check away: the next has the module up front.
@@ -234,6 +221,14 @@ impl Ctx<'_> {
     /// name `name` (`velt_common::std_hook!`). By units std's unit has it whatever the program names:
     /// whether the program has a class is [`Self::loads_adt`]'s to say.
     pub fn prelude_adt(&self, name: &str) -> Option<DefId> {
+        match PreludeClass::named(name) {
+            Some(c) => self.prelude_class(c),
+            None => self.find_prelude_adt(name),
+        }
+    }
+
+    /// [`Self::prelude_adt`], looked up.
+    pub(crate) fn find_prelude_adt(&self, name: &str) -> Option<DefId> {
         let found = match self.prelude.get(name) {
             Some(it) => Some(*it),
             None => self.std_def(name),
@@ -287,23 +282,6 @@ impl Ctx<'_> {
             .iter()
             .filter_map(|n| a.methods.get(*n).map(|m| m.def))
             .collect()
-    }
-
-    /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
-    /// one not loaded yet is looked up again.
-    pub(crate) fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
-        let cell = &self.prelude_classes.0[c as usize];
-        if let Some(d) = cell.get() {
-            return Some(*d);
-        }
-        let name = match c {
-            PreludeClass::Generator => "Generator",
-            PreludeClass::AsyncGenerator => "AsyncGenerator",
-            PreludeClass::Mutex => "Mutex",
-            PreludeClass::RwLock => "RwLock",
-        };
-        let d = self.prelude_adt(name)?;
-        Some(*cell.get_or_init(|| d))
     }
 
     /// The prelude's `Generator<T, E>` class: what calling a generator creates.
@@ -755,7 +733,8 @@ impl Ctx<'_> {
         // too (`std_known`). Without one, as the app's passes raised it, for a finished unit's
         // (`units::raised`).
         let throws = match f.declared_throws {
-            Some(clause) => clause.ty,
+            // The clause as written, where its type allows more (`throws::common`).
+            Some(clause) => clause.written.or(clause.ty),
             None => self.fn_throws(m.def),
         };
         let throws = throws.is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));

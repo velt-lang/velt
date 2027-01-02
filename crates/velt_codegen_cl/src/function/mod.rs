@@ -20,7 +20,8 @@
 //! definite assignment, so its only assignment dominates every reachable read. Blocks are
 //! translated in VIR order, which need not follow dominance; a read that comes before the
 //! assignment in that order (or a second assignment the count missed) is recorded, and the
-//! function is translated again with those locals as variables.
+//! function is translated again with those locals as variables. Where the others still are too many,
+//! those that are never alive at the same time share a variable (`shared_vars`).
 
 mod atomic;
 mod binary;
@@ -31,11 +32,16 @@ mod half;
 mod operand;
 mod place;
 mod rounding;
+mod shared_vars;
+#[cfg(test)]
+mod shared_vars_tests;
 mod simd;
 mod simd_half;
 mod simd_partial;
 mod simd_wide;
 mod slots;
+#[cfg(test)]
+mod slots_random_tests;
 #[cfg(test)]
 mod slots_tests;
 mod stmt;
@@ -53,7 +59,7 @@ use cranelift_codegen::ir::{self, InstBuilder, StackSlotData, StackSlotKey, Stac
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use target_lexicon::{Architecture, BinaryFormat};
-use velt_vir::vir::{self, BlockId, Place, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty};
+use velt_vir::vir::{self, BlockId, Place, SrcLoc, Stmt, Terminator, Ty};
 
 use crate::abi::{scalar_type, size_align};
 use crate::dev::notes::{NoteIn, Started};
@@ -183,10 +189,13 @@ pub(crate) fn translate_function(
     builder_ctx: &mut FunctionBuilderContext,
 ) -> CodegenResult<Vec<SrcLoc>> {
     check_shape(function)?;
-    let mut in_memory = memory_locals(function)?;
+    let mut in_memory = velt_vir::slots::memory_locals(function)?;
     let split = fields::split(program, function);
     for (memory, fields) in in_memory.iter_mut().zip(&split.fields) {
         *memory &= fields.is_none();
+    }
+    if let Some(out) = slots::out_beside_loops(function) {
+        in_memory[out.0 as usize] = true;
     }
     let mut single = single_assignments(function, &in_memory);
     single.extend(&split.once);
@@ -244,8 +253,8 @@ fn translate_once(
 ) -> CodegenResult<Attempt> {
     let frontend_config = module.target_config();
     let triple = module.isa().triple();
-    let far_addresses = matches!(triple.architecture, Architecture::Aarch64(_))
-        && triple.binary_format == BinaryFormat::Coff;
+    let arm64 = matches!(triple.architecture, Architecture::Aarch64(_));
+    let far_addresses = arm64 && triple.binary_format == BinaryFormat::Coff;
     let rounding_instructions = rounding::has_rounding_instructions(module.isa());
     let byte_shuffles = simd::has_byte_shuffles(module.isa());
     let mut builder = FunctionBuilder::new(func, builder_ctx);
@@ -286,6 +295,9 @@ fn translate_once(
     };
     translator.run()?;
     translator.builder.seal_all_blocks();
+    if arm64 {
+        even_out_slots(translator.builder.func);
+    }
     translator.builder.finalize();
     let mut demote = translator.demote;
     demote.sort_unstable();
@@ -307,34 +319,6 @@ fn check_shape(function: &vir::Function) -> CodegenResult<()> {
         }
     }
     Ok(())
-}
-
-/// Which locals must live in memory: aggregates, and scalars whose address is taken
-/// (an `AddrOf` place that does not start by dereferencing the local).
-fn memory_locals(function: &vir::Function) -> CodegenResult<Vec<bool>> {
-    let mut in_memory: Vec<bool> = function
-        .locals
-        .iter()
-        .map(|l| matches!(l.ty, Ty::Agg(_)))
-        .collect();
-    let addr_of = function
-        .blocks
-        .iter()
-        .flat_map(|b| &b.stmts)
-        .filter_map(|s| match s {
-            Stmt::Assign(_, Rvalue::AddrOf(p)) => Some(p),
-            _ => None,
-        });
-    for place in addr_of {
-        if matches!(place.proj.first(), Some(Proj::Deref(_))) {
-            continue;
-        }
-        match in_memory.get_mut(place.local.0 as usize) {
-            Some(m) => *m = true,
-            None => bail!("AddrOf of unknown local _{}", place.local.0),
-        }
-    }
-    Ok(in_memory)
 }
 
 /// Which locals are assigned exactly once (parameters count their entry assignment): direct
@@ -371,6 +355,22 @@ fn single_assignments(function: &vir::Function, in_memory: &[bool]) -> Vec<bool>
         .collect()
 }
 
+/// Makes the stack slots of `func` end at a multiple of 16 bytes. Cranelift puts the registers it
+/// spills right after them, and arm64 loads and stores a vector register at an offset only where
+/// it is a multiple of its 16 bytes: past an odd number of words, every spill and reload of one
+/// took an instruction more to make the offset.
+fn even_out_slots(func: &mut ir::Function) {
+    let word = |at: u32| at.next_multiple_of(8);
+    let end = (func.sized_stack_slots.values()).fold(0u32, |at, s| {
+        // As Cranelift lays them out: in order, each at a word or its own alignment.
+        at.next_multiple_of(8.max(1 << s.align_shift)) + s.size
+    });
+    if word(end) % 16 != 0 {
+        let pad = StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3);
+        func.create_sized_stack_slot(pad);
+    }
+}
+
 /// The most bytes the memory locals of a function take: what Cranelift's signed 32-bit frame
 /// offsets reach, with room for its spills and the frame around them.
 const MAX_FRAME_BYTES: u64 = (1 << 31) - (1 << 24);
@@ -398,7 +398,7 @@ fn allocate_locals(
     };
     // Memory locals: debug info finds a described local's slot by its key; the others share
     // slots where their live ranges allow (`slots`).
-    let keyed = |i: usize| describe && function.locals[i].debug.is_some();
+    let keyed = |i: usize| describe && function.locals[i].debug().is_some();
     let plan = slots::plan(program, function, in_memory, &keyed)?;
     // Cranelift's frame offsets are 32-bit, and past them it panics.
     let frame: u64 = (plan.slots.iter())
@@ -440,15 +440,22 @@ fn allocate_locals(
     let mut shown = vec![false; split.fields.len()];
     if describe {
         for (i, local) in function.locals.iter().enumerate() {
-            if local.debug.is_some() && !shown.is_empty() {
+            if local.debug().is_some() && !shown.is_empty() {
                 shown[pointer(i).map_or(i, |(to, _)| to.0 as usize)] = true;
             }
         }
     }
+    // Not those debug info finds: the shadow slot goes by the variable.
+    let shared = shared_vars::plan(function, |i| {
+        let split = split.fields.get(i).is_some_and(Option::is_some) || pointer(i).is_some();
+        let register = !(in_memory[i] || single[i] || function.locals[i].ty == Ty::Unit);
+        register && !split && !keyed(i)
+    });
+    let shared = |i: usize| (shared.as_ref()).map_or(i, |with| with[i] as usize);
     let mut struct_slots = FxHashMap::default();
     let mut next = function.locals.len();
     for (i, local) in function.locals.iter().enumerate() {
-        let shadow = describe && local.debug.is_some();
+        let shadow = describe && local.debug().is_some();
         if let Some(Some(split)) = split.fields.get(i) {
             let slot = match shown[i] {
                 true => Some(keyed_slot(builder, i, local.ty)?),
@@ -493,6 +500,7 @@ fn allocate_locals(
                 }
                 Storage::Value(i as u32)
             }
+            _ if shared(i) != i => storage[shared(i)],
             ty => {
                 let var = builder.declare_var(scalar_type(ty));
                 if shadow {
@@ -505,7 +513,7 @@ fn allocate_locals(
         });
     }
     for (i, local) in function.locals.iter().enumerate() {
-        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug.is_some()) else {
+        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug().is_some()) else {
             continue;
         };
         if let Some(&slot) = struct_slots.get(&to.0) {

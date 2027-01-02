@@ -1,0 +1,106 @@
+// An object made as an `any` holds `number`s. A cast of it to a type with members of a sized number
+// type, or arrays of them, is that object, as in JavaScript, whatever else the program does: what is
+// written through one name is seen through the other.
+interface Held {
+  places: f32[];
+  name: string;
+}
+
+const parsed: any = { places: [1.5, 2.5], name: "far" };
+const held = parsed as Held;
+console.log(held.places.length, held.places[1], held.name);
+held.name = "near";
+held.places[0] = 9;
+held.places.push(4);
+console.log(parsed.name, parsed.places[0], parsed.places.length, held === parsed);
+parsed.name = "far";
+parsed.places = [7.5];
+console.log(held.name, held.places.length, held.places[0]);
+held.places = [0.5, 0.25, 0.125];
+console.log(parsed.places.length, parsed.places[2], JSON.stringify(held));
+
+// Every element type, and every type of a number.
+type Many<T> = { list: readonly T[]; one: T; grid: T[][]; none: T[] };
+const many = (): any => ({ list: [1, 2], one: 3, grid: [[4], [5, 6]], none: [] });
+
+function sum<T>(what: string, m: Many<T>, to: (n: T) => number) {
+  let all = to(m.one) + m.none.length;
+  for (const n of m.list) {
+    all += to(n);
+  }
+  for (const row of m.grid) {
+    for (const n of row) {
+      all += to(n);
+    }
+  }
+  console.log(what, all);
+}
+
+sum("f32", many() as Many<f32>, (n) => Number(n));
+sum("f64", many() as Many<f64>, (n) => Number(n));
+sum("i8", many() as Many<i8>, (n) => Number(n));
+sum("i16", many() as Many<i16>, (n) => Number(n));
+sum("i32", many() as Many<i32>, (n) => Number(n));
+sum("i64", many() as Many<i64>, (n) => Number(n));
+sum("u8", many() as Many<u8>, (n) => Number(n));
+sum("u16", many() as Many<u16>, (n) => Number(n));
+sum("u32", many() as Many<u32>, (n) => Number(n));
+sum("u64", many() as Many<u64>, (n) => Number(n));
+sum("usize", many() as Many<usize>, (n) => Number(n));
+
+// A member that is a number itself, and objects within objects.
+interface Outer {
+  at: { x: f32; y: i32 };
+  rows: { n: u8 }[];
+  size?: u16;
+  last: i32 | null;
+}
+
+const o: any = { at: { x: 1.5, y: 2 }, rows: [{ n: 1 }], size: 3, last: null };
+const outer = o as Outer;
+outer.at.x = 2.5;
+outer.at.y += 1;
+outer.rows[0]!.n = 7;
+outer.size = 4;
+outer.last = 5;
+console.log(o.at.x, o.at.y, o.rows[0].n, o.size, o.last);
+
+// From a map, `unknown`, `JSON.parse`, a class's instance and an object of a type of its own.
+const map = new Map<string, any>();
+map.set("a", { places: [3.5], name: "map" });
+const inMap = map.get("a") as Held;
+inMap.name = "seen";
+console.log(inMap.places[0], map.get("a").name);
+const unknown: unknown = { places: [4.5], name: "unknown" };
+console.log((unknown as Held).places[0], (unknown as Held).name);
+const json: any = JSON.parse('{"places":[5.5],"name":"json"}');
+const fromJson = json as Held;
+fromJson.name = "changed";
+console.log(fromJson.places[0], json.name);
+
+class Made {
+  places = [6.5];
+  name = "made";
+}
+
+const made: any = new Made();
+const fromClass = made as Held;
+fromClass.name = "changed";
+console.log(fromClass.places[0], made.name);
+
+// A union's members, and records.
+type Shape = { kind: "dots"; places: f32[] } | { kind: "count"; n: i32 };
+const shapes: any[] = [
+  { kind: "dots", places: [1.5] },
+  { kind: "count", n: 4 },
+];
+for (const s of shapes) {
+  const shape = s as Shape;
+  console.log(shape.kind === "dots" ? shape.places[0] : shape.n);
+}
+const lists: any = { a: [1.5], b: [2.5, 3.5] };
+const record = lists as Record<string, f32[]>;
+record["a"]!.push(8);
+console.log(record["b"]!.length, lists.a[1]);
+const within: any = { by: { a: [1.5] } };
+console.log((within as { by: Record<string, i32[]> }).by["a"]!.length);

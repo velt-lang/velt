@@ -1,0 +1,121 @@
+// An object made as an `any` and converted to a type is one object under two names, as in JavaScript:
+// also where the type's fields may be absent, and where it is reached through an array, a tuple, a
+// record, a field, a function's result or a type parameter (#7852).
+interface Options {
+  size?: number;
+  color?: string;
+  inner?: { n: number };
+}
+type Shape = { kind: "dot"; n: number } | { kind: "text"; s: string };
+const text = (x: any): string => JSON.stringify(x);
+function cast<T>(x: any): T {
+  return x as T;
+}
+function given(o: Options): Options {
+  return o;
+}
+class Holder {
+  held: Options;
+  constructor(x: any) {
+    this.held = x as Options;
+  }
+}
+
+function options(how: string, s: any, o: Options) {
+  s.size = 2;
+  o.color = "red";
+  s.inner = { n: 3 };
+  console.log(how, text(s), text(o), s.color, o.size, o.inner!.n);
+  o.inner = { n: 4 };
+  delete s.size;
+  console.log(how, text(s), text(o), s.inner.n, o.size);
+}
+const made = (): any => ({ size: 1, color: "none", inner: { n: 0 } });
+for (const how of ["cast", "given", "field", "array", "tuple", "record", "result", "type", "class"]) {
+  const s = made();
+  const list: any = [s, s];
+  const field: any = { s };
+  const call: any = (): any => s;
+  switch (how) {
+    case "cast":
+      options(how, s, s as Options);
+      break;
+    case "given":
+      options(how, s, given(s));
+      break;
+    case "field":
+      options(how, s, (field as { s: Options }).s);
+      break;
+    case "array":
+      options(how, s, (list as Options[])[1]);
+      break;
+    case "tuple":
+      options(how, s, (list as [Options, Options])[0]);
+      break;
+    case "record":
+      options(how, s, (field as Record<string, Options>)["s"]!);
+      break;
+    case "result":
+      options(how, s, (call as () => Options)());
+      break;
+    case "type":
+      options(how, s, cast<Options>(s));
+      break;
+    default:
+      options(how, s, new Holder(s).held);
+  }
+}
+
+function shape(how: string, s: any, v: Shape) {
+  s.n = 2;
+  console.log(how, text(s), text(v));
+  if (v.kind === "dot") {
+    v.n = 3;
+  }
+  console.log(how, text(s), text(v));
+}
+for (const how of ["cast", "array", "record", "type"]) {
+  const s: any = { kind: "dot", n: 1 };
+  const list: any = [s];
+  const field: any = { s };
+  if (how === "cast") {
+    shape(how, s, s as Shape);
+  } else if (how === "array") {
+    shape(how, s, (list as Shape[])[0]);
+  } else if (how === "record") {
+    shape(how, s, (field as Record<string, Shape>)["s"]!);
+  } else {
+    shape(how, s, cast<Shape>(s));
+  }
+}
+
+// A write of a value that the literal's own property wouldn't hold: the property holds anything then.
+type Wide = { u: number | string; o: { n: number } | string };
+function wide(how: string, s: any, v: Wide) {
+  v.u = "x";
+  console.log(how, text(s), text(v));
+  s.o.n = 2;
+  console.log(how, text(s), typeof v.o === "string" ? v.o : v.o.n);
+  v.o = "y";
+  s.u = 3;
+  console.log(how, text(s), text(v));
+}
+for (const how of ["cast", "array", "tuple", "record", "type", "unknown"]) {
+  const s: any = { u: 1, o: { n: 1 } };
+  const list: any = [s, s];
+  const field: any = { s };
+  if (how === "cast") {
+    wide(how, s, s as Wide);
+  } else if (how === "array") {
+    wide(how, s, (list as Wide[])[1]);
+  } else if (how === "tuple") {
+    wide(how, s, (list as [Wide, Wide])[0]);
+  } else if (how === "record") {
+    wide(how, s, (field as Record<string, Wide>)["s"]!);
+  } else if (how === "type") {
+    wide(how, s, cast<Wide>(s));
+  } else {
+    const held: unknown = [{ u: 1, o: { n: 1 } }];
+    wide(how, (held as any)[0], (held as Wide[])[0]);
+  }
+}

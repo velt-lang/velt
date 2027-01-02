@@ -1,0 +1,13 @@
+// check: no leaks
+// The same in a program that compares the two and writes nothing through the cast.
+type T = { id: { a?: string }; n: number };
+
+const raw: any = JSON.parse('{"id":{"a":"x"},"n":1}');
+const c = raw as T;
+
+function use(x: T): boolean {
+  return x === raw;
+}
+
+raw.id = {};
+console.log(use(c));

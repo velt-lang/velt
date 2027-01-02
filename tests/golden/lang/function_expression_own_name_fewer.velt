@@ -1,0 +1,16 @@
+// A function expression that uses its own name and takes more than it is given (expected output from
+// `node`): what is left out has a default.
+const total: (n: number) => number = function h(n: number, acc: number = 0): number {
+  return n === 0 ? acc : h(n - 1, acc + n);
+};
+console.log(total(4));
+
+function run(f: (n: number) => string): string {
+  return f(3);
+}
+
+console.log(
+  run(function dots(n: number, s: string = ""): string {
+    return n === 0 ? s : dots(n - 1, s + ".");
+  }),
+);

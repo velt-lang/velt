@@ -91,8 +91,8 @@ fn program_in(e: Edit, std_sched: bool) -> Program {
         fb.term(next, Terminator::Return(int(value.into(), I64)));
         fb.finish()
     };
-    let other = pb.add(user("other", 0));
-    let read = pb.add(user("read", e.read));
+    let other = pb.add(user(velt_vir::MODULE_ACCESS[0], 0));
+    let read = pb.add(user(velt_vir::MODULE_ACCESS[2], e.read));
     let mut fb = FuncBuilder::internal("run", &[], I64);
     let (r, ignored) = (fb.local(I64), fb.local(I64));
     let b = fb.block();
@@ -259,4 +259,145 @@ fn the_new_descriptors_functions_are_switched_before_the_code_reaching_the_block
         [1, 4, 3, 0, 2]
     );
     assert_eq!(crate::dev::store_order(&trampolines, &[]), [1, 4, 0, 2, 3]);
+}
+
+/// A running version whose bodies are put away (`vir::Packed`) swaps and moves its block as a whole
+/// one does, whether what a session keeps of it was made before a reload or not, and with the changed
+/// functions' put away too: those of a version that was built and not taken in are, by the next save.
+#[test]
+fn a_version_put_away_swaps_as_a_whole_one() {
+    let edits = [
+        Edit { read: 2, ..V1 },
+        Edit { run: 3, ..V1 },
+        Edit { init: 6, ..V1 },
+        Edit {
+            read: 4,
+            init: 7,
+            run: 1,
+        },
+    ];
+    let ways = [(false, false), (false, true), (true, false), (true, true)];
+    let ways = ways.map(|(hooked, keeps)| [false, true].map(|all| (hooked, keeps, all)));
+    for (hooked, keeps, all) in ways.into_iter().flatten() {
+        let first = program_in(V1, hooked);
+        let mut away = first.clone();
+        away.funcs.iter_mut().for_each(Function::pack);
+        assert!(away.funcs.iter().any(|f| f.is_packed()));
+        assert_eq!(crate::dev::Whole::of(&away), crate::dev::Whole::of(&first));
+        for edit in edits {
+            let next = program_in(edit, hooked);
+            let text = |f: &Function| format!("{f:?}");
+            let changed: Vec<usize> = (0..next.funcs.len())
+                .filter(|&i| text(&next.funcs[i]) != text(&first.funcs[i]))
+                .collect();
+            let mut spliced = away.clone();
+            for &i in &changed {
+                spliced.funcs[i] = next.funcs[i].clone();
+                if all {
+                    spliced.funcs[i].pack();
+                }
+            }
+            let (mut whole, mut small) = (session(), session());
+            let mains = [&mut whole, &mut small].map(|s| s.load(&first).expect("load").main());
+            let before = mains.map(|m| run(m).1);
+            if keeps {
+                small.keep_running(&away);
+            }
+            let outcome = small.reload_changed(
+                &spliced,
+                &velt_vir::Changed::functions_of(&spliced, changed.clone()),
+                &mut vec![],
+            );
+            assert_eq!(outcome, whole.reload(&next), "{hooked} {keeps} {changed:?}");
+            let after = mains.map(run);
+            assert_eq!(after[0].0, after[1].0);
+            let stays = |i: usize| before[i] == after[i].1;
+            assert_eq!(
+                stays(0),
+                stays(1),
+                "{hooked} {keeps} {changed:?}: the block"
+            );
+        }
+    }
+}
+
+/// A hook of std's library that reaches the block, by a name that is in no list.
+const ENTRY: &str = "velt_hook_a_name_nobody_listed";
+
+extern "C" fn module_entry(desc: u64, slot: u64) -> u64 {
+    module_state(desc as *const u8, slot) as u64
+}
+
+/// [`program_in`] with std's hooks in a library: the functions that reach the block are the compiler's own,
+/// and call an entry there.
+fn program_with_library(e: Edit) -> Program {
+    let mut p = program_in(e, true);
+    let entry = ExternId(p.externs.len() as u32);
+    let mut new = p.externs[0].clone();
+    (new.symbol, new.params, new.ret) = (ENTRY.into(), vec![U64, U64], U64);
+    p.externs.push(new);
+    for f in velt_vir::MODULE_ACCESS {
+        for f in p.funcs.iter_mut().filter(|x| x.symbol == f) {
+            for b in &mut f.blocks {
+                if let Terminator::Call { callee, .. } = &mut b.term {
+                    *callee = Callee::Extern(entry);
+                }
+            }
+        }
+    }
+    p
+}
+
+/// A descriptor given to any entry of the library is the program's: not seen, the program would count as one
+/// without module state, and a save that changes an initializer would leave its value as it is.
+#[test]
+fn a_swap_sees_the_block_reached_through_any_entry_of_the_hook_library() {
+    let mut symbols = stub_symbols().to_vec();
+    symbols.push(("velt_module_state", module_state as *const u8));
+    symbols.push((ENTRY, module_entry as *const u8));
+    let mut session = DevSession::new(&symbols);
+    let main = session
+        .load(&program_with_library(V1))
+        .expect("load")
+        .main();
+    let first = run(main).1[0];
+    let edit = Edit { read: 2, ..V1 };
+    let outcome = session.reload(&program_with_library(edit));
+    assert_eq!(outcome, Ok(Reload::Swapped { functions: 1 }));
+    assert_eq!(run(main), (2, vec![first, first]));
+    let edit = Edit { init: 6, ..edit };
+    let outcome = session.reload(&program_with_library(edit));
+    assert_eq!(outcome, Ok(Reload::Swapped { functions: 3 }));
+    let (_, descs) = run(main);
+    assert_ne!(descs[0], first);
+    assert_eq!(descs, [descs[0], descs[0]]);
+}
+
+/// Workers with copies of the block: what runs again would change the program's own only. So nothing does, and the
+/// program restarts; any other edit is swapped in.
+#[test]
+fn an_initializer_runs_again_by_a_restart_where_workers_have_copies() {
+    let program = |e: Edit| {
+        let mut p = program_in(e, true);
+        let mut copy = (p.funcs.iter().find(|f| f.symbol == "module_drop"))
+            .expect("drop")
+            .clone();
+        copy.symbol = velt_vir::MODULE_COPY.into();
+        p.funcs.push(copy);
+        p
+    };
+    let mut session = session();
+    let main = session.load(&program(V1)).expect("load").main();
+    let first = run(main).1[0];
+    let edit = Edit { read: 2, ..V1 };
+    assert_eq!(
+        session.reload(&program(edit)),
+        Ok(Reload::Swapped { functions: 1 })
+    );
+    assert_eq!(run(main), (2, vec![first, first]));
+    let outcome = session.reload(&program(Edit { init: 6, ..edit }));
+    assert!(
+        matches!(&outcome, Ok(Reload::Restart(why)) if why.contains("workers")),
+        "{outcome:?}"
+    );
 }

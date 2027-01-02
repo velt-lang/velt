@@ -9,7 +9,7 @@ export const pkg: Package = {
   entry: "_server.velt",
   dependencies: {
     sigx: { path: "../../../../../examples/apps/sigx-ssr/sigx-velt/velt" },
-    "http-server": { path: "../../../../../packages/http-server" },
+    "velt/net/http/server": { path: "../../../../../packages/http-server" },
   },
   paths: { "@sigx/runtime-core": "shim/_sigx", "@sigx/server-renderer/server": "shim/_sigx" },
   jsx: { importSource: "sigx" },

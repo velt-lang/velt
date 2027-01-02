@@ -22,15 +22,22 @@ pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
+pub(crate) mod declared;
 pub(crate) mod disk;
+pub(crate) mod fit;
 pub(crate) mod glue;
 pub(crate) mod imports;
+pub(crate) mod made;
 pub(crate) mod modes;
+mod order;
+pub(crate) mod over;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
 pub(crate) mod std_facts;
 
 pub(crate) use at::stage2;
+pub(crate) use order::Order;
+pub(crate) use over::over;
 
 use crate::ctx::Ctx;
 
@@ -54,7 +61,7 @@ pub struct Summaries {
     pub(crate) json_needs: crate::json::JsonNeeds,
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
-    pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
+    pub(crate) state_facts: crate::module_state::StateFacts,
     /// What the `with` checks find of the unit's functions alone (`ownership::locked::of_unit`).
     pub(crate) locked: codec::lazy_value::LazyValue<crate::ownership::LockedOfUnit>,
     /// Which of the unit's functions call what (`ownership::std_callers`).
@@ -87,9 +94,16 @@ pub struct Summaries {
     /// make it throw more (`throws::std_callers`), and the function is then checked again
     /// ([`glue`]).
     pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
+    /// Those of them that give a type less than what a call through `any` may throw, sorted
+    /// (`throws::std_callers::catching_any_calls`).
+    pub(crate) catch_any_calls: Vec<crate::hir::DefId>,
     /// What the body of each of the unit's functions asked of the whole program when it was checked
     /// (`asked`): one whose answer is another for the program is checked again ([`glue`]).
     pub(crate) asked: rustc_hash::FxHashMap<crate::hir::DefId, Vec<asked::Question>>,
+    /// Those of the unit's `Ctx::glue_bodies` with a dispatch over the program's classes: one is checked
+    /// again when the program has more modules of std ([`glue`]). The others only call through
+    /// `any`, which no module changes.
+    pub(crate) dispatches: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// How many implementations the unit has (`Ctx::impls`): the program's come after them.
     pub(crate) impls: u32,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
@@ -149,6 +163,9 @@ pub struct Summaries {
     /// `valueOf()`, in definition order: the app's bodies ask for them with the program's own
     /// (`Ctx::classes_declaring`).
     pub(crate) primitive_classes: Vec<crate::hir::DefId>,
+    /// The methods the constructor of a class of the unit calls on `this`, by class, where it calls one a
+    /// subclass can override (`crate::ctor_reads::std_bases`): a unit from disk has no constructor's source.
+    pub(crate) ctor_calls: rustc_hash::FxHashMap<crate::hir::DefId, Vec<String>>,
     pub(crate) value_of_classes: Vec<crate::hir::DefId>,
     /// The unit's definitions that convert an `any` to the options an error's `cause` is given in
     /// (`names_cause`): none today, which a test checks. One of them counts for every program,
@@ -164,6 +181,9 @@ pub struct Summaries {
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
     /// them the program initializes, and when, is its own check's (`module_state::order`).
     pub(crate) slots: Vec<crate::hir::DefId>,
+    /// Per module of the unit that lowering looks into by name, by index: the functions it may look
+    /// up there (`lazy_std::named_by_module`).
+    pub(crate) named: Vec<(u32, Vec<crate::hir::DefId>)>,
     /// The unit's generated functions (`Ctx::generated_fns`, which then needs not read every one
     /// of its definitions).
     pub(crate) generated_fns: Vec<crate::hir::DefId>,
@@ -171,9 +191,14 @@ pub struct Summaries {
     /// callers, and those of fields' defaults, by class (`generated::demand::kept_calls`).
     pub(crate) leading_calls: Vec<crate::generated::demand::kept_calls::Call>,
     pub(crate) leading_field_calls: Vec<(crate::hir::DefId, crate::hir::DefId)>,
+    /// Which of the unit's definitions may add to the demand of generated functions
+    /// (`generated::demand::of_unit`).
+    pub(crate) demand: crate::generated::demand::of_unit::Kept,
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
+    /// What its packages declare without code ([`declared`]).
+    pub(crate) declared: Vec<crate::hir::DefId>,
     /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
     /// every definition).
     pub(crate) closures: Vec<crate::hir::DefId>,
@@ -292,10 +317,10 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws, catch_any_calls,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
-        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
-        generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
+        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots, named,
+        generated_fns, leading_calls, leading_field_calls, demand, host_fns, declared, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -355,7 +380,10 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // of `VELT_UNITS=2` does after `finish_std` (#3887).
         codec::unit::clear_memos(cx);
     }
-    own_names(cx);
+    // A unit keeps them for each program.
+    if !cx.makes_unit() {
+        own_names(cx);
+    }
     // The app's bodies see std's modes as declared, as in a whole-program check (`modes`).
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
@@ -389,6 +417,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::field_inference::converted_partials(cx);
     });
     cx.unit_sums.declared_now = false;
+    if cx.makes_unit() {
+        modes::declared_over(cx);
+    }
     if cx.units_stage == Stage::Both {
         cx.thaw_defs();
     }
@@ -447,8 +478,12 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
-    // The hooks std's own bodies asked for: a program has those of the std code it reaches.
-    cx.lazy.forget_asked();
+    // The hooks std's own bodies asked for: a program has those of the std code it reaches. A
+    // package's code runs in the program, with what it asked for.
+    if cx.modules.iter().all(|m| m.is_std) {
+        cx.lazy.forget_asked();
+        cx.whole = Default::default();
+    }
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
@@ -459,11 +494,14 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.primitive_classes = cx.classes_declaring(asked::Question::ToPrimitive);
+    cx.unit_sums.ctor_calls = crate::ctor_reads::ctor_calls(cx);
     cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
+    cx.unit_sums.catch_any_calls = crate::throws::std_callers::catching_any_calls(cx);
     cx.unit_sums.impls = cx.impls.len() as u32;
     cx.unit_sums.slots = slots(cx);
+    cx.unit_sums.named = crate::body::lazy_std::named_by_module(cx);
     // Its declared functions and constants as `finalize::build_defs` makes them, which depends
     // on their records alone: built here, the app's stage reads none of the records.
     for i in 0..cx.info.len() {
@@ -488,6 +526,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
+    cx.unit_sums.declared = declared::of_unit(cx);
     cx.unit_sums.closures = (0..cx.info.len())
         .filter(|&i| {
             matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)
@@ -501,6 +540,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
     cx.unit_sums.union_uses = crate::union_views::uses(cx);
     crate::generated::demand::kept_calls::keep(cx);
+    crate::generated::demand::of_unit::keep(cx);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     (cx.made, cx.checked) = Default::default();
@@ -583,6 +623,13 @@ pub(crate) fn refuse_stubs(why: &str) {
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// A check by units begins: a refusal nobody asked for is of one that was told to stop
+/// (`velt_common::give_up`). A read of a left-out body stays noted: it may have come between the unit's
+/// load and here, and what is made of it must not be used ([`left_out_read`]).
+pub(crate) fn forget_refusal() {
+    STUBS_REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules
 /// (`CheckOptions::std_stubs`), for want of std's unit or its facts on disk, or for what the
 /// program does, or for a function's body its unit left out, which the check read ([`left_out_read`])?
@@ -603,6 +650,43 @@ pub fn left_out_read() -> bool {
     read.is_some()
 }
 
+/// Did the last check by units end with an error that isn't one of the program's own bodies'
+/// ([`note_late_errors`])?
+static LATE_ERRORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A check by units gave `out` and `diags`. An error found after the bodies' check rests on what the
+/// unit and the program make together, so the driver has it confirmed by a whole-program check
+/// ([`take_late_errors`]); one of the program's bodies ([`crate::Checked::Refused`]) stands.
+pub(crate) fn note_late_errors(out: Option<&crate::Checked>, diags: &[velt_common::Diagnostic]) {
+    use crate::Checked;
+    let checks_again = matches!(out, Some(Checked::Demand(_) | Checked::Again));
+    let of_bodies = matches!(out, Some(Checked::Refused));
+    let late = !checks_again && !of_bodies && diags.iter().any(|d| d.is_error());
+    LATE_ERRORS.store(late, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Did the last check by units end with an error found after the program's bodies were checked?
+/// Clears the answer.
+pub fn take_late_errors() -> bool {
+    LATE_ERRORS.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A fault to plant in a debug compiler, which then goes on as a released one does
+/// (`veltc/tests/units_net.rs`): `VELT_UNITS_LATE_ERROR` gives every check by units an error no whole
+/// check has.
+pub fn late_error_planted() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("VELT_UNITS_LATE_ERROR").is_some_and(|v| v != "stop")
+}
+
+/// [`late_error_planted`]'s error; with `stop`, a debug compiler stops at it, as at a true one.
+pub(crate) fn plant_late_error(cx: &mut Ctx) {
+    let asked = || std::env::var_os("VELT_UNITS_LATE_ERROR").is_some();
+    if cfg!(debug_assertions) && cx.units_stage == Stage::App && asked() {
+        let at = velt_common::Span::DUMMY;
+        cx.error(velt_common::Diagnostic::error("a planted late error", at));
+    }
+}
+
 /// The paths of std's modules kept with std's unit on disk for the key of std's sources
 /// `std_key` (`CheckOptions::std_key`, with `VELT_UNITS_DISK`): the modules a check with stubs
 /// (`CheckOptions::std_stubs`) has of std, loaded or as stubs. `None` when none are kept, and
@@ -620,95 +704,6 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
 /// can be a whole-program check from the start.
 pub fn units_kept_any(shipped: Option<&std::path::Path>) -> bool {
     std_facts::any_kept(shipped)
-}
-
-/// The modules of a check by units in the order its contexts hold them (`VELT_UNITS=2`): std's
-/// first, which std's unit is checked over alone, then the app's, added to a copy of std's frozen
-/// unit. A module of generated code is the app's (`generating::install` adds none to std's
-/// unit), also one generated for a std module's declarations (`<generated>/std/…`, which the
-/// driver hands in when an earlier build made it): which ones a check gets, and what is in them,
-/// depends on the program and on what was built before. A unit over std's own modules alone
-/// depends on neither, so a later step can keep it for another program.
-pub(crate) struct Order {
-    std: Vec<usize>,
-    app: Vec<usize>,
-    root: usize,
-}
-
-impl Order {
-    /// The order of `modules` (a load's, the root at `root`). std's modules are put in the order
-    /// of their paths, not the load's: the load meets them in the order the program's imports
-    /// (and what std's own code pulls in for them, `JSON.parse<T>`'s modules) lead to, and std's
-    /// unit numbers its definitions and types in its modules' order, so std's unit on disk
-    /// (`disk`) would depend on the program that saved it (#3907).
-    pub(crate) fn of(modules: &[crate::SourceModule], root: usize) -> Order {
-        let first = at::first_unit(modules);
-        let (mut std, app): (Vec<usize>, Vec<usize>) = (0..modules.len()).partition(|&m| first[m]);
-        std.sort_by(|&a, &b| {
-            let key = |m: usize| (!modules[m].is_std, &modules[m].path);
-            key(a).cmp(&key(b))
-        });
-        Order { std, app, root }
-    }
-
-    /// std's modules, which std's unit is checked over.
-    pub(crate) fn std_modules<'m>(
-        &self,
-        modules: &'m [crate::SourceModule],
-    ) -> Vec<&'m crate::SourceModule> {
-        self.std.iter().map(|&m| &modules[m]).collect()
-    }
-
-    /// Add the app's modules to `cx`, a copy of std's unit; the load's root becomes its root.
-    pub(crate) fn add_app<'m>(&self, cx: &mut Ctx<'m>, modules: &'m [crate::SourceModule]) {
-        let base = cx.modules.len();
-        cx.app_modules = base;
-        for &m in &self.app {
-            let module = &modules[m];
-            cx.modules.push(module);
-            cx.scopes.push(crate::ctx::ModuleScope {
-                is_std: module.is_std,
-                is_library: module.is_std || module.is_dependency(),
-                ..Default::default()
-            });
-            cx.lazy.add_module();
-        }
-        // Resolved over this load's modules; a std module's specifiers this load did not resolve
-        // (a stub has no imports of its own, `units::disk`) keep the targets std's unit had.
-        let std_targets = std::mem::take(&mut cx.import_targets);
-        cx.import_targets = crate::collect::exports::import_targets(&cx.modules);
-        for (m, t) in std_targets.into_iter().enumerate().take(base) {
-            for (spec, target) in t {
-                cx.import_targets[m].entry(spec).or_insert(target);
-            }
-        }
-        if let Some(k) = self.app.iter().position(|&m| m == self.root) {
-            cx.root = base + k;
-        }
-    }
-
-    /// With std's modules in the order std's unit has them: `at[k]` is where (among this
-    /// order's std modules) the unit's module `k` is (`disk::load`).
-    pub(crate) fn reorder_std(self, at: &[usize]) -> Order {
-        let std = at.iter().map(|&k| self.std[k]).collect();
-        Order { std, ..self }
-    }
-
-    /// Where the load's module `m` is in std's unit (`None`: an app module).
-    pub(crate) fn in_std(&self, m: usize) -> Option<usize> {
-        self.std.iter().position(|&s| s == m)
-    }
-
-    /// Where the load's module `m` is once the app's modules were added at `base`.
-    pub(crate) fn in_app(&self, m: usize, base: usize) -> Option<usize> {
-        self.in_std(m)
-            .or_else(|| self.app.iter().position(|&a| a == m).map(|k| base + k))
-    }
-
-    /// Where the app's modules start in `cx` (after std's and the generated ones).
-    pub(crate) fn app_base(&self, cx: &Ctx) -> usize {
-        cx.modules.len() - self.app.len()
-    }
 }
 
 /// Put the facts the source rewrites found per module (by the load's module indices) in `cx`'s

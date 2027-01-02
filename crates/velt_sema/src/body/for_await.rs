@@ -50,6 +50,7 @@ impl FnCx<'_, '_> {
     ) {
         self.for_await_allowed(p.span);
         let it = self.for_of_source(iter);
+        let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
         let elem = self.cx.ty.array_elem(it.ty);
         if elem.is_none() && self.method_exists(it.ty, SYMBOL_ASYNC_ITERATOR) {
             return self.for_await_iterable(it, p, out);
@@ -174,9 +175,9 @@ impl FnCx<'_, '_> {
             span: at,
         };
         let kind = S::Try {
-            body: block(body),
+            body: Box::new(block(body)),
             catch: None,
-            finally: Some(block(vec![close])),
+            finally: Some(Box::new(block(vec![close]))),
         };
         Self::push(out, kind, p.span);
     }
@@ -381,7 +382,7 @@ fn constant(pattern: ast::Pattern, init: ast::Expr, at: Span) -> ast::Stmt {
 
 fn declared(kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr, at: Span) -> ast::Stmt {
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -389,7 +390,7 @@ fn declared(kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr, at: Span
             span: at,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: at,
     }
 }
@@ -420,7 +421,7 @@ fn when(cond: hir::Expr, then: Vec<hir::Stmt>, at: Span) -> hir::Stmt {
         span: at,
     };
     let kind = S::If {
-        cond,
+        cond: Box::new(cond),
         then,
         els: None,
     };

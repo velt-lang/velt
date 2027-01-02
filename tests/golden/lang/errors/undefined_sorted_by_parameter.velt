@@ -1,0 +1,19 @@
+// Generic code that sorts with a comparator it was given would show it `undefined` (#930), and
+// nothing else in the program is wrong.
+function sortedBy<T>(xs: T[], cmp: (a: T, b: T) => number): T[] {
+  const out = xs.slice();
+  out.sort(cmp);
+  return out;
+}
+
+class Sorter<T> {
+  constructor(private xs: T[]) {}
+
+  by(cmp: (a: T, b: T) => number): T[] {
+    return this.xs.toSorted(cmp);
+  }
+}
+
+const xs = sortedBy<number | undefined>([3, undefined, 1], (a, b) => (a ?? 0) - (b ?? 0));
+const ys = new Sorter<number | undefined>(xs).by((a, b) => (a ?? 0) - (b ?? 0));
+console.log(ys);

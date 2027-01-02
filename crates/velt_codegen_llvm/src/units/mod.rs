@@ -10,7 +10,8 @@
 //! from the build cache. The changed functions are those whose code changed after inlining: in a
 //! program past the inliner's knee (`velt_opt::inline`), as nearly every split one is, library
 //! functions too, so an edit of examples/http_hello's entry file recompiles between a quarter and
-//! most of its units. The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
+//! most of its units. A small program with tasks has the executor in units of their own, and all
+//! else in one (`plan_executor`). The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
 //! `plan` with `VELT_CODEGEN_UNITS`) cuts units of similar size:
 //! - placement (`place`) keeps call chains together: mutually recursive functions and small
 //!   callees go to the unit of their first caller, larger callees next to it, and units are
@@ -40,7 +41,8 @@
 //!
 //! The rest of cross-unit optimization is lost (inlining of larger callees and interprocedural
 //! analyses of the functions made external). With placement keeping hot call chains together,
-//! split programs run as fast as unsplit ones, but small programs are one unit (`unit_count`).
+//! large programs run as fast as unsplit ones; small programs are one unit but for the executor
+//! (`unit_count`).
 //!
 //! Modules: `graph` (references, the reference graph and its components), `place` (which unit
 //! defines each function).
@@ -60,6 +62,12 @@ const IMPORT_WEIGHT: usize = 40;
 /// (a generated `main`) made its unit slower than the whole program in one unit (long_main_4000:
 /// 218 s against 138 s; without imports 106 s), and buys little at run time.
 const IMPORT_CALLER_WEIGHT: usize = 5_000;
+/// One copy per unit can serve many calls in the same function. A short arithmetic
+/// helper can pass the usual limit just from argument checks that LLVM folds away.
+/// Keep this to numeric leaves: extending it to the code that copies objects grew
+/// the sigx page by 1.1% (manyPush alone was inlined at over 500 more sites).
+const REPEATED_IMPORT_WEIGHT: usize = 64;
+const REPEATED_SITES: usize = 4;
 /// Callees of at most this weight are imported whatever the caller's weight: glue such as
 /// `_Ganynumber_f64` (one load) and `_Gdyndrop_f64` (a decrement and a free), which a large
 /// `main` calls around every `any` value it boxes. Left as calls once the program is split by
@@ -111,18 +119,21 @@ pub(crate) struct Plan {
     pub shared: Shared,
 }
 
-/// Statements (VIR, after `velt_opt`) per unit when the count is chosen from the program's size.
-const MIN_UNIT_WEIGHT: usize = 16_000;
-/// A program below this many statements is one unit. Small programs build fast in one unit and
-/// lose the most to a split: cross-unit calls in their hot loops, and the entry file's code alone
-/// in a unit ([`plan_apart`]), where its callees are other modules' symbols (the awaits of
-/// bench/async/await_chain.velt cost one more instruction each on x86-64, 3.6 %). Since the
-/// executor is std code, every program with a task carries about 31 000 statements of it (more
-/// on Windows), so the bound leaves room for std to grow without moving a small program across
-/// it. (It was 32 000, then 64 000; bench/async rows crossed each as std grew: five at 32 000,
-/// #3097, and race_select on Windows at 64 000 with the parked-task work of #3126.) A split saves
-/// no build time worth having below it.
-const ONE_UNIT_BELOW: usize = 5 * MIN_UNIT_WEIGHT;
+/// A program below this many statements (VIR, after `velt_opt`) is one unit, but for the executor's
+/// ([`EXECUTOR_APART`]). Small programs lose the most to a split: LLVM
+/// inlines otherwise wherever a cut goes through a hot chain, with the bodies at hand or not. In four
+/// contiguous units bench/object_assign_order took 20 % more time, and bench/stdport/url_parse_wide
+/// and brotli_decode 13 % and 8 % more instructions.
+const ONE_UNIT_BELOW: usize = 80_000;
+/// A program below [`ONE_UNIT_BELOW`] with at least this many statements of the executor gets units
+/// for that and one for all else ([`plan_executor`]). Every program with a task carries about 35 000
+/// (more on Windows), half of what a small one has: together they took one clang 5 s. The program's
+/// chains stay whole, and what it calls of the executor's small functions is copied in, so
+/// bench/async runs as in one unit.
+const EXECUTOR_APART: usize = 16_000;
+/// How many units [`plan_executor`] makes of the executor, by its call chains: about as much for one
+/// clang as the rest of a small program.
+const EXECUTOR_UNITS: usize = 2;
 /// At most this many units when the count is chosen from the size, up to `MAX_UNIT_WEIGHT`
 /// statements per unit. Programs split into 4 run as fast as in one unit (within ±3 %,
 /// bench/RESULTS.md); in 8, binary-trees and fib ran 5 % slower (the same machine code, placed
@@ -137,25 +148,70 @@ const MAX_UNIT_WEIGHT: usize = 200_000;
 const MAX_LARGE_UNITS: usize = 16;
 
 /// Number of units for `program`: `requested` (at least 1, at most one per function), else one
-/// below `ONE_UNIT_BELOW` statements, from there one per `MIN_UNIT_WEIGHT`, at most `MAX_UNITS`
-/// (which a program at the bound has: there is no count in between); a program too
+/// below `ONE_UNIT_BELOW` statements, with the executor's beside it ([`executor_apart`]), from there `MAX_UNITS`; a program too
 /// large for `MAX_UNITS` units of `MAX_UNIT_WEIGHT` gets units of that weight, at most
 /// `MAX_LARGE_UNITS`. The count depends on the program only, never on the machine, so the objects
 /// are the same everywhere.
 pub(crate) fn unit_count(program: &vir::Program, requested: Option<usize>) -> usize {
-    let count = requested.unwrap_or_else(|| count_for(program.funcs.iter().map(weight).sum()));
+    let count = requested.unwrap_or_else(|| match executor_apart(program) {
+        true => 1 + EXECUTOR_UNITS,
+        false => count_for(statements(program)),
+    });
     count.min(program.funcs.len()).max(1)
 }
 
-/// [`unit_count`] of a program of `total` statements.
+/// Is `program` large enough for units by content ([`plan_groups`]) when no count is requested?
+pub(crate) fn by_content(program: &vir::Program) -> bool {
+    statements(program) >= ONE_UNIT_BELOW
+}
+
+/// Is `program` split by [`plan_executor`] when no count is requested?
+pub(crate) fn executor_apart(program: &vir::Program) -> bool {
+    let executor = program.funcs.iter().filter(|f| is_executor(&f.symbol));
+    !by_content(program) && executor.map(weight).sum::<usize>() >= EXECUTOR_APART
+}
+
+/// The weight of the whole program.
+fn statements(program: &vir::Program) -> usize {
+    program.funcs.iter().map(weight).sum()
+}
+
+/// [`unit_count`] of a program of `total` statements, the executor aside.
 pub(crate) fn count_for(total: usize) -> usize {
     if total < ONE_UNIT_BELOW {
         1
     } else if total <= MAX_UNITS * MAX_UNIT_WEIGHT {
-        (total / MIN_UNIT_WEIGHT).min(MAX_UNITS)
+        MAX_UNITS
     } else {
         total.div_ceil(MAX_UNIT_WEIGHT).min(MAX_LARGE_UNITS)
     }
+}
+
+/// Is `symbol` a function of the executor in Velt (std/lang/hooks/sched*.velt)?
+fn is_executor(symbol: &str) -> bool {
+    (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+        .map(|module| module.trim_start_matches(|c: char| c.is_ascii_digit()))
+        .is_some_and(|module| module.starts_with("sched__"))
+}
+
+/// All of `program` but the executor in one unit, and the executor in [`EXECUTOR_UNITS`]. The first
+/// gets the bodies it calls of the executor's functions up to [`SPLIT_IMPORT_WEIGHT`], as LLVM
+/// inlined them in one unit (bench/async/root_yields is 3 % slower without them).
+pub(crate) fn plan_executor(program: &vir::Program) -> Plan {
+    let refs = References::of(program);
+    let rest: Vec<bool> = program
+        .funcs
+        .iter()
+        .map(|f| !is_executor(&f.symbol))
+        .collect();
+    // `owners_apart` numbers the executor's first.
+    let placed = owners_apart(program, &refs, &rest, EXECUTOR_UNITS);
+    let last = placed.iter().max().copied().unwrap_or(0);
+    let owner: Vec<usize> = (placed.iter())
+        .map(|&u| if u == last { 0 } else { u + 1 })
+        .collect();
+    let copied: Vec<Option<usize>> = (owner.iter()).map(|&u| (u > 0).then_some(0)).collect();
+    assemble(program, &refs, &owner, &copied)
 }
 
 /// Split `program` into (at most) `count` units of similar weight (see `place`).
@@ -374,8 +430,8 @@ fn owners_apart(
         calls: r
             .calls
             .iter()
-            .filter(|&&f| !own[f])
-            .map(|&f| index[f])
+            .filter(|&(&f, _)| !own[f])
+            .map(|(&f, &sites)| (index[f], sites))
             .collect(),
         addresses: (r.addresses.iter())
             .filter(|&&f| !own[f])
@@ -473,9 +529,15 @@ fn assemble(
         };
         for &f in &unit.defines {
             let small_caller = weights[f] <= IMPORT_CALLER_WEIGHT;
-            for &callee in &refs[f].calls {
+            for (&callee, &sites) in &refs[f].calls {
                 let limit = if split.get(callee).copied().flatten() == Some(u) {
                     SPLIT_IMPORT_WEIGHT
+                } else if small_caller
+                    && sites >= REPEATED_SITES
+                    && (IMPORT_WEIGHT + 1..=REPEATED_IMPORT_WEIGHT).contains(&weights[callee])
+                    && numeric_leaf(&program.funcs[callee])
+                {
+                    REPEATED_IMPORT_WEIGHT
                 } else {
                     IMPORT_WEIGHT
                 };
@@ -493,7 +555,7 @@ fn assemble(
         // #3097: race_select +4.4% instructions as two units).
         let mut todo: Vec<usize> = imports.iter().copied().collect();
         while let Some(f) = todo.pop() {
-            for &callee in &refs[f].calls {
+            for &callee in refs[f].calls.keys() {
                 if always_inline(program, callee) && importable(f, callee) && imports.insert(callee)
                 {
                     todo.push(callee);
@@ -627,6 +689,40 @@ fn own_exported_statics(
         }
     }
     unit.declares = declares.into_iter().collect();
+}
+
+/// A helper on numbers or vectors. A failed check can still assemble a diagnostic
+/// and stop. Accept only straight chains of calls ending in Unreachable for that.
+fn numeric_leaf(f: &vir::Function) -> bool {
+    use vir::Terminator::{Call, Unreachable};
+    let number = |t: &vir::Ty| t.is_int() || t.is_float() || *t == vir::Ty::V128;
+    if !number(&f.ret) || !f.params.iter().all(number) {
+        return false;
+    }
+    for block in &f.blocks {
+        if !matches!(block.term, Call { .. }) {
+            continue;
+        }
+        let mut term = &block.term;
+        // A cycle of calls never reaches Unreachable. This walk is bounded by the
+        // import weight even on a function full of calls.
+        for _ in 0..f.blocks.len() {
+            let Call {
+                next, unwind: None, ..
+            } = term
+            else {
+                break;
+            };
+            let Some(successor) = f.blocks.get(next.0 as usize) else {
+                return false;
+            };
+            term = &successor.term;
+        }
+        if !matches!(term, Unreachable) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether function `f` of `program` is marked `@inline` (`vir::Inline::Always`).

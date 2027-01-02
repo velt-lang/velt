@@ -67,13 +67,13 @@ impl FnCx<'_, '_> {
             false => velt_common::std_hook!(iterable_object),
         };
         let new = syn.expr(ast::ExprKind::New {
-            class: ast::TypeExpr {
+            class: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![syn.ident(class)],
                     args: vec![],
                 },
                 span: syn.at,
-            },
+            }),
             args: vec![syn.name(&syn.value)],
         });
         let obj = self.expr(&new, None, Want::Move);
@@ -248,11 +248,11 @@ impl FnCx<'_, '_> {
         let arrow = ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![],
-                ret: sig.ret.clone(),
+                type_params: vec![].into(),
+                params: vec![].into(),
+                ret: sig.ret.clone().map(Box::new),
                 throws: sig.throws.clone(),
-                body: ast::ArrowBody::Block((*d.body).clone()),
+                body: ast::ArrowBody::Block(Box::new((*d.body).clone())),
                 is_async: false,
             },
             span,
@@ -309,7 +309,7 @@ fn method_value(d: &ast::FnDecl) -> ast::Expr {
     let own = d.sig.params.iter().map(|p| ast::ArrowParam {
         name: p.name.clone(),
         pattern: p.pattern.clone(),
-        ty: Some(p.ty.clone()),
+        ty: Some(Box::new(p.ty.clone())),
         default: p.default.clone(),
         optional: p.optional,
         rest: p.rest,
@@ -325,11 +325,11 @@ fn method_value(d: &ast::FnDecl) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: this.into_iter().chain(own).collect(),
-            ret: d.sig.ret.clone(),
+            ret: d.sig.ret.clone().map(Box::new),
             throws: d.sig.throws.clone(),
-            body: ast::ArrowBody::Block((*d.body).clone()),
+            body: ast::ArrowBody::Block(Box::new((*d.body).clone())),
             is_async: d.sig.is_async,
         },
         span: d.sig.span,
@@ -349,11 +349,11 @@ fn this_in(body: &ast::Block) -> Option<Span> {
     let wrapped = ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(body.clone()),
+            body: ast::ArrowBody::Block(Box::new(body.clone())),
             is_async: false,
         },
         span: body.span,

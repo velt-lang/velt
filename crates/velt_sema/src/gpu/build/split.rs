@@ -113,7 +113,7 @@ pub(super) fn bare<'e>(cx: &Ctx, e: &'e hir::Expr) -> &'e hir::Expr {
 
 fn is_number(cx: &Ctx, e: &hir::Expr, want: i128) -> bool {
     match &bare(cx, e).kind {
-        H::Lit(hir::Lit::Int(n)) => *n as i128 == want,
+        H::Lit(hir::Lit::Int(n)) => n.get() as i128 == want,
         H::Lit(hir::Lit::Float(x)) => *x == want as f64,
         _ => false,
     }

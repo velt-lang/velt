@@ -18,7 +18,7 @@ use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The temporary a record literal is built in: no other value holds the record while its keys are
 /// written, so no view of it does (`record_call.rs` `note_view_write`).
-pub(super) const FRESH_RECORD: &str = "<record literal>";
+pub(crate) const FRESH_RECORD: &str = "<record literal>";
 
 impl FnCx<'_, '_> {
     /// Reports why an object literal cannot build a `Record<k, ...>`, if it cannot: a bad key, an
@@ -231,7 +231,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: d,
-                type_args: vec![k, v],
+                type_args: vec![k, v].into(),
                 args: vec![],
             },
             ty,
@@ -323,10 +323,10 @@ impl FnCx<'_, '_> {
                     let (key, value) = computed_entry(e).expect("ICE: a computed entry");
                     let key = RecordKey::Computed(key);
                     match pre.get_mut(i).and_then(Option::take) {
-                        Some(h) => self.record_set_checked(recv, key, h, e.span),
+                        Some(h) => self.record_put_checked(recv, key, h, e.span),
                         None => self.record_call_keyed(
                             recv,
-                            velt_common::std_key!(record_set),
+                            velt_common::std_key!(record_put),
                             key,
                             std::slice::from_ref(value),
                             e.span,
@@ -440,7 +440,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: d,
-                type_args: vec![str_, any],
+                type_args: vec![str_, any].into(),
                 args: vec![],
             },
             inner_ty,
@@ -676,8 +676,8 @@ fn identity_arrow(span: Span) -> ast::Expr {
     };
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![param],
+            type_params: vec![].into(),
+            params: vec![param].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),

@@ -39,7 +39,7 @@ pub(crate) fn make_isa(
             .parse()
             .map_err(|e| format!("codegen: invalid target triple `{target}`: {e}"))?
     };
-    let triple = with_macos_platform(triple);
+    let triple = with_apple_platform(triple);
     check_supported(&triple)?;
     let mut isa_builder =
         isa::lookup(triple).map_err(|e| format!("codegen: unsupported target `{target}`: {e}"))?;
@@ -49,10 +49,7 @@ pub(crate) fn make_isa(
     }
     cpu::configure(&mut isa_builder, cpu)?;
     let arm64 = matches!(isa_builder.triple().architecture, Architecture::Aarch64(_));
-    let apple = matches!(
-        isa_builder.triple().operating_system,
-        OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_)
-    );
+    let apple = is_apple(isa_builder.triple().operating_system);
     if arm64 && (jit || apple) {
         // A native CPU's flags sign return addresses (pointer authentication). Apple's arm64 ABI
         // (not arm64e) has no signed return addresses: clang emits none, and macOS 26's unwinder
@@ -117,17 +114,47 @@ pub(crate) fn baseline_of(isa: &dyn TargetIsa) -> CodegenResult<OwnedTargetIsa> 
     make_isa(&isa.triple().to_string(), Some("baseline"), optimize, false)
 }
 
+/// All that `isa` and its start-up code's ISA ([`baseline_of`]) are set to: of a `native` CPU what
+/// Cranelift found on this machine, which its name doesn't say.
+pub(crate) fn settings_of(isa: &dyn TargetIsa) -> CodegenResult<String> {
+    let base = baseline_of(isa)?;
+    let mut said = String::new();
+    for isa in [isa, &*base] {
+        said += &format!("{}\n{}", isa.triple(), isa.flags());
+        for flag in isa.isa_flags() {
+            said += &format!("{flag}\n");
+        }
+    }
+    Ok(said)
+}
+
 /// Whether a program for `target` has thread-local storage that LLVM-built objects can share
 /// (`velt_tls_data_<id>`), not the operating system's thread keys (tls.rs).
 pub fn has_thread_local_data(target: &str) -> bool {
     make_isa(target, None, false, false).is_ok_and(|isa| isa.flags().tls_model() != TlsModel::None)
 }
 
-/// `*-apple-darwin` → `*-apple-macosx<min>`. `cranelift-object` writes the Mach-O
+/// Apple's systems among those velt builds for, which share an ABI.
+pub(crate) fn is_apple(os: OperatingSystem) -> bool {
+    matches!(
+        os,
+        OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_) | OperatingSystem::IOS(_)
+    )
+}
+
+/// `*-apple-darwin` → `*-apple-macosx<min>`, and `*-apple-ios[-sim]` with its oldest system. `cranelift-object` writes the Mach-O
 /// `LC_BUILD_VERSION` from the triple's OS, and a bare `darwin` yields `PLATFORM_UNKNOWN`,
 /// which Apple's linker (ld-prime) rejects with "unknown platform". The minimums match rustc's
 /// defaults (11.0 for arm64, 10.12 for x86_64), so objects link cleanly with the runtime.
-fn with_macos_platform(mut triple: Triple) -> Triple {
+fn with_apple_platform(mut triple: Triple) -> Triple {
+    if let OperatingSystem::IOS(None) = triple.operating_system {
+        let (major, minor) = velt_common::target::IOS_OLDEST;
+        triple.operating_system = OperatingSystem::IOS(Some(DeploymentTarget {
+            major,
+            minor: minor as u8,
+            patch: 0,
+        }));
+    }
     if let OperatingSystem::Darwin(version) | OperatingSystem::MacOSX(version) =
         triple.operating_system
     {
@@ -155,6 +182,13 @@ fn set(flags: &mut impl Configurable, name: &str, value: &str) -> CodegenResult<
 }
 
 fn check_supported(triple: &Triple) -> CodegenResult<()> {
+    // By the name: target-lexicon's Linux is Android's and other C libraries' as well.
+    let name = triple.to_string();
+    if let Some(why) = velt_common::target::refusal(&name) {
+        return Err(format!("codegen: {why}"));
+    }
+    let other_linux = triple.operating_system == OperatingSystem::Linux
+        && velt_common::target::System::of(&name).is_none();
     let arch_ok = matches!(
         triple.architecture,
         Architecture::X86_64 | Architecture::Aarch64(_)
@@ -165,12 +199,13 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
             | OperatingSystem::Linux
             | OperatingSystem::Darwin(_)
             | OperatingSystem::MacOSX(_)
+            | OperatingSystem::IOS(_)
     );
     let format_ok = matches!(
         triple.binary_format,
         BinaryFormat::Coff | BinaryFormat::Elf | BinaryFormat::Macho
     );
-    if arch_ok && os_ok && format_ok {
+    if arch_ok && os_ok && format_ok && !other_linux {
         Ok(())
     } else {
         Err(format!(
@@ -184,6 +219,37 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
 mod tests {
     use super::*;
 
+    /// Two arm64 machines, of which one has the atomics of ARMv8.1, compile `native` code otherwise.
+    #[test]
+    fn settings_name_what_a_cpu_has() {
+        let said = |lse: &str| {
+            let mut b = isa::lookup("aarch64-unknown-linux-gnu".parse().unwrap()).unwrap();
+            set(&mut b, "has_lse", lse).unwrap();
+            let isa = b.finish(settings::Flags::new(settings::builder())).unwrap();
+            settings_of(&*isa).unwrap()
+        };
+        assert_eq!(said("true"), said("true"));
+        assert_ne!(said("true"), said("false"));
+    }
+
+    /// A relative of a system velt builds for is refused, not compiled as that one.
+    #[test]
+    fn other_systems_are_refused() {
+        for target in [
+            "x86_64-apple-ios",
+            "aarch64-apple-tvos",
+            "x86_64-unknown-linux-ohos",
+        ] {
+            let err = make_isa(target, None, false, false)
+                .err()
+                .unwrap_or_default();
+            assert!(err.contains("unsupported target"), "{target}: {err}");
+        }
+        for target in ["aarch64-unknown-linux-musl", "aarch64-linux-android"] {
+            assert!(make_isa(target, None, false, false).is_ok(), "{target}");
+        }
+    }
+
     /// The start-up code of an object keeps the object's thread-local storage: on Windows too,
     /// whose objects are not PIC, so a test of PIC took them for JIT code, which has none.
     #[test]
@@ -192,6 +258,8 @@ mod tests {
             "x86_64-pc-windows-msvc",
             "x86_64-unknown-linux-gnu",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios",
+            "aarch64-apple-ios-sim",
         ] {
             let isa = make_isa(
                 target,

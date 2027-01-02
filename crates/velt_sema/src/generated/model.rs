@@ -326,6 +326,7 @@ impl Builder {
             // A `Map` or `Set` value may be a subclass's instance, which `JSON.stringify` writes
             // as that class.
             if name != "Record" {
+                m.keeps_keys = cx.may_gain_field(d) && self.keeps_keys(cx, d);
                 self.subclasses_into(cx, d, args, m);
             }
             return;

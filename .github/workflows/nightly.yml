@@ -6,7 +6,8 @@
 # (bench/compile/stress.sh, stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
-# WebAssembly goldens on Windows and macOS, every golden built from std's unit on disk
+# WebAssembly goldens on Windows and macOS, its programs of several threads in Firefox and WebKit
+# (`wasm-browsers`), every golden built from std's unit on disk
 # (`golden-units-every`, #2943, in shards; on macOS and Windows on Saturdays), and in `golden-units`
 # the goldens of overrides and classes with `VELT_UNITS=1` and every
 # golden twice as an installed velt builds it, on a warm build cache; one issue per
@@ -33,7 +34,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, asked, ct, db]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, browsers, flake, cache, headers, units, asked, ct, db]
         default: all
       stress_minutes:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
@@ -56,12 +57,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The whole gate (`cargo xtask check --full`, what scripts/check-all.sh runs) in four shards: in
-  # one job it outgrew 180 minutes (2026-11-21: 156; 2026-11-27: cancelled, the unit tests alone
-  # 104 of them). The tests in two (`VELT_TEST_SHARD`, every other test of each binary; shard 1
-  # also lints and takes the steps that aren't nextest tests, crates/xtask/src/check/shard.rs) and
-  # the goldens with the VIR identity in two (`VELT_GOLDEN_SHARD`, every other golden): together
-  # exactly what one unsharded run checks, each once. A failed shard leaves the others alone.
+  # The whole gate (`cargo xtask check --full`, what scripts/check-all.sh runs) in shards that take
+  # about 100 minutes, so that a gate that grows still ends: in one job it outgrew 180 minutes on
+  # 2026-11-27, and in four on 2026-12-25 to 27, when no night checked all of it. The tests
+  # (`VELT_TEST_SHARD`, every n-th test of each binary; shard 1 also lints and takes the steps that
+  # aren't nextest tests, crates/xtask/src/check/shard.rs), the goldens, and the VIR identity, which
+  # takes longer than the goldens (`VELT_GOLDEN_SHARD`, every n-th golden): together exactly what one
+  # unsharded run checks, each once. The packages' tests in release builds and the comparisons with
+  # Node, which the gate doesn't have, are in jobs with time left. A failed shard leaves the others
+  # alone.
   gate:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'gate')
     name: gate (${{ matrix.name }})
@@ -69,11 +73,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tests 1/2, part: "lint,test", test-shard: 1/2, golden-shard: "" }
-          - { name: tests 2/2, part: test, test-shard: 2/2, golden-shard: "" }
-          - { name: goldens 1/2, part: golden, test-shard: "", golden-shard: 1/2 }
-          # The difftest steps below run here, the shard that finishes first.
-          - { name: goldens 2/2, part: golden, test-shard: "", golden-shard: 2/2, difftest: true }
+          - { name: tests 1/6, part: "lint,test", test-shard: 1/6 }
+          - { name: tests 2/6, part: test, test-shard: 2/6 }
+          - { name: tests 3/6, part: test, test-shard: 3/6 }
+          - { name: tests 4/6, part: test, test-shard: 4/6 }
+          - { name: tests 5/6, part: test, test-shard: 5/6 }
+          - { name: tests 6/6, part: test, test-shard: 6/6 }
+          - { name: goldens 1/3, part: golden, golden-shard: 1/3, identity: skip }
+          - { name: goldens 2/3, part: golden, golden-shard: 2/3, identity: skip }
+          - { name: goldens 3/3, part: golden, golden-shard: 3/3, identity: skip }
+          - { name: VIR identity 1/4, part: identity, golden-shard: 1/4 }
+          - { name: VIR identity 2/4, part: identity, golden-shard: 2/4 }
+          - { name: VIR identity 3/4, part: identity, golden-shard: 3/4 }
+          - { name: VIR identity 4/4, part: identity, golden-shard: 4/4 }
+          - { name: packages in release builds, packages: true }
+          - { name: compared with node, difftest: true }
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -85,7 +99,8 @@ jobs:
       # Every golden's VIR with std loaded up front and on demand, not the sample the queue and the
       # checks after merging compare (crates/veltc/tests/eager_std_identity.rs). On Linux only: what
       # it checks, the order std loads in, doesn't depend on the OS.
-      VELT_VIR_IDENTITY: all
+      # (The golden shards leave it to the shards of its own.)
+      VELT_VIR_IDENTITY: ${{ matrix.identity || 'all' }}
       # Longer bounds for the tests these settings make slowest (.config/nextest.toml).
       VELT_NEXTEST_PROFILE: nightly
     steps:
@@ -110,6 +125,7 @@ jobs:
       - name: note clang's objects
         run: bash .github/actions/setup/clang-objects.sh list
       - name: cargo xtask check --full --part ${{ matrix.part }}
+        if: matrix.part
         env:
           VELT_TEST_SHARD: ${{ matrix.test-shard }}
           VELT_GOLDEN_SHARD: ${{ matrix.golden-shard }}
@@ -118,18 +134,21 @@ jobs:
           # The golden test and the VIR identity read an empty VELT_GOLDEN_SHARD as a bad value.
           [ -n "$VELT_GOLDEN_SHARD" ] || unset VELT_GOLDEN_SHARD
           cargo xtask check --full --part "${{ matrix.part }}"
+      # The jobs without a part of the gate: velt and its runtime library, which it builds first.
+      - name: build
+        if: ${{ !matrix.part }}
+        run: cargo build --workspace
       # The packages' tests in release builds (crates/veltc/tests/packages.rs): the gate runs them
       # in debug builds.
       - name: the packages' tests, release builds
-        if: ${{ !cancelled() && matrix.test-shard == '2/2' }}
-        timeout-minutes: 60
+        if: ${{ !cancelled() && matrix.packages }}
         run: "cargo test -p veltc --test packages release:: -- --ignored --test-threads=2"
       - name: disk used by the gate
         if: ${{ !cancelled() }}
         run: df -h /
       # Every golden's release object and the other tests', for the merge queue and pull requests
       # (only a run on `main` saves what other branches can restore; pushes to it add what changed,
-      # ci.yml): `gate-cache` saves the four shards' as one entry.
+      # ci.yml): `gate-cache` saves the shards' as one entry.
       - name: pack clang's objects
         if: success() && github.ref == 'refs/heads/main'
         run: bash .github/actions/setup/clang-objects.sh pack clang-objects.tar
@@ -152,6 +171,16 @@ jobs:
           tests/difftest/run.sh fuzz --seeds 0..200 -j 4 || status=1
           tests/difftest/run.sh fuzz --std --seeds 0..100 -j 4 || status=1
           exit "$status"
+      # Programs that write to one object under two names (tests/difftest/README.md, casts mode).
+      - name: difftest, casts
+        if: ${{ !cancelled() && matrix.difftest }}
+        timeout-minutes: 20
+        # Other seeds each night, by the run's number: the line says which, to run them again.
+        run: |
+          first=$((GITHUB_RUN_NUMBER * 100))
+          seeds="$first..$((first + 100))"
+          echo "seeds $seeds"
+          tests/difftest/run.sh fuzz --casts --seeds "$seeds" -j 4 --modes debug,release-cl
       # The failing programs, shrunk, with what differed (tests/difftest/README.md).
       - name: difftest reproducers
         if: failure() && matrix.difftest
@@ -302,7 +331,7 @@ jobs:
               await github.rest.issues.create({ ...context.repo, title, labels: ['kind:bug'], body });
             }
 
-  # The clang objects of the four gate shards as one cache entry, as the unsharded job saved them:
+  # The clang objects of the gate's shards as one cache entry, as the unsharded job saved them:
   # only when every shard passed, so an entry never lacks a shard's share. The objects (`large/`)
   # merge; the small entries in packs don't (clang-objects.sh), so a job compiles those again.
   gate-cache:
@@ -460,6 +489,47 @@ jobs:
       wasm_shards: ${{ toJSON(fromJSON(needs.wasm-plan.outputs.wasm_shards)[matrix.os]) }}
       fail-fast: false
 
+  # The programs of several threads in Firefox and in WebKit, Safari's engine, as Playwright builds
+  # them (pinned in tests/browsers); Chrome runs them in the queue's first WebAssembly shard. A
+  # browser that can't be downloaded is tried again, then named in a warning and left out: that says
+  # nothing about Velt. What runs and fails is red.
+  wasm-browsers:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'browsers')
+    name: wasm-browsers (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: firefox, os: ubuntu-latest }
+          - { browser: webkit, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # node, and LLVM's opt/llc and the WebAssembly target with the toolchain.
+      - uses: ./.github/actions/setup
+      - name: the pinned browser
+        id: browser
+        working-directory: tests/browsers
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          for try in 1 2 3; do
+            if npm ci --ignore-scripts --no-audit --no-fund &&
+              npx playwright install --with-deps "$BROWSER"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "note: attempt $try at $BROWSER failed" >&2
+            sleep 30
+          done
+          echo "::warning title=wasm-browsers::$BROWSER could not be downloaded: its programs of several threads did not run"
+      - name: programs of several threads in the browser
+        if: steps.browser.outputs.ready == 'true'
+        env:
+          VELT_BROWSER: ${{ matrix.browser }}
+        run: cargo test -p veltc --test wasm_goldens threads_in_a_browser -- --nocapture
+
   # The lint's claims against a pinned TypeScript (crates/velt_tscompat/tests/oracle.rs): the
   # rule fixtures compile with `tsc` where the lint passes them, and each rule's sample is
   # rejected (or, for a behaviour rule, accepted). Behaviour samples then run under `velt run`
@@ -484,7 +554,7 @@ jobs:
         env:
           VELT_ZIG_TESTS: "1"
           VELT_ABI_WASM: "1"
-        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_crates --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
+        run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_crates --test c_together --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
       # The worked example of a crate library (examples/apps/markdown) downloads pulldown-cmark
       # from crates.io, so the pull request gate leaves it out.
       - name: the markdown example's crate from crates.io
@@ -636,6 +706,13 @@ jobs:
   # nights show is not found here: `every_golden` without a shard finds it, by hand.
   asked-goldens:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'asked')
+    # A night's third in three parts (in one job it outgrew 90 minutes, 2026-12-27). Each compares its
+    # own goldens and writes down what it found, for `asked-goldens-together`.
+    name: asked-goldens (${{ matrix.part }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -648,10 +725,41 @@ jobs:
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: every third golden, by what its functions asked
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          export VELT_GOLDEN_SHARD="$(( $(date -u +%s) / 86400 % 3 + 1 ))/3"
+          # Every ninth golden, so that the three parts are the night's third: 1, 4 and 7 of 9 are 1 of 3.
+          export VELT_GOLDEN_SHARD="$(( $(date -u +%s) / 86400 % 3 + 1 + 3 * (PART - 1) ))/9"
+          export VELT_ASKED_CODES="$RUNNER_TEMP/asked-$PART.tsv"
           echo "goldens $VELT_GOLDEN_SHARD"
           cargo test --workspace --test asked -- --ignored --nocapture every_golden
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: asked-goldens-${{ matrix.part }}
+          path: ${{ runner.temp }}/asked-${{ matrix.part }}.tsv
+          retention-days: 7
+
+  # What the three parts found, compared with each other: the two goldens that differ may be of two
+  # parts. Also when a part failed, with what the others wrote.
+  asked-goldens-together:
+    needs: asked-goldens
+    if: ${{ !cancelled() && needs.asked-goldens.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: asked-goldens-*
+          path: ${{ runner.temp }}/asked
+          merge-multiple: true
+      - run: cargo test --workspace --test asked -- --ignored --nocapture goldens_compared_apart
+        env:
+          VELT_ASKED_CODES: ${{ runner.temp }}/asked
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
   # failed legs' logs): an open issue carrying the golden's marker gets a comment, else an issue
@@ -794,8 +902,10 @@ jobs:
         run: cargo test -p veltc --test ts_compat behaviour_samples -- --nocapture
       - name: the `velt` type package under tsc
         run: cargo test -p veltc --test ts_compat type_package -- --nocapture
+      - name: modules written as JavaScript, run by Node
+        run: cargo test -p velt_js --test runs -- --nocapture
 
-  # A `velt build --host host-cloudflare` Worker under workerd, the open-source Workers runtime,
+  # A `velt build --host velt/cloudflare/host` Worker under workerd, the open-source Workers runtime,
   # through the Miniflare tests/workerd pins (crates/veltc/tests/workerd.rs): requests in, the
   # expected answers out, with packages/cloudflare's bindings against workerd's local R2, D1, KV,
   # cache and Durable Objects; the Worker's size, start-up time and CPU per request against
@@ -1049,24 +1159,34 @@ jobs:
   # async, promise and timer goldens, the `velt dev` reload goldens, the packages' tests
   # (`velt test` in packages/<name>, crates/veltc/tests/packages.rs) and the scheduler's
   # timing-dependent negative controls (`controls`: std_scheduler_bounds.rs, #3495), each run 8
-  # times on the schedule and `flake_rounds` (20) times by hand (one job per OS and suite; a round takes 3 to 6
-  # minutes). There are no automatic retries here
+  # times on the schedule and `flake_rounds` (20) times by hand. A round takes 5 to 12 minutes, so the
+  # long suites share their rounds among jobs, each round once (`share`: with one job, 20 rounds of four
+  # of these were cut off at 180 minutes, 2026-12-27). There are no automatic retries here
   # or anywhere else (they would hide real races in the runtime): every failure is recorded, the
   # job fails, and `flake-report` opens or updates one issue per test that failed, so a flaky test
   # shows up here before it drops pull requests from the queue.
   flake:
     if: github.event.schedule == '7 5 * * *' || inputs.only == 'all' || inputs.only == 'flake'
-    name: flake (${{ matrix.os }}, ${{ matrix.suite }})
+    name: flake (${{ matrix.os }}, ${{ matrix.suite.name }} ${{ matrix.suite.share }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        suite: [golden, reload_goldens, packages, controls]
+        suite:
+          - { name: golden, share: 1/2 }
+          - { name: golden, share: 2/2 }
+          - { name: reload_goldens, share: 1/2 }
+          - { name: reload_goldens, share: 2/2 }
+          - { name: packages, share: 1/3 }
+          - { name: packages, share: 2/3 }
+          - { name: packages, share: 3/3 }
+          - { name: controls, share: 1/1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
       ROUNDS: ${{ inputs.flake_rounds || 8 }}
-      SUITE: ${{ matrix.suite }}
+      SUITE: ${{ matrix.suite.name }}
+      SHARE: ${{ matrix.suite.share }}
       VELT_GOLDEN: lang/async,lang/promise,std/timers,std/global_timers,async_dispatch/
     steps:
       - uses: actions/checkout@v4
@@ -1085,7 +1205,7 @@ jobs:
         run: cargo test -p veltc --test golden --test reload --test packages --test std_scheduler_bounds --no-run
       # failures.tsv: one line per test and round that failed (test, round, log): the golden file,
       # reload case or package the failure names, else (a crash, a build error) the whole test.
-      - name: ${{ matrix.suite }}, ${{ env.ROUNDS }} times
+      - name: ${{ matrix.suite.name }}, share ${{ matrix.suite.share }} of ${{ env.ROUNDS }} times
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: |
@@ -1093,7 +1213,10 @@ jobs:
           mkdir -p "$out/logs"
           : > "$out/failures.tsv"
           cases=$(find tests/reload -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | paste -sd '|' -)
-          for round in $(seq 1 "$ROUNDS"); do
+          # This share's rounds, by their numbers among all: 1 to 6, 7 to 13 and 14 to 20 of 20.
+          share=${SHARE%/*} shares=${SHARE#*/}
+          first=$(( ROUNDS * (share - 1) / shares + 1 )) last=$(( ROUNDS * share / shares ))
+          for round in $(seq "$first" "$last"); do
             log=$SUITE-$round.log
             start=$SECONDS
             if [ "$SUITE" = golden ]; then
@@ -1126,7 +1249,7 @@ jobs:
             fi
           done
           {
-            echo "### flake (${{ runner.os }}, $SUITE): $ROUNDS rounds"
+            echo "### flake (${{ runner.os }}, $SUITE): rounds $first to $last of $ROUNDS"
             if [ -s "$out/failures.tsv" ]; then
               echo '| test | rounds failed |'
               echo '|---|---|'
@@ -1140,7 +1263,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: flake-${{ runner.os }}-${{ matrix.suite }}
+          name: flake-${{ runner.os }}-${{ matrix.suite.name }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/flake
           if-no-files-found: ignore
 
@@ -1183,7 +1306,7 @@ jobs:
             };
             const tests = new Map();
             for (const dir of fs.existsSync('flake') ? fs.readdirSync('flake') : []) {
-              const os = dir.split('-')[1]; // flake-<OS>-<suite>
+              const os = dir.split('-')[1]; // flake-<OS>-<suite>-<job>
               const tsv = `flake/${dir}/failures.tsv`;
               if (!fs.existsSync(tsv)) continue;
               for (const line of fs.readFileSync(tsv, 'utf8').split('\n').filter(Boolean)) {

@@ -12,7 +12,7 @@ use velt_syntax::visit::{walk_type_expr, Visit};
 
 /// Those of std's internal modules, which a program can't import, that hold only what std made. A new
 /// one goes here when no value a program gives std can reach it, and else in `TAKES_COLLECTIONS`.
-const INTERNAL: [&str; 7] = [
+const INTERNAL: [&str; 8] = [
     "std/collections/set::unknownSetOut",
     "std/encoding/json/reader::Reader.ends",
     "std/encoding/json/tree_object::TreeObject.index",
@@ -20,6 +20,7 @@ const INTERNAL: [&str; 7] = [
     "std/net/fd_pool::take",
     "std/net/http/fetch/client/h2/session::ClientSession.streams",
     "std/test/timed::runTimed",
+    "std/test/timed::started",
 ];
 
 fn std_files(dir: &Path, out: &mut Vec<PathBuf>) {

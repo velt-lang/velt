@@ -3,13 +3,14 @@
 //! a list has a method of its name. What gives everything there is of something says so:
 //! `all`, [`Whole::program`].
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::Hash;
 
 use velt_common::{std_hooks::HookSet, Span};
 use velt_sema::hir::{
     CExport, CpuTargets, Decorator, DecoratorTarget, Def, DefId, DynMember, FnShape, FnWrapped,
-    FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ThisUse, TyId, TyTable,
+    FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ReadFirst, ThisUse, TyId,
+    TyTable,
 };
 
 use super::ask::ask_set;
@@ -29,7 +30,7 @@ pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
 pub(super) struct DefSet<'h>(&'static str, &'h HashSet<DefId>);
 
 /// A table by definition, as [`DefSet`].
-pub(super) struct DefTable<'h, V>(&'h HashMap<DefId, V>);
+pub(super) struct DefTable<'h, V>(&'static str, &'h HashMap<DefId, V>);
 
 /// A table of the program.
 pub(super) struct TableOf<'h, K, V>(&'static str, &'h HashMap<K, V>);
@@ -78,7 +79,7 @@ macro_rules! questions {
             })*
             $(#[inline]
             pub(super) fn $of_def(self) -> DefTable<'h, $has> {
-                DefTable(&self.0.$of_def)
+                DefTable(stringify!($of_def), &self.0.$of_def)
             })*
 
             $(#[inline]
@@ -105,6 +106,9 @@ macro_rules! questions {
                 match what {
                     $(stringify!($flag) => {
                         <()>::unsay(of).map(|()| self.0.$flag.is_empty().say())
+                    })*
+                    $(stringify!($of_def) => {
+                        <()>::unsay(of).map(|()| self.0.$of_def.is_empty().say())
                     })*
                     $(stringify!($fact) => <()>::unsay(of).map(|()| self.$fact().say()),)*
                     $(stringify!($set) => self.$set().ask(of),)*
@@ -142,12 +146,14 @@ questions! {
         weak_crossed,
         arg_free_generic_fns,
         lock_free_callbacks,
+        ends_uncaught,
         viewless_callbacks,
         unchecked,
     }
     def_tables {
         upcasts: Vec<DefId>,
         cpu_targets: CpuTargets,
+        closure_changes: (bool, Vec<(String, Span)>),
         fresh_closures: FreshClosure,
         fn_wrappers: FnWrapped,
         whole_copies: (DefId, bool, Vec<String>),
@@ -182,9 +188,9 @@ questions! {
     tables {
         anon_shapes: Vec<(String, TyId, bool, bool)> => DefId,
         union_shapes: Vec<TyId> => DefId,
+        union_templates: u32 => DefId,
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
-        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         generated: (DefId, Vec<TyId>) => DefId,
         decorators: DecoratorTarget => Vec<Decorator>,
@@ -192,6 +198,7 @@ questions! {
     lists {
         counted_objects: TyId,
         any_call_names: String,
+        read_first: (String, ReadFirst),
         added_keys: String,
         extra_keys: DefId,
         extra_sources: TyId,
@@ -337,13 +344,18 @@ impl<'h> Whole<'h> {
     }
 
     /// Every definition, by id.
-    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h [Def] {
+    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h velt_sema::hir::Defs {
         &self.0.defs
     }
 
     /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
     pub(super) fn is_object_entry(self, d: DefId) -> bool {
         velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Is class `d` in the program by its head alone (`velt_sema::hir::Defs::is_head`)?
+    pub(super) fn is_head(self, d: DefId) -> bool {
+        self.0.defs.is_head(d)
     }
 
     /// Does the program call functions of std's prebuilt object (`Program::entries`)?
@@ -395,7 +407,13 @@ impl<'h, V> DefTable<'h, V> {
     #[inline]
     pub(super) fn get(self, d: &DefId) -> Option<&'h V> {
         record::asked("def", || d.say(), || Said::Content(*d));
-        self.0.get(d)
+        self.1.get(d)
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 }
 
@@ -422,6 +440,11 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
 }
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
+    /// Has it `k`? Asked of a program that is compared with another, by no function.
+    pub(super) fn has(self, k: &K) -> bool {
+        self.1.contains_key(k)
+    }
+
     #[inline]
     #[track_caller]
     pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>
@@ -518,12 +541,24 @@ impl<'h> Views<'h> {
         ListOf("view_uncopied", &self.0.uncopied)
     }
 
+    pub(super) fn unkept(self) -> ListOf<'h, (TyId, TyId)> {
+        ListOf("view_unkept", &self.0.unkept)
+    }
+
     pub(super) fn extended(self) -> ListOf<'h, DefId> {
         ListOf("view_extended", &self.0.extended)
     }
 
     pub(super) fn tested(self) -> ListOf<'h, (TyId, TyId, String)> {
         ListOf("view_tested", &self.0.tested)
+    }
+
+    pub(super) fn proxied_tags(self) -> ListOf<'h, (TyId, String)> {
+        ListOf("view_proxied_tags", &self.0.proxied_tags)
+    }
+
+    pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, (String, u32))> {
+        ListOf("view_walked", &self.0.walked)
     }
 
     pub(super) fn strings(self) -> ListOf<'h, Span> {
@@ -542,10 +577,13 @@ impl<'h> Views<'h> {
             "view_casts" => self.casts().ask(of),
             "view_getters" => self.getters().ask(of),
             "view_uncopied" => self.uncopied().ask(of),
+            "view_unkept" => self.unkept().ask(of),
             "view_extended" => self.extended().ask(of),
             "view_strings" => self.strings().ask(of),
             // (What it has is an answer of its own: any_set_tested.rs.)
             "view_tested" => <()>::unsay(of).map(|()| self.0.tested.is_empty().say()),
+            "view_proxied_tags" => <()>::unsay(of).map(|()| self.0.proxied_tags.is_empty().say()),
+            "view_walked" => self.walked().ask(of),
             "views_anywhere" => <()>::unsay(of).map(|()| self.0.anywhere.say()),
             _ => None,
         }

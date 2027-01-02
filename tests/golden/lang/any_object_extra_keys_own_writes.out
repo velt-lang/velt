@@ -1,7 +1,7 @@
-source written 1 first name, on the heap written to the source true false
-object written 1 first name, on the heap written through the object true false
-source after 10 first name, on the heap written to the source true false
+source written 10 first name, on the heap written to the source true false
+object written 10 first name, on the heap written through the object true false
+source after 10 first name, on the heap written through the object true false
 object deleted 10 first name, on the heap undefined false false
-source after 10 first name, on the heap written to the source true false
-added 5 false written to the source
+source after 10 first name, on the heap undefined false false
+added 5 true undefined
 for a task, on the heap changed there changed here changed here

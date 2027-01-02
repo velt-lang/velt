@@ -3,7 +3,7 @@
 // (`batch`) and runs SQL without parameters (`exec`). Parameters and rows cross in frames
 // (src/frame_writer.velt, src/d1_rows.velt).
 
-import { d1Batch, d1Exec } from "./host";
+import { d1Batch, d1Exec } from "./host_functions";
 import { FrameReader } from "./frame_reader";
 import { FrameWriter } from "./frame_writer";
 import { D1Rows } from "./d1_rows";

@@ -6,13 +6,10 @@
 //!   `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop functions, helpers).
 //! - [`FnLower`] builds one VIR function. For user functions abi.rs sets up params/locals and stmt.rs, expr.rs,
 //!   place.rs, call.rs, … lower the body; glue/ builds compiler-generated functions with the same CFG primitives
-//!   (cfg.rs). A stack of [`Scope`]s owns drop obligations, loop targets, `try` handlers and `finally` blocks, so
-//!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
-//! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets
-//!   a Bool drop flag (flags.rs); all others are tracked statically during lowering.
+//!   (cfg.rs). A stack of [`Scope`]s owns what each exit edge cleans up, and where it goes (drops.rs, errors.rs).
+//! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's
-//!   location, and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): every statement records its HIR node's, and panics name theirs (track_caller.rs).
 
 mod abi;
 mod adapters;
@@ -47,7 +44,9 @@ mod any_get_builtin;
 mod any_glue;
 mod any_has;
 mod any_has_builtin;
+mod any_holds;
 mod any_iface;
+mod any_iface_adapters;
 mod any_index_key;
 mod any_index_match;
 mod any_json_value;
@@ -114,17 +113,18 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod kept_params;
-mod passes;
+pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
-pub use kept::{other_types, Delta, KeptLowering, Refused};
-pub use module_slot::{REFRESH, SLOT_INIT};
+pub use kept::{other_types, Changed, Delta, KeptLowering, Refused};
+pub use module_slot::{MODULE_ACCESS, MODULE_COPY, REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
 mod c_export;
+pub(crate) use c_export::js_host_export;
 mod c_export_struct;
 pub(crate) mod c_global;
 mod c_handles;
@@ -143,8 +143,9 @@ mod caller_aliases;
 mod caller_stores;
 mod callers_own;
 mod can_throw;
+pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::ignoring_errors_of;
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in, BESIDE, MADE_COMPARED};
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -175,6 +176,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+mod end_seen;
 pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
@@ -276,6 +278,7 @@ mod module_slot;
 mod module_state;
 mod names;
 mod narrowed_paths;
+mod noted;
 mod numbering;
 mod operand;
 mod ops;
@@ -303,6 +306,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_lasting;
 mod rc_tracked;
 mod receiver;
 mod record;
@@ -343,6 +347,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+pub(crate) mod stored_forms;
 mod str_box;
 mod str_data;
 mod strbuf;
@@ -355,8 +360,10 @@ mod takes_out;
 mod tell;
 mod template;
 mod tested_element;
+mod text_errors;
 mod this_fn;
 mod thread_local;
+mod thrown_value;
 mod too_large;
 mod track_caller;
 mod tracked;
@@ -420,7 +427,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -457,17 +464,16 @@ struct FnLower<'c, 'h> {
     info: Vec<LInfo>,
     scopes: Vec<Scope>,
     out_ptr: Option<Local>,
-    /// A `struct` result returned in a register (abi.rs `RegRet`): the slot `out_ptr` points
-    /// into, whose `V128` the `return` hands back.
+    /// A `struct` result in a register (abi.rs `RegRet`): the slot `out_ptr` points into.
     reg_slot: Option<Local>,
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
-    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
-    /// would be lost.
+    /// What its type says it throws where it doesn't (can_throw/): thrown after all, it's lost.
     never_throws: Option<TyId>,
-    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
-    /// place of its own.
+    /// Is it a closure that throws nothing, though its type says so (`Cx::quiet_closure`)?
+    quiet: bool,
+    /// `Cx::user_site` where its code starts: the code that asked for it first, no place of its own.
     asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
@@ -499,9 +505,10 @@ struct FnLower<'c, 'h> {
     scope_stores: Option<scope_stores::ScopeStores>,
     /// What names bound by reference refer to (lent_text.rs).
     refers: FxHashMap<hir::LocalId, lent_text::Refers>,
-    /// Function params of a `Work::Frozen` instance given closure literals: their code
-    /// (frozen.rs `KnownFn`).
+    /// Params of a `Work::Frozen` instance given closure literals: their code (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
+    /// The variables that hold a generator a call has just made, with its function.
+    made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
     /// The value just read is a variable's own, which lends it (checked_place.rs).
@@ -520,9 +527,8 @@ struct FnLower<'c, 'h> {
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
-    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
-    /// (any_errors.rs).
-    any_context: Option<String>,
+    any_context: Option<String>, // Lowering an `AnyTo` with a text: how its `TypeError` starts.
+    origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
@@ -616,6 +622,7 @@ struct FnLower<'c, 'h> {
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
+    in_view_glue: bool, // In `Glue::View`.
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
@@ -645,9 +652,8 @@ struct FnLower<'c, 'h> {
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
-    /// The next call lowered is spawned through a function value, vtable or interface: its
-    /// arguments are transferred (transfer.rs). Taken by that call before anything else.
-    transfer_call: bool,
+    /// What the body does to give calls to other tasks.
+    spawning: cells::Spawning,
     /// The direct method call being lowered has a receiver of a proxiable class: once the
     /// receiver is lowered, a proxy with a `get` trap reads the method through it
     /// (proxy_method.rs), before the other arguments.
@@ -758,31 +764,26 @@ struct FnLower<'c, 'h> {
     carrying_exits: u32,
     /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
     leaving: drops::Leaving,
-    /// The held bases of the assignment target being formed, by the address of their HIR
-    /// expression (index_order.rs `target_base`).
+    /// The held bases of the assignment target being formed, by their HIR expression (index_order.rs).
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
-    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
-    loop_conds: u32,
-    /// The object the target being formed again lies in, read before the right-hand side, by the
-    /// address of its HIR expression (assign_target.rs `place_after`).
+    loop_conds: u32, // That the code is in (async_fn/suspend.rs `awaits_anew`).
+    /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
-    /// The body of a function of a user module (not the standard library's).
-    user_body: bool,
+    user_body: bool, // Of a function of a user module (not the standard library's).
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    holds: Option<Place>, // Where a member's read says so for `any_object_fill` (`ST_HOLDS`).
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
-    /// The conversion being made takes a string as an object with its `length`
-    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.
     string_site: bool,
     string_fill: bool, // The object `any_object_fill` makes is of a string.
-    /// What a conversion may take of the innermost loop over a shared array (loop_element.rs).
-    element: Option<loop_element::Element>,
+    element: Option<loop_element::Element>, // Of the innermost loop over a shared array.
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).

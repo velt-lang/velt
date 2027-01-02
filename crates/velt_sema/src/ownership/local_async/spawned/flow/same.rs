@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, Expr, ExprKind as E, Lit, LocalId, TyKind, UnOp};
+use crate::hir::{Block, Def, DefId, Expr, ExprKind as E, Lit, LocalId, TyKind, UnOp};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::{unshared, Whose};
@@ -36,7 +36,7 @@ pub(super) struct Literals {
 /// The literal `e` is, as text.
 fn literal(e: &Expr) -> Option<String> {
     match &unshared(e).kind {
-        E::Lit(Lit::Int(n)) => Some(format!("{}", *n as f64)),
+        E::Lit(Lit::Int(n)) => Some(format!("{}", n.get() as f64)),
         E::Lit(Lit::Float(x)) => Some(format!("{x}")),
         E::Lit(l) => Some(format!("{l:?}")),
         E::Unary {
@@ -108,39 +108,111 @@ impl Literals {
     }
 }
 
-/// The literals field `e` of an object may start with: its initializer's, and those its class's
-/// constructor assigns.
-fn starts(cx: &Ctx, e: &Expr) -> Vec<String> {
+/// The class or object type that field `e` is of, and the field's index there.
+fn field_of(cx: &Ctx, e: &Expr) -> Option<(DefId, u32)> {
     let E::Field { base, index, .. } = &unshared(e).kind else {
-        return vec![];
+        return None;
     };
     let mut ty = base.ty;
     while let TyKind::Option(t, _) = cx.ty.kind(ty) {
         ty = *t;
     }
-    let TyKind::Adt(d, _) = cx.ty.kind(ty) else {
+    match cx.ty.kind(ty) {
+        TyKind::Adt(d, _) => Some((*d, *index)),
+        _ => None,
+    }
+}
+
+/// The literals field `e` of an object may start with: its initializer's, and those its class's
+/// constructor assigns.
+fn starts(cx: &Ctx, e: &Expr) -> Vec<String> {
+    let Some((d, index)) = field_of(cx, e) else {
         return vec![];
     };
-    let Some(a) = cx.adt(*d) else { return vec![] };
-    let init = a
-        .fields
-        .get(*index as usize)
-        .and_then(|f| f.default.as_ref());
+    let Some(a) = cx.adt(d) else { return vec![] };
+    let init = (a.fields.get(index as usize)).and_then(|f| f.default.as_ref());
     let mut out: Vec<String> = init.and_then(literal).into_iter().collect();
     if let Some(Some(Def::Fn(f))) = a.ctor.map(|c| &cx.defs[c.0 as usize]) {
-        struct Sets(u32, Vec<String>);
-        impl Visit for Sets {
-            fn expr(&mut self, e: &Expr) {
-                if let E::Assign { place, value } = &e.kind {
-                    if matches!(&place.kind, E::Field { index, .. } if *index == self.0) {
-                        self.1.extend(literal(value));
-                    }
-                }
-            }
-        }
-        let mut sets = Sets(*index, vec![]);
-        walk::block(&f.body.block, &mut sets);
-        out.extend(sets.1);
+        out.extend(set_in(&f.body.block, index));
     }
     out
+}
+
+/// The literals `b` assigns to the fields with index `index` of what it has.
+fn set_in(b: &Block, index: u32) -> Vec<String> {
+    let mut out = vec![];
+    each_set(b, &mut |place, value, _| {
+        if matches!(&place.kind, E::Field { index: i, .. } if *i == index) {
+            out.push(value);
+        }
+    });
+    out
+}
+
+/// Each literal `b` assigns to a field: the field, the literal and where that is.
+fn each_set(b: &Block, f: &mut dyn FnMut(&Expr, String, Span)) {
+    struct Sets<'a>(&'a mut dyn FnMut(&Expr, String, Span));
+    impl Visit for Sets<'_> {
+        fn expr(&mut self, e: &Expr) {
+            let E::Assign { place, value } = &e.kind else {
+                return;
+            };
+            if let (E::Field { .. }, Some(v)) = (&unshared(place).kind, literal(value)) {
+                (self.0)(place, v, e.span);
+            }
+        }
+    }
+    walk::block(b, &mut Sets(f));
+}
+
+/// The constructor of the class field `e` is of.
+fn ctor_of(cx: &Ctx, e: &Expr) -> Option<DefId> {
+    cx.adt(field_of(cx, e)?.0)?.ctor
+}
+
+/// Of each literal `b`, the body of `d`, assigns to a field, in order: may it be the value the field
+/// has? (What a constructor gives its own class's fields is what they start with.)
+pub(in super::super) fn own_values(cx: &Ctx, d: DefId, b: &Block) -> Vec<bool> {
+    let mut at = vec![];
+    each_set(b, &mut |place, _, span| {
+        if ctor_of(cx, place) != Some(d) {
+            at.push(span);
+        }
+    });
+    if at.is_empty() {
+        return vec![];
+    }
+    let same = super::Flow::new(cx, b).same;
+    at.iter().map(|s| same.contains(s)).collect()
+}
+
+/// Does `b` assign a literal to a field of the class with constructor `ctor`?
+pub(in super::super) fn sets_field_of(cx: &Ctx, ctor: DefId, b: &Block) -> bool {
+    let mut any = false;
+    each_set(b, &mut |place, _, _| {
+        any |= ctor_of(cx, place) == Some(ctor)
+    });
+    any
+}
+
+/// The constructor `ctor` was `was` and is `now`: is a literal that one of `bodies` assigns to a
+/// field of its class the value the field starts with in one of the two alone?
+pub(in super::super) fn starts_differ<'b>(
+    cx: &Ctx,
+    ctor: DefId,
+    (was, now): (&Block, &Block),
+    bodies: impl Iterator<Item = &'b Block>,
+) -> bool {
+    let mut differ = false;
+    for b in bodies {
+        each_set(b, &mut |place, value, _| {
+            if let (Some((_, i)), true) = (field_of(cx, place), ctor_of(cx, place) == Some(ctor)) {
+                differ |= set_in(was, i).contains(&value) != set_in(now, i).contains(&value);
+            }
+        });
+        if differ {
+            return true;
+        }
+    }
+    false
 }

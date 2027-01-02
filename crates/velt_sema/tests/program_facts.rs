@@ -58,6 +58,25 @@ fn putting_a_function_in_shared_changes_the_program_not_the_closures() {
     assert!(!plain.changes_held.contains(&d1));
 }
 
+/// Also where no function's body has the `shared(...)`: in a module constant's value, or a field's.
+#[test]
+fn a_function_shared_outside_of_functions_is_asked_what_it_changes() {
+    // (One the compiler can follow there is an error: tests/golden/lang/errors/shared_outside_functions_changes.velt.)
+    let make = "type F = () => i64;\nfunction make(): F { let n: i64 = 0; return () => { n += 1; return n; }; }\n\
+         interface Makes { it(): F }\nclass Maker implements Makes { it(): F { return make(); } }\n\
+         function maker(): Makes { return new Maker(); }";
+    for rest in [
+        "const s = shared(maker().it());\nfunction main() { console.log(s()); }",
+        "const all = [make()];\nconst s = shared(all[0]);\nfunction main() { console.log(s()); }",
+        "class Has { static s = shared(maker().it()); }\nfunction main() { const s = Has.s; console.log(s()); }",
+        "class Has { s = shared(maker().it()); }\nfunction main() { const s = new Has().s; console.log(s()); }",
+    ] {
+        let p = ok_src(&format!("{make}\n{rest}"));
+        let (d, _) = function(&p, "make::{closure#0}");
+        assert!(p.changes_held.contains(&d), "{rest}");
+    }
+}
+
 /// Which closures change what they captured is kept from one to the next. `near` calls the function
 /// that changes it, in a closure within a closure; `deep`, asked first, reaches it through so many
 /// others that the walk ends on the way: that it found no change says nothing about `near`.
@@ -94,4 +113,49 @@ fn a_std_body_with_a_dispatch_over_the_programs_classes_is_the_programs_glue() {
     // Only library bodies are glue: `main` is the program's own.
     let (main, _) = function(&p, "main");
     assert!(!p.glue_bodies.contains(&main));
+}
+
+/// What a program's own code does is found by one walk, a bit for each question. That it passes
+/// another object as `this` once shared the bit of its throwing `toJSON`, so either was taken for
+/// both.
+#[test]
+fn a_receiver_and_a_throwing_to_json_are_two_facts() {
+    let with = |more: &str| {
+        let p = ok_src(&format!(
+            "function text(v: any): string {{ return JSON.stringify(v); }}
+             function make() {{ return {{ n: 1, m() {{ return this.n; }} }}; }}
+             function main() {{ console.log(text(1), make().m()); {more} }}"
+        ));
+        let throws = match &p.defs[function(&p, "text").0 .0 as usize] {
+            Def::Fn(f) => f.throws.is_some(),
+            _ => unreachable!(),
+        };
+        (throws, format!("{:?}", p.defs).contains("#call m"))
+    };
+    assert_eq!(with(""), (false, false));
+    let receiver = "const o: any = { a: 1 }; console.log(Reflect.get(o, \"a\", { a: 2 }));";
+    assert_eq!(with(receiver), (false, true));
+    let to_json =
+        "const o: any = { toJSON() { throw new Error(\"no\"); } }; try { text(o); } catch (e) {}";
+    assert_eq!(with(to_json), (true, false));
+}
+
+/// Reading a value's class makes the classes' objects, for which the checker tries what a static field
+/// takes: no `undefined` that the program puts where a type has no place for one, which would make every
+/// class one that may be a proxy.
+#[test]
+fn a_classs_static_field_is_no_nothing_in_a_slot() {
+    let with = |more: &str| {
+        ok_src(&format!(
+            "class Counter {{ static made = 0; n = 1; }}
+             function main() {{
+               const proxy: any = new Proxy({{}}, {{}});
+               const value: any = new Counter();
+               console.log(value.constructor === Counter, proxy.n);
+               {more}
+             }}"
+        ))
+    };
+    assert!(!with("").nothing_slots);
+    assert!(with("const none = null! as Counter; console.log(none === value);").nothing_slots);
 }

@@ -2,8 +2,9 @@
 //! #6114) is a view of the record, as an object cast to another layout is one of the object
 //! (`crate::view_refusal`): its fields are the record's entries, read and written there. A pair
 //! of a record and an object type is one a view works for where each value the type's fields may
-//! hold is one the record holds as it is: of a member of its value type, or a primitive for a
-//! record of `any` or `unknown`. Any other would be converted at each read.
+//! hold is one the record holds as it is: of a member of its value type, or for a record of `any` or
+//! `unknown` one read in place (`crate::view_refusal`, open_records.rs). Any other would be converted
+//! at each read.
 //!
 //! An optional field is an entry that may be missing. A cast whose result is only read once, by a
 //! destructuring or a member read (`(r as unknown as X).p`), can't be told from a copy and stays
@@ -15,9 +16,14 @@
 mod held;
 mod index;
 mod looks;
+mod objects;
 mod order;
+mod own_code;
 mod reads;
 mod unseen;
+mod unseen_objects;
+
+pub(crate) use self::unseen_objects::UnseenCasts;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -135,7 +141,7 @@ impl Casts<'_, '_> {
         let [value] = args.as_slice() else {
             return None;
         };
-        let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
+        let core = |t: TyId| self.cx.present(t);
         let (from, to) = (core(made_dynamic(value)?), core(e.ty));
         self.cx.view_record(from)?;
         let cast = self.cx.object_impls.views.casts.contains(&value.span);
@@ -250,7 +256,7 @@ fn made_from(e: &Expr) -> Option<&Expr> {
 
 /// Are the values of type `t` primitives (or nothing)?
 fn plain(cx: &Ctx, t: TyId) -> bool {
-    let core = cx.ty.opt_payload(t).unwrap_or(t);
+    let core = cx.present(t);
     matches!(
         cx.ty.kind(core),
         TyKind::Str
@@ -378,7 +384,7 @@ impl Visit for Casts<'_, '_> {
                     _ => {}
                 }
                 if let E::Field { base, .. } = &place.kind {
-                    let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
+                    let t = self.cx.present(base.ty);
                     self.wrote.insert(t);
                     let at = place.span;
                     let write = |(to, below)| FieldWrite { to, below, at };
@@ -392,7 +398,7 @@ impl Visit for Casts<'_, '_> {
                 }
             }
             E::ToDyn { expr, .. } => {
-                let t = self.cx.ty.opt_payload(expr.ty).unwrap_or(expr.ty);
+                let t = self.cx.present(expr.ty);
                 let record = self.cx.view_record(t).is_some() || self.cx.has_type_params(t);
                 if record {
                     self.dynamic.push(e.span);
@@ -468,9 +474,10 @@ impl Ctx<'_> {
         }
         let views = &self.object_impls.views;
         // One through `any`, or of a record: [`Self::note_written_records`].
-        let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
+        let mut writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
+        writes.extend(self.frozen_as_writes());
         let mut told_in = Holders::default();
         for (from, to, direct) in casts {
             let told = direct
@@ -485,7 +492,7 @@ impl Ctx<'_> {
 
     /// Are the values of a field of type `t` primitives, also of a union of them?
     fn plain_field(&mut self, t: TyId) -> bool {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         members.into_iter().all(|m| plain(self, m))
     }
@@ -546,16 +553,26 @@ impl Ctx<'_> {
     /// A cast of a record that is no view builds a copy from the entries, which takes what a program
     /// that reads members of an `any` has; without it lowering stops the program there. Is that to
     /// be had in the next round? Then each cast that makes a copy the program could tell stops
-    /// (`FnCx::stopped_record_cast`), as all of them do otherwise.
+    /// (`FnCx::stopped_record_cast`), as all of them do otherwise. So it is for a record held as an
+    /// `any` ([`Self::held_copies`]).
     pub(crate) fn build_records(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let views = &self.object_impls.views;
         // What only conversions of objects with more fields brought (`Views::fills`) is no such
         // program's.
         let built = views.built || !views.fills.is_empty() || !self.any.is_some_and(|a| a.members);
-        if !self.copies_checked || views.records.is_empty() || !built {
+        if !self.copies_checked {
             return false;
         }
-        let mut told = self.told_record_copies();
+        let direct = !views.records.is_empty() && built;
+        let held =
+            !assumed.records_built && !(assumed.views && !assumed.no_views) && self.held_copies();
+        if !direct && !held {
+            return false;
+        }
+        let mut told = match direct {
+            true => self.told_record_copies(),
+            false => vec![],
+        };
         told.retain(|at| !assumed.record_stopped.contains(at));
         if assumed.records_built && told.is_empty() {
             return false;
@@ -709,7 +726,7 @@ impl Ctx<'_> {
     /// Is each value of type `t` one a record of `v` holds as it is? `missing`: or `undefined`,
     /// which a missing entry reads as.
     pub(crate) fn record_holds(&mut self, v: TyId, t: TyId, missing: bool) -> bool {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         let dynamic = self.dynamic(v).is_some();
         if let (Some(n), false) = (self.ty.nothing_of(t), dynamic) {
             let has = self.ty.nothing_of(v);
@@ -719,7 +736,7 @@ impl Ctx<'_> {
                 return false;
             }
         }
-        let held = self.ty.opt_payload(v).unwrap_or(v);
+        let held = self.present(v);
         let of = self.union_members(held).unwrap_or_else(|| vec![held]);
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         members.into_iter().all(|m| match dynamic {

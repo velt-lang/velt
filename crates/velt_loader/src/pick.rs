@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use velt_common::{Diagnostic, Severity, Span};
 
 use super::case::{respell, Case, DirNames};
+use super::for_js;
 use super::locate::{Origin, Target};
 use super::{shown_path, Loader};
 
@@ -118,14 +119,20 @@ impl Loader<'_, '_> {
             return;
         }
         // An official package's name reads like a std module's.
-        if matches!(target.origin, Origin::Std(_))
-            && vpm::manifest::official_package(spec).is_some()
-        {
+        if matches!(target.origin, Origin::Std(_)) && vpm::graph::is_official(spec) {
             self.error(vpm::graph::not_provided(spec), vec![], span);
             return;
         }
         if let (Origin::Std(_), Some((msg, notes))) = (&target.origin, removed(spec)) {
             self.error(msg, notes, span);
+            return;
+        }
+        for file in target.candidates.iter().flatten() {
+            self.sm.miss(file);
+        }
+        if let Some(note) = self.opts.for_js.then(|| for_js::no_module(spec)).flatten() {
+            let msg = format!("`{spec}` is no module: a page's script imports modules only");
+            self.error(msg, vec![note.to_string()], span);
             return;
         }
         let notes: Vec<String> = target
@@ -200,7 +207,7 @@ fn removed(spec: &str) -> Option<(String, Vec<String>)> {
     );
     let notes = [
         "the packages are `velt/db/sqlite`, `velt/db/postgres` and `velt/db/redis`: add one with `velt add velt/db/sqlite`",
-        "in place of `RowError`, a row that does not fit throws the package's own error (`SqliteError`, `PgError`); `cloudflare` exports a `RowError` for D1's rows",
+        "in place of `RowError`, a row that does not fit throws the package's own error (`SqliteError`, `PgError`); `velt/cloudflare` exports a `RowError` for D1's rows",
         "`readRows` and `readRow` have no replacement in std: a driver of your own generates its reader with `velt/generate`",
     ];
     Some((msg, notes.map(String::from).to_vec()))

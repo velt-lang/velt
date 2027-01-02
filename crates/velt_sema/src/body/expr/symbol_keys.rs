@@ -2,10 +2,13 @@
 //! member the symbol names, `{ [KEY]: v }` sets it, and `KEY in o` tests for it, all resolved
 //! while checking (no lookup at run time).
 
+use std::borrow::Cow;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::in_keys::InKey;
+use super::thrown_values::as_any;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
@@ -122,6 +125,24 @@ impl FnCx<'_, '_> {
         ast::Ident { name, span: k.span }
     }
 
+    /// `props` with each key's member name ([`Self::literal_key_name`]).
+    pub(super) fn literal_key_names<'p>(
+        &mut self,
+        props: &'p [ast::ObjectProp],
+    ) -> Cow<'p, [ast::ObjectProp]> {
+        let computed = |p: &ast::ObjectProp| matches!(p, ast::ObjectProp::KeyValue(k, _) if crate::symbols::is_computed_key(k));
+        if !props.iter().any(computed) {
+            return Cow::Borrowed(props);
+        }
+        let named = props.iter().map(|p| match p {
+            ast::ObjectProp::KeyValue(k, v) => {
+                ast::ObjectProp::KeyValue(self.literal_key_name(k.clone()), v.clone())
+            }
+            p => p.clone(),
+        });
+        Cow::Owned(named.collect())
+    }
+
     /// `o[KEY]` with a symbol key that names a member of `o`'s type: that member.
     pub(crate) fn symbol_index(
         &mut self,
@@ -231,6 +252,9 @@ impl FnCx<'_, '_> {
             }
         }
         let s = self.type_test_operand(rhs);
+        if self.part_caught(&s) {
+            return self.key_in(lhs, &as_any(rhs), span);
+        }
         if self.cx.ty.is_bottom(s.ty) {
             // The key is a constant: nothing of it to evaluate first.
             return self.bottom_operand(vec![], s, span);

@@ -16,6 +16,7 @@ import {
 } from "registry-core";
 import { existsSync } from "velt/fs";
 import { holds } from "../cache/fetch";
+import { GitSpec } from "../git/git_spec";
 import { LockedPackage, REGISTRY_SOURCE } from "../lock/locked_package";
 import { LOCK_FILE, Lockfile } from "../lock/lockfile";
 import { manifestAt } from "../manifest/manifest_at";
@@ -24,11 +25,14 @@ import { Locations } from "../registry/locations";
 import { publishedRequirements } from "../registry/publish";
 import { Unreachable } from "../registry/unreachable";
 import { VpmError } from "../vpm_error";
+import { LocalOverrides } from "../local/local_overrides";
+import { MemberManifests } from "../workspace/member_manifests";
+import { Checkouts } from "./checkouts";
 import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
 import { StdModules } from "./std_modules";
-import { Asked, Named, parseRequirement } from "./want";
+import { Asked, GitWant, Named, parseRequirement, Want, wantOf } from "./want";
 
 /** An index's entry with its version read. */
 type Published = { version: Version; entry: IndexEntry };
@@ -42,10 +46,30 @@ function versionIn(text: string): Version | null {
   }
 }
 
+/** `want` with the requirement `req` where it has none. */
+function withRequirement(want: Want, req: Requirement | null): Want {
+  switch (want.kind) {
+    case "registry":
+      return want;
+    case "path":
+      return { ...want, req: want.req ?? req };
+    case "git":
+      return { ...want, req: want.req ?? req };
+    case "url":
+      return { ...want, req: want.req ?? req };
+  }
+}
+
 /** The versions candidates are made of, for one resolution. */
 export class Provider {
   /** What the user should know about the candidates. */
   readonly warnings: Set<string> = new Set();
+  /** Reads the manifests of path packages outside `manifests`. */
+  readonly members: MemberManifests = new MemberManifests();
+  /** The git checkouts used. */
+  readonly checkouts: Checkouts;
+  /** Where local files take packages from. */
+  readonly local: LocalOverrides;
   /** Whether a locked version was offered from the cache, without asking the registry. */
   usedCache: bool = false;
   #loc: Locations;
@@ -71,9 +95,12 @@ export class Provider {
     manifests: Map<string, Manifest>,
     target: string | null,
     std: StdModules,
+    local: LocalOverrides,
   ) {
+    this.local = local;
     this.std = std;
     this.#loc = loc;
+    this.checkouts = new Checkouts(loc);
     this.#rootDir = rootDir;
     this.#prefer = prefer;
     this.#manifests = manifests;
@@ -83,6 +110,17 @@ export class Provider {
   /** From now on the index is asked for every registry requirement. */
   askRegistry(): void {
     this.#useCache = false;
+  }
+
+  /** `asked`, from where a local file takes the package, if one does. */
+  led(asked: Asked): Asked throws VpmError {
+    const over = this.local.byName.get(asked.name);
+    if (over == null) {
+      return asked;
+    }
+    this.local.used.add(asked.name);
+    const want = wantOf(over.file, asked.name, over.dep, this.#rootDir, true);
+    return { ...asked, want: withRequirement(want, asked.want.req), root: true };
   }
 
   /** The candidates for `asked`, the preferred one first. */
@@ -97,12 +135,13 @@ export class Provider {
           name,
           want.dir,
           this.#manifests.get(want.dir) ?? null,
+          this.members,
           this.#rootDir,
         );
         break;
       case "git":
         try {
-          candidate = this.#fetched(gitCandidate(this.#loc, name, want.spec, this.#locked(name)));
+          candidate = this.#fetched(this.#fromGit(name, want));
         } catch (e) {
           throw new VpmError(`git dependency \`${name}\`: ${e.message}`);
         }
@@ -122,6 +161,13 @@ export class Provider {
 
   /** The error for `asked`, which has no candidates. */
   async noMatch(asked: Asked): Promise<VpmError> throws VpmError {
+    const over = this.local.byName.get(asked.name);
+    if (over != null && asked.want.kind == "path") {
+      const { version } = manifestAt(asked.want.dir);
+      return new VpmError(
+        `\`${asked.name}\` in \`${asked.want.dir}\`, where ${over.file} takes it from, is ${version}, and ${asked.by} asks for ${asked.want.req?.toString() ?? ""}`,
+      );
+    }
     let available: string | null = null;
     const index = asked.want.kind == "registry" ? await this.#index(asked.name) : null;
     if (index != null) {
@@ -141,6 +187,36 @@ export class Provider {
     const index = this.#indexes.get(name) ?? null;
     return index?.some((p: Published): bool => p.entry.yanked && p.version.compare(version) == 0) ??
       false;
+  }
+
+  /**
+   * The package `name` that `want` asks for. A new entry takes the commit that the lock has for others
+   * of the same repository and reference, so they stay together; the newest when it isn't in that one.
+   */
+  #fromGit(name: string, want: GitWant): Fetched throws VpmError {
+    const locked = this.#locked(name);
+    const of = (commit: string | null): Fetched throws VpmError => gitCandidate(
+      name,
+      want,
+      locked,
+      commit,
+      this.checkouts,
+    );
+    if (GitSpec.parseLocked(locked?.source ?? "")?.spec.equals(want.spec) ?? false) {
+      return of(null);
+    }
+    const others = this.#prefer?.packages ?? [];
+    for (const other of others) {
+      const known = other.name == name ? null : GitSpec.parseLocked(other.source);
+      if (known != null && known.spec.follows(want.spec)) {
+        try {
+          return of(known.commit);
+        } catch (e) {
+          break;
+        }
+      }
+    }
+    return of(null);
   }
 
   #fetched(fetched: Fetched): Candidate {
@@ -265,7 +341,7 @@ export class Provider {
       }
     }
     dependencies.sort((a, b) => compareUtf8(a.name, b.name));
-    return { version, source, dependencies, root: false };
+    return { version, source, dependencies, devDependencies: [], root: false };
   }
 
   async #index(name: string): Promise<Published[] | null> throws VpmError {

@@ -1,0 +1,55 @@
+// vpm (internal): local files in an install: which ones it uses, the manifest they make, and the hint that
+// one could be of use.
+
+import { Data, decodeManifest, LOCAL_FILE, Manifest, MANIFEST_FILE } from "registry-core";
+import { join } from "velt/path";
+import { relative } from "../files/paths";
+import { InstallOptions } from "../install/installed";
+import { ManifestRefused } from "../manifest/manifest_at";
+import { Resolution } from "../resolve/resolution";
+import { VpmError } from "../vpm_error";
+import { Member } from "../workspace/member";
+import { Workspace } from "../workspace/workspace";
+import { AUTO_LOCAL, LocalChoice, NO_LOCAL } from "./local_layer";
+
+/**
+ * A note for each package of `resolution` from elsewhere that the workspace in `root`, which doesn't list
+ * the package that is installed, has a member for.
+ */
+export function hereToo(root: string, resolution: Resolution): string[] {
+  let members: Member[] = [];
+  try {
+    members = Workspace.load(root).members;
+  } catch (e) {
+    // It says nothing of this package, so what is wrong in it isn't its problem.
+  }
+  const notes: string[] = [];
+  for (const m of members) {
+    const kind = resolution.packages.get(m.name)?.source.kind ?? "path";
+    if (kind != "path") {
+      const from =
+        kind == "registry" ? "the registry" : kind == "git" ? "a git repository" : "an archive";
+      notes.push(
+        `\`${m.name}\` comes from ${from}; this repository has it in ${relative(m.dir, root)} (a ${LOCAL_FILE} can take it from there)`,
+      );
+    }
+  }
+  return notes;
+}
+
+/** The local files an install with `options` uses. */
+export function choiceOf(options: InstallOptions): LocalChoice {
+  return options.locked || options.update ? NO_LOCAL : (options.local ?? AUTO_LOCAL);
+}
+
+/** The manifest of the package in `dir`, which local files made `data`. */
+export function decoded(data: Data, dir: string): Manifest throws VpmError {
+  try {
+    return decodeManifest(data);
+  } catch (e) {
+    throw new ManifestRefused(
+      join(dir, MANIFEST_FILE),
+      `with the fields of ${LOCAL_FILE}: ${(e as Error).message}`,
+    );
+  }
+}

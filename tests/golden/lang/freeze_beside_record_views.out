@@ -1,0 +1,9 @@
+5
+6 7 x,extra,y
+true false
+8 {"x":8,"y":7,"late":true} true
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot assign to read only property 'x' of object '#<Object>'
+Cannot add property more, object is not extensible
+Cannot delete property 'y' of #<Object>
+{"x":8,"y":7,"late":true} 8

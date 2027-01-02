@@ -55,9 +55,24 @@ function writeSubclasses(
     const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
     out.line(`if (${generic}) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
   }
+  const error = !raw && isError(model, t) && toJsonMethod(t) < 0;
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     const s = model.type(t.subclasses[i]);
     if (!writable(model, s.id, [], raw)) {
+      continue;
+    }
+    // A plain error's writer only calls writeJsonAny (writeGuarded below).
+    // Keep the test so the conversion to any knows the subclass. Boxing the
+    // base instead would ask for the actual class again at each field.
+    if (
+      error &&
+      !s.mayBeProxy &&
+      !s.keepsKeys &&
+      s.genericSubclasses.length == 0 &&
+      toJsonMethod(s) < 0 &&
+      isError(model, s)
+    ) {
+      out.line(`if (${v} instanceof ${className(s)}) { writeJsonAny(w, ${v}, ""); return; }`);
       continue;
     }
     const [name, sk] = writerOf(out, model, s.id, raw);
@@ -148,6 +163,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
   } else if (writesEmpty(t)) {
     // A subclass's instance is written as its class; the collection itself has no enumerable
     // own properties: `{}`, as in Node (`Object.fromEntries(m)` writes a map's entries).
+    // One with a key the program added is written as the `any` it converts to, which lists it.
+    if (t.keepsKeys) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (keepsKeys(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    }
     writeSubclasses(out, model, t, v, key, raw);
     out.line(`w.append("{}");`);
   } else if (t.kind == "record") {
@@ -252,7 +272,7 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
 }
 
 /** Is `t` the prelude's `Error` or a class that extends it? */
-function isError(model: Model, t: Type): bool {
+export function isError(model: Model, t: Type): bool {
   if (t.kind != "class") {
     return false;
   }

@@ -31,8 +31,9 @@ export struct TcpListener {
   }
 
   /**
-   * Releases the handle: later `accept`s through any copy throw `IoError` `EBADF`, and closing
-   * again does nothing. An `accept` already waiting keeps the socket open until it completes.
+   * Stops listening: the port is free when it returns. An `accept` through any copy, one already
+   * waiting too, throws `IoError` `EBADF`. Closing again does nothing: of two closes at once on two
+   * threads, the second may return while the first still frees the port.
    */
   close() {
     tcpListenerClose(this.handle);

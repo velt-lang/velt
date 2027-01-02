@@ -25,7 +25,7 @@ impl LaterGlobals {
     /// Those of `globals` which are not one of `modules` (preloaded), for a program that declares
     /// a generated function; `canonical` gives a global's path.
     pub(crate) fn of(
-        globals: Vec<Global>,
+        globals: &[Global],
         modules: &[velt_sema::SourceModule],
         canonical: impl Fn(&Path) -> String,
     ) -> Self {
@@ -35,13 +35,13 @@ impl LaterGlobals {
         // One loaded with all of std isn't the program's ([`velt_sema::SourceModule::extra`]).
         let of_program = |m: &velt_sema::SourceModule| m.is_std && !m.extra;
         let loaded = |path: &str| modules.iter().any(|m| of_program(m) && m.path == path);
-        let later = globals.into_iter().filter_map(|g| {
+        let later = globals.iter().filter_map(|g| {
             let path = canonical(&g.file);
-            let words = match g.when {
-                Some((module, words)) => loaded(&module).then_some(words)?,
+            let words = match &g.when {
+                Some((module, words)) => loaded(module).then(|| words.clone())?,
                 None => vec![],
             };
-            let names = g.names;
+            let names = g.names.clone();
             (!loaded(&path)).then_some(Later { path, names, words })
         });
         LaterGlobals(later.collect())
@@ -56,7 +56,7 @@ impl LaterGlobals {
             Some((src, module))
         });
         let canonical = |file: &Path| crate::locate::Origin::Std(std.to_path_buf()).canonical(file);
-        Self::of(globals, modules, canonical)
+        Self::of(&globals, modules, canonical)
     }
 
     /// The paths of those the code `text`, parsed as `module`, uses; `declaring`: the module it

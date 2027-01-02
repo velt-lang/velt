@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): the cold exit of a failed type assertion.
+
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
+
+/**
+ * Throw the error of a failed assertion. The caller supplies the message and
+ * records the place of the assertion when it takes the error from std.
+ */
+@cold
+@noInline
+export function assertionFailed(msg: string): never {
+  throw new TypeError(msg);
+}

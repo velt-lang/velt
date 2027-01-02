@@ -81,3 +81,29 @@ pub fn wrong(codes: &Codes) -> Vec<String> {
     out.sort();
     out
 }
+
+/// `codes` as text, a line for each version of a function.
+#[allow(dead_code)] // tests/asked_names.rs
+pub fn written(codes: &Codes) -> String {
+    let mut lines: Vec<String> = vec![];
+    for ((symbol, asked), versions) in codes {
+        let line = |(code, program)| format!("{symbol}\t{asked}\t{code}\t{program}\n");
+        lines.extend(versions.iter().map(line));
+    }
+    lines.sort();
+    lines.concat()
+}
+
+/// Adds what [`written`] wrote to `codes`.
+#[allow(dead_code)] // tests/asked_names.rs
+pub fn read_into(text: &str, codes: &mut Codes) {
+    for line in text.lines() {
+        let [symbol, asked, code, program] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("a line of another form: {line}");
+        };
+        let versions = codes.entry((symbol.into(), asked.into())).or_default();
+        versions
+            .entry(code.into())
+            .or_insert_with(|| program.into());
+    }
+}

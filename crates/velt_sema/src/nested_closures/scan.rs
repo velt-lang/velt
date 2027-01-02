@@ -105,7 +105,7 @@ impl Scan {
 
     /// The names that `params`, each a name and its pattern, bind.
     pub(super) fn bound<'a>(
-        params: impl Iterator<Item = (&'a ast::Ident, &'a Option<ast::Pattern>)>,
+        params: impl Iterator<Item = (&'a ast::Ident, &'a Option<Box<ast::Pattern>>)>,
     ) -> Scan {
         let mut s = Scan::default();
         for (name, pattern) in params {
@@ -349,6 +349,21 @@ pub(crate) fn scan_fn(f: &ast::FnDecl) -> Scan {
     s
 }
 
+/// Does the function `f` use the `name` around it? [`Scan`] tells no scopes apart: what one block
+/// binds another may take from outside (`{ const v = 5; } return v;`).
+pub(crate) fn fn_takes(f: &ast::FnDecl, name: &str) -> bool {
+    let s = scan_fn(f);
+    let by_scope = || velt_syntax::scope::names_used_by(f).contains(name);
+    s.refs.contains(name) && (!s.binds.contains(name) || by_scope())
+}
+
+/// [`fn_takes`] for an arrow or a function expression.
+pub(crate) fn expr_takes(e: &ast::Expr, name: &str) -> bool {
+    let s = scan_expr(e);
+    let by_scope = || velt_syntax::scope::expr_uses(e, name);
+    s.refs.contains(name) && (!s.binds.contains(name) || by_scope())
+}
+
 pub(crate) fn scan_expr(e: &ast::Expr) -> Scan {
     let mut s = Scan::default();
     s.expr(e);
@@ -400,7 +415,7 @@ pub(super) fn param_inits(ps: &[ast::Param]) -> bool {
         }
     }
     ps.iter()
-        .any(|p| p.default.is_some() || p.optional || p.pattern.as_ref().is_some_and(pat))
+        .any(|p| p.default.is_some() || p.optional || p.pattern.as_deref().is_some_and(pat))
 }
 
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
@@ -434,7 +449,7 @@ fn stmt_returns_value(s: &ast::Stmt) -> bool {
         } => {
             returns_value(body)
                 || catch.as_ref().is_some_and(|(_, c)| returns_value(c))
-                || finally.as_ref().is_some_and(returns_value)
+                || finally.as_deref().is_some_and(returns_value)
         }
         _ => false,
     }

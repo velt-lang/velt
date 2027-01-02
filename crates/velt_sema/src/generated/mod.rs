@@ -25,6 +25,7 @@ pub mod member;
 pub mod model;
 mod model_adt;
 mod model_key_order;
+pub(crate) use model_key_order::{model_orders_differ, same_orders};
 pub(crate) mod phase;
 mod plain_data;
 mod quote;
@@ -257,6 +258,8 @@ pub(crate) struct Gen<'m> {
     /// a std module the check loads on demand, which this context has not loaded so far
     /// (`crate::generating::add_waiting`).
     pub waiting: Vec<(&'m crate::SourceModule, String)>,
+    /// In a check for an editor, which generates nothing: what is demanded.
+    pub asked: Vec<Asked>,
 }
 
 /// What binding the instances to their generated definitions found ([`phase::run`]).
@@ -279,6 +282,17 @@ pub(crate) struct Binding {
     /// The generated modules collected in this context, by path: a check by units' app rounds
     /// start from std's unit, whose generated modules are collected already (`crate::units`).
     pub collected: rustc_hash::FxHashSet<String>,
+}
+
+/// An instance of a generated function a program asks for ([`crate::ide::Analysis::asked_generators`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Asked {
+    /// Its key ([`Request::fingerprint`]): the function's signature and generator, and what the generator
+    /// sees of its types.
+    pub key: String,
+    /// The files that declare the function and the types its generator sees. The code it writes uses
+    /// them, and more of them than the generator saw (a factory's parameters), as it is checked.
+    pub files: Vec<FileId>,
 }
 
 /// A request for the body of one instance of a generated function.
@@ -381,7 +395,7 @@ pub(crate) fn instances(cx: &mut Ctx) -> Result<bind::Bound, Demand> {
     // The units walk of a check by units follows a live generated function to its instances'
     // bodies (`lazy_std::live_units`), from the demand below to the program's build (the walk is
     // kept while the definitions stay the same), with std and the app in one context too.
-    if cx.units && cx.units_stage != crate::units::Stage::Std {
+    if cx.units && !cx.makes_unit() {
         cx.gen.binding.bound = bound.clone();
     }
     check_throws(cx, &bound);
@@ -595,7 +609,7 @@ impl Ctx<'_> {
                 .gen
                 .binding
                 .handles
-                .get(fp, u32::try_from(*value).ok()?)?;
+                .get(fp, u32::try_from(value.get()).ok()?)?;
             return match self.ty.kind(ty) {
                 crate::hir::TyKind::Adt(d, _)
                     if self.adt(*d).is_some_and(|a| a.kind == AdtKind::Class) =>
@@ -636,9 +650,13 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         if cx.fn_info(*g).declared_throws.is_some() {
             continue;
         }
-        // What it may throw through values leaves no generated function.
-        cx.keep_generated(*body);
-        let Some(t) = cx.fn_info(*body).throws.filter(|t| !cx.ty.is_bottom(*t)) else {
+        // With one error type a value's call (an iterator's step) may throw by its type: whether it
+        // does is found when the program is lowered (velt_vir `lower/can_throw`).
+        let thrown = match crate::throws::common::common().types {
+            true => cx.certain_error(*body),
+            false => cx.fn_info(*body).throws,
+        };
+        let Some(t) = thrown.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };
         let (name, tn) = (cx.fn_info(*g).name.clone(), cx.display(t));

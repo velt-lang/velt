@@ -34,6 +34,11 @@ impl Client {
         Client::start_with(json!({ "capabilities": {} }))
     }
 
+    /// [`Self::start`] with the repository's std: a program that throws has an `Error`.
+    pub fn start_with_std() -> Client {
+        Client::start_on(json!({ "capabilities": {} }), super::demand::real_loader())
+    }
+
     /// Start a server and complete the handshake with `initialize` params `init`.
     pub fn start_with(init: Value) -> Client {
         Client::start_on(init, TestLoader)
@@ -69,13 +74,24 @@ impl Client {
 
     /// Send a request and wait for its response (success or error).
     pub fn request_raw(&mut self, method: &str, params: Value) -> Response {
+        let id = self.send(method, params);
+        self.answer(&id)
+    }
+
+    /// Send a request without waiting for its response, which [`Self::answer`] gives.
+    pub fn send(&mut self, method: &str, params: Value) -> RequestId {
         self.next_id += 1;
         let id = RequestId::from(self.next_id);
         let req = Request::new(id.clone(), method.into(), params);
         self.conn.sender.send(req.into()).unwrap();
+        id
+    }
+
+    /// The response to the request `id`, the next one that comes.
+    pub fn answer(&mut self, id: &RequestId) -> Response {
         loop {
             match self.recv() {
-                Message::Response(r) if r.id == id => return r,
+                Message::Response(r) if r.id == *id => return r,
                 Message::Notification(n) => self.backlog.push(n),
                 other => panic!("unexpected message {other:?}"),
             }
@@ -117,6 +133,30 @@ impl Client {
         }
     }
 
+    /// The `publishDiagnostics` for `uri` once its latest text is checked: what was said of it before
+    /// (the marks of the text before that still stand) is passed over.
+    pub fn checked(&mut self, uri: &Url) -> Value {
+        self.request("textDocument/hover", at(uri, 0, 0));
+        let mut last = None;
+        while self.unread(uri) > 0 {
+            last = Some(self.diagnostics(uri));
+        }
+        last.expect("nothing was said of the document")
+    }
+
+    /// Waits until the server has taken every message so far, with a request that waits for no check.
+    pub fn synced(&mut self) {
+        self.request("workspace/symbol", json!({ "query": "no such name" }));
+    }
+
+    /// How many `publishDiagnostics` for `uri` came that nobody read.
+    pub fn unread(&self, uri: &Url) -> usize {
+        let is_for = |n: &&Notification| {
+            n.method == "textDocument/publishDiagnostics" && n.params["uri"] == json!(uri)
+        };
+        self.backlog.iter().filter(is_for).count()
+    }
+
     /// The next message from the server; requests from the server are answered (with `null`)
     /// and recorded on the way.
     fn recv(&mut self) -> Message {
@@ -142,6 +182,11 @@ impl Client {
     /// `shutdown` + `exit`; the server must stop cleanly.
     pub fn shutdown(mut self) {
         self.request("shutdown", Value::Null);
+        self.exit();
+    }
+
+    /// Finish after the test has sent its own shutdown request.
+    pub fn exit(mut self) {
         self.notify("exit", Value::Null);
         let server = self.server.take().unwrap();
         server.join().unwrap().unwrap();

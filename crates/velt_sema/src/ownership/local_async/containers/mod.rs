@@ -112,7 +112,19 @@ impl Containers {
                         );
                     flow::function(cx, g, &mut c, &conversions, (d, f), unseen);
                 }
+                Some(Def::Global(gd)) if !g.fn_fields.containers.is_empty() => {
+                    flow::global(cx, g, &mut c, &conversions, &gd.init)
+                }
                 Some(Def::Adt(_)) => flow::initializers(cx, g, &mut c, &conversions, d),
+                _ if !g.fn_fields.containers.is_empty() => match &cx.info[i] {
+                    DefInfo::Adt(_) => flow::initializers(cx, g, &mut c, &conversions, d),
+                    DefInfo::Global(gi) if !cx.scopes[gi.module].is_std => {
+                        if let Some(init) = &gi.init {
+                            flow::global(cx, g, &mut c, &conversions, init);
+                        }
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -223,7 +235,10 @@ fn extra_keepers(cx: &mut Ctx, g: &Graph) -> Option<FxHashSet<DefId>> {
     // Which objects a write through a view adds a field to is only known later
     // (`crate::view_refusal`).
     let views = cx.object_impls.views.extends;
-    (!views).then(|| crate::body::lazy_std::live_keepers(cx))
+    (!views).then(|| {
+        crate::view_refusal::early::told_all_fields(cx);
+        crate::body::lazy_std::live_keepers(cx)
+    })
 }
 
 /// The classes and object types whose objects the program makes dynamic, or holds in a value it

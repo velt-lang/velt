@@ -59,8 +59,8 @@ impl FnCx<'_, '_> {
             }
             let lp = syn.stmt(ast::StmtKind::ForOf {
                 kind,
-                pattern: pattern.clone(),
-                iter,
+                pattern: Box::new(pattern.clone()),
+                iter: Box::new(iter),
                 body: body.clone(),
                 is_await: false,
             });
@@ -94,7 +94,7 @@ impl FnCx<'_, '_> {
             self.stmt(&lp, &mut stmts);
         } else {
             let test = syn.stmt(ast::StmtKind::If {
-                cond: tested(operand),
+                cond: Box::new(tested(operand)),
                 then: syn.block(vec![lp]),
                 els: None,
             });

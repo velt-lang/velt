@@ -326,7 +326,7 @@ fn sums_that_may_pass_2_53_stay_doubles() {
 #[test]
 fn report_lists_unnarrowed_named_locals_in_loops() {
     let (mut p, s, _) = counter_program(0.0, 1e9);
-    p.funcs[0].locals[s.0 as usize].name = Some("s".into());
+    p.funcs[0].locals[s.0 as usize].set_name(Some("s".into()));
     let env = Env::of(&p.externs, &p.funcs, &p.aggs, &p.statics);
     let r = unnarrowed(&env, &p.funcs[0]);
     assert_eq!(r.len(), 1);
@@ -697,12 +697,12 @@ fn a_counter_used_as_an_index_is_64_bits() {
         Stmt::Assign(Place::local(idx), Rvalue::Cast(copy_local(k), Ty::U64)),
     );
     f.locs.clear();
-    f.locals[k.0 as usize].name = Some("k".into());
+    f.locals[k.0 as usize].set_name(Some("k".into()));
     let q = narrowed(&p);
     let twins: Vec<Ty> = q.funcs[0]
         .locals
         .iter()
-        .filter(|l| l.name.as_deref() == Some("k") && l.ty != Ty::F64)
+        .filter(|l| l.name() == Some("k") && l.ty != Ty::F64)
         .map(|l| l.ty)
         .collect();
     assert_eq!(twins, [Ty::I64]);

@@ -28,6 +28,8 @@ use super::boxing::Boxing;
 use super::{record, Cx, VtableKey, Work};
 use crate::vir::{FuncId, StaticId};
 
+pub(super) mod traces;
+
 /// How often a pass goes over its late answers: what the functions lowered again reach may bring
 /// another one. What is left after that takes a pass, as before.
 const TIMES: usize = 4;
@@ -185,7 +187,7 @@ impl Cx<'_> {
     /// the next pass would find what the maker shares. Was it new?
     fn late_view_maker(&mut self, next: &Boxing) -> bool {
         let views = |b: &Boxing| !b.proxy_types.is_empty() || !b.proxy_roots.is_empty();
-        let asked = (self.hir.hooks_demanded()).contains(hook_index::view_get);
+        let asked = self.demands(hook_index::view_get);
         if self.late.views || !asked || !views(next) || views(&self.boxing) {
             return false;
         }
@@ -238,6 +240,9 @@ impl Cx<'_> {
         // What `any_entries` asks, and nothing of how a value is held.
         take!(
             any_members,
+            any_indexes,
+            any_calls,
+            any_applies,
             any_writes,
             any_try_writes,
             any_has,

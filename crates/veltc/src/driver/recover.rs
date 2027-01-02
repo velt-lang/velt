@@ -16,7 +16,9 @@ pub(super) fn check_recovering(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    check_recovering_loaded(sess, opts, scope).and_then(|(loaded, checked)| {
+    check_recovering_loaded(sess, opts, scope).and_then(|(mut loaded, checked)| {
+        // Nothing else keeps it: what is forgotten is never dropped.
+        loaded.state.save_snapshot();
         // The command ends here, and with it the process: freeing the syntax trees and the checked
         // program (`check_recovering_once`) node by node was 2% of a large package's check.
         std::mem::forget(loaded);
@@ -82,7 +84,7 @@ fn check_recovering_once(
         // One with errors took its rounds as any other.
         let ended = matches!(checked, Ok(()) | Err(BuildError::Diagnostics));
         if let (Some(rounds), true) = (rounds, ended) {
-            rounds.note(opts, checked.is_ok());
+            rounds.note(sess, opts, checked.is_ok());
         }
         return Ok((loaded, checked, vec![]));
     }
@@ -106,11 +108,14 @@ fn check_recovering_once(
         units: scope.units,
         std_key: None,
         wasm32: super::wasm32(opts),
+        library: opts.emit.library(),
         jit: scope.jit,
+        supervised: scope.jit || opts.supervised,
         std_stubs: false,
         check_only: scope.check_only,
         make_std_known: false,
         entry_world: false,
+        ends: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).
@@ -148,6 +153,7 @@ fn check_recovering_once(
         entry_facts,
         known: None,
         same: None,
+        std_before: &[],
     });
     // The recovered trees can hold shapes no clean parse produces: a type checker failure on
     // them costs these findings only, never the syntax errors already reported.
@@ -177,6 +183,8 @@ fn check_recovering_once(
         let found = (diags.into_iter())
             .filter(|d| primary_span(d).is_none_or(|span| !broken.contains(&span.file)));
         sess.diagnostics.extend(found);
+        super::jsx_runtime::settle(sess, opts, scope, &loaded);
+        super::error_arguments::settle(sess, opts);
     }
     sess.record("sema", t);
     Ok((loaded, Err(BuildError::Diagnostics), vec![]))

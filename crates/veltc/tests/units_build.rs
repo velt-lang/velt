@@ -237,7 +237,7 @@ const PROXY_GET: &str = r#"
 const p: any = new Proxy({ a: 1 }, {
   get(t, k, r) {
     if (k === "bad") {
-      throw "a string";
+      throw new Error("a string");
     }
     return Reflect.get(t, k, r);
   },
@@ -245,7 +245,7 @@ const p: any = new Proxy({ a: 1 }, {
 try {
   console.log(p.bad);
 } catch (e) {
-  console.log("caught", e);
+  console.log("caught", e.message);
 }
 "#;
 
@@ -371,7 +371,7 @@ const OVERRIDES_REJECT: &str = r#"
 class IoError extends Error {}
 
 abstract class Source {
-  abstract read(): Promise<number[], IoError>;
+  abstract read(): Promise<number[]>;
   abstract text(): Promise<string>;
 }
 
@@ -381,7 +381,7 @@ class Disk extends Source {
     super();
     this.fail = fail;
   }
-  async read(): Promise<number[], IoError> {
+  async read(): Promise<number[]> {
     if (this.fail) {
       throw new IoError("read failed");
     }
@@ -403,8 +403,7 @@ async function show(s: Source, text: bool): Promise<void> {
       console.log((await s.read()).length);
     }
   } catch (e) {
-    const io: IoError = e;
-    console.log(`caught ${io.message}`);
+    console.log(`caught ${e instanceof IoError ? e.message : "another"}`);
   }
 }
 
@@ -780,4 +779,25 @@ fn a_build_by_units_stops_glue_for_a_type_growing_through_any_as_a_whole_program
         String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
         want.replace("\r\n", "\n")
     );
+}
+
+/// An error that only the lowering finds is shown when a whole-program build has it too, once.
+#[test]
+fn an_error_of_the_lowering_is_a_whole_build_s() {
+    let mut program = "type P0 = { a: number; b: number };\n".to_string();
+    for n in 1..=28 {
+        program += &format!("type P{n} = {{ l: P{0}; r: P{0} }};\n", n - 1);
+    }
+    program += "function far(p: P28): number {\n  return p.l.r.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.l.a;\n}\nconst f = far;\nconsole.log(f.length);\n";
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), program).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("built whole-program: lowering reports"),
+        "{stderr}"
+    );
+    let errors = stderr.lines().filter(|l| l.contains(": error: ")).count();
+    assert_eq!(errors, 1, "{stderr}");
 }

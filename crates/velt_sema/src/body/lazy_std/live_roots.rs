@@ -15,8 +15,8 @@ use crate::hir::{self, DefId, TyId, TyKind};
 /// ([`super::class_methods`]). A dependency package's definitions are live, as std's,
 /// once live code reaches them (they are checked whole either way), but for the functions C calls
 /// (`@export`), which lowering builds whatever the program calls: so what a package can do and
-/// the program never asks of it (`http-server`'s TLS server for options without `tls`) loads no
-/// std module.
+/// the program never asks of it (`velt/net/http/server`'s TLS server for options without `tls`)
+/// loads no std module.
 pub(super) fn seed(cx: &mut Ctx) {
     let from = std::mem::replace(&mut cx.lazy.live.seeded, cx.info.len());
     super::class_methods::note_cause(cx);
@@ -90,11 +90,19 @@ pub(crate) fn finish_kept(cx: &mut Ctx) {
 pub(super) fn of_live_types(cx: &mut Ctx) {
     super::dynamic::bigint_root(cx);
     super::collections::collections_root(cx);
+    super::guards::guards_root(cx);
     // Std's code that asks whether an array is frozen (`Reflect.set`).
     if cx.freezes_arrays() {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
+    // A record's writes, which ask whether it was frozen through a view of it (velt_vir `frozen_mark.rs`).
+    let freezes = !cx.objects.frozen_keys.is_empty() || !cx.objects.freezable.is_empty();
+    if freezes && cx.sees_through_objects() {
+        super::note_std_uses(cx, vec!["recordFrozen".to_string()], vec![]);
+    }
     string_tag_root(cx);
+    added_keys_root(cx);
+    velt_dev_root(cx);
     fn_views(cx);
 }
 
@@ -105,6 +113,30 @@ fn string_tag_root(cx: &mut Ctx) {
     let waits = (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == STRING_TAG);
     if waits && cx.names_string_tag() {
         super::note_std_uses(cx, vec![STRING_TAG.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "the program adds a field to an object of a class of std's" (`Views::added_classes`),
+/// which `JSON.stringify` of a `Map` or a `Set` held as `any` then writes (std/encoding/json/any.velt).
+pub(super) const ADDED_KEYS: &str = "addedKeys";
+
+/// Notes [`ADDED_KEYS`] for `stdUsed` in such a program: no other checks or has the code.
+fn added_keys_root(cx: &mut Ctx) {
+    let std = velt_common::std_modules::CANONICAL_PREFIX;
+    let classes = &cx.object_impls.views.added_classes;
+    if classes.iter().any(|name| name.starts_with(std)) {
+        super::note_std_uses(cx, vec![ADDED_KEYS.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "`velt dev` runs this program" (`CheckOptions::supervised`): only then do its
+/// listeners come from the supervisor (std/net/tcp_sched.velt).
+pub(super) const VELT_DEV: &str = "veltDev";
+
+/// Notes [`VELT_DEV`] where live code waits for the answer.
+fn velt_dev_root(cx: &mut Ctx) {
+    if cx.lazy.supervised && (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == VELT_DEV) {
+        super::note_std_uses(cx, vec![VELT_DEV.to_string()], vec![]);
     }
 }
 
@@ -124,10 +156,12 @@ impl Ctx<'_> {
 pub(super) const STRING_TAG: &str = "stringTag";
 
 /// The conversions of an `any` to a function type that lowering makes inside another one, where
-/// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).
+/// live code has that type or the program's own code makes one too (`dynamic_fn_views`,
+/// `Ctx::library_fn_views`).
 fn fn_views(cx: &mut Ctx) {
     let mut found: Vec<DefId> = (cx.library_fn_views())
-        .filter(|(t, d)| cx.lazy.live.types.contains(t) && !cx.lazy.live.live.contains(d))
+        .filter(|(t, _)| cx.lazy.live.types.contains(t) || cx.fn_views.own.contains(t))
+        .filter(|(_, d)| !cx.lazy.live.live.contains(d))
         .map(|(_, d)| d)
         .collect();
     found.sort_unstable_by_key(|d| d.0);
@@ -219,26 +253,33 @@ pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
     }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
-    let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => Some(f.module),
-        DefInfo::Global(g) => Some(g.module),
-        _ => None,
+    // (A definition of the unit's has its module beside it: reading it decodes it.)
+    let module_of = |cx: &Ctx, d: DefId| match &cx.unit_sums.places.get(d.0 as usize) {
+        Some((_, m)) if cx.units_stage == crate::units::Stage::App && d.0 < cx.unit_base => {
+            Some(*m as usize)
+        }
+        _ => match &cx.info[d.0 as usize] {
+            DefInfo::Fn(f) => Some(f.module),
+            DefInfo::Global(g) => Some(g.module),
+            _ => None,
+        },
     };
     let mut named: Vec<DefId> = (hooks.iter().copied())
         .filter(|d| module_of(cx, *d).is_some_and(|m| loaded.get(m).copied().unwrap_or(false)))
         .collect();
-    for m in 0..cx.modules.len().min(cx.scopes.len()) {
-        let module = &cx.modules[m];
-        if !module.is_std || m == cx.root || super::super::named_module(&module.path).is_none() {
-            continue;
+    let is_loaded = |m: usize| m != cx.root && loaded.get(m).copied().unwrap_or(false);
+    match cx.units_stage {
+        // Listed as std's own check ended.
+        crate::units::Stage::App => named.extend(
+            (cx.unit_sums.named.iter())
+                .filter(|(m, _)| is_loaded(*m as usize))
+                .flat_map(|(_, of)| of),
+        ),
+        _ => {
+            for m in (0..cx.modules.len().min(cx.scopes.len())).filter(|&m| is_loaded(m)) {
+                named.extend(named_in(cx, m).filter(|d| (d.0 as usize) < base));
+            }
         }
-        if !loaded.get(m).copied().unwrap_or(false) {
-            continue;
-        }
-        named.extend(cx.scopes[m].items.values().filter_map(|item| match item {
-            crate::ctx::Item::Def(d) if (d.0 as usize) < base => Some(*d),
-            _ => None,
-        }));
     }
     named.sort_unstable();
     named.dedup();
@@ -247,9 +288,76 @@ pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
     }
 }
 
+/// Per std module lowering looks into by name, the functions it may look up there: what the walk of
+/// a check by units seeds of std's unit without reading the others (`units::Summaries::named`).
+pub(crate) fn named_by_module(cx: &Ctx) -> Vec<(u32, Vec<DefId>)> {
+    (0..cx.modules.len().min(cx.scopes.len()))
+        .map(|m| {
+            let mut of: Vec<DefId> = named_in(cx, m)
+                .filter(|&d| named(cx, d, &FxHashSet::default()).is_some())
+                .collect();
+            of.sort_unstable();
+            of.dedup();
+            (m as u32, of)
+        })
+        .filter(|(_, of)| !of.is_empty())
+        .collect()
+}
+
+/// The definitions in the scope of module `m`, when it is one of std's that lowering looks into by
+/// name.
+fn named_in<'a>(cx: &'a Ctx, m: usize) -> impl Iterator<Item = DefId> + 'a {
+    let module = &cx.modules[m];
+    let looked = module.is_std && super::super::named_module(&module.path).is_some();
+    let items = looked.then(|| cx.scopes[m].items.values());
+    (items.into_iter().flatten()).filter_map(|item| match item {
+        crate::ctx::Item::Def(d) => Some(*d),
+        _ => None,
+    })
+}
+
 /// The hooks no construct lists ([`seed_std`]), some waiting for what the program does.
 fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut hooks = FxHashSet::default();
+    let mut calls = None;
+    for (h, d, waits) in listed_hooks(cx).iter().copied() {
+        if h.module_entry == velt_common::std_hooks::OWN_MODULE_ENTRIES[1]
+            && !*calls.get_or_insert_with(|| cx.calls_object_method())
+        {
+            continue;
+        }
+        // A process static (#2779): `velt_main` hands the runtime its address in every
+        // program, so it is checked in every program. Checked, not live: its `Atomic<u64>`
+        // is no construct of the program's (no integer hook for it).
+        if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) {
+            super::super::check_found(cx, d);
+            continue;
+        }
+        hooks.insert(d);
+        if waits {
+            cx.lazy.live.waiting.insert(d);
+        }
+    }
+    hooks
+}
+
+/// A hook [`seed_hooks`] seeds, its definition, and whether it waits for what the program does.
+pub(super) type ListedHook = (&'static velt_common::std_hooks::Hook, DefId, bool);
+
+/// The hooks [`seed_hooks`] looks at. By units, looked up once: std's unit has every module from the
+/// start, and the walk asks again each time it loads one.
+fn listed_hooks(cx: &Ctx) -> std::rc::Rc<Vec<ListedHook>> {
+    match cx.units_stage {
+        crate::units::Stage::App => {
+            let kept = &cx.units_walk.listed_hooks;
+            kept.get_or_init(|| find_hooks(cx).into()).clone()
+        }
+        _ => find_hooks(cx).into(),
+    }
+}
+
+/// [`listed_hooks`], looked up.
+fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // Not module_blocks.velt's (`super::super::module_hooks`): they are live once the program has
     // module state, also where std is loaded up front and holds their module in every program.
     // Nor the off-task hub's (`super::super::share_off::share_off_hooks`): live once the
@@ -259,42 +367,50 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     // Nor those of a method of `Object.prototype` called through an `any`: the call asks for them
     // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
     // the program calls one.
-    let [own, own_proxy] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
-    let mut calls = None;
-    for h in HOOKS.iter().filter(|h| {
+    let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // Nor those of the executor's jobs, which are live where the program asks for one
+    // (`super::super::sched_lists::sched_job_hooks`).
+    let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
+    let looked = HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
-    }) {
-        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
-            if h.module_entry == own_proxy
-                && !*calls.get_or_insert_with(|| cx.calls_object_method())
-            {
-                continue;
+            && !job(h.qualified())
+    });
+    looked
+        .filter_map(|h| {
+            let name = h.qualified();
+            let waits = h.fallback || super::super::RECORD_HOOKS.contains(&name);
+            match cx.std_def(name) {
+                Some(crate::ctx::Item::Def(d)) => Some((h, d, waits)),
+                _ => None,
             }
-            // A process static (#2779): `velt_main` hands the runtime its address in every
-            // program, so it is checked in every program. Checked, not live: its `Atomic<u64>`
-            // is no construct of the program's (no integer hook for it).
-            if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) {
-                super::super::check_found(cx, d);
-                continue;
-            }
-            hooks.insert(d);
-            if h.fallback || super::super::RECORD_HOOKS.contains(&h.qualified().as_str()) {
-                cx.lazy.live.waiting.insert(d);
-            }
-        }
-    }
-    hooks
+        })
+        .collect()
 }
 
 /// Std function `d`, if lowering looks it up by name (a helper of a module it looks into, or one
 /// of `hooks`): live, or once live code has a value it takes ([`gate`]).
 fn seed_named(cx: &mut Ctx, d: DefId, hooks: &FxHashSet<DefId>) {
-    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+    let Some(f) = named(cx, d, hooks) else {
         return;
+    };
+    match gate(cx, f) {
+        gates if gates.is_empty() => _ = mark(cx, d),
+        gates => cx.lazy.live.gated.push((d, gates)),
+    }
+}
+
+/// Std function `d`, if lowering looks it up by name or it is one of `hooks` ([`seed_named`]).
+fn named<'a, 'm>(
+    cx: &'a Ctx<'m>,
+    d: DefId,
+    hooks: &FxHashSet<DefId>,
+) -> Option<&'a crate::defs::FnInfo<'m>> {
+    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+        return None;
     };
     let m = &cx.modules[f.module];
     // A method or a static method is live with its type; a closure with its function.
@@ -303,7 +419,7 @@ fn seed_named(cx: &mut Ctx, d: DefId, hooks: &FxHashSet<DefId>) {
         || f.owner.is_some()
         || !matches!(f.kind, FnKind::Free | FnKind::Static)
     {
-        return;
+        return None;
     }
     // A check by units has no lazy module table (`live::walk_units_program`).
     let named = match cx.lazy.modules.get(f.module).map(|m| &m.named) {
@@ -316,23 +432,28 @@ fn seed_named(cx: &mut Ctx, d: DefId, hooks: &FxHashSet<DefId>) {
             None => false,
         },
     };
-    if named || hooks.contains(&d) {
-        match gate(cx, f) {
-            gates if gates.is_empty() => _ = mark(cx, d),
-            gates => cx.lazy.live.gated.push((d, gates)),
-        }
-    }
+    (named || hooks.contains(&d)).then_some(f)
 }
 
 /// What a function lowering calls by name takes or gives that only live code has: the
 /// classes, structs and interfaces its signature mentions, or failing those, the kinds (an
 /// array, a map, an `any`, a function) in it. Lowering calls `stableSort` for an array's
 /// `sort()`, `uncaughtHeader` for an `Error` thrown, `anyArr_push` for an `any`, `classObject` to
-/// print a class object (its result mentions `ClassMarker`). Empty when it has only numbers,
+/// print a class object (its result mentions `ClassMarker`). One that mentions an `any` as well
+/// (`anyMap_forEach`, of a `Map` held as `any`) waits for both: a program with a `Map` and no `any` has
+/// no use for it. Empty when it has only numbers,
 /// strings and the like, or type parameters: always live. The functions of `velt/sync/epoch` take
 /// nothing: lowering calls them for a reference held by an `Atomic` ([`Gate::RefAtomic`]), so
 /// an `Atomic` of a number or a `bool` loads none of the reclaimer.
 fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
+    // The usual array gate would reach the encoders even for an any holding numbers.
+    if f.name
+        .rsplit("::")
+        .next()
+        .is_some_and(|n| n.starts_with(velt_common::std_hooks::Receiver::Bytes.prefix()))
+    {
+        return vec![Gate::Kind(HELD_BYTES), Gate::AndDynamic];
+    }
     let sig = (f.this.iter().map(|t| t.ty))
         .chain(f.params.iter().map(|p| p.ty))
         .chain([f.ret]);
@@ -350,17 +471,25 @@ fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
             k if kind_bit(k) & GATE_KINDS != 0 => kinds.push(Gate::Kind(kind_bit(k))),
             _ => {}
         }
-        todo.extend(crate::types::contents(kind));
+        match kind {
+            // What it throws is no value it takes or gives: every function type says the one error
+            // type (`TyTable::one_error`).
+            TyKind::FnPtr { params, ret, .. } => todo.extend(params.iter().chain([ret])),
+            TyKind::Promise(x, _) => todo.push(*x),
+            k => todo.extend(crate::types::contents(k)),
+        }
     }
     let module = &cx.modules[f.module].path;
     if module.starts_with(velt_common::std_module!(sync_epoch)) {
         heads.push(Gate::RefAtomic);
     }
+    // Lowering calls what mentions an `any` for an `any`, whatever else it takes.
+    let dynamic = kinds.iter().any(|k| matches!(k, Gate::Kind(DYNAMIC)));
+    if dynamic && !heads.is_empty() {
+        heads.push(Gate::AndDynamic);
+    }
     match heads.is_empty() {
-        // Lowering calls what mentions an `any` for an `any`, whatever else it takes.
-        true if kinds.iter().any(|k| matches!(k, Gate::Kind(DYNAMIC))) => {
-            vec![Gate::Kind(DYNAMIC)]
-        }
+        true if dynamic => vec![Gate::Kind(DYNAMIC)],
         true => kinds,
         false => heads,
     }
@@ -442,3 +571,6 @@ const GATE_KINDS: u32 = (1 << 21) | (1 << 22) | DYNAMIC | (1 << 24) | (1 << 25) 
 
 /// The bit of a dynamic type (`any`, `unknown`, `object`, `Function`) among [`kind_bit`]'s.
 pub(super) const DYNAMIC: u32 = 1 << 23;
+
+/// A byte array among the types boxed or compared through `any`, including nested elements.
+pub(super) const HELD_BYTES: u32 = 1 << 28;

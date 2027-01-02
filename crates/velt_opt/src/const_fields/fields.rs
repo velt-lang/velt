@@ -20,7 +20,8 @@ use std::cell::OnceCell;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_vir::vir::{
-    AggId, AggLayout, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, AggLayout, Const, FuncId, Function, Local, Operand, Place, Proj, Rvalue, Stmt,
+    Terminator, Ty,
 };
 
 use super::readonly::ReadOnly;
@@ -47,6 +48,16 @@ impl Known {
             || self.nested.iter().any(|(_, k)| k.has_code())
     }
 
+    /// The functions whose addresses are known fields, at any depth.
+    pub(super) fn codes(&self) -> Vec<FuncId> {
+        let own = self.fields.iter().filter_map(|(_, c, _)| match c {
+            Const::Func(f) => Some(*f),
+            _ => None,
+        });
+        let inner = self.nested.iter().flat_map(|(_, k)| k.codes());
+        own.chain(inner).collect()
+    }
+
     fn nested_at(&self, field: u32) -> Option<&Known> {
         self.nested
             .iter()
@@ -55,7 +66,7 @@ impl Known {
     }
 
     /// What is known about the aggregate at the end of the field path `path`.
-    fn at_path(&self, path: &[u32]) -> Option<&Known> {
+    pub(super) fn at_path(&self, path: &[u32]) -> Option<&Known> {
         path.iter().try_fold(self, |k, &f| k.nested_at(f))
     }
 
@@ -75,6 +86,13 @@ pub(crate) struct Facts {
     pub direct: FxHashMap<Local, Known>,
     /// Pointer local → constant fields of what it points to.
     pub pointers: FxHashMap<Local, Known>,
+}
+
+impl Facts {
+    /// Nothing is known: there is nothing to rewrite, and no call to redirect.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.direct.is_empty() && self.pointers.is_empty()
+    }
 }
 
 /// A whole assignment of an aggregate local.
@@ -116,8 +134,9 @@ impl Observed<'_> {
     }
 }
 
-/// Analyze `func`.
-pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Facts {
+/// The aggregate locals of `func` whose fields may be known; empty unless a constant is written to one
+/// (in most functions none is, and the usage scans of [`analyze`] are not made for them).
+fn candidates(func: &Function) -> FxHashMap<Local, Observed<'_>> {
     let mut seen: FxHashMap<Local, Observed<'_>> = FxHashMap::default();
     for (i, l) in func.locals.iter().enumerate().skip(func.params.len()) {
         if matches!(l.ty, Ty::Agg(_)) {
@@ -125,7 +144,7 @@ pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Fac
         }
     }
     if seen.is_empty() {
-        return Facts::default();
+        return seen;
     }
     for block in &func.blocks {
         for s in &block.stmts {
@@ -136,9 +155,23 @@ pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Fac
         }
     }
     // Locals whose fields are rewritten wholesale are unknown, and without a constant to start
-    // from so is everything (most functions: the usage scans below are not made for them).
+    // from so is everything.
     seen.retain(|_, obs| obs.may_know());
     if !seen.values().any(|obs| obs.has_constant()) {
+        seen.clear();
+    }
+    seen
+}
+
+/// Whether [`analyze`] may find something in `func`, whatever its callees do.
+pub(crate) fn has_constant_fields(func: &Function) -> bool {
+    !candidates(func).is_empty()
+}
+
+/// Analyze `func`.
+pub(crate) fn analyze(aggs: &[AggLayout], func: &Function, ro: &ReadOnly) -> Facts {
+    let mut seen = candidates(func);
+    if seen.is_empty() {
         return Facts::default();
     }
     let usage = OnceCell::new();
@@ -401,7 +434,7 @@ fn constant_fields(
 
 /// Replace reads of known fields by their constants; returns whether anything changed.
 pub(crate) fn rewrite(func: &mut Function, facts: &Facts) -> bool {
-    if facts.direct.is_empty() && facts.pointers.is_empty() {
+    if facts.is_empty() {
         return false;
     }
     let mut changed = false;

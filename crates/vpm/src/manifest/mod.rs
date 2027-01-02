@@ -18,6 +18,7 @@
 //!   hostModules: { kv: "./src/kv.mjs" }, // JS of `declare host("kv")` (`crate::host_modules`)
 //!   host: { target: "…", condition: "…", entry: "./src/entry.mjs" },
 //!                                       // a host package's platform (`crate::host`)
+//!   tools: { pack: "src/tools/pack.velt" },  // programs for its users' command line (`tools`)
 //!   jsx: { importSource: "sigx" },      // JSX runtime of the package's modules
 //!   native: { c: { z: { system: { default: "z" } } } },  // C libraries (`crate::native`)
 //!   tsCompat: ["src/models"],           // folders kept TypeScript-compatible
@@ -43,14 +44,16 @@ mod lint;
 mod names;
 pub mod read;
 pub mod schema;
+pub mod tools;
 pub use allow_native::{AllowNative, AllowedFrom};
 pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
 pub use lint::{LintConfig, LintLevel};
 pub use names::{
-    file_name, is_root, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
-    is_valid_segment, is_windows_device_name, last_segment, official_package, prefixes, root_of,
-    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
+    directory_of, file_name, is_root, is_valid_dependency_name, is_valid_lower_segment,
+    is_valid_package_name, is_valid_scope_part, is_valid_segment, is_windows_device_name,
+    last_segment, official_package, prefixes, renamed_import, renamed_package, root_of,
+    split_scoped, RenamedImport, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
 };
 pub(crate) mod write;
 
@@ -59,6 +62,9 @@ pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
+/// File name of a file beside or above a manifest whose fields go before its own on this machine. The
+/// package manager reads and merges it (`packages/vpm/src/local/`).
+pub const LOCAL_FILE: &str = "package.local.velt";
 /// The manifest's former name: still found, to report how to migrate it ([`legacy`]).
 pub const LEGACY_MANIFEST_FILE: &str = "velt.toml";
 /// The manifest's name before sources moved to `.velt` (#2419): renaming it is all a package needs.
@@ -72,6 +78,9 @@ pub const SRC_DIR: &str = "src";
 /// The requirement of a dependency that a workspace provides: the member of that name, or the
 /// workspace's own requirement for it ([`crate::workspace`]).
 pub const WORKSPACE_REQUIREMENT: &str = "workspace";
+
+/// What a workspace's member has for its `version` when it is the workspace's.
+pub const INHERITED_VERSION: &str = "workspace";
 
 /// A parsed and validated manifest. The serde attributes describe the legacy `velt.toml` layout
 /// ([`legacy`]); `package.velt` is decoded by [`read`].
@@ -98,6 +107,10 @@ pub struct Manifest {
     /// `dependencies`, keyed by package name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, Dependency>,
+    /// `devDependencies`: what only the package's own tests, benches and tools import. Nobody who
+    /// depends on the package gets them. No name is in both lists.
+    #[serde(skip)]
+    pub dev_dependencies: BTreeMap<String, Dependency>,
     /// `paths`: import specifier pattern → module path relative to the package root
     /// (`"@app/*" = "src/*"`, see [`crate::paths`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -109,6 +122,10 @@ pub struct Manifest {
     /// functions import, module name → file (see [`crate::host_modules`]).
     #[serde(skip)]
     pub host_modules: crate::host_modules::HostModules,
+    /// `tools`: the programs the package brings for the command line of the projects that depend on
+    /// it (see [`tools`]).
+    #[serde(skip)]
+    pub tools: tools::Tools,
     /// `host`: the package is a host package, which `velt build --host <package>` builds for
     /// (see [`crate::host`]).
     #[serde(skip)]
@@ -138,7 +155,7 @@ pub struct Manifest {
     pub jsx: Option<JsxConfig>,
     /// `define`: build-time constants, name → the source of a literal (`"false"`,
     /// `"\"1.0.1\""`), as Vite's `define`: every use of the name as a value in the build's
-    /// modules is that literal ([`define_literal`]). Only the root package's apply.
+    /// modules is that literal ([`define_literal`]). A package's apply to its own modules, and the root package's to every module, over theirs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub define: BTreeMap<String, String>,
     /// `tsCompat`: folders, relative to the package root, whose modules stay in the
@@ -179,6 +196,27 @@ pub struct BuildConfig {
     /// `$VELT_CPU`, take precedence). Checked here for its spelling, by the build for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<String>,
+    /// `wasm`: how the program is built for WebAssembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<WasmConfig>,
+}
+
+/// The `build.wasm` object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WasmConfig {
+    /// `threads: true`: several threads in a browser, as `velt build --threads` (`None`: not
+    /// written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<bool>,
+}
+
+impl Manifest {
+    /// `build.wasm.threads`: the package's program runs on several threads in a browser.
+    pub fn wasm_threads(&self) -> bool {
+        let wasm = self.build.as_ref().and_then(|b| b.wasm.as_ref());
+        wasm.and_then(|w| w.threads).unwrap_or(false)
+    }
 }
 
 /// The `jsx` object (docs/internals/contracts/jsx.md "Choosing the provider").
@@ -202,6 +240,8 @@ pub const NATIVE_TARGETS: &[&str] = &[
     "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
 ];
@@ -212,7 +252,8 @@ pub struct Package {
     /// Package name: lowercase words of letters and digits joined by single `-` or `_`
     /// ([`is_valid_package_name`]).
     pub name: String,
-    /// Semver version (validated).
+    /// Semver version (validated). [`INHERITED_VERSION`] where the text alone was read: a reader of the
+    /// package's directory puts the workspace's in its place.
     pub version: String,
     /// One line about the package, for `velt search` and registry listings.
     #[serde(default)]
@@ -321,7 +362,12 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", path.display()))?;
-        let manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        let mut manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        if manifest.package.version == INHERITED_VERSION {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            manifest.package.version = crate::workspace::member_version(dir)
+                .map_err(|e| render(path, &src, &vec![read::at_version(FileId(0), &src, e)]))?;
+        }
         // `workers` names files of the package: each must be one (#5224).
         if manifest.workers.is_some() {
             let root = path.parent().unwrap_or(Path::new(""));
@@ -370,6 +416,11 @@ impl Manifest {
     /// The `tsCompat` folders of the package rooted at `root`, as paths under it.
     pub fn ts_compat_dirs(&self, root: &Path) -> Vec<PathBuf> {
         self.ts_compat.iter().map(|dir| root.join(dir)).collect()
+    }
+
+    /// Every dependency the package itself is built with: `dependencies`, then `devDependencies`.
+    pub fn own_dependencies(&self) -> impl Iterator<Item = (&String, &Dependency)> {
+        self.dependencies.iter().chain(&self.dev_dependencies)
     }
 
     /// The package version as a parsed semver version (validated on parse).
@@ -470,6 +521,14 @@ fn check_keyword(word: &str) -> Result<(), String> {
 }
 
 /// The message names the value, not the field: callers prefix it.
+fn check_own_version(version: &str) -> Result<(), String> {
+    match version {
+        INHERITED_VERSION => Ok(()),
+        _ => check_version(version),
+    }
+}
+
+/// The message names the value, not the field: callers prefix it.
 fn check_version(version: &str) -> Result<(), String> {
     semver::Version::parse(version)
         .map(drop)
@@ -560,7 +619,7 @@ pub fn define_literal(text: &str) -> Result<velt_syntax::ast::Lit, String> {
     if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
         if let Ok(value) = t.parse::<u128>() {
             return Ok(Lit::Int {
-                value,
+                value: velt_common::U128::new(value),
                 suffix: None,
             });
         }
@@ -604,6 +663,31 @@ pub fn find_package_root(start: &Path) -> Option<PathBuf> {
                 .any(|name| d.join(name).is_file())
         })
         .map(Path::to_path_buf)
+}
+
+/// [`find_package_root`] for a command, which `start` is the folder of. A `package.velt` of another user
+/// above the current folder is an error: what it says is built and run only where one goes to it. The
+/// package manager has the same rule (`packageAround` in packages/vpm/src/workspace/find.velt).
+pub fn package_around(start: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(root) = find_package_root(start) else {
+        return Ok(None);
+    };
+    // (The current folder is named by its real path; `start` may lead there by a link.)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let at = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    if cwd != at && cwd.starts_with(&at) {
+        let file = [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]
+            .iter()
+            .map(|name| root.join(name))
+            .find(|file| file.is_file());
+        if let Some(file) = file.filter(|f| crate::rights::is_of_another(&cwd, f)) {
+            return Err(format!(
+                "{} belongs to another user, so it isn't used from here: run the command in its folder",
+                file.display()
+            ));
+        }
+    }
+    Ok(Some(root))
 }
 
 #[cfg(test)]

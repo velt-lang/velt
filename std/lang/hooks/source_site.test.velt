@@ -1,0 +1,30 @@
+// velt/lang/hooks (tests): white-box tests of source_site.velt, run by `velt test std/`: what the
+// warning of a top-level `await` that nothing settles names (sched_end.velt `unfinished`).
+import { describe, expect, it } from "velt/test";
+import { withoutColumn } from "velt/lang/hooks/source_site";
+
+describe("withoutColumn", () => {
+  it("leaves the path and the line", () => {
+    expect(withoutColumn("a.velt:12:7")).toBe("a.velt:12");
+    expect(withoutColumn("a.velt:90:1234567890")).toBe("a.velt:90");
+    expect(withoutColumn("/some/where/longer/than/a/string/holds/main.velt:3:120")).toBe(
+      "/some/where/longer/than/a/string/holds/main.velt:3",
+    );
+  });
+
+  it("takes the last colon alone", () => {
+    expect(withoutColumn("C:\\w\\a.velt:12:7")).toBe("C:\\w\\a.velt:12");
+    expect(withoutColumn("a:b:4.velt:1:2")).toBe("a:b:4.velt:1");
+  });
+
+  it("keeps characters outside ASCII", () => {
+    expect(withoutColumn("é/漢/😀.velt:12:7")).toBe("é/漢/😀.velt:12");
+    expect(withoutColumn("é:7")).toBe("é");
+  });
+
+  it("gives back what has no such end", () => {
+    for (const site of ["a.velt", "a.velt:", "a.velt:x", "a.velt:1x", ":7", "7", "", "a.velt:٣"]) {
+      expect(withoutColumn(site)).toBe(site);
+    }
+  });
+});

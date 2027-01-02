@@ -10,6 +10,7 @@ use crate::hir::{Expr, ExprKind as E, Intrinsic, Lit};
 use super::{Home, Node, To, Walk, STORED};
 
 /// A call of a value of type `any`.
+#[derive(Clone, PartialEq)]
 pub(in crate::ownership::local_async) struct UntypedCall {
     /// The node of the value called, or of the receiver of a method call.
     pub callee: usize,

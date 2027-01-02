@@ -6,7 +6,8 @@ use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use super::{holders, related, Copy, Seen};
+use super::held_by::HeldBy;
+use super::{holders, Copy, Seen};
 use crate::copy_flow::{CopyFlow, Store};
 use crate::ctx::Ctx;
 use crate::hir::TyId;
@@ -50,11 +51,12 @@ pub(super) struct Dynamic<'a> {
     /// `Copies::dyn_looks`.
     pub(super) at: &'a [(Span, u32)],
     pub(super) flow: &'a Flow,
+    /// The types of the conversions in `seen` to and from a dynamic type, each once.
+    pub(super) dynamic_types: Vec<TyId>,
     /// What the type walks below found, as each copy asks them of each look at a type: which
-    /// types can hold one of a copy's types, by that type, whether a type can hold a dynamic
-    /// value, and [`dynamic_holds`] of each copy, by its number, or of a generic one, by its type,
+    /// types can hold one of a copy's types, whether a type can hold a dynamic value, and [`dynamic_holds`] of each copy, by its number, or of a generic one, by its type,
     /// on which alone it depends.
-    pub(super) held: RefCell<FxHashMap<TyId, holders::Holders>>,
+    pub(super) held: RefCell<HeldBy>,
     pub(super) dynamic: RefCell<holders::Holders>,
     pub(super) reaches: RefCell<FxHashMap<(Option<usize>, TyId), bool>>,
 }
@@ -69,11 +71,15 @@ impl Dynamic<'_> {
     }
 
     /// Can a value of type `t` hold a `target` (itself, an element, a field, …)? What each type
-    /// holds is walked once per target, however many looks and copies ask.
+    /// holds is walked once, however many looks and copies ask.
     pub(super) fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
-        let is = &mut |cx: &mut Ctx, x| related(cx, x, target);
+        self.held.borrow_mut().holds(cx, t, target)
+    }
+
+    /// May a value that is converted to or from a dynamic type hold a `target`?
+    fn converts(&self, cx: &mut Ctx, target: TyId) -> bool {
         let mut held = self.held.borrow_mut();
-        held.entry(target).or_default().holds(cx, t, is)
+        held.any_may_hold(cx, &self.dynamic_types, target)
     }
 
     /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
@@ -83,6 +89,17 @@ impl Dynamic<'_> {
     }
 }
 
+/// [`Dynamic::dynamic_types`] of `seen`.
+pub(super) fn types(seen: &[(TyId, Span, Seen)]) -> Vec<TyId> {
+    let converted = |how| matches!(how, Seen::Dynamic(_) | Seen::FromDynamic);
+    let mut types: Vec<TyId> = (seen.iter().filter(|s| converted(s.2)))
+        .map(|s| s.0)
+        .collect();
+    types.sort_unstable();
+    types.dedup();
+    types
+}
+
 /// Does the program convert a value that may be (or hold) the copy `c` (number `ci`) made to a
 /// dynamic type?
 pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
@@ -90,15 +107,52 @@ pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) 
     if let Some(&h) = looks.reaches.borrow().get(&key) {
         return h;
     }
-    let h = looks.seen.iter().any(|&(t, _, how)| match how {
-        Seen::Dynamic(i) => {
-            looks.holds(cx, t, c.to)
-                && (c.generic || (looks.flow.get(cx)).carries(ci, &looks.sources[i as usize]))
-        }
-        _ => false,
-    });
+    let h = looks.converts(cx, c.to)
+        && looks
+            .seen
+            .iter()
+            .any(|&s| makes_dynamic(cx, (c, ci), s, looks));
     looks.reaches.borrow_mut().insert(key, h);
     h
+}
+
+/// Does `seen` convert a value that may be (or hold) the copy `c` (number `ci`) made to a dynamic type?
+fn makes_dynamic(
+    cx: &mut Ctx,
+    (c, ci): (&Copy, usize),
+    (t, _, how): (TyId, Span, Seen),
+    looks: &Dynamic,
+) -> bool {
+    let Seen::Dynamic(i) = how else {
+        return false;
+    };
+    looks.holds(cx, t, c.to)
+        && (c.generic || (looks.flow.get(cx)).carries(ci, &looks.sources[i as usize]))
+}
+
+/// Where the copy `c`, one of `copies`, is made dynamic, when the look at a `t` (`how`) tells it from its
+/// source only as a dynamic value: for the report. The first place in the program's text.
+pub(super) fn made_dynamic(
+    cx: &mut Ctx,
+    (copies, c): (&[Copy], &Copy),
+    (t, how): (TyId, Seen),
+    looks: &Dynamic,
+) -> Option<Span> {
+    if !matches!(how, Seen::Identity | Seen::Key) {
+        return None;
+    }
+    let members = super::compared(cx, t, &mut Default::default());
+    if members.into_iter().any(|m| super::related(cx, m, c.to)) {
+        return None;
+    }
+    let ci = copies.iter().position(|x| std::ptr::eq(x, c))?;
+    let mut at: Vec<Span> = vec![];
+    for &s in looks.seen {
+        if s.1 != Span::DUMMY && makes_dynamic(cx, (c, ci), s, looks) {
+            at.push(s.1);
+        }
+    }
+    at.into_iter().min_by_key(|s| (s.file.0, s.lo))
 }
 
 /// Does the program convert the copy `c` (number `ci`), or a value that may hold its source, to
@@ -106,7 +160,8 @@ pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) 
 /// through `any` reach either object.
 pub(super) fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bool {
     dynamic_holds(cx, c, ci, looks)
-        || looks.seen.iter().any(|&(t, _, how)| {
-            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic) && looks.holds(cx, t, c.from)
-        })
+        || looks.converts(cx, c.from)
+            && looks.seen.iter().any(|&(t, _, how)| {
+                matches!(how, Seen::Dynamic(_) | Seen::FromDynamic) && looks.holds(cx, t, c.from)
+            })
 }

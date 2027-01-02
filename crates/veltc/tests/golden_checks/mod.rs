@@ -178,3 +178,74 @@ pub fn alloc_report(stderr: &str) -> Option<String> {
         .find(|l| l.starts_with("velt debug-alloc: "))
         .map(|l| format!("checking allocator: {l}"))
 }
+
+/// Compare the complete diagnostics, including names, labels and notes. The .err file checks
+/// only selected lines of a build. A check can have fewer std bodies than a build.
+pub fn compare_check(
+    velt: &str,
+    file: &Path,
+    rel: &str,
+    work: &Path,
+    built: &str,
+) -> Option<String> {
+    let path = rel.replace('\\', "/");
+    let path = path.strip_prefix("tests/golden/")?;
+    let always = matches!(
+        path,
+        "lang/errors/closure_by_any_of_sent_object.velt" | "std/isolate_callbacks_in_any.velt"
+    );
+    let all = path.starts_with("lang/errors/") && std::env::var_os("VELT_GOLDEN_CHECK").is_some();
+    if !always && !all {
+        return None;
+    }
+    let out = crate::no_window::command(velt)
+        .arg("check")
+        .arg(file)
+        .current_dir(work)
+        .output()
+        .unwrap();
+    let checked = crate::norm(&String::from_utf8_lossy(&out.stderr));
+    // #5139: these errors first appear while lowering, which a check doesn't do.
+    if out.status.success()
+        && matches!(
+            path.trim_start_matches("lang/errors/"),
+            "define_property_any_cast_lacks_other.velt"
+                | "generic_fn_value_compared.velt"
+                | "lock_hidden_param_any.velt"
+                | "lock_shared_by_value.velt"
+                | "lock_shared_by_value_generic.velt"
+                | "mutex_with_generic_resource_from_caller.velt"
+                | "object_is_frozen_generic_refused.velt"
+                | "spread_type_param_instance.velt"
+                | "type_too_large.velt"
+                | "undefined_lowering.velt"
+        )
+    {
+        return None;
+    }
+    // A check accepts a module without main. Two modules with duplicate exports also
+    // have later errors that a build doesn't reach.
+    let errors = |s: &str| {
+        s.lines()
+            .filter(|l| !l.starts_with("velt-units: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .split("\n\n")
+            .filter(|e| !e.contains("error: `main` function not found in the root module"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let (a, b) = (errors(&checked), errors(built));
+    let more = matches!(
+        path,
+        "lang/errors/default_type_beside_expression.velt"
+            | "lang/errors/export_star_as_default_twice.velt"
+    );
+    if out.status.code() == Some(1) && (a == b || more && a.starts_with(&format!("{b}\n\n"))) {
+        return None;
+    }
+    Some(format!(
+        "{rel}: check and build differ\n--- check ---\n{checked}\n--- build ---\n{built}"
+    ))
+}

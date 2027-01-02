@@ -1,0 +1,53 @@
+// check: no leaks
+// What a write through `any` looks at in an object whose type holds itself: directly, in a union, an
+// array, a tuple, as a generic type, and two types that hold each other, each seen from two types of
+// objects. (The compiler looked at such types again and again.)
+type Node = { v: i32; me: Node | null; kind: "a" | "b" };
+type Left = { v: i32; right: Right | null; other: Left | string };
+type Right = { left: Left | null; all: Right[]; one: Left | Right | null; two: [Left | null, number] | null };
+type Tree<T> = { v: T; l: Tree<T> | null; r: Tree<T> | null; up: { of: Tree<T> | null } | null };
+class H {
+  n: Node | null = null; l: Left | null = null; r: Right | null = null; t: Tree<i32> | null = null; s: Tree<string> | null = null;
+}
+const h = new H();
+const w: any = h;
+function tryIt(what: string, f: () => void): void {
+  try { f(); console.log(what, "ok"); } catch (e) { console.log(what, (e as Error).message); }
+}
+
+const n: any = { v: 1, me: null, kind: "a" };
+n.me = n;
+const n2: any = { me: n, kind: "b", v: 2, more: 1 };
+tryIt("node", () => { w.n = n; });
+tryIt("node of another type", () => { w.n = n2; });
+(n as Node).v = 3;
+console.log(h.n!.v, h.n!.me!.me!.v);
+tryIt("bad node", () => { w.n = { v: 1.5, me: n, kind: "a" }; });
+tryIt("bad node within", () => { w.n = { v: 1, me: { v: 2.5, me: null, kind: "a" }, kind: "a", more: 2 }; });
+
+const l: any = { v: 1, right: null, other: "o" };
+const r: any = { left: l, all: [], one: null, two: null };
+tryIt("left", () => { w.l = l; });
+tryIt("right", () => { w.r = r; });
+tryIt("bad left", () => { w.l = { v: 0.5, right: null, other: "o" }; });
+tryIt("bad within", () => { w.r = { left: { v: 0.5, right: null, other: "o" }, all: [], one: null, two: null }; });
+(l as Left).v = 4;
+console.log(l.v, (r as Right).all.length);
+
+const t: any = { v: 1, l: null, r: null, up: null };
+t.l = { v: 2, l: null, r: null, up: { of: null } };
+const s: any = { v: "s", l: null, r: null, up: null };
+tryIt("tree", () => { w.t = t; });
+tryIt("tree of strings", () => { w.s = s; });
+tryIt("bad tree", () => { w.t = { v: 1, l: null, r: null, up: { of: { v: 2.5, l: null, r: null, up: null } } }; });
+(t as Tree<i32>).v = 5;
+(s as Tree<string>).v = "t";
+console.log(h.t!.v, h.t!.l!.v, h.s!.v);
+
+// A record may have each member, and each may be a record.
+const kept: Record<string, any> = { v: 6, me: null, kind: "b" };
+const held: Record<string, any> = { v: 7, me: kept, kind: "a" };
+tryIt("record", () => { w.n = held; });
+console.log(h.n!.me!.v, h.n!.kind);
+tryIt("bad record", () => { w.n = { v: 1, me: { v: 0.5, me: kept, kind: "a" } as Record<string, any>, kind: "a" }; });
+n.me = null;

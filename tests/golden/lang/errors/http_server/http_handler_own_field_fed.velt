@@ -10,7 +10,7 @@
 // literal whose method is replaced later, and a literal a factory in another module builds,
 // each through an interface of its own. The same shapes with
 // a field only ever set to `[]` compile (std/http_server/handler_new_ctx_own_list).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { Box, BoxCtx, makeRunner } from "./_own_field_fed_lib";
 
 class App {

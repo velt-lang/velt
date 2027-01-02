@@ -1,29 +1,26 @@
 //! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the
-//! value only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a reference to
-//! a part of the value outside the lock, or one to an outside object inside it (#398). `with`'s result is
-//! transferred as it leaves the lock (velt_vir async_fn/sync.rs `leave_lock`); this pass covers the rest:
+//! value only while `f` runs, and its counts are not atomic, so nothing `f` does may leave a reference to a part
+//! of it outside the lock, or one to an outside object inside it (#398). `with`'s result is transferred
+//! as it leaves the lock (velt_vir async_fn/sync.rs `leave_lock`); this pass covers the rest:
 //!
-//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the lock is released
-//!   — returned, stored or dropped — without the lock. One made from the locked value is an error (also by a
-//!   function the callback calls, `super::summary`), and so is a callback whose result holds a promise where the
-//!   callback's body is not visible (`callbacks`). Awaiting under the lock instead would need an asynchronous
-//!   lock and a way to cancel a started promise together with its holder.
+//! - **Promises** ([`promises`]). A promise `f` makes runs after the lock is released. One made from the
+//!   locked value is an error (also by a function the callback calls, `super::summary`), and so is a
+//!   callback whose result holds a promise where its body is not visible (`callbacks`).
 //! - **Stores** ([`stores`]). A value stored into the callback's captured state
 //!   (`out.push(v.inner)`, `last = v.inner`), or an outside object stored into the value
 //!   (`v.items.push(item)`), is transferred like a `spawn` argument: moved when it is the only
-//!   reference, else copied — also when a function the callback calls stores it
-//!   (`super::summary`). Stores within the value (`v.recent.push(v.byId.get(k)!)`) and within
-//!   the outside state keep their identity. A call that stores a part of an argument it also
-//!   modifies (`v.addTo(out)`) cannot copy it, and is an error.
+//!   reference, else copied, also when a function the callback calls stores it (`super::summary`).
+//!   Stores within the value and within the outside state keep their identity. A call that stores a
+//!   part of an argument it also modifies (`v.addTo(out)`) cannot copy it, and is an error.
 //!
-//! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
-//! accepted when no function it may be crosses the lock ([`candidates`]). The standard library's
-//! own callbacks keep identity through stores: they move values out of the lock deliberately.
+//! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is accepted when
+//! no function it may be crosses the lock ([`candidates`]). std's own keep identity through stores.
 
 mod asked;
 mod callbacks;
 mod candidates;
 mod dispatch;
+pub(in crate::ownership) use dispatch::never_runs;
 mod facts;
 mod gives;
 mod handles;
@@ -64,6 +61,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     read_only::check(cx);
     let mut res = values::Resolver::default();
     let found = callbacks::find(cx, &mut res);
+    found.keep(cx, &res);
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }
@@ -94,11 +92,16 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             named_callback(cx, &summaries, g, span);
         }
     }
+    if !reads.is_empty() {
+        // Asked now: `check_callback` takes the bodies it looks at out of their definitions.
+        crate::values_thrown::carries_values(cx);
+    }
     let lock_tys = program_lock_types(cx, &reads);
     let mut done = FxHashSet::default();
     let mut reported = FxHashSet::default();
     let mut weak = vec![];
     for (c, direct) in callbacks {
+        velt_common::give_up::point();
         if !done.insert(c) {
             continue;
         }
@@ -390,7 +393,7 @@ fn check_callback(
 ) {
     // A callback written at a `Mutex`'s `with` takes along what only it uses (`moves`).
     let moved = match direct && at_mutex {
-        true => moves::into_lock(cx, res, c),
+        true => moves::into_lock(cx, s, res, c),
         false => FxHashSet::default(),
     };
     let (mut bodies, resolved, named) = take_bodies(cx, res, c);
@@ -419,7 +422,7 @@ fn check_callback(
         }
     }
     for m in found.made {
-        let span = made_span(&m);
+        let span = m.span();
         if !reported.insert(span) {
             continue;
         }
@@ -512,15 +515,6 @@ fn weak_across(
             };
             cx.error(Diagnostic::error(msg, at).with_note(held.lock_note()));
         }
-    }
-}
-
-fn made_span(m: &promises::Made) -> Span {
-    match m {
-        promises::Made::Here(span, _)
-        | promises::Made::ByCall(span, _)
-        | promises::Made::Resource(span, _)
-        | promises::Made::Kept(span) => *span,
     }
 }
 

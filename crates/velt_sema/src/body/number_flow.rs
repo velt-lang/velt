@@ -206,7 +206,12 @@ impl<'a> Program<'a> {
                 Some(t) => vec![Given::Typed(t)],
                 None => from.to_vec(),
             };
-            given.extend(p.default.iter().filter(|_| p.ty.is_none()).map(Given::Expr));
+            given.extend(
+                p.default
+                    .iter()
+                    .filter(|_| p.ty.is_none())
+                    .map(|e| Given::Expr(e)),
+            );
             match &p.pattern {
                 Some(pat) => self.declare_pattern(pat, Some(part), &given),
                 None => self.declare(&p.name, Some(part), given),
@@ -390,7 +395,7 @@ impl<'a> Visit<'a> for Program<'a> {
                 catch,
                 finally,
             } => {
-                let blocks = catch.iter().map(|(_, b)| b).chain(finally);
+                let blocks = catch.iter().map(|(_, b)| b).chain(finally.as_deref());
                 self.scopes.push(body.span);
                 self.scopes.extend(blocks.map(|b| b.span));
             }

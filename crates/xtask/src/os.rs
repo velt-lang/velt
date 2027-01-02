@@ -32,6 +32,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
+    "velt_js",
     "velt_gpu_check",
 ];
 
@@ -228,33 +229,14 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
 /// 40-minute limit (2026-11-22). Windows has eight: with four, its jobs' test runs took 42 to 53
 /// minutes of the 60 (the nightly of 2026-12-19). So has Linux, which runs them in every train:
-/// with four they took 30 to 40 minutes there (2026-12-23). Every runner in
-/// [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
+/// with four they took 30 to 40 minutes there (2026-12-23). And macOS: with four, all of them were
+/// stopped at the 60 minutes with half of their parts done (the nightlies of 2026-12-26 and 27).
+/// Every runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 8),
     ("windows-latest", 8),
-    ("macos-latest", 4),
+    ("macos-latest", 8),
 ];
-
-/// How many jobs run the unit and integration tests in parallel on each OS in the after-merge
-/// gate (.github/workflows/main-gate.yml, `VELT_TEST_SHARD`; the queue's are
-/// `queue_checks::TEST_SHARDS`): each builds and runs every n-th
-/// test (nextest's `--partition slice:<i>/<n>`), and the first also lints and
-/// runs the steps that aren't nextest tests (doctests, `velt fmt`, std-lint, the VS Code
-/// extension, the smoke test). On one 4-vCPU Windows runner the tests took 48 to 63 minutes
-/// (2026-11-23), after a build of 13 to 22. macOS gets two: its runners are the scarce ones, and
-/// with its golden build and two golden shards that is all five of them.
-pub const TEST_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 2),
-    ("windows-latest", 3),
-    ("macos-latest", 2),
-];
-
-/// The after-merge gate's test shards (`VELT_TEST_SHARD` values) on each of the runners `oses`,
-/// as [`golden_shards_json`] gives the goldens'.
-pub fn test_shards_json(oses: &[&str]) -> String {
-    shards_json(TEST_SHARDS, oses)
-}
 
 /// The queue's golden shards (`VELT_GOLDEN_SHARD` values) on each of the runners `oses`, as a
 /// JSON object: `{"ubuntu-latest":["1/10",…,"10/10"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
@@ -305,7 +287,7 @@ mod tests {
 
     #[test]
     fn every_queue_os_has_at_least_one_golden_shard() {
-        for table in [GOLDEN_SHARDS, WASM_SHARDS, TEST_SHARDS] {
+        for table in [GOLDEN_SHARDS, WASM_SHARDS] {
             for os in QUEUE_OSES {
                 let n = table.iter().find(|(name, _)| name == os).map(|e| e.1);
                 assert!(n.is_some_and(|n| n >= 1), "{os} has no shards");
@@ -321,22 +303,10 @@ mod tests {
             "{all}"
         );
         assert!(
-            all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
+            all.contains(r#""macos-latest":["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]"#),
             "{all}"
         );
         assert!(wasm_shards_json(&["ubuntu-latest"]).ends_with(r#""8/8"]}"#));
         assert_eq!(wasm_shards_json(&["other"]), "{}");
-    }
-
-    #[test]
-    fn the_after_merge_tests_get_shards_on_every_os() {
-        let all = test_shards_json(QUEUE_OSES);
-        assert!(
-            all.contains(r#""windows-latest":["1/3","2/3","3/3"]"#),
-            "{all}"
-        );
-        assert!(all.contains(r#""macos-latest":["1/2","2/2"]"#), "{all}");
-        assert!(all.contains(r#""ubuntu-latest":["1/2","2/2"]"#), "{all}");
-        assert_eq!(test_shards_json(&[]), "{}");
     }
 }

@@ -1,7 +1,7 @@
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "gui",
+  name: "velt/gui",
   version: "0.1.0",
   description: "Desktop windows, input and an event loop hosting the executor (GLFW on X11)",
   native: {

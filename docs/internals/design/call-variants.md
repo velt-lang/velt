@@ -19,8 +19,9 @@ Since the checker loads and checks a std module only once live code reaches it
 ([lazy std](lazy-std.md)), a costly part that some arguments never need is neither loaded,
 checked nor built for a program whose calls all show they don't: `fetch("http://…", { redirect:
 "manual" })` has no TLS client, `connectWebSocket("ws://…")` neither, `serve({ port: 8080 }, …)`
-no TLS server, and `serve({ port: 8080, http2: false }, …)` no HTTP/2 either. A plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead
-to `https:`, as in Node.
+neither the TLS server nor HTTP/2, and `serve({ port: 8443, tls, http2: false }, …)` no HTTP/2. A
+plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead to `https:`, as in
+Node.
 
 ## Motivation
 
@@ -34,11 +35,11 @@ const res = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "manual" 
 ```
 
 can never take that path, but the checker sees one `fetch` function, and the call of the TLS
-client in it is live. The same holds for `http-server`'s `serve`, which binds with `listenTls`
+client in it is live. The same holds for `velt/net/http/server`'s `serve`, which binds with `listenTls`
 when its options carry `tls`:
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 const server = await serve({ port: 8080 }, (req: Request) => new Response("hi"));
 ```

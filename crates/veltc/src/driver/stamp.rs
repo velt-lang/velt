@@ -17,6 +17,8 @@
 //!   the importer) is a change, and where each symbolic link to an npm package led; and the
 //!   manifests and lockfile the package graph came from, with the workspace's file, member
 //!   listings and lockfile when the package is in one;
+//! - a build by std's unit rests on every file of std: one print of the names, sizes and times of all
+//!   (`all_std::StdFiles::print`) stands for them, beside the entries of the modules it loaded;
 //! - the C headers its declarations were checked against and its constants read from, by content hash
 //!   alone (`native/headers/digest.rs` knows an unchanged one's without reading it);
 //! - extra inputs of the link, by size and time;
@@ -30,6 +32,9 @@
 //! with every path written whole most of a no-op build went to reading the stamp's text.
 //!
 //! Only builds without diagnostics get a stamp, so a build that warned warns every time.
+
+mod others;
+pub(crate) use others::{compose, with_others};
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -72,17 +77,23 @@ pub(crate) fn required<T>(build: impl FnOnce() -> T) -> T {
 }
 
 /// The key of what a build is configured by (everything but the files it reads).
-pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+    let input = format!("{:?}", vpm::relpath::absolute(&opts.input));
+    options_key_at(opts, backend, &input)
+}
+
+/// [`options_key`] of the program that `at` says the place of.
+pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) -> Key {
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
     h.part(&crate::build_cache::compiler_identity().0);
     // Its path too: two copies of one velt read std and the runtime beside each.
     h.part(format!("{:?}", std::env::current_exe().ok()).as_bytes());
     let BuildOptions {
-        input,
+        input: _, // `at`
         root_source,
         test_harness,
-        packages: _, // From the manifest and lockfile, recorded with their directory.
+        packages, // From the manifest and lockfile, recorded with their directory, but for:
         output,
         release,
         debug_info,
@@ -94,19 +105,28 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         report_numbers,
         debug_vars,
         debug_std,
-        no_generators: _, // A build with it is never stamped.
+        supervised,
+        names_for,
+        no_generators: _, // A build or a check with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
     } = opts;
-    h.part(format!("{:?}", vpm::relpath::absolute(input)).as_bytes());
+    h.part(at.as_bytes());
     h.part(format!("{root_source:?} {test_harness}").as_bytes());
     let settings = format!(
         "{output:?} {release} {debug_info} {} {host:?} {cpu:?} {emit:?} {backend:?} \
-         {report_numbers} {debug_vars} {debug_std} {check_variants} {}",
+         {report_numbers} {debug_vars} {debug_std} {supervised} {check_variants} {names_for:?} {}",
         opts.target(),
         opts.has_line_info()
     );
     h.part(settings.as_bytes());
+    // Whether local files count: the same files on disk make other packages without them.
+    h.part(
+        packages
+            .as_ref()
+            .map_or("", |p| p.local_choice())
+            .as_bytes(),
+    );
     h.part(format!("{:?}", velt_env()).as_bytes());
     if backend == Backend::Llvm {
         let clang = velt_codegen_llvm::find_clang();
@@ -117,14 +137,33 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     h.finish()
 }
 
-/// The `VELT_*` environment that can change what a build produces, sorted.
+/// The `VELT_*` environment that can change what a build produces, sorted. (What `velt dev` and its
+/// processes tell each other, `VELT_DEV_*`, is of one run and changes nothing.)
 pub(crate) fn velt_env() -> Vec<(String, String)> {
+    let counts = |k: &str| !IGNORED_ENV.contains(&k) && !k.starts_with("VELT_DEV_");
     let mut env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("VELT_") && !IGNORED_ENV.contains(&k.as_str()))
+        .filter(|(k, _)| k.starts_with("VELT_") && counts(k))
+        .filter(|(k, _)| !CHOOSES_VELT.contains(&k.as_str()))
         .collect();
     env.sort();
     env
 }
+
+/// The `VELT_*` variables that say which velt runs, how it was chosen and from where one is installed:
+/// the launcher's own and those it sets for the velt it runs (packages/velt-launcher
+/// `run_toolchain.velt`). The compiler that runs is in every key, and what it says and makes is the
+/// same however it was started. (`package.velt` asking for another velt is a warning only without a
+/// launcher; every command gives it anew, before it looks at anything kept.)
+pub(crate) const CHOOSES_VELT: &[&str] = &[
+    "VELT_COMPILER",
+    "VELT_INSTALL_BASE_URL",
+    "VELT_INSTALL_PUBLIC_KEY",
+    "VELT_LAUNCHER",
+    "VELT_LAUNCHER_HOPS",
+    "VELT_TOOLCHAIN",
+    "VELT_TOOLCHAIN_AUTO_INSTALL",
+    "VELT_TOOLCHAIN_SELECTED",
+];
 
 /// `VELT_*` variables that do not change what a build produces.
 const IGNORED_ENV: &[&str] = &[
@@ -166,6 +205,17 @@ pub(super) fn note_project(opts: &BuildOptions) {
         for file in files {
             let _ = probe::read_to_string(&root.join(file));
         }
+    }
+    // A local file beside the package or in a folder above, there or not: it changes the packages.
+    let package = opts.packages.as_ref().and_then(|g| g.packages().first());
+    for dir in package.iter().flat_map(|p| p.root.ancestors()) {
+        let _ = probe::read_to_string(&dir.join(vpm::manifest::LOCAL_FILE));
+    }
+    // One that was asked for by its path is in none of these places.
+    if let Some(file) =
+        (opts.packages.as_ref()).and_then(|g| vpm::record::named_file(g.local_choice()))
+    {
+        let _ = probe::read_to_string(file);
     }
     // The workspace around the input: whether there is one (a workspace file appearing above a
     // package changes its lock and its graph), its file, what its member globs list, its members'
@@ -230,10 +280,16 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         {
             continue;
         }
+        let path = vpm::relpath::absolute(&file.path);
+        // A stub of a std module that wasn't loaded: the print of all of std has it.
+        let noted = || seen.read.contains_key(path.as_os_str());
+        if seen.trees.keys().any(|std| path.starts_with(std)) && !noted() {
+            continue;
+        }
         // Read other than through `probe` (none is): no time, so it is always hashed. A file
         // `probe` read is recorded with its hash already, and is not hashed again.
         files
-            .entry(vpm::relpath::absolute(&file.path).into_os_string())
+            .entry(path.into_os_string())
             .or_insert_with(|| probe::Read {
                 stat: None,
                 hash: probe::content_hash(file.written().as_bytes()),
@@ -262,8 +318,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         };
         files.entry(OsString::from(path)).or_insert(read);
     }
-    let shown = |path: &OsString| Path::new(path).display().to_string();
-    let mut lines: Vec<(String, String)> = vec![];
+    let shown = |path: &OsString| path.to_string_lossy().into_owned();
+    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len() + seen.trees.len();
+    let mut lines: Vec<(String, String)> = Vec::with_capacity(files.len() + seen_paths);
     for (path, read) in &files {
         let time = read
             .stat
@@ -271,13 +328,18 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         lines.push((format!("file {}{time}", read.hash), shown(path)));
     }
     for (dir, hash) in &seen.listed {
-        lines.push((format!("dir {hash}"), shown(dir)));
+        lines.push((["dir ", hash].concat(), shown(dir)));
     }
     for (path, kind) in &seen.probed {
-        lines.push((format!("probe {}", kind.letter()), shown(path)));
+        let mut head = String::from("probe ");
+        head.push(kind.letter());
+        lines.push((head, shown(path)));
     }
     for (path, hash) in &seen.resolved {
-        lines.push((format!("real {hash}"), shown(path)));
+        lines.push((["real ", hash].concat(), shown(path)));
+    }
+    for (dir, print) in &seen.trees {
+        lines.push((["std-tree ", print].concat(), shown(dir)));
     }
     for line in generator_lookups {
         if let Some((head, path)) = line.split_once('\t') {
@@ -302,10 +364,10 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
 /// build is never a no-op. A head never holds one: heads are hashes, numbers and letters, or
 /// taken from a line already (a generator's lookups, [`compose`]'s entries), where a `\r`
 /// before the tab is inside the line.
-fn write_entries(s: &mut String, lines: &[(String, String)]) {
+fn write_entries<T: AsRef<str>>(s: &mut String, lines: &[(T, T)]) {
     // One character each: `str::contains` searches a word at a time (`memchr`).
     let breaks = |t: &str| t.contains('\n') || t.contains('\r');
-    if (lines.iter()).any(|(_, path)| breaks(path)) {
+    if (lines.iter()).any(|(_, path)| breaks(path.as_ref())) {
         s.push_str("unusable: a path holds a line break\n");
         return;
     }
@@ -318,6 +380,7 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     // Entries come in runs from one directory: the last one's number is taken without a lookup.
     let mut last: Option<(&str, usize)> = None;
     for (head, path) in lines {
+        let (head, path) = (head.as_ref(), path.as_ref());
         let split = path.rfind(std::path::is_separator).filter(|&i| i > 0);
         let short = split.map(|i| {
             let dir = &path[..i];
@@ -336,11 +399,30 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     for dir in &dirs {
         let _ = writeln!(s, "d {dir}");
     }
+    // The numbers' text is made once for a run, and the parts are appended as they are: a large
+    // package has 10,000 entries, and formatting each cost as much as finding them.
+    let mut number: Option<(usize, String)> = None;
+    s.reserve(
+        (named
+            .iter()
+            .map(|(head, _, path)| head.len() + path.len() + 2))
+        .sum(),
+    );
     for (head, short, path) in &named {
-        let _ = match short {
-            Some((n, name)) => writeln!(s, "{head}\t~{n}/{name}"),
-            None => writeln!(s, "{head}\t{path}"),
-        };
+        s.push_str(head);
+        s.push('\t');
+        match short {
+            Some((n, name)) => {
+                let (_, text) = match number.take() {
+                    Some(last) if last.0 == *n => number.insert(last),
+                    _ => number.insert((*n, format!("~{n}/"))),
+                };
+                s.push_str(text);
+                s.push_str(name);
+            }
+            None => s.push_str(path),
+        }
+        s.push('\n');
     }
     let _ = writeln!(s, "end {}", lines.len());
 }
@@ -400,25 +482,16 @@ pub(crate) fn entry_lines(text: &str) -> Option<Vec<String>> {
     None
 }
 
-/// A stamp of `key` with `objects` (a count its maker gives meaning to) and `entries` (lines as
-/// [`render`] writes them), which [`still_valid`] checks like a build's.
-pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
-    let mut s = format!(
-        "{HEADER}\nkey {}\nobjects {objects}\noutside -\nc-libs \n",
-        key.hex()
-    );
-    let lines: Vec<(String, String)> = (entries.iter())
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(head, path)| (head.to_string(), path.to_string()))
-        .collect();
-    write_entries(&mut s, &lines);
-    s
-}
-
 /// An entry that never matches, standing for inputs of `what` that aren't known: a stamp
 /// holding it is never valid ([`check_all`] knows no `unknown` kind).
 pub(crate) fn unknown_entry(what: &Path) -> String {
     format!("unknown\t{}", what.display())
+}
+
+/// Is what `entries` say was read still so, by its contents alone?
+pub(crate) fn holds(entries: &[String]) -> bool {
+    let key = Key::of(&[b"what was read"]);
+    check(&compose(&key, 0, entries), &key, None).is_some()
 }
 
 /// A stamp of what a build that produced no executable read (a generator host the JIT runs,
@@ -443,8 +516,24 @@ pub(crate) fn inputs_text(
     render(&Key::of(&[b"generator host inputs"]), sm, &built)
 }
 
+/// The stamp of a check asked as `key` that read the files of `sm` and what `seen` noted, with the
+/// entries `inputs` (`commands/check_kept.rs`).
+pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[String]) -> String {
+    let built = Built {
+        seen,
+        virtual_root: None,
+        objects: 0,
+        link_inputs: &[],
+        std_objects: &[],
+        outside: "-",
+        generator_inputs: inputs,
+        c_libs: &[],
+    };
+    render(key, sm, &built)
+}
+
 /// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
-/// `probe` and `real`): what the program's stamp and the caches built on the generators' output
+/// `probe`, `real` and `std-tree`): what the program's stamp and the caches built on the generators' output
 /// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
 /// the generators read: one entry that never matches (naming `what`) stands for them. An empty
 /// list would say "nothing".
@@ -452,7 +541,7 @@ pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
     match entry_lines(text) {
         Some(lines) => (lines.into_iter())
             .filter(|l| {
-                ["file ", "c-file ", "dir ", "probe ", "real "]
+                ["file ", "c-file ", "dir ", "probe ", "real ", "std-tree "]
                     .iter()
                     .any(|k| l.starts_with(k))
             })
@@ -469,7 +558,7 @@ pub(crate) fn dir_entry(dir: &Path, hash: &str) -> String {
 /// The `objects` of the stamp at `path` when it is of `key` and everything it records is
 /// unchanged.
 pub(crate) fn still_valid(path: &Path, key: &Key) -> Option<usize> {
-    read(path, key).map(|(objects, _, _)| objects)
+    read(path, key).map(|held| held.objects)
 }
 
 /// Write stamp `text` to `path` whole: into a temporary file renamed into place, so a build
@@ -482,6 +571,52 @@ pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
+}
+
+/// The program of the stamp at `path`, unchanged itself (`held`), was linked again to `exe`, as a C library
+/// of a package was made anew: the stamp's entry of the executable is of the new one from here on. Its time
+/// stays, which says how far the times of the files in it can be trusted ([`file_unchanged`]). Not where
+/// another build has left its own stamp meanwhile, which is of another program. Best effort: without it the
+/// next build compiles the program again.
+pub(super) fn linked_again(path: &Path, held: &Holds, exe: &Path) {
+    let renew = || {
+        let new = with_link(&held.text, exe, probe::stat(exe)?)?;
+        let written = std::fs::metadata(path).ok()?.modified().ok()?;
+        (std::fs::read_to_string(path).ok()? == held.text).then_some(())?;
+        let mut tmp = path.as_os_str().to_os_string();
+        tmp.push(format!(".{}.tmp", std::process::id()));
+        let tmp = PathBuf::from(tmp);
+        let made = std::fs::write(&tmp, new).and_then(|()| {
+            let file = std::fs::File::options().write(true).open(&tmp)?;
+            file.set_modified(written)?;
+            std::fs::rename(&tmp, path)
+        });
+        if made.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        Some(())
+    };
+    let _ = renew();
+}
+
+/// Stamp `text` with `size` and `time` in its `link` entry of `exe`; `None` when it has none.
+fn with_link(text: &str, exe: &Path, (size, time): (u64, u128)) -> Option<String> {
+    let exe = vpm::relpath::absolute(exe);
+    let mut lines = text.lines();
+    let _header: Vec<&str> = lines.by_ref().take(5).collect();
+    let (dirs, _) = dir_table(&mut lines);
+    let is = |line: &str| {
+        let (head, path) = line.split_once('\t')?;
+        let path = expand(path, &dirs)?;
+        (head.starts_with("link ") && Path::new(path.as_ref()) == exe).then_some(())
+    };
+    let old = text.lines().find(|line| is(line).is_some())?;
+    let (_, path) = old.split_once('\t')?;
+    Some(text.replacen(
+        &format!("\n{old}\n"),
+        &format!("\nlink {size} {time}\t{path}\n"),
+        1,
+    ))
 }
 
 /// The files the stamp at `path` records with a size and time older than the stamp itself (so
@@ -527,19 +662,36 @@ pub(super) fn known(path: &Path) -> std::collections::BTreeMap<OsString, probe::
     known
 }
 
-/// [`check`] of the stamp at `path`, against the time it was written: the number of unit
-/// objects, the std cache's objects the link also needs, and the system libraries of its C
-/// functions.
-pub(super) fn read(path: &Path, key: &Key) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
+/// A stamp that holds ([`read`]).
+pub(super) struct Holds {
+    /// The number of unit objects.
+    pub objects: usize,
+    /// The std cache's objects the link also needs.
+    pub std: Vec<PathBuf>,
+    /// The system libraries of its C functions.
+    pub c_libs: Vec<String>,
+    /// What it says.
+    text: String,
+}
+
+/// [`check`] of the stamp at `path`, against the time it was written.
+pub(super) fn read(path: &Path, key: &Key) -> Option<Holds> {
     let text = std::fs::read_to_string(path).ok()?;
     let written = probe::stat(path).map(|(_, t)| t);
-    check_all(&text, key, written)
+    let output = probe::Output::of(&path.with_extension(""));
+    let (objects, std, c_libs) = check_all(&text, key, written, Some(&output))?;
+    Some(Holds {
+        objects,
+        std,
+        c_libs,
+        text,
+    })
 }
 
 /// Whether the stamp `text`, written at `written` (nanoseconds since 1970), still describes the
 /// build configured by `key`: `Some(objects)` when everything it records is unchanged.
 pub(crate) fn check(text: &str, key: &Key, written: Option<u128>) -> Option<usize> {
-    check_all(text, key, written).map(|(objects, _, _)| objects)
+    check_all(text, key, written, None).map(|(objects, _, _)| objects)
 }
 
 /// [`check`], with what [`read`] needs too, in one pass over the text: the std cache's objects
@@ -548,6 +700,7 @@ fn check_all(
     text: &str,
     key: &Key,
     written: Option<u128>,
+    output: Option<&probe::Output>,
 ) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
     let mut lines = text.lines();
     (lines.next()? == HEADER).then_some(())?;
@@ -597,12 +750,13 @@ fn check_all(
                 file_unchanged(path, hash, recorded, written)
             }
             "c-file" => crate::native::c_stamp_entry_holds(path, fields.next()?),
-            "dir" => probe::listing_hash(path).as_deref() == Some(fields.next()?),
+            "dir" => probe::listing_holds(path, fields.next()?, output),
             "probe" => {
                 let mut letter = fields.next()?.chars();
                 Some(Kind::of(path)) == letter.next().and_then(Kind::from_letter)
             }
             "real" => probe::resolved_hash(path) == fields.next()?,
+            "std-tree" => super::all_std::std_print(path).as_deref() == Some(fields.next()?),
             "link" | "std" => {
                 let rest: Vec<&str> = fields.collect();
                 let now = probe::stat(path).map(|(n, t)| format!("{n} {t}"));

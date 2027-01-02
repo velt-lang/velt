@@ -1,0 +1,21 @@
+11 2 101
+job 0
+job 1
+job 2
+sum 0 2
+sum 1 10
+sum 2 10
+sum 3 TypeError: over 1
+sum 4 108
+job 0 RangeError: job
+job 1
+job 2
+sum 0 RangeError: sum
+sum 1 10
+sum 2 10
+sum 3 TypeError: over 1
+sum 4 108
+sum 5 10
+sum 6 10
+sum 7 102
+step 3,step 2,step 1,step 0,step -1

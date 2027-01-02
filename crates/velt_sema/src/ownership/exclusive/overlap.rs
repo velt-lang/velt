@@ -45,6 +45,10 @@ use crate::ownership::soft::make_share;
 pub(super) struct Replaced {
     /// Some such code may replace something.
     any: bool,
+    /// It may replace every part of everything: in the check of a unit, before the function values of
+    /// a program are known (`crate::units`). Then values are held in more places than a whole check
+    /// holds them, never in fewer.
+    all: bool,
     /// The fields replaced by those whose every replaced path is known.
     fields: Fields,
     /// For the others, the classes they may reach (`code_written`'s walk from what they change),
@@ -56,18 +60,58 @@ pub(super) struct Replaced {
 }
 
 /// The places such code replaces, by type.
-#[derive(Default)]
-struct Fields {
+#[derive(Default, PartialEq)]
+pub(super) struct Fields {
     /// Field `index` of a class or struct (the one that declares it, `field_root`).
     fields: FxHashSet<(DefId, u32)>,
     /// An element of an array.
-    elems: bool,
+    pub(super) elems: bool,
     /// An element of a tuple.
     tuples: bool,
 }
 
+/// The same answers.
+impl PartialEq for Replaced {
+    fn eq(&self, o: &Self) -> bool {
+        let of = |r: &Self| (r.any, r.all);
+        of(self) == of(o)
+            && self.fields == o.fields
+            && self.classes == o.classes
+            && self.below == o.below
+    }
+}
+
+impl Fields {
+    /// Is field `index` of a value of type `base` one of them?
+    pub(super) fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
+        match cx.ty.kind(strip(cx, base)) {
+            TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
+                self.fields.contains(&(field_root(cx, *d, index), index))
+            }
+            TyKind::Tuple(_) => self.tuples,
+            _ => true,
+        }
+    }
+
+    /// Those that function `d` replaces, when all are known.
+    pub(super) fn replaced_by(cx: &Ctx, stores: &Stores, d: DefId) -> Option<Fields> {
+        let mut out = Fields::default();
+        read_writer(cx, stores, d, &mut out).then_some(out)
+    }
+}
+
 impl Replaced {
     pub(super) fn of(cx: &Ctx, stores: &Stores) -> Replaced {
+        if cx.makes_unit() {
+            return Replaced {
+                any: true,
+                all: true,
+                fields: Fields::default(),
+                classes: FxHashSet::default(),
+                below: FxHashMap::default(),
+                holds: RefCell::default(),
+            };
+        }
         let writers = RefCell::new(vec![]);
         super::runs_code::code_written_by(cx, |d| {
             if stores.of_fn(d).is_none_or(|p| !p.is_empty()) {
@@ -98,6 +142,7 @@ impl Replaced {
         }
         Replaced {
             any,
+            all: false,
             fields,
             classes,
             below,
@@ -107,26 +152,19 @@ impl Replaced {
 
     /// May such code replace field `index` of a value of type `base` (an object on the way)?
     fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
-        let f = &self.fields;
-        match cx.ty.kind(strip(cx, base)) {
-            TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
-                f.fields.contains(&(field_root(cx, *d, index), index))
-            }
-            TyKind::Tuple(_) => f.tuples,
-            _ => true,
-        }
+        self.all || self.fields.field(cx, base, index)
     }
 
     /// May such code replace an element of an array on the way?
     fn elem(&self) -> bool {
-        self.fields.elems
+        self.all || self.fields.elems
     }
 
     /// Is `t` (an object on the way) of a class whose parts all count (`classes`), or of a type
     /// that may hold one?
     fn is_replaced(&self, cx: &Ctx, t: TyId) -> bool {
         match cx.ty.kind(t) {
-            TyKind::Adt(d, _) if cx.adt(*d).is_some() => self.classes.contains(d),
+            TyKind::Adt(d, _) if cx.adt(*d).is_some() => self.all || self.classes.contains(d),
             TyKind::Option(x, _) => self.is_replaced(cx, *x),
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Map(..) => false,
             _ => self.holds(cx, t),
@@ -136,27 +174,39 @@ impl Replaced {
     /// Does class or struct `d` have a part such code may replace?
     fn class_hit(&self, cx: &Ctx, d: DefId) -> bool {
         let n = cx.adt(d).map_or(0, |a| a.fields.len()) as u32;
-        self.classes.contains(&d)
+        self.all
+            || self.classes.contains(&d)
             || (0..n).any(|i| (self.fields.fields).contains(&(field_root(cx, d, i), i)))
     }
 
     /// May a value of type `t` hold a part such code may replace, at any depth?
+    ///
+    /// Where it doesn't, neither does any type met on the way. Where it does, nothing is known of one
+    /// that was left at a type it leads back to: it is asked by itself.
     fn holds(&self, cx: &Ctx, t: TyId) -> bool {
-        if let Some(&h) = self.holds.borrow().get(&t) {
-            return h;
+        let mut seen = FxHashSet::default();
+        let h = self.holds_from(cx, t, &mut seen);
+        let mut known = self.holds.borrow_mut();
+        match h {
+            true => _ = known.insert(t, true),
+            false => known.extend(seen.into_iter().map(|t| (t, false))),
         }
-        // A cycle through `t` adds nothing to what the rest of the walk finds.
-        self.holds.borrow_mut().insert(t, false);
-        let h = self.holds_uncached(cx, t);
-        self.holds.borrow_mut().insert(t, h);
         h
     }
 
-    fn holds_uncached(&self, cx: &Ctx, t: TyId) -> bool {
-        let any = |ts: &mut dyn Iterator<Item = TyId>| {
+    /// [`Self::holds`], but for what the types in `seen` hold: they are being looked at.
+    fn holds_from(&self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if let Some(&h) = self.holds.borrow().get(&t) {
+            return h;
+        }
+        seen.insert(t) && self.holds_uncached(cx, t, seen)
+    }
+
+    fn holds_uncached(&self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        let mut any = |ts: &mut dyn Iterator<Item = TyId>| {
             let mut hit = false;
             for x in ts {
-                hit = hit || self.holds(cx, x);
+                hit = hit || self.holds_from(cx, x, seen);
             }
             hit
         };
@@ -174,21 +224,21 @@ impl Replaced {
                 // An object typed as a class may be of any class below it.
                 self.class_hit(cx, *d)
                     || any(&mut a.fields.iter().map(|f| f.ty))
-                    || self.subclass_holds(cx, *d)
+                    || self.subclass_holds(cx, *d, seen)
             }
-            TyKind::Array(x) => self.elem() || self.holds(cx, *x),
-            TyKind::Tuple(xs) => self.fields.tuples || any(&mut xs.iter().copied()),
+            TyKind::Array(x) => self.elem() || self.holds_from(cx, *x, seen),
+            TyKind::Tuple(xs) => self.all || self.fields.tuples || any(&mut xs.iter().copied()),
             TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) | TyKind::Promise(x, _) => {
-                self.holds(cx, *x)
+                self.holds_from(cx, *x, seen)
             }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => self.holds(cx, *a) || self.holds(cx, *b),
+            TyKind::Map(a, b) | TyKind::Result(a, b) => any(&mut [*a, *b].into_iter()),
             // An interface, `any`, a type parameter or an open type may be anything.
             TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Op(..) => true,
             _ => false,
         }
     }
 
-    fn subclass_holds(&self, cx: &Ctx, d: DefId) -> bool {
+    fn subclass_holds(&self, cx: &Ctx, d: DefId, types: &mut FxHashSet<TyId>) -> bool {
         let mut work: Vec<DefId> = self.below.get(&d).cloned().unwrap_or_default();
         let mut seen = FxHashSet::default();
         while let Some(c) = work.pop() {
@@ -199,7 +249,7 @@ impl Replaced {
                 return true;
             }
             let fields = cx.adt(c).into_iter().flat_map(|a| a.fields.iter());
-            if fields.map(|f| f.ty).any(|t| self.holds(cx, t)) {
+            if fields.map(|f| f.ty).any(|t| self.holds_from(cx, t, types)) {
                 return true;
             }
             work.extend(self.below.get(&c).into_iter().flatten().copied());

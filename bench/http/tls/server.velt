@@ -4,7 +4,7 @@
 // revisions of it, or the runtime's old tokio-rustls listener with a `velt` built before step 7).
 // Usage: server <port> (bench/http/tls/run.sh picks the port).
 
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { TlsListenOptions } from "velt/net";
 import { args } from "velt/process";
 import { TEST_CERT, TEST_KEY } from "../../../tests/golden/std/_tls";

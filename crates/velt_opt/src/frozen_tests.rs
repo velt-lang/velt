@@ -309,7 +309,7 @@ fn hoist(func: &mut Function, head: usize, body: &[bool], tests: &[Test], mine: 
                         BinOp::BitAnd,
                         Operand::Copy(Place {
                             local: count,
-                            proj: vec![Proj::Deref(Ty::U64)],
+                            proj: [Proj::Deref(Ty::U64)].into(),
                         }),
                         Operand::Const(Const::int(RC_FROZEN), Ty::U64),
                     ),
@@ -383,7 +383,7 @@ mod tests {
                     BinOp::BitAnd,
                     Operand::Copy(Place {
                         local: Local(3),
-                        proj: vec![Proj::Deref(Ty::U64)],
+                        proj: [Proj::Deref(Ty::U64)].into(),
                     }),
                     c(RC_FROZEN, Ty::U64),
                 ),
@@ -560,7 +560,7 @@ mod tests {
                         BinOp::BitAnd,
                         Operand::Copy(Place {
                             local: Local(q),
-                            proj: vec![Proj::Deref(Ty::U64)],
+                            proj: [Proj::Deref(Ty::U64)].into(),
                         }),
                         c(RC_FROZEN, Ty::U64),
                     ),

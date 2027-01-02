@@ -9,8 +9,6 @@
 //! ([`Ctx::readonly_twins`]), so lowering sees one type per layout: the conversion is a no-op
 //! and both views share one object.
 
-use std::collections::HashMap;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -24,7 +22,7 @@ use crate::visit;
 pub(crate) fn erase(
     cx: &mut Ctx,
     generated: &mut crate::generated::bind::Bound,
-) -> HashMap<TyId, String> {
+) -> FxHashMap<TyId, String> {
     let mut named: Vec<(TyId, String)> = (cx.alias_names.iter())
         .map(|(t, n)| (*t, crate::namespaces::written(n).into_owned()))
         .collect();
@@ -117,7 +115,7 @@ pub(crate) fn erase(
     let merged = std::mem::take(&mut plan.merged);
     // So are the orders noted for an object type merged into another.
     let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();
-    let more = twin_orders(cx, |x| objects.get(&x).copied());
+    let more = twin_orders(cx, &cx.key_orders, |x| objects.get(&x).copied());
     cx.key_orders.extend(more);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
@@ -147,7 +145,7 @@ pub(crate) fn erase(
         object_impls,
         ..
     } = cx;
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => crate::union_layouts::renumber_block(&mut f.body.block, ty, &merged),
             Def::Global(g) => crate::union_layouts::renumber_expr(&mut g.init, ty, &merged),
@@ -184,7 +182,7 @@ pub(crate) fn erase(
         .map(|(i, _)| DefId(i as u32))
         .collect();
     let is_union = |d: DefId| unions.contains(&d);
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => {
                 for p in &mut f.params {
@@ -241,7 +239,13 @@ pub(crate) fn erase(
     for (s, t) in (views.accepted.iter_mut()).chain(&mut views.literal_pairs) {
         (*s, *t) = (e(*s), e(*t));
     }
+    for (s, t) in views.unkept.iter_mut() {
+        (*s, *t) = (e(*s), e(*t));
+    }
     for (s, t, _) in views.tested.iter_mut() {
+        (*s, *t) = (e(*s), e(*t));
+    }
+    for (s, t, _) in views.walked.iter_mut() {
         (*s, *t) = (e(*s), e(*t));
     }
     for t in object_impls.views.uncopied.iter_mut() {
@@ -261,7 +265,7 @@ pub(crate) fn erase(
     }
     // Then the captures of the closures those bodies make name their renumbered locals.
     let mut renumbered = vec![];
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         if let Def::Fn(f) = def {
             if let Some(r) =
                 crate::solved_matches::collapse_body(&mut f.body, ty, &solved_unions, &is_union)
@@ -340,8 +344,8 @@ impl Ctx<'_> {
 }
 
 /// Each type's name, when only one name calls it.
-fn unique_names(named: Vec<(TyId, String)>) -> HashMap<TyId, String> {
-    let mut out: HashMap<TyId, Option<String>> = HashMap::new();
+fn unique_names(named: Vec<(TyId, String)>) -> FxHashMap<TyId, String> {
+    let mut out: FxHashMap<TyId, Option<String>> = FxHashMap::default();
     for (t, n) in named {
         let short = n.rsplit([':', '.', '/']).next().unwrap_or(&n).to_string();
         out.entry(t)
@@ -414,15 +418,16 @@ fn last_twin(twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>, d: DefId) -> 
 /// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
 /// twins that replace their types here, the field indices matched by name (#1593).
 fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
-    let more = twin_orders(cx, |x| last_twin(twins, x));
+    let more = twin_orders(cx, &cx.key_orders, |x| last_twin(twins, x));
     cx.key_orders.extend(more);
 }
 
-/// The key orders (`Ctx::key_orders`) the twins (`twin_of`) of the types they are noted for
+/// The key orders `noted` (`Ctx::key_orders`) that the twins (`twin_of`) of the types they are noted for
 /// take, the field indices matched by name: the entries [`follow_twins`] adds, which the model
 /// generators see also needs before the types are erased (`generated::model`).
 pub(crate) fn twin_orders(
     cx: &Ctx,
+    noted: &[(DefId, Vec<u32>)],
     twin_of: impl Fn(DefId) -> Option<DefId>,
 ) -> Vec<(DefId, Vec<u32>)> {
     let index = |cx: &Ctx, d: DefId, i: u32, to: DefId| -> Option<u32> {
@@ -431,7 +436,7 @@ pub(crate) fn twin_orders(
         Some(at as u32)
     };
     let mut more = vec![];
-    for (d, order) in &cx.key_orders {
+    for (d, order) in noted {
         match order.as_slice() {
             // A spread's plan (`key_order::SPREAD_PLAN`): its keys and sources mapped.
             [m, plan @ ..] if *m == crate::key_order::SPREAD_PLAN => {

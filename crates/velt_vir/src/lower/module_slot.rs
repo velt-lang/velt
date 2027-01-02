@@ -12,7 +12,16 @@ use crate::vir::{
     self, BinOp, Const, Function, Operand, Place, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
-/// The symbol of the initializer of slot `n` (`Work::ModuleSlot`), before `n`.
+/// The functions that reach the module state's block for all the others, each through one call that is given the
+/// program's descriptor first: for a slot, for a slot of a `workers.process` module, for the whole block. Whoever
+/// that call goes to (a hook of std, its entry in a library, one for workers with a copy of the state), `velt dev`
+/// finds the module state by these names.
+pub const MODULE_ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process", "_Gmodule_block"];
+
+/// The function that copies the block for a worker, in a program whose workers have copies.
+pub const MODULE_COPY: &str = "_Gmodule_copy";
+
+/// The symbol of the initializer of a slot (`Work::ModuleSlot`), before its key.
 pub const SLOT_INIT: &str = "_Gmodule_slot_";
 
 /// The name behind the word that holds a reload's request (`tls::stable_id` of it is the word's):
@@ -46,8 +55,8 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// Evaluates the initializer of slot `i`, the global `d`, into its place in the block at `state`
     /// (what was there is not dropped). An error it throws ends the process (`Uncaught`), but in
-    /// a reload's run of it ([`Self::exit_initializer`]).
-    pub(super) fn init_slot(&mut self, d: hir::DefId, i: u32, state: vir::Local) {
+    /// a reload's run of it ([`Self::exit_initializer`]). Gives the slot's place, if it was filled.
+    pub(super) fn init_slot(&mut self, d: hir::DefId, i: u32, state: vir::Local) -> Option<Place> {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
             super::ice("module state slot is not a global")
         };
@@ -73,8 +82,10 @@ impl FnLower<'_, '_> {
                 self.detach(v, gty)
             }
         };
+        let mut filled = None;
         if !self.dead() {
             let p = self.slot_in(Operand::Copy(Place::local(state)), i);
+            filled = Some(p.clone());
             match weak {
                 Some(read) => self.weak_store(p, v, read),
                 None => self.store(p, v),
@@ -82,6 +93,7 @@ impl FnLower<'_, '_> {
         }
         self.pop_scope();
         self.pop_scope();
+        filled
     }
 
     /// `(state: ptr)`: [`Self::init_slot`] of slot `i` alone (`Work::ModuleSlot`).
@@ -92,11 +104,26 @@ impl FnLower<'_, '_> {
         lw.init_locals = Some(0);
         lw.in_module_slot = true;
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        lw.push_scope(ScopeKind::Block);
-        lw.init_slot(d, i, state);
-        lw.pop_scope();
+        if !lw.cx.left_out(i) {
+            lw.push_scope(ScopeKind::Block);
+            lw.init_slot(d, i, state);
+            lw.pop_scope();
+        }
         lw.terminate(Terminator::Return(super::unit()));
-        lw.finish(format!("{SLOT_INIT}{i}"), vec![Ty::Ptr], Ty::Unit)
+        let key = lw.cx.state_key(i);
+        lw.finish(format!("{SLOT_INIT}{key}"), vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// `(state: ptr)`: drops slot `i` alone (`Work::ModuleSlotDrop`).
+    pub(super) fn build_module_slot_drop(cx: &mut Cx<'_>, i: u32) -> Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        let state = lw.new_local(Ty::Ptr, Some("state".into()));
+        if !lw.cx.left_out(i) {
+            lw.drop_slot(i, state);
+        }
+        lw.terminate(Terminator::Return(super::unit()));
+        let key = lw.cx.state_key(i);
+        lw.finish(format!("_Gmodule_drop_slot_{key}"), vec![Ty::Ptr], Ty::Unit)
     }
 
     /// In a module state slot's initializer (`Work::ModuleSlot`): the address of the reload's record

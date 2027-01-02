@@ -5,7 +5,14 @@ import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { status } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
-import { prebuiltFile, Version } from "registry-core";
+import {
+  CLibrary,
+  fileNameOf,
+  hasSources,
+  NativeConfig,
+  prebuiltFile,
+  Version,
+} from "registry-core";
 import { mkdirSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { below, ownManifestAt, packBundle, VpmError } from "vpm";
@@ -41,15 +48,48 @@ export function parseArchives(args: string[]): ArchiveArgs | null throws UsageEr
   return found;
 }
 
+/** The targets a package is suggested that lists none: what most people run. */
+const USUAL_TARGETS: readonly string[] = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+];
+
+/** The error for package `name` without `native.prebuilt`, with the lines to write. */
+function noPrebuilt(name: string, native: NativeConfig): string {
+  const { targets } = native;
+  const listed = (targets.length > 0 ? targets : USUAL_TARGETS)
+    .map((t: string): string => `"${t}"`)
+    .join(", ");
+  const crates = [...native.libraries.values()].some((l: CLibrary): bool => l.crate != null);
+  const machines =
+    crates
+      ? " (a Rust crate is built on a machine of each system: say which with `--target <triple>`)"
+      : "";
+  const file = `${fileNameOf(name)}-{triple}.bundle`;
+  return [
+    `package \`${name}\` has no \`native.prebuilt\` in package.velt, which says where its release has the libraries. Write in \`native\`, beside \`c\`, with your own repository:`,
+    "",
+    `    targets: [${listed}],`,
+    `    prebuilt: { url: "https://github.com/<owner>/<repository>/releases/download/v{version}/${file}" },`,
+    "",
+    `\`{version}\` and \`{triple}\` stay as they are: velt puts the version and the target there. Then run this again${machines}, and upload the files to that release`,
+  ].join("\n");
+}
+
 export async function archiveCommand(args: ArchiveArgs): Promise<void> throws VpmError {
   const root = currentPackage();
   const manifest = ownManifestAt(root);
   const native = manifest.native;
   const template = native?.prebuilt ?? null;
-  if (native == null || template == null) {
+  if (native == null || !hasSources(native)) {
     throw new VpmError(
-      `package \`${manifest.name}\` has no \`native.prebuilt\` in package.velt, which says where its release has the libraries`,
+      `package \`${manifest.name}\` has no C \`sources\` or \`crate\` in package.velt (\`native.c\`), so its release has no libraries`,
     );
+  }
+  if (template == null) {
+    throw new VpmError(noPrebuilt(manifest.name, native));
   }
   const { target } = args;
   if (target != null && !native.targets.includes(target)) {

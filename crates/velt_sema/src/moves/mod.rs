@@ -12,6 +12,7 @@
 mod again;
 mod elements;
 mod expr;
+mod going;
 mod keeps;
 mod kept;
 mod loops;
@@ -48,6 +49,8 @@ struct Moves<'a> {
     holder: Option<LocalId>,
     /// The locals each scope being checked declares (innermost last), see [`scopes`].
     open: Vec<Vec<usize>>,
+    /// Those of the blocks being checked that are declared further on.
+    ahead: FxHashSet<usize>,
     /// The heads of the `for (let …)` loops around, whose variables are new ones at the end of each
     /// iteration (loops.rs `next_iteration`).
     heads: Vec<ForHead>,
@@ -79,6 +82,8 @@ struct Moves<'a> {
     generators: &'a FxHashMap<DefId, bool>,
     /// Per local: may it live in a shared cell (not a promise, no async closure captures it)?
     boxable: Vec<bool>,
+    /// The locals whose own value some write changes ([`Writes`]).
+    written: Writes,
     /// Per local: an async closure that may run on another thread captures it.
     threaded: Vec<bool>,
     /// The variables reported as assigned by a closure created in this one, with where
@@ -102,6 +107,21 @@ struct Moves<'a> {
     late: Vec<bool>,
     /// The use being checked is a closure's capture.
     capturing: bool,
+    /// The function's body, and the variables [`going`] found pinned in it at its first `spawn`.
+    body: &'a crate::hir::Block,
+    pinned: Option<going::Pinned>,
+    /// How many of the locals are its parameters.
+    params: usize,
+    /// What a `spawn` may let go of, unless it is used again.
+    let_go: Vec<(Span, LocalId)>,
+    /// The calls given to `spawn`, under whose spans those are moved.
+    spawned: FxHashSet<Span>,
+    /// The names bound by reference into those ([`going::with_names`]).
+    names: Vec<((Span, LocalId), Vec<LocalId>)>,
+    /// The variables known to live in a cell before the pass that reports ([`going::Going`]).
+    known_cells: FxHashSet<LocalId>,
+    /// The types of plain values: numbers, `boolean`, `void`.
+    plain: [TyId; 7],
     /// Late `const`s reported as not shareable.
     late_reported: FxHashSet<LocalId>,
 }
@@ -114,6 +134,8 @@ pub(crate) struct Outcome {
     pub reused: FxHashMap<DefId, FxHashSet<(Span, LocalId)>>,
     /// Per function: the variables that need a shared cell (`crate::ownership::cells`).
     pub boxed: FxHashMap<DefId, FxHashSet<LocalId>>,
+    /// Per function: what each `spawn` lets go of (`FnDef::let_go`), once the cells are known.
+    pub going: Vec<(DefId, going::Going)>,
 }
 
 /// Check every function body.
@@ -133,9 +155,12 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
     }
     let never = cx.ty.never;
+    let t = &cx.ty;
+    let plain = [t.unit, t.bool_, t.i32, t.i64, t.u64, t.usize, t.f64];
     // A finished unit's are not read (reading one of its definitions decodes it).
+    let read = |d: DefId| cx.of_unit(d) && cx.is_asked(d);
     let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
-        .map(|i| match cx.of_unit(DefId(i as u32)).then(|| &cx.defs[i]) {
+        .map(|i| match read(DefId(i as u32)).then(|| &cx.defs[i]) {
             Some(Some(Def::Fn(f))) => f.body.locals.iter().map(|l| l.ty).collect(),
             _ => vec![],
         })
@@ -172,6 +197,12 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let mut unlisted = vec![];
     let mut out = Outcome::default();
     let cells = kept::rerun_cells(cx, &captures, &keeps, &async_captured, &mut assigned);
+    let mut written: FxHashMap<DefId, Writes> = (unit.iter().map(|&i| DefId(i as u32)))
+        .filter_map(|d| {
+            let none = crate::ownership::creates_no_closure(cx, d);
+            (!none).then(|| (d, assigned.of(cx, d)))
+        })
+        .collect();
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
     // on several threads (`crate::par`) and only read the HIR and these tables.
     let held = |c: DefId| cx.try_fn(c).is_some_and(|i| !i.escaping);
@@ -201,6 +232,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
                     true => Default::default(),
                     false => crate::ownership::held_closures_by(&f.body.block, held),
                 },
+                written: written.remove(&def).unwrap_or_default(),
                 late: (f.body.locals.iter())
                     .map(|l| cx.late_consts.contains(&l.span))
                     .collect(),
@@ -219,6 +251,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         copy: &copy,
         promise: &promise,
         never,
+        plain,
     };
     let checked = crate::par::map(&inputs, weight, |input| check_fn(&shared_tables, input));
     for (input, c) in inputs.iter().zip(checked) {
@@ -234,6 +267,9 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
         if !c.boxed.is_empty() {
             out.boxed.insert(def, c.boxed);
+        }
+        if !c.going.list.is_empty() {
+            out.going.push((def, c.going));
         }
     }
     drop(inputs);
@@ -281,6 +317,10 @@ fn writers(cx: &mut Ctx, escaping: &FxHashSet<DefId>, assigned: &mut Assigned) -
     }
     all
 }
+
+/// The locals of a function whose own value it changes: assigned, or an element of a tuple in them
+/// written. Not one whose object a field is set of, which every holder of the object sees.
+type Writes = FxHashSet<LocalId>;
 
 /// The locals each function assigns ([`assigned_locals`]), as asked for so far.
 #[derive(Default)]
@@ -402,6 +442,7 @@ impl Moves<'_> {
         let Some(s) = st else { return };
         let i = l.0 as usize;
         if self.watch_cell(s, i, closure) {
+            self.cell_used(l, s);
             s.clear(i);
         }
         if s.overlaps(i, path) {
@@ -459,6 +500,14 @@ impl Moves<'_> {
     fn assigned(&mut self, l: LocalId, span: Span, st: &mut Flow) {
         let Some(s) = st else { return };
         let i = l.0 as usize;
+        // Only a field of the object it refers to is set, which the closure refers to as well. Not one
+        // that runs on another thread: it has a copy, which would not see it. And a `using` keeps
+        // its cell: with a share of its own in the closure the end of the block would hold one
+        // reference of two, which disposes nothing (`FnCx::using_cleanup`).
+        let own = self.threaded[i] || self.using.get(i).is_some_and(|u| *u);
+        if !own && !self.written.contains(&l) {
+            return;
+        }
         let Some(at) = s.captured(i).map(|c| c.at) else {
             return;
         };
@@ -646,7 +695,7 @@ impl Moves<'_> {
                 finally,
             } => {
                 let walk = |m: &mut Self, st: &mut Flow| {
-                    m.try_stmt(body, catch.as_ref(), finally.as_ref(), st);
+                    m.try_stmt(body, catch.as_ref(), finally.as_deref(), st);
                 };
                 match finally {
                     Some(_) => self.walked_once(s, st, walk),

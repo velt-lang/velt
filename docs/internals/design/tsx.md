@@ -158,7 +158,6 @@ Errors where `tsc` rejects the code:
 | `extend` | `extend T { … }` | a function |
 | `operator` | operator methods (`[Symbol.add]`) and indexers with several keys (`m[i, j]`) | a method with a name |
 | `throws` | `throws E` on functions, methods, arrows and function types | a fix removes it where Velt infers it (a body) |
-| `promise-error-type` | `Promise<T, E>` | `Promise<T>` (a fix on the return type of a function with a body) |
 | `interface-body` | default method bodies in an interface | a base class or a function |
 | `velt-import` | `velt/*` imports of values (`import type` passes: the `velt` type package declares the types) | keep them out of the shared files |
 | `outside-import` | relative imports of files not being linted | lint them too, or keep the import out |
@@ -184,8 +183,6 @@ How the rules decide:
   The other number types have no fix: `number` would change integer arithmetic.
 - `throws` covers arrows and function types as well as declarations; its fix is offered only
   where Velt infers the thrown types without the clause (a function with a body).
-  `promise-error-type` offers its fix on the same condition, since elsewhere (function types,
-  declarations without a body) dropping `E` would lose it.
 - `int-cast` reports the cast as a whole, not its type again as `velt-number-type`. It has no fix:
   `Math.trunc(x)` is a `number`, so code that expects an integer (`const i: i64 = …`) needs its
   type changed too.
@@ -215,6 +212,18 @@ inside the folders, publishes the findings as diagnostics (code = rule, source `
 and offers each fix as a preferred quick fix
 ([editors](https://veltlang.com/docs/tooling/editors/#code-shared-with-typescript)). In both, the
 files in scope are those in the folders, so an import leaving them is `outside-import`.
+
+**Writing the client's half.** `velt build --js src/page.tsx -o dist` writes a page's first file and
+what it imports as JavaScript modules ([the CLI](../contracts/cli.md)), without `tsc` or a bundler:
+types become white space, so lines and columns stay, and TSX the calls or shapes of its runtime.
+With `--release` the modules are small instead, as a page ships them: the writer copies the tokens
+the parser read and leaves out what lies between them, comments and white space, but for a line
+break where a statement may end and a blank between two tokens that would read as one. So a text,
+a template, a regular expression and JSX text are the parser's to tell, and keep every character. It
+always lints the files a page shares with the program, as errors. A `#name` gives a page a file of
+its own (`browser: "./src/clock.browser.ts"`), and an import of the server's file by its path is an
+error. (A file that takes nothing of std and that no `#name` names is like any other.) A page's own files
+are TypeScript that Velt only reads, but `.velt` files are Velt wherever they are; keep the first one outside `src/`, whose files `velt check` checks as Velt.
 
 ## Compilation
 

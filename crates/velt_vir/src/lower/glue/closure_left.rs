@@ -15,9 +15,8 @@
 //! field of its object), so before a report std counts the references without those from what the
 //! watched objects themselves lead to (transfer_held.velt), by the trace glue in the descriptor. An arrow
 //! in a field of its object that changes only that object is not asked about where it is handed over
-//! as what it is (`FnLower::xfer_handed`). Nor is a plain closure in what the program gives its own `spawn`,
-//! where the type of its place tells of it (`FnLower::xfer_given`), not one reached through an `any`
-//! or `unknown` (`Glue::UntoldTransfer`): the task works on a copy, as documented.
+//! as what it is (`FnLower::xfer_handed`). What the program gives its own `spawn` is reported as
+//! anything else (`FnLower::xfer_given`).
 //!
 //! The closure's transfer and clone entries say so to std's map with one call each (`xferWatch`),
 //! with a static descriptor: which captured variables the closure changes, how a reference to each
@@ -34,7 +33,7 @@ use crate::vir::{
     BinOp, Const, FuncId, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
-// The descriptor (std's transfer_watch.velt `D_*` and `V_*`).
+// The descriptor (std's transfer_watch_entry.velt `D_*` and `V_*`).
 const ASYNC: u64 = 1;
 const ALONE: u64 = 2;
 const CARRIES: u64 = 4;
@@ -77,8 +76,9 @@ struct Changed {
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The descriptor of closure `def`, if a transfer watches it: it changes something, by itself or
     /// (an async one) perhaps through a closure it captured. `ring`: for a copy of one that may lead
-    /// back to itself, of which only the variables' cells are asked about: the object it captured and
-    /// the environment hold each other, so they always look held.
+    /// back to itself, of which only the variables' cells are reported: the object it captured and
+    /// the environment hold each other, so they always look held. The environment is asked about all the
+    /// same (std's `V_WITNESS`): where nothing else holds the two, they don't hold the cells either.
     pub(super) fn watched(
         &mut self,
         def: DefId,
@@ -95,8 +95,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut file = String::new();
         let texts: Vec<(String, String)> = (changes.into_iter())
             .map(|(name, at)| {
-                let locs = self.cx.locs.as_ref();
-                let place = locs.and_then(|m| Some(m.describe(m.loc(at)?)));
+                let at = self.cx.locs.as_ref().and_then(|m| m.loc(at));
+                let place = at.and_then(|at| self.cx.described(at));
                 let at = match place.as_deref().and_then(split_place) {
                     Some((f, at)) => {
                         file = f.to_string();
@@ -108,7 +108,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             })
             .collect();
         let changed = self.changed_captures(def, caps, cells, &texts);
-        let is_async = self.cx.fn_def(def).is_async;
+        let f = self.cx.fn_def(def);
+        let is_async = f.is_async && !f.is_generator;
         let carries = is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2));
         // One that changes something changes itself where the variable is its alone, in its
         // environment (#7373): whether that is still held is asked then too.
@@ -156,7 +157,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     at,
                     release: Work::Glue(Glue::CellRelease, ty),
                     trace: (self.cx.refers(ty)).then_some(Work::Glue(Glue::WeakBoxTrace, ty)),
-                    flags: CELL,
+                    flags: match self.cx.cycle_cell(ty) {
+                        true => CELL | TRACKED,
+                        false => CELL,
+                    },
                 });
             }
         }
@@ -339,6 +343,8 @@ impl Cx<'_> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align: 8,
+            // Read by whoever is given it, and no type's table, though it names their glue.
+            address_free: true,
             relocs,
             ..Default::default()
         });

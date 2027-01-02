@@ -212,7 +212,7 @@ fn verify_rejects_dangling_debug_descriptions() {
     };
     let mut p = base_program();
     p.files.push("main.velt".into());
-    p.funcs[0].locals[0].debug = Some(Box::new(described(DebugTyId(3))));
+    p.funcs[0].locals[0].set_debug(Some(described(DebugTyId(3))));
     expect_err(&p, "unknown debug type #3");
 
     let mut p = base_program();
@@ -554,8 +554,8 @@ fn verify_rejects_misdeclared_wasm_externs() {
 
     let mut p = base_program();
     p.externs
-        .push(wasm("velt_wasm_memory_grow", Ty::U32, false));
-    expect_err(&p, "velt_wasm_memory_grow: not a WebAssembly instruction");
+        .push(wasm("velt_wasm_memory_copy", Ty::U32, false));
+    expect_err(&p, "velt_wasm_memory_copy: not a WebAssembly instruction");
 
     let mut p = base_program();
     p.externs

@@ -29,10 +29,10 @@ macro_rules! with_string_hooks {
             /// `regex_args.rs`): a function taking fewer of JavaScript's arguments converts as any
             /// function value does.
             replace_string_calling => lang_hooks_string, "replaceCalling",
-                sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+                sig((&string, &string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `s.replaceAll(from, (match, offset, string) => …)` with a string pattern.
             replace_all_string_calling => lang_hooks_string, "replaceAllCalling",
-                sig(<A>(&mut string, &mut string, &Fn((string, f64, string) -> string throws A)) -> string throws A);
+                sig((&string, &string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
             /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
             bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
@@ -70,6 +70,51 @@ macro_rules! with_string_hooks {
             /// `s.toLowerCase()`, as `string_to_upper`.
             string_to_lower => lang_string_case, "toLowerCase", sig((&string) -> string),
                 bench("string_methods"), prebuilt;
+
+            // velt/text/regex/engine: the engine of regular expressions, behind the address of a block
+            // that holds a compiled pattern, which `RegExp` calls by role. Lists of positions come back
+            // as the address of a block of words (std/text/regex/words.velt).
+            /// The block of a pattern with these flags, 0 for one that is wrong.
+            regex_open => text_regex_engine, "regexOpen", sig((&string, &string) -> u64), prebuilt;
+            /// What is wrong with a pattern `regex_open` refused.
+            regex_fault => text_regex_engine, "regexFault", sig((&string, &string) -> string), prebuilt;
+            /// A block of the same pattern, for a copy of its regex.
+            regex_copy => text_regex_engine, "regexCopy", sig((u64) -> u64), prebuilt;
+            /// Frees a block.
+            regex_close => text_regex_engine, "regexClose", sig((u64) -> void), prebuilt;
+            /// The name of one of its groups, empty for one without.
+            regex_name => text_regex_engine, "regexName", sig((u64, u64) -> string), prebuilt;
+            /// A pattern as a regex literal's body.
+            regex_source => text_regex_engine, "regexSource", sig((&string) -> string), prebuilt;
+            /// Flags in JavaScript's order.
+            regex_flags => text_regex_engine, "regexFlags", sig((&string) -> string), prebuilt;
+            /// A bit for each flag (std/text/regex/flag_words.velt), all bits for wrong flags.
+            regex_flag_bits => text_regex_engine, "regexFlagBits", sig((&string) -> u64), prebuilt;
+            /// A text with what means something in a pattern escaped.
+            regex_escape => text_regex_engine, "regexEscape", sig((&string) -> string), prebuilt;
+            /// The parts of the text a match is replaced by, as places in it.
+            regex_places => text_regex_engine, "regexPlaces", sig((&string, u64, bool) -> u64), prebuilt;
+            /// The code unit of a byte of a string.
+            regex_unit => text_regex_engine, "regexUnit", sig((&string, u64) -> u64), prebuilt;
+            /// The text of a string between two of its bytes.
+            regex_text => text_regex_engine, "regexText", sig((&string, u64, u64) -> string), prebuilt;
+            /// The text of a string between two of its code units.
+            regex_slice => text_regex_engine, "regexSlice", sig((&string, u64, u64) -> string), prebuilt;
+            /// The code unit a search goes on from after an empty match.
+            regex_past => text_regex_engine, "regexPast", sig((&string, u64, bool) -> u64), prebuilt;
+            /// Whether a string has a match at or after a position, or, `sticky`, at it.
+            regex_test => text_regex_engine, "regexTest", sig((u64, &string, u64, bool) -> bool), prebuilt;
+            /// The first such match's slots.
+            regex_exec => text_regex_engine, "regexExec", sig((u64, &string, u64, bool) -> u64), prebuilt;
+            /// Where the first match starts, a code unit, or -1.
+            regex_search => text_regex_engine, "regexSearch", sig((u64, &string, bool) -> i64), prebuilt;
+            /// Every match's slots, with or without the groups'.
+            regex_all => text_regex_engine, "regexAll", sig((u64, &string, bool) -> u64), prebuilt;
+            /// The string with its first or every match replaced by a text.
+            regex_replace => text_regex_engine, "regexReplace",
+                sig((u64, &string, &string, bool) -> string), prebuilt;
+            /// Where the pieces between the matches are, at most so many.
+            regex_split => text_regex_engine, "regexSplit", sig((u64, &string, u64) -> u64), prebuilt;
 
             // velt/lang/string/positions: a code unit of a string that is not ASCII, which lowering
             // calls past `strCharCodeAt`'s inline ASCII read (#2816). Prebuilt: the translation's
@@ -146,6 +191,9 @@ macro_rules! with_string_hooks {
             /// The hash by which a map with a secret of its own places a string key.
             str_hash_by_secret => lang_hooks_str_key, "strHashBySecret",
                 sig((&string, u64) -> u64), lowered, bench("map_get_utf8");
+            /// The hash of a tuple's or a `struct` value's parts so far, and one part more, by a map's secret.
+            key_part_by_secret => lang_hooks_str_key, "keyPartBySecret",
+                sig((u64, u64, u64) -> u64), lowered, bench("map_get_utf8");
 
             /// Which of a table's names a key is, for the members of a value held as `any`.
             str_among => lang_hooks_str_key, "strAmong",
@@ -164,6 +212,9 @@ macro_rules! with_string_hooks {
             /// `b.utf8Slice(start, end)` with its positions clamped (`from <= to <= b.length`).
             bytes_range_text => lang_bytes_range_text, "rangeText", sig((&[u8], usize, usize) -> string),
                 bench("bytes_utf8");
+            /// `b.toString(encoding, start, end)` with its positions clamped and a named encoding.
+            bytes_encoded_text => lang_bytes_encoded_text, "encodedText",
+                sig((move [u8], &string, usize, usize) -> string throws TypeError);
 
             // velt/lang/hooks/process_argv: the command-line arguments (#2196), which `argList`
             // (`process.argv`, velt/process's `argv`) reads by role, one at a time, so a program

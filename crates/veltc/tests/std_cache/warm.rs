@@ -67,6 +67,37 @@ fn a_failed_warm_up_program_is_not_warmed_again() {
     assert!(err.contains("warm for this velt already"), "{err}");
 }
 
+/// Without warm-up programs the cache is not warm, whatever else was made: the command says which
+/// directory is missing and what to set, and fails.
+#[test]
+fn a_warm_up_without_programs_says_what_to_set() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let warm = |share: Option<&std::path::Path>| {
+        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["cache", "warm"]).current_dir(dir);
+        cmd.env("VELT_UNITS", "off").env_remove("VELT_SHARE");
+        cmd.env("VELT_BUILD_CACHE", dir.join("cache"));
+        // A std on its own, as a copied compiler is given one.
+        cmd.env("VELT_STD", dir.join("std"));
+        if let Some(share) = share {
+            cmd.env("VELT_SHARE", share);
+        }
+        let out = cmd.output().unwrap();
+        (out.status.code(), text(&out.stderr))
+    };
+    std::fs::create_dir(dir.join("std")).unwrap();
+    let share = dir.join("elsewhere");
+    let named = share.join("warm").display().to_string();
+    for (share, missing) in [(None, "`share/velt/warm`"), (Some(&*share), &*named)] {
+        let (code, said) = warm(share);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("the build cache is not warm"), "{said}");
+        assert!(said.contains(missing), "{said}");
+        assert!(said.contains("Set VELT_SHARE"), "{said}");
+    }
+}
+
 /// A process group a test started, killed at its end, also when it fails.
 #[cfg(unix)]
 struct Group(libc::pid_t);
@@ -210,4 +241,101 @@ fn a_warm_up_whose_objects_are_not_stored_is_made_again() {
     assert!(second.status.success(), "{err}");
     assert!(!err.contains("warm for this velt already"), "{err}");
     assert!(!entries(&cache).is_empty(), "{err}");
+}
+
+/// A program that fails because the disk is full is no program that doesn't compile: the next warm-up
+/// builds it. Files may be 4 MB here, as on a disk with no more room, which the program whose text is
+/// longer doesn't get by with, and the small one does.
+#[cfg(unix)]
+#[test]
+fn a_warm_up_without_room_is_made_again() {
+    use std::os::unix::process::CommandExt;
+    const MOST: libc::rlim_t = 4 << 20;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(dir.join("share/warm")).unwrap();
+    std::fs::write(dir.join("share/warm/a.velt"), PROGRAM).unwrap();
+    let long = format!("console.log(\"{}\".length);\n", "long ".repeat(1 << 20));
+    std::fs::write(dir.join("share/warm/b.velt"), long).unwrap();
+    let warm = |full: bool| {
+        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["cache", "warm"])
+            .current_dir(dir)
+            .env("VELT_UNITS", "off")
+            .env("VELT_BUILD_CACHE", &cache)
+            .env("VELT_SHARE", dir.join("share"));
+        if full {
+            // SAFETY: both calls are async-signal-safe and touch no memory of the parent.
+            unsafe {
+                cmd.pre_exec(|| {
+                    let most = libc::rlimit {
+                        rlim_cur: MOST,
+                        rlim_max: MOST,
+                    };
+                    // A write past it fails then, and doesn't end the process.
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    libc::setrlimit(libc::RLIMIT_FSIZE, &most);
+                    Ok(())
+                });
+            }
+        }
+        let out = cmd.output().unwrap();
+        (out.status.success(), text(&out.stderr))
+    };
+    let (fine, err) = warm(true);
+    assert!(!fine && err.contains("is the disk full?"), "{err}");
+    let (fine, err) = warm(false);
+    assert!(fine && !err.contains("warm for this velt already"), "{err}");
+    let (_, err) = warm(false);
+    assert!(err.contains("warm for this velt already"), "{err}");
+}
+
+/// The warm-up's server, which uses std alone, keeps what a first build of a server needs of std: that
+/// finds more than half of its functions. The rest are the package's that it serves with, which no
+/// toolchain has.
+#[test]
+fn a_server_s_first_build_finds_what_the_warm_up_kept_of_std() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (cache, share) = (dir.join("cache"), dir.join("toolchain/share/velt"));
+    // One of them, for the time it takes.
+    let users = share.join("warm/users");
+    std::fs::create_dir_all(&users).unwrap();
+    let server = repo.join("share/velt/warm/users/server.velt");
+    std::fs::copy(server, users.join("server.velt")).unwrap();
+    let package = repo.join("packages/http-server");
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let package = package.canonicalize().unwrap();
+    let uses = format!(
+        "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{\n  \
+         name: \"app\",\n  version: \"0.1.0\",\n  \
+         dependencies: {{ \"velt/net/http/server\": {{ path: {:?} }} }},\n}};\n",
+        package.to_string_lossy()
+    );
+    std::fs::write(app.join("package.velt"), uses).unwrap();
+    std::fs::copy(repo.join("examples/http_hello.velt"), app.join("main.velt")).unwrap();
+    let velt = |args: &[&str]| {
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(&app)
+            .env("VELT_UNITS", "off")
+            .env("VELT_BUILD_CACHE", &cache)
+            .env("VELT_SHARE", &share)
+            .output()
+            .unwrap();
+        let err = text(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        err
+    };
+    velt(&["cache", "warm"]);
+    let built = velt(&["build", "--timings", "main.velt", "-o", "app"]);
+    // `(5394 of 5882 functions from the build cache; …)`
+    let counts = built.split_once(" functions from the build cache");
+    let counts = counts.and_then(|(before, _)| before.rsplit_once('(')?.1.split_once(" of "));
+    let (found, all) = counts.unwrap_or_else(|| panic!("no counts: {built}"));
+    let (found, all): (usize, usize) = (found.parse().unwrap(), all.parse().unwrap());
+    assert!(found * 100 >= all * 55, "{found} of {all}: {built}");
 }

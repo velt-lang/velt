@@ -1,0 +1,140 @@
+// What a proxy's `get` trap throws at a read of a record that is a view of it reaches the `catch`: at the
+// read, two calls up, past a `finally` and locals the functions between own. The trap runs once a read.
+type Props = Record<string, any>;
+
+function split(props: Props): number {
+  let n = 0;
+  if (props.a != null) {
+    n += props.a;
+  }
+  if (props.b != null) {
+    n += props.b;
+  }
+  if (props.c != null) {
+    n += props.c;
+  }
+  return n;
+}
+
+function by(props: Props, k: string): any {
+  return props[k];
+}
+
+function any2(props: Props, k: string | symbol): any {
+  return (props as any)[k];
+}
+
+function make(bad: boolean): any {
+  return new Proxy({ a: 1, b: 2 } as any, {
+    get(t: any, k: any): any {
+      if (bad && k === "b") {
+        throw new RangeError("trap " + String(k));
+      }
+      return t[k];
+    },
+  });
+}
+
+function raise(x: any): any {
+  throw x;
+}
+
+const S = Symbol("s");
+let reads = 0;
+
+function counted(): any {
+  return new Proxy({ a: 1 } as any, {
+    get(t: any, k: any): any {
+      reads++;
+      if (k === "bad") {
+        throw new RangeError("read " + String(k));
+      }
+      return t[k];
+    },
+  });
+}
+
+function inner(props: Props, names: string[]): string {
+  const own = names.map((n) => n + "!");
+  try {
+    return own.join() + props.a + props.bad;
+  } finally {
+    console.log("finally", own.length);
+  }
+}
+
+function outer(props: Props): string {
+  const label = ["o", "p"].join("-");
+  return label + inner(props, [label, "q"]);
+}
+
+function key(): string {
+  console.log("key");
+  return "bad";
+}
+
+function main() {
+  const c: Props = counted();
+  try {
+    console.log(outer(c));
+  } catch (e) {
+    console.log(e.message, reads);
+  }
+  try {
+    console.log(c[key()]);
+  } catch (e) {
+    console.log(e.message, reads);
+  }
+  const own: any = {
+    a: 1,
+    b: 2,
+    get c(): any {
+      throw new TypeError("getter c");
+    },
+  };
+  console.log(split({ a: 1, b: 2, c: 3 }), split(make(false)));
+  try {
+    console.log(split(own));
+  } catch (e) {
+    console.log(e.message);
+  }
+  try {
+    console.log(split(make(true)));
+  } catch (e) {
+    console.log(e.message, e instanceof RangeError);
+  }
+  const p: Props = make(true);
+  for (const k of ["a", "b", "z"]) {
+    try {
+      console.log(by(p, k));
+    } catch (e) {
+      console.log("keyed", e.message);
+    }
+    try {
+      console.log(any2(p, k));
+    } catch (e) {
+      console.log("any", e.message);
+    }
+  }
+  const q: any = new Proxy(
+    {},
+    {
+      get() {
+        return raise("text");
+      },
+    },
+  );
+  const r: Props = q;
+  try {
+    console.log(r.x);
+  } catch (e: unknown) {
+    console.log(typeof e, e);
+  }
+  try {
+    console.log((r as any)[S]);
+  } catch (e: unknown) {
+    console.log("symbol", e);
+  }
+}
+
+main();

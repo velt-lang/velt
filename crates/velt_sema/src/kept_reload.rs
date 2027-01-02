@@ -12,6 +12,8 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::kept_imports::{with_names_of, IMPORTS};
+use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
 
@@ -22,7 +24,9 @@ use velt_common::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub modules: Vec<u64>,
-    pub rest: u64,
+    pub rest: Vec<u64>,
+    /// The files those have places of (`Span`), by number.
+    pub files: Vec<u32>,
 }
 
 /// Hashes what it is written (`Debug` output) without keeping it, but for the numbers of the
@@ -32,6 +36,9 @@ pub(crate) struct Facts {
 struct HashWrite {
     hash: std::collections::hash_map::DefaultHasher,
     at: InId,
+    file: InId,
+    /// The numbers written as `FileId(<number>)`.
+    files: Vec<u32>,
 }
 
 /// Where a [`HashWrite`] is in `NodeId(<number>)`, written in these four pieces.
@@ -46,8 +53,24 @@ enum InId {
 
 const ID: &str = "NodeId";
 
+impl HashWrite {
+    /// Notes the file of a place, which `Span` is written with.
+    fn note_file(&mut self, s: &str) {
+        self.file = match (&self.file, s) {
+            (_, "FileId") => InId::Name,
+            (InId::Name, "(") => InId::Number,
+            (InId::Number, n) => {
+                self.files.extend(n.parse::<u32>());
+                InId::Out
+            }
+            _ => InId::Out,
+        };
+    }
+}
+
 impl std::fmt::Write for HashWrite {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.note_file(s);
         match self.at {
             InId::Out if s == ID => self.at = InId::Name,
             InId::Out => self.hash.write(s.as_bytes()),
@@ -66,12 +89,17 @@ impl std::fmt::Write for HashWrite {
 
 /// The hash of `x`'s `Debug` output, without the numbers of the expressions in it.
 pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
+    hash_and_files(x).0
+}
+
+/// [`hash_of`], and the files `x` has places of.
+fn hash_and_files(x: &dyn Debug) -> (u64, Vec<u32>) {
     let mut w = HashWrite::default();
     let _ = write!(w, "{x:?}");
     if w.at == InId::Name {
         w.hash.write(ID.as_bytes());
     }
-    w.hash.finish()
+    (w.hash.finish(), w.files)
 }
 
 /// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
@@ -92,22 +120,58 @@ pub(crate) struct ForReload {
     /// another way than their type.
     pub any_called_methods: Vec<(DefId, DefId)>,
     pub dynamic_orders: Vec<DefId>,
+    /// The key orders the generators were told of the types they were asked about: the field indices, or that each
+    /// object has its own (`crate::generated`).
+    pub model_orders: std::cell::RefCell<rustc_hash::FxHashMap<DefId, (Vec<u32>, bool)>>,
     /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
     /// misses errors), which no single round gives.
     pub rounds_warned: bool,
     /// What the source rewrites and scans found; `None` unless the check keeps itself.
     pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// What the bodies go by of each module's source, of which an edited module may give others.
+    /// Empty unless the check keeps itself.
+    pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
+    /// The functions whose errors another body's check asked for (`Ctx::note_errors_asked`).
+    pub errors_asked: rustc_hash::FxHashSet<DefId>,
+    /// The std modules the driver served for the check, which the kept check owns: a pass after the
+    /// bodies that asks for one gets it, as it did in the check.
+    pub served: Option<&'static crate::StdLoads>,
+    /// The parts of std that the versions before this one used ([`crate::Loads::std_before`]).
+    pub std_before: std::sync::Arc<rustc_hash::FxHashSet<String>>,
+    /// Those of them that came after the kept check, whose blocks of std's code are still to be walked.
+    pub std_since: Vec<String>,
+    /// The bodies are checked again: what a pass asks for is given from `served`. (A body that asks
+    /// for a module it didn't need before is refused, `body::lazy_std::reach_again`.)
+    pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
+    /// each with the closures it makes.
+    pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
+    /// The graph of the libraries' functions, on its way to the answers kept (`crate::kept_rules::Rules`).
+    pub libraries: std::cell::RefCell<Option<std::rc::Rc<crate::ownership::Libraries>>>,
+    /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
+    pub converted_before: rustc_hash::FxHashSet<TyId>,
+    /// This check is a reload whose program says the calls and types the kept one says (`crate::kept_calls`).
+    pub same_calls: bool,
+    /// What the bodies asked about the types there are, when the check keeps itself.
+    pub types_asked: std::cell::RefCell<std::collections::BTreeSet<crate::units::asked::Question>>,
+    /// How many definitions and implementations the kept check has.
+    pub had: (u32, usize),
 }
 
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
+        let (rest, files): (Vec<_>, Vec<_>) = rest.iter().map(|x| hash_and_files(x)).unzip();
+        let mut files = files.concat();
+        files.sort_unstable();
+        files.dedup();
         Facts {
             modules: (crate::kept_scans::each("hash", modules, |_, m| hash_of_module(m)).iter())
                 .map(|h| **h)
                 .collect(),
-            rest: hash_of(&rest),
+            rest,
+            files,
         }
     }
 }
@@ -165,14 +229,24 @@ pub(crate) enum Member {
     Static(usize),
 }
 
+/// The function named `name` among `cx`'s definitions, or the module constant after `const `.
+pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
+    let constant = name.strip_prefix("const ");
+    let is = |d: &DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name == name,
+        DefInfo::Global(g) => Some(&*g.name) == constant,
+        _ => false,
+    };
+    (0..cx.defs.len() as u32)
+        .map(DefId)
+        .find(is)
+        .ok_or_else(|| format!("no function `{name}`"))
+}
+
 /// The definition with the code named `name` ([`body_name`]) in the module at `module` (its
 /// canonical path): it, its module and where the code is there; an error when there is none or
 /// more than one of that name.
-pub(crate) fn find_code(
-    cx: &Ctx,
-    module: &str,
-    name: &str,
-) -> Result<(DefId, usize, (usize, Member)), String> {
+pub(crate) fn find_code(cx: &Ctx, module: &str, name: &str) -> Result<Found, String> {
     let m = (0..cx.modules.len())
         .find(|&m| cx.modules[m].path == module)
         .ok_or_else(|| format!("no module `{module}`"))?;
@@ -218,6 +292,38 @@ pub(crate) fn find_code(
         .find(|&d| is(d))
         .map(|d| (d, m, at))
         .ok_or_else(|| format!("`{name}` has no definition"))
+}
+
+/// Edited code: its definition, its module and where it is there ([`find_code`]).
+pub(crate) type Found = (DefId, usize, (usize, Member));
+
+/// Everything `edited` (module and name) of `cx`, found in its modules before any is swapped for that of
+/// `modules`: the bodies ([`find_code`]), and the index of each module with an edit, the names of its
+/// imports among them.
+pub(crate) fn find_edited(
+    cx: &Ctx,
+    modules: &[SourceModule],
+    edited: &[(String, String)],
+) -> Result<(Vec<Found>, Vec<usize>), String> {
+    let (mut found, mut of) = (vec![], vec![]);
+    for (module, name) in edited {
+        let m = match name == IMPORTS {
+            true => (cx.modules.iter().position(|m| m.path == *module))
+                .ok_or_else(|| format!("no module `{module}`"))?,
+            false => {
+                let code = find_code(cx, module, name)?;
+                found.push(code);
+                code.1
+            }
+        };
+        (modules.get(m))
+            .filter(|n| n.path == cx.modules[m].path)
+            .ok_or("the modules moved")?;
+        of.push(m);
+    }
+    of.sort_unstable();
+    of.dedup();
+    Ok((found, of))
 }
 
 /// The code at `at` among `m`'s items ([`find_code`]).
@@ -299,7 +405,8 @@ pub(crate) fn others_stay(
     new: &ast::Module,
     edited: &[(usize, Member)],
 ) -> bool {
-    if old.items.len() != new.items.len() {
+    // (New ones come last: `kept_more`.)
+    if old.items.len() > new.items.len() {
         return false;
     }
     old.items
@@ -312,7 +419,9 @@ pub(crate) fn others_stay(
                 .map(|(_, m)| *m)
                 .collect();
             if here.is_empty() {
-                return hash_of(a) == hash_of(b);
+                // (An import's names are bound again: `kept_imports`.)
+                let named = || with_names_of(b, a).is_some_and(|b| hash_of(a) == hash_of(&b));
+                return hash_of(a) == hash_of(b) || named();
             }
             // The edited code as it was, in the new item: what is left to differ is
             // where the rest of the item is.
@@ -361,7 +470,9 @@ pub(crate) struct Signature {
 ///
 /// What they throw (`throws::srcs_now`) is asked only where they differ ([`same_signature`]): the
 /// answer may be an error union no code has yet, which would then come before those the passes
-/// after the bodies' check make, and take the first one's number.
+/// after the bodies' check make, and take the first one's number. And not of a function whose errors no
+/// body's check asked for (`ForReload::errors_asked`): the inference after the bodies finds them again,
+/// and a kept lowering compares what can throw.
 #[derive(Clone, Default)]
 pub(crate) struct Thrown(Vec<ThrowSrc>);
 
@@ -380,13 +491,17 @@ impl Eq for Thrown {}
 /// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
 pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
     let mut now = signature(cx, def);
+    let asked = cx.for_reload.errors_asked.contains(&def);
     let mut throws = |now: &mut Thrown, old: &Thrown| {
         if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
         {
             now.clone_from(old);
         }
     };
-    throws(&mut now.thrown, &old.thrown);
+    match asked {
+        true => throws(&mut now.thrown, &old.thrown),
+        false => now.thrown.clone_from(&old.thrown),
+    }
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
         throws(&mut a.3, &b.3);
     }
@@ -448,6 +563,10 @@ pub(crate) fn same_source<'c>(
         let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             return None;
         };
+        // (Its second definition is made again beside it, `collect/jsx_written.rs`.)
+        if crate::collect::jsx_written::is_second(&f.name) {
+            return None;
+        }
         let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
             return None;
         };
@@ -564,16 +683,27 @@ pub(crate) fn reanalyze(
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
+    debug_assert!(
+        cx.knows_classes(&assumed),
+        "ICE: a class with an added field left untold"
+    );
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
     }
+    cx.for_reload.past_bodies = true;
     if crate::analysis::before_generated_differs(&mut cx) {
         return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
+    // Such a pass went on without it: a conversion a cold check writes with a function of the module
+    // is a panic here.
+    if cx.std_missed || cx.load_refused() {
+        return Err("a pass after the bodies needs a std module the kept check didn't have".into());
+    }
+    cx.report_missing_hooks();
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);
@@ -585,7 +715,10 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+    let left = crate::timings::pass("kept: unfinished", || {
+        crate::rounds::unfinished(&mut cx, &mut assumed)
+    });
+    if let Some(why) = left {
         return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
@@ -596,7 +729,9 @@ pub(crate) fn reanalyze(
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
-    let (program, diags) = crate::program::build_checked(cx, entry, generated);
+    let (program, diags) = crate::timings::pass("kept: program built", || {
+        crate::program::build_checked(cx, entry, generated, false)
+    });
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),
@@ -605,7 +740,7 @@ pub(crate) fn reanalyze(
 
 #[cfg(test)]
 mod tests {
-    use super::{hash_of, hash_of_module};
+    use super::{hash_and_files, hash_of, hash_of_module};
     use crate::SourceModule;
     use velt_syntax::ast::NodeId;
 
@@ -617,7 +752,14 @@ mod tests {
         assert_ne!(hash_of(&("NodeId", 1)), hash_of(&("NodeId", 2)));
         assert_ne!(hash_of(&"NodeId"), hash_of(&"NodeI"));
         assert_ne!(hash_of(&("NodeId", "(", 1)), hash_of(&("NodeId", "(", 2)));
+        let at = velt_common::Span {
+            file: velt_common::FileId(17),
+            ..Default::default()
+        };
+        let places = (NodeId(3), Some(at), "FileId", 4);
+        assert_eq!(hash_and_files(&places).1, [17]);
     }
+
     fn hash(src: &str) -> u64 {
         let file = velt_common::FileId(1);
         let (ast, diags) = velt_syntax::parse_file(file, src);

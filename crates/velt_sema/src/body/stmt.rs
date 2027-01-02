@@ -96,7 +96,14 @@ impl FnCx<'_, '_> {
                     let outer = self.f.callable_writes.replace(pending);
                     self.stmt(s, out);
                     let done = std::mem::replace(&mut self.f.callable_writes, outer);
-                    taken.extend(done.into_iter().flat_map(|p| p.used).map(|k| i + 1 + k));
+                    let used = done.into_iter().flat_map(|p| p.used).map(|k| i + 1 + k);
+                    for k in used {
+                        // Its variable is named there, which nothing checks any more.
+                        if let Some(name) = super::expr::written_object(&stmts[k]) {
+                            self.rec_queried_local(name);
+                        }
+                        taken.push(k);
+                    }
                     continue;
                 }
             }
@@ -215,7 +222,7 @@ impl FnCx<'_, '_> {
                 body,
                 catch,
                 finally,
-            } => self.try_stmt(body, catch.as_ref(), finally.as_ref(), span, out),
+            } => self.try_stmt(body, catch.as_ref(), finally.as_deref(), span, out),
             // Hoisted to its own definition by `collect::nested`.
             A::Item(_) => {}
             A::Empty => {}
@@ -249,6 +256,9 @@ impl FnCx<'_, '_> {
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
+        if let Some(h) = self.jsx_statement(e) {
+            return h;
+        }
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
         if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
@@ -295,12 +305,14 @@ impl FnCx<'_, '_> {
             } => {
                 self.stmt_yields(expr);
                 let h = self.discarded_expr(expr);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
             _ => {
                 self.stmt_yields(e);
                 let h = self.discarded_expr(e);
                 self.check_floating(e, &h);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
         }
@@ -328,9 +340,11 @@ impl FnCx<'_, '_> {
         let unmarked = self.instanceof_unmark(cond);
         // A branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
+        let unnoted = super::lazy_std::enter_unnoted(self.cx, &c);
         let (t, then_facts) = self.dead_if(known == Some(false), |s| {
             s.block_narrowed_ending(then, &when_true)
         });
+        super::lazy_std::leave_unnoted(self.cx, unnoted);
         self.restore_marks(unmarked);
         self.exit_guards(guards);
         let c = self.tested_guard(cond, c, &t);
@@ -367,9 +381,9 @@ impl FnCx<'_, '_> {
         Self::push(
             out,
             S::If {
-                cond: c,
+                cond: Box::new(c),
                 then: t,
-                els: e,
+                els: e.map(Box::new),
             },
             span,
         );
@@ -399,7 +413,7 @@ impl FnCx<'_, '_> {
         }
         if let ast::PatternKind::Ident(name) = &v.pattern.kind {
             let init_ty = v.init.as_ref().and_then(crate::throws::written_init_type);
-            if let Some(t) = v.ty.as_ref().or(init_ty) {
+            if let Some(t) = v.ty.as_deref().or(init_ty) {
                 self.cx.note_written_type(name.span, t.span);
             }
             self.f.literal_binding = v.init.as_ref().map(|e| (name.name.clone(), e.span));
@@ -410,6 +424,9 @@ impl FnCx<'_, '_> {
                 }
             }
             self.note_std_const(v, name, out);
+            if v.kind == ast::VarKind::Const && v.ty.is_none() {
+                self.note_written_const(&name.name, out);
+            }
             // `const f = () => …`: a function with no `this` of its own (`literal_this.rs`).
             if v.kind == ast::VarKind::Const && v.init.as_ref().is_some_and(super::expr::is_arrow) {
                 if let Some(l) = self.declared_local(&name.name) {
@@ -491,8 +508,14 @@ impl FnCx<'_, '_> {
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {
             if self.reads_properties(init.ty, fields) {
                 self.note_getters_run();
-                if let Some(src) = self.method_source(fields, e, init.clone(), out) {
-                    return self.object_decls(v.kind, fields, None, &src, out);
+                let ty = init.ty;
+                let src = match self.runs_getters(ty, fields) {
+                    true => Some(self.held_source(e, init.clone(), true, out)),
+                    false => self.method_source(fields, e, init.clone(), out),
+                };
+                if let Some(src) = src {
+                    self.object_decls(v.kind, fields, None, &src, out);
+                    return self.note_names_apart(v.kind, fields, ty);
                 }
                 return self.property_decls(v.kind, fields, init, out);
             }
@@ -502,6 +525,10 @@ impl FnCx<'_, '_> {
             Ok(()) => return,
             Err(init) => self.destructured(&v.pattern, init),
         };
+        if self.getters_inside(&v.pattern, init.ty) {
+            let src = self.held_source(e, init, true, out);
+            return self.decl_with_defaults(v.kind, &v.pattern, src, out);
+        }
         let place = super::places::is_place(&init);
         let ctx = BindCtx::Let {
             mutable: v.kind == ast::VarKind::Let,
@@ -513,7 +540,14 @@ impl FnCx<'_, '_> {
         let pat = self.pattern(pattern, init.ty, ctx);
         let mut again = self.std_number_bindings(&pat, &init, false);
         self.flat_bindings(&pat, None, &mut again);
-        Self::push(out, S::LetPat { pat, init }, span);
+        Self::push(
+            out,
+            S::LetPat {
+                pat: Box::new(pat),
+                init: Box::new(init),
+            },
+            span,
+        );
         out.extend(again);
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);
@@ -563,7 +597,7 @@ impl FnCx<'_, '_> {
             Err(Some(h)) => Some(h),
             Err(None) => v.init.as_ref().map(|e| match ann {
                 // `const t: readonly string[] = NAMES`: a read-only variable may hold a copy.
-                Some(t) if v.ty.as_ref().is_some_and(crate::body::is_readonly_array) => {
+                Some(t) if v.ty.as_deref().is_some_and(crate::body::is_readonly_array) => {
                     let h = self.expr(e, Some(t), Want::Move);
                     self.readonly_array_arg(h, t)
                 }
@@ -658,13 +692,19 @@ impl FnCx<'_, '_> {
         self.f.late_lets.extend(late.then_some(local));
         self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
-        self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
-        self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
+        self.note_this_alias((local, name.span), kind, v.ty.as_deref(), init.as_ref());
+        self.note_marks(local, v.ty.as_deref(), v.init.as_ref());
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        if let (None, Some(h)) = (ann, &init) {
+            self.note_caught_copy(local, h);
+        }
         self.note_index_local(local, v, init.as_ref());
+        if let Some(h) = &init {
+            self.note_local_made_of(local, h);
+        }
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);
             if ann.is_none() {
@@ -726,7 +766,7 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        self.note_enum_local(local, v.ty.as_ref(), ty);
+        self.note_enum_local(local, v.ty.as_deref(), ty);
         if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
             self.narrow_declared(local, ty, from, h);
         }

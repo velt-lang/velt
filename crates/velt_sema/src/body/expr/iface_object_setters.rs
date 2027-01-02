@@ -113,6 +113,7 @@ impl crate::body::FnCx<'_, '_> {
         (index, sites): (usize, &mut Vec<(usize, Span)>),
     ) -> hir::Expr {
         let h = self.anon_prop_value(name, value, dynamic);
+        let h = if dynamic { self.caught_as_any(h) } else { h };
         let is_fn = matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
         if !is_fn || !self.cx.written_method_name(&name.name) {
             return h;
@@ -244,8 +245,8 @@ fn undefined_getter(span: Span) -> velt_syntax::ast::Expr {
     velt_syntax::ast::Expr {
         id: velt_syntax::ast::NodeId(u32::MAX),
         kind: velt_syntax::ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body: velt_syntax::ast::ArrowBody::Expr(Box::new(value)),

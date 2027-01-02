@@ -68,7 +68,7 @@ impl Parser<'_> {
         for b in before {
             match b.pattern.is_none() && !b.rest {
                 true => known.params.push((&b.name, &b.ty)),
-                false => known.bind(&b.name, b.pattern.as_ref()),
+                false => known.bind(&b.name, b.pattern.as_deref()),
             }
         }
         let found = match pattern {
@@ -106,8 +106,8 @@ impl<'p> ParamDefault<'p> {
     pub(super) fn of_param(p: &'p Param) -> Self {
         ParamDefault {
             name: &p.name,
-            pattern: p.pattern.as_ref(),
-            default: p.default.as_ref().filter(|_| !p.optional && !p.rest),
+            pattern: p.pattern.as_deref(),
+            default: p.default.as_deref().filter(|_| !p.optional && !p.rest),
             ty: Some(&p.ty),
         }
     }
@@ -115,9 +115,9 @@ impl<'p> ParamDefault<'p> {
     pub(super) fn of_arrow_param(p: &'p ArrowParam) -> Self {
         ParamDefault {
             name: &p.name,
-            pattern: p.pattern.as_ref(),
-            default: p.default.as_ref().filter(|_| !p.optional && !p.rest),
-            ty: p.ty.as_ref(),
+            pattern: p.pattern.as_deref(),
+            default: p.default.as_deref().filter(|_| !p.optional && !p.rest),
+            ty: p.ty.as_deref(),
         }
     }
 }
@@ -269,7 +269,9 @@ pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
         let open = p.ty.is_none() && p.pattern.is_none();
         if open && (uses || in_order && !is_constant(d)) {
             let found = Known::of_arrow(before).type_of(d);
-            p.ty = found.map(|t| super::default_types::placed(t, d));
+            p.ty = found
+                .map(|t| super::default_types::placed(t, d))
+                .map(Box::new);
         }
         in_order |= uses;
     }

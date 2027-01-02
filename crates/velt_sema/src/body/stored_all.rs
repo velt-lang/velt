@@ -127,7 +127,8 @@ impl VisitMut for Pass<'_, '_> {
                     self.block(b);
                 }
             }
-            S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => self.block(body),
+            S::While { body, .. } | S::ForOf { body, .. } => self.block(body),
+            S::Block(body) => self.block(body),
             S::Try {
                 body,
                 catch,

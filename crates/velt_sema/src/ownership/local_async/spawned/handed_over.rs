@@ -5,8 +5,13 @@
 //! - **after a `spawn`** (`const t = spawn(run(c)); c.n = 1; await t;`): the change comes before the
 //!   body waits for anything, and the task always reads that part after it waited; or the task asks
 //!   for it in the condition of a loop that waits (`while (!st.stop)`), and is awaited only later.
+//! - **after an install on the workers** (`const inst = installOnWorkers(() => c.n); c.n = 1;`), when
+//!   a task that calls the function is started after the change ([`installed`]).
 //! - **of what a `Mutex` gave back** (`const d = m.with((v) => v); d.n = 1;`): a change of the copy
 //!   that nothing reads, nor the result of.
+//!
+//! What a task or the workers read through a function in a `const` they captured (`const f = () => c.n;`)
+//! counts as theirs.
 //!
 //! A change after a send on a channel (#6553) is none: the send waits, so the receiver may have read
 //! the value before the change, in Node too. Nor is an assignment that may store the value the field
@@ -29,17 +34,22 @@ use super::flow::{place, Flow, Later};
 use super::touched::{container, object, Changed, Into, Touched, ELEMENT};
 use super::{unshared, Whose, MAX_CALLS};
 
+mod installed;
+mod replaced;
+
 /// What a body hands over, or gets a copy of.
 enum Site {
+    /// `installOnWorkers` of a value.
+    Installed(Expr),
     /// `spawn` of a call, or of an async closure.
     Task(Expr),
     /// The local given what the callback of `with` on this lock returns.
     Locked(LocalId, TyId, DefId),
 }
 
-struct Sites(Vec<(Site, Span)>);
+struct Sites<'a, 'c>(&'a Ctx<'c>, Vec<(Site, Span)>);
 
-impl Visit for Sites {
+impl Visit for Sites<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
         let S::Let {
             local,
@@ -55,7 +65,7 @@ impl Visit for Sites {
         {
             if let [m, f] = args.as_slice() {
                 if let E::Closure(k) = unshared(f).kind {
-                    self.0.push((Site::Locked(*local, m.ty, k), e.span));
+                    self.1.push((Site::Locked(*local, m.ty, k), e.span));
                 }
             }
         }
@@ -68,10 +78,20 @@ impl Visit for Sites {
         } = &e.kind
         {
             if let Some(p) = args.first() {
-                self.0.push((Site::Task(p.clone()), e.span));
+                self.1.push((Site::Task(p.clone()), e.span));
             }
         }
+        if let Some(x) = installed::value(self.0, e) {
+            self.1.push((Site::Installed(x.clone()), e.span));
+        }
     }
+}
+
+/// Does `b` hand a value to a task or the workers, or get a copy of one?
+pub(super) fn hands_over(cx: &Ctx, b: &Block) -> bool {
+    let mut sites = Sites(cx, vec![]);
+    walk::block(b, &mut sites);
+    !sites.1.is_empty()
 }
 
 /// Report such changes (module docs).
@@ -80,14 +100,19 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
         .filter(|&d| !in_library(cx, d))
         .collect();
     let mut touched = Touched::default();
+    let mut installing = vec![];
     for d in fns {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };
-        let mut sites = Sites(vec![]);
+        let mut sites = Sites(cx, vec![]);
         walk::block(&f.body.block, &mut sites);
-        if sites.0.is_empty() {
+        let sites = sites.1;
+        if sites.is_empty() {
             continue;
+        }
+        if (sites.iter()).any(|(site, _)| matches!(site, Site::Installed(_))) {
+            installing.push(d);
         }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -99,9 +124,10 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
             touched: &mut touched,
             found: vec![],
         };
-        for (site, at) in sites.0.iter().take(MAX_CALLS) {
+        for (site, at) in sites.iter().take(MAX_CALLS) {
             match site {
                 Site::Task(p) => b.task(p, *at),
+                Site::Installed(x) => b.installed(x, *at),
                 Site::Locked(l, m, k) => b.locked(*l, *m, *k),
             }
         }
@@ -113,6 +139,20 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
             cx.error(x);
         }
     }
+    super::super::installed_may::warn_changes_after_install(cx, installing);
+}
+
+/// The value `e`, a call of `installOnWorkers`, installs.
+pub(in crate::ownership::local_async) fn installed_value<'e>(
+    cx: &Ctx,
+    e: &'e Expr,
+) -> Option<&'e Expr> {
+    installed::value(cx, e)
+}
+
+/// Is a value of `ty` an object, of which every task has a copy of its own?
+pub(in crate::ownership::local_async) fn one_object(cx: &Ctx, ty: TyId) -> bool {
+    object(cx, ty) && !shares(cx, ty)
 }
 
 struct Body<'a, 'c> {
@@ -188,6 +228,8 @@ impl Body<'_, '_> {
                         given.push((Whose::Local(c.outer), vec![], (*k, c.inner)));
                     }
                 }
+                let through = self.through(*k, true);
+                self.missed(through, at, installed::By::Task);
             }
             _ => return,
         }

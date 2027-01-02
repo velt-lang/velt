@@ -1,0 +1,17 @@
+type Has<T> = T extends { run(): void } ? "yes" : "no";
+type May<T> = T extends { run?: () => void } ? "yes" : "no";
+type Check<T> = T extends { run(n: number): number } ? "yes" : "no";
+class Hidden { private run(): void {} }
+class Static { static run(): void {} }
+class Rest { run(n: number, ...xs: number[]): number { return n; } }
+class Task { run() {} }
+class Early { x: Has<Task> = "yes"; }
+class Full { run(x: number): number { return x; } }
+class Cell<T> { run(x: T): T { return x; } }
+class Child extends Cell<number> {}
+class Holder { value: Check<Child> = "yes"; }
+const a: May<Hidden> = "no";
+const b: May<Static> = "yes";
+const c: Has<Rest> = "no";
+const d: Check<Full> = "yes";
+console.log(a, b, c, d, new Early().x, new Holder().value);

@@ -222,7 +222,7 @@ fn with_moved(
         main.body.span = Span::new(main.body.span.file, lo, main.body.span.hi);
         main.sig.span = main.body.span;
         main.body.stmts.push(ast::Stmt {
-            kind: ast::StmtKind::Var(v),
+            kind: ast::StmtKind::Var(Box::new(v)),
             span: var.span,
         });
     }

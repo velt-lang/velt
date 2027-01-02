@@ -10,7 +10,8 @@
 //! becomes part of the prelude (its canonical path starts with `std/prelude/`), unless the module
 //! binds that name itself at the top level (an import, as `import { Response } from "./api"`
 //! does, or a declaration), which hides the global, except for a name the module also writes as
-//! `globalThis.<name>`, which reaches past its own binding.
+//! `globalThis.<name>`, which reaches past its own binding, and for one it declares only as a type
+//! and uses as a value (`interface Set { … }` beside `new Set()`).
 //! A regular expression literal (`/a+/`, which the parser reads as `new RegExp(…)`) counts as
 //! naming `RegExp`. std modules import what they use, so they never trigger one.
 //!
@@ -29,16 +30,20 @@
 
 mod bigint_type;
 mod console_json;
+mod holds;
 mod in_code;
+mod in_reload;
 mod later;
 mod perf_now;
 mod run_time_accessors;
 mod words;
 
+use holds::Holds;
 use words::Marks;
 pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
+pub(super) use in_reload::LeftOut;
 pub use later::LaterGlobals;
 
 use std::collections::HashSet;
@@ -48,6 +53,7 @@ use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
 /// A global module: its file and the names that load it.
+#[derive(Clone)]
 pub(super) struct Global {
     pub file: PathBuf,
     pub names: Vec<String>,
@@ -71,19 +77,19 @@ pub(super) struct Said {
     scanned: usize,
     /// The files of the conditional globals one of them mentions a word of.
     files: HashSet<PathBuf>,
-    /// The marks of the modules already walked for the other globals, by file.
-    marks: std::collections::HashMap<velt_common::FileId, std::rc::Rc<Marks>>,
+    /// What the [`Words`] of the modules already walked for the other globals keep, by file.
+    marks: std::collections::HashMap<velt_common::FileId, Kept>,
 }
+
+type Kept = (std::rc::Rc<Marks>, std::rc::Rc<std::cell::OnceCell<Holds>>);
 
 impl Said {
     /// The [`Words`] of the module in `file`, whose text is `src`: its text is walked once.
     pub(super) fn words<'s>(&mut self, file: velt_common::FileId, src: &'s str) -> Words<'s> {
-        let marks = self.marks.entry(file);
-        let marks = marks.or_insert_with(|| std::rc::Rc::new(Marks::of(src)));
-        Words {
-            src,
-            marks: marks.clone(),
-        }
+        let kept = self.marks.entry(file);
+        let kept = kept.or_insert_with(|| (std::rc::Rc::new(Marks::of(src)), Default::default()));
+        let (marks, code) = kept.clone();
+        Words { src, marks, code }
     }
 
     /// The files of the conditional globals of `globals` due: their std module is loaded and a
@@ -154,7 +160,7 @@ pub(super) fn global_modules(
     let mut files: Vec<PathBuf> = entries
         .into_iter()
         .map(|e| e.path())
-        .filter(|p| vpm::probe::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
+        .filter(|p| vpm::steady::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
         .collect();
     files.sort();
     files
@@ -265,10 +271,10 @@ pub(super) fn names_global(
     in_code: impl FnOnce() -> bool,
 ) -> bool {
     (words.has(name) && in_code() && (name != "performance" || perf_now::beyond_now(module)))
-        || (name == "RegExp" && words.src.contains('/') && has_regex(module))
+        || (name == "RegExp" && words.src.contains('/') && words.holds(module).regex)
         || (name == "Proxy"
             && (words.has("null") || words.has("undefined"))
-            && has_nothing_slot(module))
+            && words.holds(module).nothing_slot)
         || (name == "Proxy"
             && words.has("prototype")
             && !velt_syntax::array_prototype_reads(module).is_empty())
@@ -281,13 +287,14 @@ pub(super) fn names_global(
 /// `Proxy` of ([`run_time_accessors`]): it needs what a mention of `Proxy` loads, the global and
 /// the conditional ones.
 fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
-    (words.has("get") || words.has("set")) && run_time_accessors::has_run_time_accessor(module)
+    (words.has("get") || words.has("set")) && words.holds(module).run_time_accessor
 }
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
 /// writes, whatever the module binds itself: `JSON` for a `console.log("%j", x)`, whose `%j`
 /// sema writes through std's `jsonText` ([`console_json`]), `BigInt` for the type `bigint`
-/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one.
+/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one
+/// (`AbortSignal.any` is none).
 pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &str) -> bool {
     (name == "JSON"
         && words.has("console")
@@ -296,7 +303,8 @@ pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &
         || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
         || (name == "AggregateError"
             && words.has("Promise")
-            && mentions_word(words, module, ".any"))
+            && words.has("any")
+            && reads_property(module, "any", Some("AbortSignal")))
 }
 
 /// Whether module `module` (its source's `words`), which binds the names `own` itself, needs a
@@ -309,9 +317,23 @@ pub(super) fn names_any(
 ) -> bool {
     names.iter().any(|n| {
         (names_global(words, module, n, || in_code(words.src, module, n, code))
-            && (!own.contains(n.as_str()) || through_global_this(words.src, n)))
+            && (!own.contains(n.as_str())
+                || through_global_this(words.src, n)
+                || value_beside_type(module, n)))
             || compiler_needs_global(words, module, n)
     })
+}
+
+/// Whether `module` declares `name` only as a type (an interface, a type alias), which hides no value,
+/// and uses the value of that name: `interface Set { … }` beside `new Set()`.
+fn value_beside_type(module: &ast::Module, name: &str) -> bool {
+    let is_type = |item: &ast::Item| match &item.kind {
+        ast::ItemKind::Interface(i) => i.name.name == name,
+        ast::ItemKind::TypeAlias(a) => a.name.name == name,
+        _ => false,
+    };
+    let value = |(id, declared): &velt_syntax::scope::Use| declared.is_none() && id.name == name;
+    module.items.iter().any(is_type) && velt_syntax::scope::uses(module).0.iter().any(value)
 }
 
 /// Whether `src` writes `globalThis.<name>` (a type or value that names the global past the
@@ -374,70 +396,22 @@ fn has_this_fn(module: &ast::Module) -> bool {
     find.0
 }
 
-/// Whether `module` asserts a literal `null` or `undefined` non-null (`null!`) or casts one to a
-/// type written without a nothing (`null as any`, `null as Foo`; not `null as Foo | null`).
-fn has_nothing_slot(module: &ast::Module) -> bool {
-    fn nothing(e: &ast::Expr) -> bool {
-        match &e.kind {
-            ast::ExprKind::Paren(inner) => nothing(inner),
-            ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
-            _ => false,
-        }
-    }
-    fn names_nothing(t: &ast::TypeExpr) -> bool {
-        match &t.kind {
-            ast::TypeExprKind::Union(parts) => parts.iter().any(names_nothing),
-            ast::TypeExprKind::Null | ast::TypeExprKind::Undefined => true,
-            _ => false,
-        }
-    }
-    struct Find(bool);
-    impl<'a> Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            match &e.kind {
-                ast::ExprKind::NonNull(inner) => self.0 |= nothing(inner),
-                ast::ExprKind::Cast { expr, ty } => self.0 |= nothing(expr) && !names_nothing(ty),
-                _ => {}
-            }
-        }
-    }
-    let mut find = Find(false);
-    visit::walk_module(module, &mut find);
-    find.0
-}
-
-/// Whether `module` holds a `new RegExp(…)` (what the parser makes of a regex literal).
-fn has_regex(module: &ast::Module) -> bool {
-    struct Find(bool);
-    impl<'a> Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if let ast::ExprKind::New { class, .. } = &e.kind {
-                if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                    self.0 |= matches!(path.as_slice(), [id] if id.name == "RegExp");
-                }
-            }
-        }
-    }
-    let mut find = Find(false);
-    visit::walk_module(module, &mut find);
-    find.0
-}
-
 /// Whether module `module` (its source's `words`) uses a conditional global's word: mentions
 /// `name` as a whole identifier, or for `.name` reads property `name` ([`reads_property`]).
 pub(super) fn mentions_word(words: &Words, module: &ast::Module, word: &str) -> bool {
     match word.strip_prefix('.') {
-        Some(prop) => words.has(prop) && reads_property(module, prop),
+        Some(prop) => words.has(prop) && reads_property(module, prop, None),
         None => words.has(word),
     }
 }
 
 /// Whether `module` reads property `prop`: `x.prop`, `x["prop"]`, or a destructuring pattern
 /// with the key `prop` (`const { prop } = x`, and in parameters, `for…of` and `catch`). An
-/// object literal's `{ prop: … }` is not a read.
-fn reads_property(module: &ast::Module, prop: &str) -> bool {
+/// object literal's `{ prop: … }` is not a read, nor is `but.prop`.
+fn reads_property(module: &ast::Module, prop: &str, but: Option<&str>) -> bool {
     struct Find<'p> {
         prop: &'p str,
+        but: Option<&'p str>,
         found: bool,
     }
     impl Find<'_> {
@@ -477,7 +451,11 @@ fn reads_property(module: &ast::Module, prop: &str) -> bool {
         }
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
-                ast::ExprKind::Member { prop, .. } => self.found |= prop.name == self.prop,
+                ast::ExprKind::Member { object, prop, .. } => {
+                    let but = matches!(&object.kind,
+                        ast::ExprKind::Ident(of) if Some(of.name.as_str()) == self.but);
+                    self.found |= prop.name == self.prop && !but;
+                }
                 ast::ExprKind::Index { index, .. } => {
                     self.found |= matches!(&index.kind,
                         ast::ExprKind::Lit(ast::Lit::Str(key)) if key == self.prop);
@@ -492,7 +470,11 @@ fn reads_property(module: &ast::Module, prop: &str) -> bool {
             }
         }
     }
-    let mut find = Find { prop, found: false };
+    let mut find = Find {
+        prop,
+        but,
+        found: false,
+    };
     visit::walk_module(module, &mut find);
     find.found
 }

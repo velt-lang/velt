@@ -1,0 +1,13 @@
+// A member of a field that has no value yet, in a method std's constructor calls: a `TypeError`.
+class Noted extends Map<string, number> {
+  seen: string[] = [];
+  override set(k: string, v: number): this {
+    this.seen.push(k);
+    return super.set(k, v);
+  }
+}
+
+const empty = new Noted();
+empty.set("a", 1);
+console.log(empty.seen, empty.size);
+console.log(new Noted([["x", 1]]).size);

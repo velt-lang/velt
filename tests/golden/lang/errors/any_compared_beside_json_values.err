@@ -1,0 +1,3 @@
+any_compared_beside_json_values.velt:7:21: error: a value of type `Stand` converts to `Place` by copying its fields, and this program compares `any` values with `===` or `!==`: two copies of one object are not `===`
+any_compared_beside_json_values.velt:15:10: here, or in the function this calls
+any_compared_beside_json_values.velt:8:19: the `Place` is made a dynamic value here

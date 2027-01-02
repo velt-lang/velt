@@ -278,7 +278,7 @@ describe("the size of an upload", () => {
 
   it("is at most 64 MiB, refused before any of it is sent", async () => {
     const registry = await TestRegistry.start();
-    const announce = async (length: i64): Promise<string, Error> => await registry.raw([
+    const announce = async (length: i64): Promise<string> => await registry.raw([
       "PUT /api/v1/p/1.0.0 HTTP/1.1",
       "Expect: 100-continue",
       `Content-Length: ${length}`,

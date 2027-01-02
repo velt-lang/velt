@@ -60,6 +60,12 @@ impl GuardCalls {
         !self.candidates.is_empty() || !self.several.is_empty()
     }
 
+    /// The same, for one before `at` in its file?
+    pub(crate) fn may_narrow_before(&self, at: Span) -> bool {
+        (self.candidates.iter().chain(&self.several))
+            .any(|(call, _)| call.file == at.file && call.lo < at.hi)
+    }
+
     fn narrows(&self, call: &Span) -> bool {
         (self.narrowed.binary_search_by_key(&order(call), order)).is_ok()
     }

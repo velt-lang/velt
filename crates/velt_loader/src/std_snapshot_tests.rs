@@ -93,7 +93,7 @@ fn core(l: &Loaded, sm: &SourceMap) -> (String, String) {
     let m = (l.modules.iter())
         .find(|m| m.path == "std/prelude/core")
         .expect("core loaded");
-    let src = sm.get(m.file).src.clone();
+    let src = sm.get(m.file).src.to_string();
     let fresh = velt_syntax::parse_file(m.file, &src).0;
     let got = velt_syntax::dump(&whole(m));
     assert_eq!(got, velt_syntax::dump(&fresh));
@@ -107,7 +107,7 @@ pub(super) fn whole(m: &velt_sema::SourceModule) -> velt_syntax::ast::Module {
     for item in &mut ast.items {
         if let velt_syntax::ast::ItemKind::Function(f) = &mut item.kind {
             if let Some(kept) = m.lazy_bodies.at(f.body.span.lo) {
-                f.body = kept.block(m.file).clone().into();
+                f.body = velt_syntax::ast::Block::clone(&kept.block(m.file)).into();
             }
         }
     }
@@ -237,6 +237,52 @@ fn installed(src: &str, secs: u64) -> (tempfile::TempDir, std::path::PathBuf) {
     let written = super::write_shipped(&std, Key([VERSION; 32]), &out).unwrap();
     assert_eq!(written, 3, "the test file left out");
     (tmp, std)
+}
+
+/// Stubs may use an installed entry only after a fresh hash has matched. Just
+/// reading the key doesn't put files that have no stubs into the local index.
+#[test]
+fn the_unit_key_can_confirm_a_shipped_stub() {
+    let (tmp, std) = installed(A, 60);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::new(dir.path(), u64::MAX);
+    let ast = StdAstCache {
+        cache: &cache,
+        compiler: Key([1; 32]),
+        version: Key([VERSION; 32]),
+    };
+    let snapshot = super::StdSnapshot::open(ast, &std).unwrap();
+    let path = std.join("prelude/core.velt");
+    let stat = vpm::probe::stat(&path).unwrap();
+    let hash = vpm::probe::content_hash(A.as_bytes());
+    let keys = crate::paths::FileKeys::default();
+    let defer = |listed| snapshot.deferred_unparsed(&path, listed, &keys);
+    assert!(defer(Some(stat)).is_none());
+    snapshot.hashed(&path, stat, &vpm::probe::content_hash(B.as_bytes()));
+    assert!(defer(Some(stat)).is_none());
+    snapshot.hashed(&path, stat, &hash);
+    assert!(snapshot.confirmed.borrow().is_empty());
+    assert!(snapshot.served_hash(&path).is_none());
+    assert!(defer(Some((stat.0, stat.1 + 1))).is_none());
+    super::index::READS.with(|n| n.set(0));
+    let (read, seen) = vpm::probe::record(|| defer(None).unwrap());
+    assert_eq!(super::index::READS.with(|n| n.get()), 0);
+    assert_eq!(snapshot.served_hash(&path), Some(hash.clone()));
+    let file = vpm::relpath::absolute(&path);
+    assert_eq!(seen.read[file.as_os_str()].hash, hash);
+    assert_eq!(read().as_deref(), Ok(A));
+    // No snapshot bytes needed on this first use, even after damage.
+    let snap = tmp.path().join("lib/std-snapshot/std.snapshot");
+    std::fs::write(&snap, b"cut").unwrap();
+    assert_eq!(read().as_deref(), Ok(A));
+    // An edit between confirmation and use, even with its size and time put back.
+    let time = std::fs::metadata(&path).unwrap().modified().unwrap();
+    write_back(&path, B, 30);
+    assert!(defer(None).is_none());
+    assert_eq!(read().unwrap_err(), super::deferred::CHANGED);
+    let f = std::fs::File::options().write(true).open(&path).unwrap();
+    f.set_modified(time).unwrap();
+    assert_eq!(read().unwrap_err(), super::deferred::CHANGED);
 }
 
 /// A first load over an installed std takes its files from the toolchain's snapshot, by their
@@ -559,7 +605,7 @@ fn a_load_by_skeletons_takes_them_from_the_snapshot() {
             drop(l.state.snapshot.take());
             let core = (l.modules.iter()).find(|m| m.path == "std/prelude/core");
             let core = core.expect("core loaded");
-            assert_eq!(sm.get(core.file).src, src);
+            assert_eq!(sm.get(core.file).text(), src);
             let parse = velt_syntax::parse_file(core.file, src).0;
             let skeleton = crate::std_skeleton::skeleton(&parse);
             let got = whole(core);

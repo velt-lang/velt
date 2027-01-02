@@ -1,0 +1,68 @@
+// A padded text of up to 23 bytes takes more text after it: each character is the one written, at every
+// length, by `+=` of one character, of a text, of a number and by the `join` of an array literal, with
+// fills of one, two, three and four bytes. (A fill of one byte once left more of itself after the text,
+// which the next character was mixed with: `c` came out as `o`.)
+function same(name: string, got: string, want: string): void {
+  if (got !== want) {
+    console.log(name, JSON.stringify(got), "is not", JSON.stringify(want));
+  }
+}
+
+/** `n` copies of `s`, one by one. */
+function copies(s: string, n: number): string {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    out = out + s;
+  }
+  return out;
+}
+
+function appended(padded: string, plain: string): void {
+  let a = padded;
+  a += "c";
+  same("+= a character", a, plain + "c");
+  a = padded;
+  a += "abc";
+  same("+= a text", a, plain + "abc");
+  a = padded;
+  for (let i = 1; i <= 9; i++) {
+    a += i;
+  }
+  same("+= numbers", a, plain + "123456789");
+  a = padded;
+  a += "}28.5|29|30}";
+  a += "c";
+  same("+= more", a, plain + "}28.5|29|30}c");
+  same("join", [padded, "28.5|29|30", "c"].join("}"), plain + "}28.5|29|30}c");
+  same("template", `${padded}}${1.5}c`, plain + "}1.5c");
+  a = padded;
+  a += padded;
+  same("+= itself", a, plain + plain);
+  const at = new Map<string, number>([[plain, 1]]);
+  if (at.get(padded) !== 1 || padded !== plain || padded.length !== plain.length) {
+    console.log("another text", JSON.stringify(padded));
+  }
+}
+
+const FILLS = ["-", "0", "\x7f", "é", "日", "😀", "ab"];
+const TEXTS = ["", "X", "12345", "é", "a longer text of 27 letters"];
+
+let checked = 0;
+for (const text of TEXTS) {
+  for (const fill of FILLS) {
+    for (let n = 1; n <= 30; n++) {
+      const run = copies(fill, n);
+      const length = text.length + run.length;
+      appended(text.padStart(length, fill), run + text);
+      appended(text.padEnd(length, fill), text + run);
+      appended(fill.repeat(n), run);
+      checked++;
+    }
+  }
+}
+console.log(checked, "runs");
+console.log([String(12345).padStart(7, "0"), "28.5|29|30", "c"].join("}"));
+let line = "X".padStart(7, "-");
+line += "}28.5|29|30}";
+line += "c";
+console.log(line);

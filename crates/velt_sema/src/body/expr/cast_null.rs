@@ -165,7 +165,7 @@ impl FnCx<'_, '_> {
         };
         let cast = ast::ExprKind::Cast {
             expr: Box::new(held),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         };
         (test, synth(cast, span))
     }
@@ -649,7 +649,7 @@ impl FnCx<'_, '_> {
         }
         let kind = ast::ExprKind::Cast {
             expr: Box::new(expr.clone()),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         };
         let cast = synth(kind, span);
         let parts = self.cast_to_undefined(&cast)?;

@@ -2,7 +2,7 @@
 // as JSON (`R2ObjectInfo`).
 
 import { HostRef } from "velt/host";
-import { r2Info } from "./host";
+import { r2Info } from "./host_functions";
 
 /** An object's HTTP metadata, as `put` stores it and `get` gives it back. */
 export interface R2HTTPMetadata {

@@ -1,0 +1,327 @@
+// A connection isn't tied to the worker that accepted it: while a request computes, without a
+// single wait, the other connections of its worker are answered by the workers that have time.
+import { Client, endOf } from "./h2/_h2";
+import { gate, arrivals, arrive, Gate, shut } from "./_gate";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+import { HttpRequest, HttpResponse, HttpServeOptions, HttpServer, serveHttp } from "../src/lib";
+import { acceptWebSocket } from "../src/websocket";
+import { NO_DEADLINE, ReadDeadline } from "../src/read_deadline";
+import { connect, connectTls, listen, TcpStream } from "velt/net";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+import { removeEnv, setEnv } from "velt/process";
+import { channel } from "velt/sync";
+import { AbortController, currentWorker, timeout, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+/** How long `/compute` goes on when the others aren't answered: the test has failed then. */
+const GIVES_UP = 10000;
+
+class Seen {
+  answered: Atomic<i64> = new Atomic<i64>(0);
+}
+
+/** Computes until `n` requests were answered since it began; whether they were. */
+function computes(seen: shared<Seen>, n: i64): bool {
+  const until = performance.now() + GIVES_UP;
+  while (seen.answered.load("acquire") < n) {
+    if (performance.now() > until) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The answer to `GET path` on `c`, which stays open: its body (short: one read brings it). */
+async function ask(c: TcpStream, path: string): Promise<string> {
+  await c.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`);
+  let all = "";
+  while (!all.endsWith(".")) {
+    const text = await c.readString();
+    if (text == "") {
+      return `closed: ${all}`;
+    }
+    all += text;
+  }
+  return all.slice(all.indexOf("\r\n\r\n") + 4);
+}
+
+/**
+ * A TLS connection, its handshake on a task of its own: that waits with a time limit, which keeps a
+ * task on its worker, and the test's own must not wait behind the request that computes.
+ */
+async function secure(port: number): Promise<TcpStream> {
+  return await connectTls(`localhost:${port}`, { ca: TEST_CA });
+}
+
+/** More than the system's buffers take at once, so the server waits for its client to read. */
+function large(): string {
+  return "x".repeat(12 << 20) + ".";
+}
+
+/** A body in two pieces, the second sent once the handler waits for it or is about to. */
+async function twoPieces(c: TcpStream, began: Gate): Promise<string> {
+  await c.write("POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nfirst");
+  await arrivals(began);
+  await c.write("later");
+  const text = await c.readString();
+  return text.slice(text.indexOf("\r\n\r\n") + 4);
+}
+
+async function start(
+  opts: HttpServeOptions,
+  seen: shared<Seen>,
+  others: i64,
+  began: Gate,
+): Promise<HttpServer> {
+  // No idle limit: a slow machine may take longer than the default to open them all.
+  opts.idleTimeout = Infinity;
+  return await serveHttp(opts, async (req: HttpRequest, res: HttpResponse) => {
+    if (req.pathIs("/compute")) {
+      seen.answered.store(0);
+      arrive(began);
+      res.send(computes(seen, others) ? "computed." : "gave up.");
+      return;
+    }
+    if (req.pathIs("/large")) {
+      res.send(large());
+      return;
+    }
+    if (req.pathIs("/body")) {
+      arrive(began);
+      const body = await req.bodyText();
+      res.send(`${body.length}.`);
+      return;
+    }
+    seen.answered.add(1, "acqrel");
+    res.send("small.");
+  });
+}
+
+/** Four connections a worker, all open; one computes until the others were answered. */
+async function answersMeanwhile(
+  opts: HttpServeOptions,
+  mode: string,
+  tls: bool,
+  slow: bool,
+): Promise<string[]> {
+  const n = 4 * workerCount();
+  const seen = shared(new Seen());
+  const began = gate();
+  if (mode != "") {
+    setEnv("VELT_SERVE_ACCEPT", mode);
+  }
+  const server = await start(opts, seen, n - 1, began);
+  removeEnv("VELT_SERVE_ACCEPT");
+  const open: TcpStream[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const c = tls ? await spawn(secure(server.port)) : await connect(`127.0.0.1:${server.port}`);
+    open.push(c);
+    // Served once, so its task is where it was accepted.
+    await ask(c, "/");
+    if (slow) {
+      expect((await ask(c, "/large")).length).toBe(large().length);
+      expect(await twoPieces(c, began)).toBe("10.");
+    }
+  }
+  const computed = ask(open[0], "/compute");
+  await arrivals(began);
+  const small = await Promise.all(open.slice(1).map((c) => ask(c, "/")));
+  const answers = [await computed, ...new Set<string>(small)];
+  for (const c of open) {
+    c.close();
+  }
+  await timeout(server.shutdown(), GIVES_UP);
+  shut(began);
+  return answers;
+}
+
+/**
+ * A task lets a wait for input run out of time, as a connection's does that was quiet for a while,
+ * then waits for its next input. Its worker computes from then on: whether it answers meanwhile.
+ */
+async function afterATimer(): Promise<bool> {
+  const listener = await listen("127.0.0.1:0");
+  const client = await connect(`127.0.0.1:${listener.port}`);
+  const conn = await listener.accept();
+  // Keeps the process alive, as a server's accept loop does: a wait with an unref'd timer doesn't.
+  const accepting = spawn(async () => {
+    try {
+      const other = await listener.accept();
+      other.close();
+    } catch (e) {}
+  });
+  const seen = shared(new Seen());
+  const quiet = channel<i64>();
+  const waiting = spawn(async () => {
+    const waits = new ReadDeadline();
+    const never = new AbortController();
+    const buf: u8[] = Buffer.alloc(16);
+    // A wait may say there is input when there is none, and is asked again then.
+    const soon = (Date.now() as i64) + 5;
+    while (await waits.readable(conn, soon, never.signal)) {
+      conn.tryRead(buf);
+    }
+    quiet.trySend(currentWorker());
+    while (conn.tryRead(buf) == 0) {
+      await waits.readable(conn, NO_DEADLINE, never.signal);
+    }
+    seen.answered.add(1, "acqrel");
+  });
+  const worker = await quiet.receive() ?? 0;
+  const began = gate();
+  const busy = spawn(
+    async () => {
+      arrive(began);
+      return computes(seen, 1);
+    },
+    { worker: worker },
+  );
+  await arrivals(began);
+  await client.write("input");
+  const answered = await busy;
+  await waiting;
+  shut(began);
+  client.close();
+  conn.close();
+  listener.close();
+  await accepting;
+  return answered;
+}
+
+const MOVED = ["computed.", "small."];
+
+/** On a task of its own: the test's may be tied to its worker by a `timeout` before this one. */
+async function meanwhile(
+  opts: HttpServeOptions,
+  mode: string = "",
+  slow: bool = false,
+): Promise<string[]> {
+  return await spawn(answersMeanwhile(opts, mode, opts.tls != null, slow));
+}
+
+/** `answersMeanwhile` of HTTP/2 connections, each asked on a new stream. */
+async function h2Meanwhile(): Promise<string[]> {
+  const n = 4 * workerCount();
+  const seen = shared(new Seen());
+  const began = gate();
+  const server = await start({ port: 0, http2: true }, seen, n - 1, began);
+  const open: Client[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const c = await Client.open(server.port);
+    open.push(c);
+    await stream(c, 1, "/");
+  }
+  const computed = stream(open[0], 3, "/compute");
+  await arrivals(began);
+  const small = await Promise.all(open.slice(1).map((c) => stream(c, 3, "/")));
+  const answers = [await computed, ...new Set<string>(small)];
+  for (const c of open) {
+    c.close();
+  }
+  await timeout(server.shutdown(), GIVES_UP);
+  shut(began);
+  return answers;
+}
+
+/** The body of the answer to `GET path` on stream `id` of `c`. */
+async function stream(c: Client, id: i64, path: string): Promise<string> {
+  c.get(id, path);
+  await c.flush();
+  const text = await c.until(endOf(id));
+  return text.slice(text.lastIndexOf(":") + 1);
+}
+
+/** `answersMeanwhile` of WebSockets, whose sessions compute and answer. */
+async function socketsMeanwhile(): Promise<string[]> {
+  const n = 4 * workerCount();
+  const seen = shared(new Seen());
+  const began = gate();
+  const server = await serveHttp({ port: 0, idleTimeout: Infinity }, async (
+    req: HttpRequest,
+    res: HttpResponse,
+  ) => {
+    const ws = acceptWebSocket(req, res);
+    if (ws == null) {
+      return;
+    }
+    for await (const m of ws) {
+      if (m.text == "compute") {
+        seen.answered.store(0);
+        arrive(began);
+        await ws.send(computes(seen, n - 1) ? "computed." : "gave up.");
+      } else {
+        seen.answered.add(1, "acqrel");
+        await ws.send("small.");
+      }
+    }
+  });
+  const open: WebSocket[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+    open.push(ws);
+    await say(ws, "small");
+  }
+  const computed = say(open[0], "compute");
+  await arrivals(began);
+  const small = await Promise.all(open.slice(1).map((ws) => say(ws, "small")));
+  const answers = [await computed, ...new Set<string>(small)];
+  for (const ws of open) {
+    await ws.close();
+  }
+  await timeout(server.shutdown(), GIVES_UP);
+  shut(began);
+  return answers;
+}
+
+/** The answer to `text` on `ws`. */
+async function say(ws: WebSocket, text: string): Promise<string> {
+  await ws.send(text);
+  const m = await ws.receive();
+  return m == null ? "closed" : m.text;
+}
+
+describe("connections while a request computes", () => {
+  // With one worker nothing else can run meanwhile, as in Node.
+  if (workerCount() == 1) {
+    return;
+  }
+
+  it("are answered, by default", async () => {
+    expect(await meanwhile({ port: 0 })).toEqual(MOVED);
+  });
+
+  it("are answered with one task that hands them out", async () => {
+    expect(await meanwhile({ port: 0 }, "one")).toEqual(MOVED);
+  });
+
+  it("are answered with all workers on one listener", async () => {
+    expect(await meanwhile({ port: 0 }, "shared")).toEqual(MOVED);
+  });
+
+  it("are answered with maxConnections", async () => {
+    expect(await meanwhile({ port: 0, maxConnections: 1000 })).toEqual(MOVED);
+    expect(await meanwhile({ port: 0, maxConnections: 1000 }, "one")).toEqual(MOVED);
+  });
+
+  it("are answered over TLS", async () => {
+    const tls = { cert: TEST_CERT, key: TEST_KEY };
+    expect(await meanwhile({ port: 0, tls: tls })).toEqual(MOVED);
+    expect(await meanwhile({ port: 0, tls: tls, maxConnections: 1000 })).toEqual(MOVED);
+  });
+
+  it("are answered after they waited for a body and for a client that reads slowly", async () => {
+    expect(await meanwhile({ port: 0 }, "", true)).toEqual(MOVED);
+  });
+
+  it("are answered over HTTP/2", async () => {
+    expect(await spawn(h2Meanwhile())).toEqual(MOVED);
+  });
+
+  it("are answered as WebSockets", async () => {
+    expect(await spawn(socketsMeanwhile())).toEqual(MOVED);
+  });
+
+  it("are answered after a timer of theirs fired", async () => {
+    expect(await spawn(afterATimer())).toBe(true);
+  });
+});

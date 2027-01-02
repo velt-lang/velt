@@ -35,6 +35,39 @@ The parser, the compiler, the matchers, the Unicode tables and `replace` and `sp
 code in `std/text/regex/`, on what every program has (strings, arrays, `velt/simd`). The runtime
 contributes what every string operation uses: a string of a byte range and the string builder.
 
+### The engine behind numbers and strings
+
+`RegExp` reaches the engine through the functions of `std/text/regex/engine.velt` alone, whose
+parameters and results are numbers and strings, so that one of std's prebuilt objects can hold it
+([std objects](std-object.md)), in debug and in release builds. Every text `RegExp` makes comes from
+there too: `source`, `flags`, a match's text and its groups, the pieces of a subject, and the parts
+of a replacement, as places in it (`replacement.velt`). So the class imports none of the engine's
+modules, and a program with a regular expression loads and compiles neither the pattern's compiler
+nor the matchers. What a program can change stays with it: a replacement function is called, and
+the `exec` and the `[Symbol.replace]` of a class that extends `RegExp` are, by code compiled with the
+program. An open regex is the address of a block (`engine_block.velt`): a
+lock, the number of calls, the compiled program, the tables of its automatons, and the number of its
+groups. A copy shares the program, starts with the tables, and has a block of its own, a cache line
+long: one block for all copies was slower with eight tasks (185 against 143 ms). The block is freed with the
+regex (`cursor.velt`).
+
+### A pattern that the program has as text is compiled once
+
+A literal in a function makes a new `RegExp` each time it runs, as JavaScript asks: with a `lastIndex` of its own, and
+never the same object. What is compiled is the same, so the engine keeps it (`kept.velt`): a table of the process, by
+where the pattern and the flags are in the program's own text, gives the block. That holds for `/x/g`, for
+`new RegExp("x", "g")`, and for a text handed on to `RegExp`; a pattern put together at run time is compiled by its
+regex and freed with it.
+
+- An entry is only added, by one compare-and-swap, and never changes or goes: a look reads it without a lock and
+  counts nothing. Of two threads that compile a pattern at the same time one's block stays.
+- The block says itself that it is kept: its regexes and their copies use it itself, and closing one leaves it. It
+  has the `source`, the `flags` and their bits with it, so that making an object writes no text.
+- The tables of its automatons are learned for all its regexes together, under the block's lock as for any block.
+- The table has room for 4,096 patterns, far more than a program writes; beyond that a pattern is its regex's own. With
+  the leak counters on nothing is kept.
+- Each copy of the engine (std's prebuilt object, a program that compiles it in) has a table of its own.
+
 ### The text model
 
 A string is WTF-8 (see [JavaScript string semantics](strings.md)), and the matchers read its
@@ -189,12 +222,12 @@ does.
 backtracker's arrays, the Pike machine's (`lists.velt`, made when it first runs) and the
 automatons. A `RegExp` keeps what its automatons worked out from call to call, so they are
 worked out once, not once per `test` or `exec`: as `DfaTables` (`dfa_tables.velt`), a value that
-never changes, in an `Atomic` of the regex's cursor. A call's automaton reads those tables in
-place and copies them only when it works out a new state or transition; a call that worked out
-more (it counts the start states and transitions it has, so a transition to a state it had
-counts too) puts its tables there. No lock is held (a `RegExp` holds none, so it converts to
-`any`, prints and writes as JSON): calls on several threads read what is there, and the last to
-finish keeps its tables. The cursor also counts the calls.
+never changes, in the regex's block (above). A call's automaton reads those tables in place and
+copies them only when it works out a new state or transition; a call that worked out more (it
+counts the start states and transitions it has, so a transition to a state it had counts too)
+puts its tables there. The block's lock is held only while a pointer and a count are read or
+written, not during a search: calls on several threads read what is there, and the last to
+finish keeps its tables. The block also counts the calls.
 
 **Off the kept tables** (`quick.velt`): once a regex's earlier calls have worked out the states
 a subject needs, a call needs neither a search memory nor an automaton. `test` and `exec` of a
@@ -214,6 +247,20 @@ wants its groups, the program is run over the match with the hints alone, no sta
 fuel. Where a split has no hint, or both ways can start with the next character, it stops, and
 the backtracker reads the groups between the two ends the automaton found. It clears every slot
 first: an attempt that stopped leaves none behind.
+
+For a nonempty pattern with a first-byte scan, the same reader can also try the first
+candidate before allocating search memory. This applies to programs the automaton can run
+without marks, anchors, a required byte or a search on kept tables. Each split follows the
+preferred path unless its first instruction requires an ASCII literal that is absent. Each
+greedy span takes as much as it can. Success gives the first match and writes its captures
+directly into the result block. A global search continues from each match's end. At the first
+failure the reader discards the block and leaves the search to the usual matchers. It never
+retries a failed path at successive candidates, so its extra work is bounded by one pass
+for a fixed pattern.
+
+The built-in `search` reads only the first offset and converts it to a UTF-16 index.
+Non-sticky, non-global `match` reads the texts from the block. Neither needs an intermediate
+`RegExpMatch`. Subclasses still go through their own `exec`.
 
 **The one-pass reader** (`one_pass.velt`): a program whose every split has a hint, whose spans
 never give back, whose characters are ASCII and which has no assertion but `$` and no marks
@@ -280,6 +327,9 @@ for that before any matcher runs.
 - A place where the tuples fit fewer bytes before the subject's end than the shortest string
   is no place a match starts (`valu` at the end of a line, for `value\d+`).
 - **First byte.** Without such strings, the set of bytes a match can start with.
+  When the set is one interval (as for `\d+`), the scan subtracts its lower bound from
+  sixteen bytes at a time and compares the unsigned differences with the interval's size.
+  A short tail can overlap bytes already ruled out.
 - A pattern that starts with `^` (without `m`) is tried at the start only.
 - `test` and `exec` look for the byte every match has (below) and scan for a start before they
   make a search memory: a subject the scan answers costs no more than the scan.

@@ -1,0 +1,149 @@
+// A caught error whose type names its base class alone (what the callee declares, or a class found
+// later) is the object that was thrown: its own class, its own fields, and a rethrow keep them.
+class Failure extends Error {
+  constructor(message: string, name = "Failure") {
+    super(message);
+    this.name = name;
+  }
+}
+class Refused extends Failure {
+  constructor(message: string, readonly reason: number) {
+    super(message, "Refused");
+  }
+}
+class Expired extends Failure {
+  constructor(message: string, readonly days: number) {
+    super(message, "Expired");
+  }
+}
+class Other extends Error {
+  code = 3;
+}
+
+interface Step {
+  go(n: number): void;
+}
+
+function told(e: unknown): string {
+  if (e instanceof Refused) {
+    return `refused ${e.reason} ${e.message}`;
+  }
+  if (e instanceof Expired) {
+    return `expired ${e.days} ${e.message}`;
+  }
+  if (e instanceof Failure) {
+    return `failure ${e.name} ${e.message}`;
+  }
+  return `other ${String(e)}`;
+}
+
+/** Tests the classes on the caught value itself, then throws it on. */
+function before(h: Step, n: number): string {
+  try {
+    h.go(n);
+    return "none";
+  } catch (e) {
+    if (e instanceof Refused) {
+      console.log("before", e.reason);
+    } else if (e instanceof Expired) {
+      console.log("before", e.days);
+    } else if (e instanceof Failure) {
+      console.log("before", e.name);
+    }
+    throw e;
+  }
+}
+
+class Early implements Step {
+  go(n: number): void {
+    if (n === 1) {
+      throw new Failure("first");
+    }
+    if (n === 4) {
+      throw new Other("fourth");
+    }
+  }
+}
+
+function declared(n: number): void throws Failure | Other {
+  if (n === 4) {
+    throw new Other("plain");
+  }
+  if (n === 1) {
+    throw new Failure("plain");
+  }
+  if (n === 2) {
+    throw new Refused("declared", 42);
+  }
+  if (n === 3) {
+    throw new Expired("declared", 9);
+  }
+}
+
+function byDeclared(n: number): void {
+  try {
+    declared(n);
+  } catch (e) {
+    if (e instanceof Refused) {
+      console.log("declared", e.reason);
+    } else if (e instanceof Expired) {
+      console.log("declared", e.days);
+    } else if (e instanceof Failure) {
+      console.log("declared", e.name);
+    } else if (e instanceof Other) {
+      console.log("declared", e.code);
+    }
+    throw e;
+  }
+}
+
+class Late implements Step {
+  go(n: number): void {
+    check(n);
+  }
+}
+
+function check(n: number): void {
+  if (n === 2) {
+    throw new Refused("second", 7);
+  }
+  if (n === 3) {
+    throw new Expired("third", 30);
+  }
+}
+
+function after(h: Step, n: number): string {
+  try {
+    h.go(n);
+    return "none";
+  } catch (e) {
+    if (e instanceof Refused) {
+      console.log("after", e.reason);
+    } else if (e instanceof Expired) {
+      console.log("after", e.days);
+    } else if (e instanceof Failure) {
+      console.log("after", e.name);
+    }
+    throw e;
+  }
+}
+
+for (const h of [new Early(), new Late()] as Step[]) {
+  for (const n of [1, 2, 3, 4, 5]) {
+    for (const run of [before, after]) {
+      try {
+        console.log(n, run(h, n));
+      } catch (e) {
+        console.log(n, told(e));
+      }
+    }
+  }
+}
+for (const n of [1, 2, 3, 4, 5]) {
+  try {
+    byDeclared(n);
+    console.log(n, "none");
+  } catch (e) {
+    console.log(n, told(e));
+  }
+}

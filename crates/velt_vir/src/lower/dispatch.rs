@@ -37,7 +37,7 @@ impl super::Cx<'_> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         let hir = self.hir;
         let methods = idef.methods[slot as usize]
             .default
@@ -74,14 +74,18 @@ impl super::Cx<'_> {
     }
 
     /// Error type of a call through interface method `slot` of `iface<args>`: sema's
-    /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args. A
-    /// promise slot never throws: its implementations reject the promise instead.
+    /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args, or the
+    /// one error type of all. A promise's slot has one only then: what an implementation that isn't
+    /// async throws before it has a promise leaves the call.
     pub(super) fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
-        let t = idef.methods[slot as usize].throws?;
-        let t = self.subst(t, args);
+        let m = &idef.methods[slot as usize];
+        let t = match self.hir.types().one_error {
+            Some(e) => e,
+            None => self.subst(m.throws?, args),
+        };
         let t = self.error_ty(Some(t))?;
         self.slot_can_throw(iface, slot).then_some(t)
     }
@@ -154,22 +158,24 @@ impl FnLower<'_, '_> {
         let modes = method_modes(self.cx.fn_def(method));
         // It may be a base class's, which has type arguments of its own.
         let targs = self.cx.method_targs(method, cls);
-        let throws = self.cx.call_sig(method, &targs).1;
+        let throws = self.cx.class_slot_throws((d, slot), (method, &targs));
         // The method or an argument may replace or free the receiver where it was read from
         // (`XS[0].m(clear())` where `clear` empties a module array, `this.items[0].m(reset())`),
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read
         // through a counted object, a cell or module state is shared for the call, then held
         // against the arguments.
-        let passed = self.passed_on(recv);
-        let rv = match !super::moved_args::is_moved(recv) {
-            _ if passed.is_some() => passed.unwrap_or_else(super::unit),
-            true => {
-                let reach = self.dispatched_recv_reach(args);
-                self.stable_borrow_in(recv, &args[1..], true, reach)
-            }
-            false => self.receiver(recv),
-        };
-        let rv = self.hold_receiver(rv, args);
+        let rv = self.given_on((transfer, cls), |lw| {
+            let passed = lw.passed_on(recv);
+            let rv = match !super::moved_args::is_moved(recv) {
+                _ if passed.is_some() => passed.unwrap_or_else(super::unit),
+                true => {
+                    let reach = lw.dispatched_recv_reach(args);
+                    lw.stable_borrow_in(recv, &args[1..], true, reach)
+                }
+                false => lw.receiver(recv),
+            };
+            lw.hold_receiver(rv, args)
+        });
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
         if self.cx.proxiable(cls) && !transfer && !self.slots_call(method) {
@@ -204,6 +210,7 @@ impl FnLower<'_, '_> {
             }
         };
         let ret = self.sub(ty);
+        self.note_class_call((cls, slot), &args[1..], (ret, throws));
         self.call_ptr(entry, obj, &args[1..], Some(&modes), (ret, throws, on))
     }
 
@@ -298,14 +305,17 @@ impl FnLower<'_, '_> {
         // the call (receiver.rs): the method is only known at run time. So does one read beside
         // an argument that may hold its container, which the method may write through
         // (`a.y.len(a)`, `dispatched_recv_reach`).
-        let beside = !super::moved_args::is_moved(recv) && self.dispatched_recv_reach(args).sibling;
-        let passed = self.passed_on(recv);
-        let rv = match beside || self.replaceable_receiver(recv) {
-            _ if passed.is_some() => passed.unwrap_or_else(super::unit),
-            true => self.held_receiver(recv),
-            false => self.receiver(recv),
-        };
-        let rv = self.hold_receiver(rv, args);
+        let rv = self.given_on((transfer, dty), |lw| {
+            let beside =
+                !super::moved_args::is_moved(recv) && lw.dispatched_recv_reach(args).sibling;
+            let passed = lw.passed_on(recv);
+            let rv = match beside || lw.replaceable_receiver(recv) {
+                _ if passed.is_some() => passed.unwrap_or_else(super::unit),
+                true => lw.held_receiver(recv),
+                false => lw.receiver(recv),
+            };
+            lw.hold_receiver(rv, args)
+        });
         let on = self.spawned_on(&rv, dty, transfer);
         let rp = self.place_of(rv, dty);
         let data = self.rvalue_temp(
@@ -322,11 +332,12 @@ impl FnLower<'_, '_> {
             let member = self.dyn_member(dty, slot);
             self.proxy_method_check(&data, (&member.0, member.1));
         }
+        let ret = self.sub(ty);
+        self.note_iface_call((dty, slot), &margs, &args[1..], (ret, throws));
         let entry = match generic {
             Some(key) => self.dispatch_generic(vt, key, margs),
             None => self.dispatch(vt, slot as i128),
         };
-        let ret = self.sub(ty);
         self.call_ptr(entry, data, &args[1..], modes.as_deref(), (ret, throws, on))
     }
 

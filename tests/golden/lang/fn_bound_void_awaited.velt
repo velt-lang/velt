@@ -1,0 +1,14 @@
+// check: no leaks
+function read<T extends () => void>(o: { cb: T }): any {
+  const f = o.cb;
+  return f();
+}
+function run<T extends () => void>(f: T): any { return f(); }
+function block<T extends () => void>(f: T): any {
+  const w = async () => { return await f(); };
+  return run(w);
+}
+function boom(): number { throw new Error("boom"); }
+try { console.log(read({ cb: boom })); } catch (e) { console.log("caught"); }
+console.log(await read({ cb: async () => 21 }));
+console.log(await block(async () => 22), await block(() => 23));

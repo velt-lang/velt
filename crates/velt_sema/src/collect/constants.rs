@@ -95,13 +95,13 @@ pub(super) fn global_info<'m>(
         init: None,
         state: BodyState::Unchecked,
         src: GlobalSrc {
-            ann: v.ty.as_ref(),
+            ann: v.ty.as_deref(),
             init: v.init.as_ref(),
             span: v.span,
             owner: None,
             is_private: false,
             c_const: v.c_const,
-            c_global: (v.c_global.as_ref()).map(|c| (c, v.kind == ast::VarKind::Let)),
+            c_global: (v.c_global.as_deref()).map(|c| (c, v.kind == ast::VarKind::Let)),
         },
         // A C variable is read from C memory at each use and assigned there: no slot of the
         // module state (`c_sig.rs` `c_const_init`).

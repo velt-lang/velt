@@ -7,7 +7,7 @@ export const pkg: Package = {
     "The package registry server of `velt registry serve`: a registry directory over HTTP, with its users and owners",
   entry: "src/lib.velt",
   dependencies: {
-    "http-server": { path: "../http-server" },
+    "velt/net/http/server": { path: "../http-server" },
     "registry-core": { path: "../registry-core" },
     vpm: { path: "../vpm" },
     // For the tests: the suite every registry must pass.

@@ -53,6 +53,9 @@ impl Facts {
         take(&mut self.identity_borrows, &mut out.identity_borrows, &one);
         take(&mut self.tuple_writes, &mut out.tuple_writes, &one);
         take(&mut self.tuple_copies, &mut out.tuple_copies, &one);
+        take(&mut self.list_writes, &mut out.list_writes, &one);
+        take(&mut self.writes_asked, &mut out.writes_asked, &one);
+        take(&mut self.list_cuts, &mut out.list_cuts, &one);
         take(&mut self.transfers, &mut out.transfers, &one);
         take(&mut self.fn_compared_keys, &mut out.fn_compared_keys, &key);
         take(&mut self.glue_compared, &mut out.glue_compared, &one);
@@ -78,6 +81,7 @@ impl Facts {
         take(&mut self.dyn_held, &mut out.dyn_held, &one);
         take(&mut self.object_types, &mut out.object_types, &one);
         take(&mut self.proxy_targets, &mut out.proxy_targets, &one);
+        take(&mut self.proxied, &mut out.proxied, &one);
         take(&mut self.proxy_casts, &mut out.proxy_casts, &two);
         take(&mut self.proxy_reads, &mut out.proxy_reads, &two);
         take(&mut self.item_views, &mut out.item_views, &one);
@@ -147,6 +151,9 @@ impl Facts {
             &other.identity_borrows,
             &other.tuple_writes,
             &other.tuple_copies,
+            &other.list_writes,
+            &other.writes_asked,
+            &other.list_cuts,
             &other.transfers,
             &other.captures,
             &other.vtable_types,
@@ -156,6 +163,7 @@ impl Facts {
             &other.dyn_held,
             &other.object_types,
             &other.proxy_targets,
+            &other.proxied,
             &other.array_view_targets,
             &other.item_views,
             &other.record_view_targets,
@@ -202,12 +210,15 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 23] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 27] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
             (&mut self.tuple_writes, &other.tuple_writes),
             (&mut self.tuple_copies, &other.tuple_copies),
+            (&mut self.list_writes, &other.list_writes),
+            (&mut self.writes_asked, &other.writes_asked),
+            (&mut self.list_cuts, &other.list_cuts),
             (&mut self.transfers, &other.transfers),
             (&mut self.captures, &other.captures),
             (&mut self.vtable_types, &other.vtable_types),
@@ -217,6 +228,7 @@ impl Facts {
             (&mut self.dyn_held, &other.dyn_held),
             (&mut self.object_types, &other.object_types),
             (&mut self.proxy_targets, &other.proxy_targets),
+            (&mut self.proxied, &other.proxied),
             (&mut self.array_view_targets, &other.array_view_targets),
             (&mut self.item_views, &other.item_views),
             (&mut self.record_view_targets, &other.record_view_targets),
