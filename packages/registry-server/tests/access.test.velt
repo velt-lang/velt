@@ -282,6 +282,20 @@ describe("an administrator", () => {
   });
 });
 
+describe("a segment that starts with a digit", () => {
+  it("is a part of a package's name, never a version", async () => {
+    const { registry, alice } = await registryWithLib();
+    expect((await registry.publish("acme/3d", "1.0.0", alice)).status).toBe(201);
+    expect((await registry.publish("acme/3d/64bit", "2.0.0", alice)).status).toBe(201);
+    expect((await registry.call("GET", "acme/3d/1.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/64bit/2.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/owners")).text).toBe("alice\n");
+    expect((await registry.publish("acme/3", "1.0.0", alice)).status).toBe(400);
+    expect((await registry.publish("3d", "1.0.0", alice)).status).toBe(400);
+    registry.close();
+  });
+});
+
 describe("a root", () => {
   it("is its first publisher's, who decides who adds to it", async () => {
     const { registry, alice, bob } = await registryWithLib();
@@ -323,7 +337,7 @@ describe("a root", () => {
 
   it("of the project's is given out by an administrator only", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    for (const name of ["velt/web", "velvet", "velvet/physics"]) {
+    for (const name of ["velt/net/http/router", "velvet", "velvet/physics"]) {
       const refused = await registry.publish(name, "1.0.0", alice);
       expect(refused.status).toBe(403);
       expect(refused.text).toContain("is reserved (Velt's own packages)");
@@ -333,8 +347,8 @@ describe("a root", () => {
     expect((await registry.call("GET", "velt/owners")).status).toBe(404);
     expect(await setOwnerByAdmin(registry.root, "velt", "alice", true)).toEqual(["alice"]);
     expect((await registry.call("GET", "velt/owners")).text).toBe("alice\n");
-    expect((await registry.publish("velt/web", "1.0.0", bob)).status).toBe(403);
-    expect((await registry.publish("velt/web", "1.0.0", alice)).status).toBe(201);
+    expect((await registry.publish("velt/net/http/router", "1.0.0", bob)).status).toBe(403);
+    expect((await registry.publish("velt/net/http/router", "1.0.0", alice)).status).toBe(201);
     expect(registry.owners("velt")).toEqual(["alice"]);
     expect(await fails(() => setOwnerByAdmin(registry.root, "acme", "alice", true))).toContain(
       "no package `acme`",
@@ -342,7 +356,7 @@ describe("a root", () => {
     registry.close();
     // Without users there is nobody to keep it from.
     const open = await TestRegistry.start();
-    expect((await open.publish("velt/web", "1.0.0")).status).toBe(201);
+    expect((await open.publish("velt/net/http/router", "1.0.0")).status).toBe(201);
     open.close();
   });
 

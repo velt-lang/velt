@@ -1,0 +1,78 @@
+// A callback that reads the object whose array it runs over, `props.items.map((t) => props.row(t))`, also
+// where it, or what it calls, changes the elements. The object holds the same parts before and after.
+type Item = { name: string; n: number };
+
+class Box {
+  n = 0;
+  constructor(readonly name: string) {}
+  add(): number {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+function rows<T>(props: { items: T[]; row: (t: T, i: number) => string; end: string }): string[] {
+  return props.items.map((t, i) => props.row(t, i) + props.end);
+}
+
+function changed(props: { items: Item[]; row: (t: Item) => string }): string {
+  const seen: string[] = [];
+  props.items.forEach((t) => {
+    t.n += 1;
+    seen.push(props.row(t));
+  });
+  return `${seen.join()} ${props.items.map((t) => t.n).join()} ${props.items.length}`;
+}
+
+function nested(props: { rows: number[][]; cell: (n: number) => string; label: string }): string {
+  return props.rows
+    .map((r) => props.label + r.map((n) => props.cell(n)).join("") + props.rows.length)
+    .join("|");
+}
+
+function sorted(props: { items: Item[]; by: (a: Item, b: Item) => number }): string {
+  props.items.sort((a, b) => props.by(a, b));
+  return props.items.map((t) => t.name).join();
+}
+
+function put(xs: string[], make: () => string): number {
+  xs.push(make());
+  xs.push("end of a list that is long enough for the heap");
+  return xs.length;
+}
+
+function grows(props: { list: string[]; make: (n: number) => string }): string {
+  const length = put(props.list, () => props.make(props.list.length));
+  return `${length} ${props.list.join()}`;
+}
+
+function inner(props: { a: { items: Box[]; row: (b: Box) => number }; last: number }): number[] {
+  return props.a.items.map((b) => props.a.row(b) + props.last);
+}
+
+const change = (xs: string[]): void => {
+  xs.push("changed by a function value");
+};
+const values: ((xs: string[]) => void)[] = [change];
+const some = ["a text that is long enough for the heap"];
+values[0](some);
+
+const boxes = [new Box("one"), new Box("two")];
+console.log(
+  rows({ items: boxes, row: (b, i) => `${b.name}${b.add()}${i}`, end: "." }),
+  boxes.map((b) => b.n),
+);
+console.log(rows({ items: some, row: (s) => s.toUpperCase(), end: "!" }));
+console.log(rows({ items: [] as number[], row: (n) => `${n}`, end: "" }));
+const items: Item[] = [
+  { name: "b", n: 1 },
+  { name: "a", n: 2 },
+];
+console.log(changed({ items, row: (t) => `${t.name}${t.n}` }), items.map((t) => t.n));
+console.log(nested({ rows: [[1, 2], [], [3]], cell: (n) => `<${n}>`, label: "r" }));
+console.log(sorted({ items, by: (a, b) => a.name < b.name ? -1 : 1 }), items[0].name);
+console.log(
+  grows({ list: some, make: (n) => `made ${n} long enough for the heap, too` }),
+  some.length,
+);
+console.log(inner({ a: { items: boxes, row: (b) => b.add() }, last: 10 }));

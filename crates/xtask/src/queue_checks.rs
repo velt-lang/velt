@@ -40,8 +40,10 @@ const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
 /// With how many such jobs, each of which builds them all and runs every n-th. Windows has 2: its
 /// one job took 36.6 and 59.5 minutes in the trains of 2026-12-29 and was stopped at the job's 60 in
 /// the next, about 30 of them for the build on a slow runner, with 1,000 of its 4,118 tests to run
-/// and none red. macOS' takes 41 to 49.
-pub const UNIT_APART: &[(&str, usize)] = &[("windows-latest", 2), ("macos-latest", 1)];
+/// and none red. On macOS one job reached 60 minutes with 3,322 of 4,682 tests done (2027-01-01).
+/// Even without a separate build of the programs, each job still builds the libraries twice,
+/// as dependencies and as test binaries.
+pub const UNIT_APART: &[(&str, usize)] = &[("windows-latest", 2), ("macos-latest", 2)];
 
 /// The `queue_test_shards` and `queue_unit_shards` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
 /// `{"<os>":["1/n",…,"n/n"]}`. An OS without an entry in the table gets none, which fails the queue
@@ -91,15 +93,17 @@ mod tests {
         assert!(!linux.contains("windows") && linux.contains(r#""7/7""#));
         // No entry in the table: no shard, which queue-tests.yml refuses.
         assert_eq!(github_line(&["other"], false), none);
-        let mac = github_line(&["ubuntu-latest", "macos-latest"], false);
-        assert!(
-            mac.ends_with("\nqueue_unit_shards={\"macos-latest\":[\"1/1\"]}\n"),
-            "{mac}"
-        );
+        for subset in [false, true] {
+            let mac = github_line(&["ubuntu-latest", "macos-latest"], subset);
+            assert!(
+                mac.ends_with("\nqueue_unit_shards={\"macos-latest\":[\"1/2\",\"2/2\"]}\n"),
+                "{mac}"
+            );
+        }
         let all = github_line(QUEUE_OSES, false);
         assert!(
             all.ends_with(
-                "\nqueue_unit_shards={\"windows-latest\":[\"1/2\",\"2/2\"],\"macos-latest\":[\"1/1\"]}\n"
+                "\nqueue_unit_shards={\"windows-latest\":[\"1/2\",\"2/2\"],\"macos-latest\":[\"1/2\",\"2/2\"]}\n"
             ),
             "{all}"
         );
@@ -147,6 +151,27 @@ mod tests {
             assert!(!passes(list, one), "tests: {list}");
         }
         assert!(!passes("null", one));
+    }
+
+    #[test]
+    fn only_the_macos_unit_jobs_get_more_time() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join(".github/workflows/queue-tests.yml")).unwrap();
+        let timeout = |job: &str| {
+            let header = format!("  {job}:");
+            text.lines()
+                .skip_while(|line| *line != header)
+                .skip(1)
+                .take_while(|line| line.is_empty() || line.starts_with("    "))
+                .find_map(|line| line.strip_prefix("    timeout-minutes: "))
+                .unwrap()
+        };
+        assert_eq!(timeout("build"), "${{ inputs.job-timeout }}");
+        assert_eq!(timeout("shard"), "${{ inputs.job-timeout }}");
+        assert_eq!(
+            timeout("unit"),
+            "${{ inputs.os == 'macos-latest' && 90 || inputs.job-timeout }}"
+        );
     }
 
     /// The workflow's jobs fail closed, and the queue's result waits for them.

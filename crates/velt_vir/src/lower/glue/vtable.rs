@@ -229,7 +229,9 @@ impl Cx<'_> {
                 (entries, id)
             }
             VtableKey::Closure(index, targs) => {
-                let ty = self.hir.imp(index).ty;
+                let imp = self.hir.imp(index);
+                let (iface, ty) = (imp.iface, imp.ty);
+                self.note_iface_impl(iface, index, ty);
                 (self.closure_entries(index, ty, targs), 0)
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
