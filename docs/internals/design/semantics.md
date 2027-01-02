@@ -370,8 +370,8 @@ that is the only remaining user (`makeCounter`) keeps a plain copy. A local asyn
 capture, lives in a cell, and each call shares its captured objects. Variables captured by async
 closures that may run on other threads keep their own copies: assigning one after the capture is
 an error, and so is writing a field of the object it holds. Elsewhere such a write needs no cell:
-the closure and the function refer to the one object. A `using` variable keeps its cell, so that
-its block's end holds the only other reference. What an installed function, or one a task calls
+the closure and the function refer to the one object. A `using` variable keeps its cell, where
+its block's end leaves the object it disposed of. What an installed function, or one a task calls
 through a `const`, captured is checked by where the change is made
 (`ownership/local_async/spawned/handed_over`): a change certain to be missed is an error.
 
@@ -571,7 +571,9 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - the static exclusivity errors (`append(xs, xs)`);
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
-  block end (unless the program also disposes of its class explicitly);
+  block end (unless the program also disposes of its class explicitly, or `x` lives in a cell it
+  shares with a closure, `ownership/cells.rs`: then the block's end disposes, and the closure goes
+  on reading the object);
 - a value a task gets is a copy while the program still holds it. What one spawned call gives its
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
