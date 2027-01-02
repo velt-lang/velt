@@ -116,6 +116,8 @@ fn world(
     // Std code, checked as a generator host's root is; it links nothing.
     let mut sess = Session::new();
     sess.generator_build = true;
+    // (The executor has the panics' state, and writes them itself.)
+    sess.whole_panics = module_entry != prebuilt::EXECUTOR;
     if with_entries {
         sess.entry_world = true;
     }

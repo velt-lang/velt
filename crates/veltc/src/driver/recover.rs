@@ -114,6 +114,7 @@ fn check_recovering_once(
         check_only: scope.check_only,
         make_std_known: false,
         entry_world: false,
+        whole_panics: false,
         ends: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly

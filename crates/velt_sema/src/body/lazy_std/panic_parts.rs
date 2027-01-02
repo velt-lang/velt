@@ -16,9 +16,10 @@ const PANIC_HOOKS: &[&str] = &[
 ];
 
 /// Adds std's panics in parts (panic_parts.velt) to `found` for WebAssembly, where lowering calls them
-/// for every check that fails (velt_vir `panic_parts.rs`).
+/// for every check that fails (velt_vir `panic_parts.rs`). Not for one of std's objects that says it
+/// whole (`CheckOptions::whole_panics`).
 pub(super) fn panic_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    if cx.wasm32 && !cx.lazy.live.finishing {
+    if cx.wasm32 && !cx.whole_panics && !cx.lazy.live.finishing {
         cx.demand_std(velt_common::std_module!(lang_hooks_panic_parts));
         demanded::hooks(cx, PANIC_HOOKS, found);
     }
