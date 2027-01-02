@@ -69,7 +69,11 @@ impl Package {
 
     /// The `running` lines of a `velt test` that must pass, paths relative to the package.
     fn running(&self, args: &[&str]) -> Vec<String> {
-        let o = self.test(args);
+        self.lines(&self.test(args))
+    }
+
+    /// The `running` lines of `o`, as [`Package::running`] gives them.
+    fn lines(&self, o: &Output) -> Vec<String> {
         let out = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
         assert!(
             o.status.success(),
@@ -87,7 +91,6 @@ impl Package {
 const CLOCK: &str = "tests/clock.test.velt (ran: not cacheable, it uses the clock)";
 
 #[test]
-#[ignore = "#2922"]
 fn pure_test_files_are_not_run_again_until_their_program_changes() {
     let p = package();
     assert_eq!(p.running(&[]), [CLOCK, "tests/pure.test.velt"]);
@@ -122,7 +125,6 @@ fn a_failure_is_never_kept() {
 
 /// A result kept without the leak check (`VELT_RC_STATS=1`) doesn't stand for a run with it.
 #[test]
-#[ignore = "#2922"]
 fn the_leak_check_runs_what_an_ordinary_run_kept() {
     let p = package();
     assert!(p.test(&[]).status.success());
@@ -157,7 +159,6 @@ fn a_test_reaching_the_file_system_runs_every_time() {
 /// A test file's own function named like the harness's registrations (`__velt_r7`) is that file's
 /// code: what it reaches counts, it isn't taken for another file's registration.
 #[test]
-#[ignore = "#2922"]
 fn a_function_named_like_a_registration_is_the_files_own_code() {
     let p = package();
     p.write("data.txt", "a");
@@ -174,4 +175,57 @@ fn a_function_named_like_a_registration_is_the_files_own_code() {
             "{running:?}"
         );
     }
+}
+
+/// Tests that print, use the prebuilt hooks of strings, numbers, regular expressions and maps, wait
+/// for promises and timers, beside ones that read the clock or the file system, the clock in a task
+/// of its own too. The same are kept whether std's hooks and the executor are in the program or in
+/// objects it links, whose entries the program only declares.
+#[test]
+fn std_s_objects_are_no_input() {
+    let p = package();
+    std::fs::remove_file(p.dir.join("tests/clock.test.velt")).unwrap();
+    for (name, body) in [
+        ("log", "export function test_log() {\n  console.log(\"x\", [1, 2.5], { a: 1 });\n}\n"),
+        (
+            "hooks",
+            "export function test_hooks() {\n  const m = new Map<string, number>();\n  m.set(\"a-b\".replace(\"-\", \"+\").toUpperCase(), 1);\n  assertEq([...m.keys()].join(\"|\").padStart(4, \".\"), \".A+B\");\n  assertEq((1.256).toFixed(2), \"1.26\");\n  assertEq(/a(\\d+)/.exec(\"xa12\")![1], \"12\");\n}\n",
+        ),
+        (
+            "promises",
+            "export async function test_promises() {\n  const r = await Promise.all([Promise.resolve(2), Promise.resolve(3)]);\n  assertEq(r[1], 3);\n  await new Promise<void>((done) => {\n    setTimeout(() => done(), 1);\n  });\n}\n",
+        ),
+        (
+            "task_clock",
+            "async function later(): Promise<number> {\n  await Promise.resolve(1);\n  return Date.now();\n}\n\nexport async function test_task_clock() {\n  const r = await Promise.all([later(), later()]);\n  assert(r[0] > 0);\n}\n",
+        ),
+        (
+            "file",
+            "import { existsSync } from \"velt/fs\";\n\nexport function test_file() {\n  assert(!existsSync(\"no-such-file.txt\"));\n}\n",
+        ),
+    ] {
+        p.write(&format!("tests/{name}.test.velt"), body);
+    }
+    let want = [
+        "tests/file.test.velt (ran: not cacheable, it uses the file system)",
+        "tests/hooks.test.velt (cached)",
+        "tests/log.test.velt (cached)",
+        "tests/promises.test.velt (cached)",
+        "tests/pure.test.velt (cached)",
+        "tests/task_clock.test.velt (ran: not cacheable, it uses the clock)",
+    ];
+    let cache = p.dir.join("cache");
+    let cache = cache.to_str().unwrap();
+    let run = |hooks: &str, args: &[&str]| {
+        let env = [("VELT_BUILD_CACHE", cache), ("VELT_PREBUILT_HOOKS", hooks)];
+        p.lines(&p.test_with(args, &env))
+    };
+    run("0", &[]);
+    assert_eq!(run("0", &[]), want, "std in the program");
+    // Make the objects, then a build that links them: its first line of a file runs it.
+    p.write("src/lib.velt", &lib("b + a"));
+    run("fill", &[]);
+    p.write("src/lib.velt", &lib("a + b + 0"));
+    run("1", &[]);
+    assert_eq!(run("1", &[]), want, "std's objects");
 }
