@@ -57,6 +57,10 @@ export type Package = {
   /// Makes the package a host package: `velt build --host <package>` builds programs for the
   /// JavaScript platform it describes.
   host?: Host;
+  /// Programs for the command line of the projects that depend on the package, by name: with
+  /// `{ pack: "src/tools/pack.velt" }`, `velt pack` runs it there, and so does `velt tool <package>
+  /// pack`. One runs only when somebody types its name.
+  tools?: Record<string, Tool>;
   /// How the package's modules compile JSX.
   jsx?: Jsx;
   /// Build-time constants, as Vite's `define`: `{ __DEV__: "false" }`. Each value is the source
@@ -98,6 +102,18 @@ export type Package = {
 /// `default` (every build), and a host package's own condition (`Host.condition`), which only a
 /// `velt build --host` build for that package has.
 export type Import = string | Record<string, string>;
+
+/// A program a package brings for its users' command line: its root file, a `/`-separated path below
+/// `src/`, or an object that says what it does too.
+export type Tool = string | ToolEntry;
+
+/// A tool with a description.
+export type ToolEntry = {
+  /// The tool's root file, a `/`-separated path below `src/`: `"src/tools/pack.velt"`.
+  entry: string;
+  /// One line about the tool, which `velt --help` shows in a project that has it.
+  description?: string;
+};
 
 /// A host package's platform (`velt build --host <package>`): the compiler knows no platform, so
 /// everything a platform needs is here.
