@@ -6,11 +6,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
-use super::facts::Facts;
+use super::facts::{Facts, Plain};
 use super::gives::Results;
-use super::regions::{reach_by, Key, Regions, GIVEN, LEFT, MIXED};
+use super::regions::{reach, reach_by, Key, Regions, GIVEN, LEFT, MIXED, SENT};
 use super::stores::{std_def, unshared};
-use super::summary::bits_of;
+use super::summary::{bits_of, Summaries};
 use crate::ctx::Ctx;
 use crate::hir::{
     Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId, TyKind,
@@ -124,6 +124,33 @@ impl Regions {
         }
     }
 
+    /// The sets by the plain rule ([`Regions::main`]).
+    pub(super) fn by_plain_rule(
+        &self,
+        cx: &mut Ctx,
+        s: &Summaries,
+        bodies: &mut [(DefId, FnDef)],
+    ) -> Regions {
+        let mut m = Regions::new(self.callback, bodies, &self.moved);
+        m.plain = true;
+        m.sums = self.sums.clone();
+        if !s.firm.is_empty() {
+            let all = std::rc::Rc::make_mut(&mut m.sums);
+            all.extend(s.firm.iter().map(|(g, x)| (*g, x.clone())));
+        }
+        (m.read, m.lock_opaque) = (self.read, self.lock_opaque);
+        m.lock_tys = self.lock_tys.clone();
+        m.resolved = self.resolved.clone();
+        (m.named, m.closures) = (self.named.clone(), self.closures.clone());
+        super::stores::grow(cx, &mut m, s, bodies);
+        m
+    }
+
+    /// Is `l` a parameter of a closure that is only called?
+    pub(super) fn called_with(&self, (n, l): Key) -> bool {
+        self.only_called.contains(&n) && self.params.get(&n).is_some_and(|ps| ps.contains(&l))
+    }
+
     /// Did something go into a container of both sides?
     pub(super) fn any_mixed(&self) -> bool {
         self.bits.values().any(|b| b & MIXED != 0)
@@ -131,6 +158,11 @@ impl Regions {
 
     /// The regions a value of `e` (in body `d`) may reach.
     pub(super) fn mentions(&self, cx: &mut Ctx, d: DefId, e: &Expr) -> u8 {
+        if self.plain {
+            let local = |l: LocalId| u64::from(self.get(d, l));
+            let mut facts = Plain(cx);
+            return reach(&mut facts, &self.sums, e, &local, &|n| self.captures(n)) as u8;
+        }
         self.calls_followed.set(0);
         self.mentions_at(cx, d, e, 0)
     }
@@ -149,7 +181,7 @@ impl Regions {
         let mut given = 0;
         for n in self.closures_in(e) {
             for x in self.results.get(&n).iter().flat_map(|r| r.iter()) {
-                given |= self.mentions_at(cx, n, x, depth + 1) & (GIVEN | LEFT);
+                given |= self.mentions_at(cx, n, x, depth + 1) & (GIVEN | LEFT | SENT);
             }
         }
         b | given

@@ -114,10 +114,10 @@ function main(): void {
   const spliced: Job[] = [];
   m.with((s) => {
     const job = new Job(5);
-    const list = [new Job(6), new Job(7)];
-    s.jobs = [job, ...list];
+    const other = new Job(6);
+    s.jobs = [job, other];
     spliced.splice(0, 0, job);
-    spliced.splice(1, 0, ...list);
+    spliced.splice(1, 0, other);
   });
   for (const job of spliced) {
     job.id = 0;

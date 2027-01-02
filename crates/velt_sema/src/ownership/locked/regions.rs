@@ -37,6 +37,8 @@ pub(super) const GIVEN: u8 = 16;
 /// Made in the callback, and a call that gets it as it is put it, or a part of it, outside: into the locked value it
 /// goes as a copy from there on.
 pub(super) const LEFT: u8 = 32;
+/// Made in the callback, and it, or a part of it, went outside.
+pub(super) const SENT: u8 = 64;
 
 pub(super) type Key = (DefId, LocalId);
 
@@ -123,7 +125,15 @@ pub(super) struct Regions {
     /// that is asked (`super::stores`).
     pub(super) went_in: Vec<super::stores::Went>,
     pub(super) went_out: Vec<super::stores::Went>,
+    pub(super) was_sent: Vec<super::stores::Went>,
     pub(super) origins: Option<Rc<super::stores::Origins>>,
+    /// The variables the callback takes along into the lock (`super::moves`).
+    pub(super) moved: FxHashSet<LocalId>,
+    /// These sets count a closure for all that it captured and a closure's parameter for anything, and tell of no
+    /// object made in the callback where it goes ([`Regions::main`]).
+    pub(super) plain: bool,
+    /// The sets by that rule, once something is marked: what decides where nothing is proved of a store.
+    pub(super) main: Option<Box<Regions>>,
     /// Captured variables stored into what may be of the locked value or a part of what the callback made
     /// ([`MIXED`]), or through a call that hands them back (`super::handed_back`), with where.
     pub(super) mixed: Vec<(LocalId, Span, Stored)>,
@@ -172,8 +182,12 @@ impl Regions {
             some_given: false,
             promise_makers: FxHashMap::default(),
             given_back: FxHashSet::default(),
+            moved: moved.clone(),
+            plain: false,
+            main: None,
             went_in: vec![],
             went_out: vec![],
+            was_sent: vec![],
             origins: None,
             mixed: vec![],
             outed: vec![],

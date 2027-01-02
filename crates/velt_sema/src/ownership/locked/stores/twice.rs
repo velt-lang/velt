@@ -23,7 +23,7 @@ impl Stores<'_, '_, '_, '_> {
     /// The locals `ls` are bound to parts of what `of` gives: to parts of one object where a function that it calls
     /// gives one twice.
     pub(super) fn relate_twice(&mut self, ls: &[LocalId], of: &Expr) {
-        if ls.len() < 2 {
+        if ls.len() < 2 || self.r.plain {
             return;
         }
         if !self.names_twice(of) {
@@ -57,7 +57,7 @@ impl Stores<'_, '_, '_, '_> {
         let (Callee::Def(..), [map, _, value]) = (callee, args) else {
             return;
         };
-        if self.cx.weak_root(map.ty).is_none() {
+        if self.r.plain || self.cx.weak_root(map.ty).is_none() {
             return;
         }
         for l in self.sources_of_weak(map) {
@@ -75,6 +75,9 @@ impl Stores<'_, '_, '_, '_> {
 
     /// `l` binds what `body` throws: what is thrown there, or by a function called there that throws what it gets.
     pub(super) fn caught(&mut self, l: LocalId, body: &Block) {
+        if self.r.plain {
+            return;
+        }
         let mut found = Thrown::default();
         visit_ref::block(body, &mut found);
         let mut of: Vec<(DefId, Expr)> =
@@ -263,7 +266,7 @@ fn throws_param(cx: &Ctx, g: DefId, depth: u32) -> Option<usize> {
 
 /// Does function `g` return one of its variables twice: in a literal, a list filled by `push`, or what another function
 /// gives that does?
-fn gives_twice(cx: &mut Ctx, g: DefId, depth: u32) -> bool {
+pub(super) fn gives_twice(cx: &mut Ctx, g: DefId, depth: u32) -> bool {
     let std = cx.scopes[cx.fn_info(g).module].is_std;
     let Some(Some(Def::Fn(f))) = cx.defs.get(g.0 as usize) else {
         return false;

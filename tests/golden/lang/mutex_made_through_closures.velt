@@ -1,0 +1,410 @@
+// An object made in a `with` callback that a closure of it makes, gets, keeps or gives back, put into the locked value
+// (`g`) and outside (`o`): never one object on both sides, as a change outside shows nothing inside and the other way.
+class Node {
+  child: Node | null = null;
+  constructor(public id: number) {}
+}
+
+class Hold {
+  n: Node | null = null;
+}
+
+class S {
+  more: Node[] = [];
+  ls: Node[][] = [];
+  hs: Hold[] = [];
+  nodes: Node[] = [new Node(1)];
+}
+
+function mkPair(): [Node, Node] {
+  const n = new Node(9);
+  return [n, n];
+}
+
+function seen(m: Mutex<S>, o: S): string {
+  for (const n of all(o)) {
+    n.id = 77;
+  }
+  const inside = m.with((g) => all(g).some((n) => n.id === 77));
+  m.with((g) => {
+    for (const n of all(g)) {
+      n.id = 88;
+    }
+  });
+  return inside || all(o).some((n) => n.id === 88) ? "shared" : "apart";
+}
+
+function all(s: S): Node[] {
+  const l = [...s.more, ...s.nodes];
+  for (const x of s.ls) {
+    l.push(...x);
+  }
+  for (const h of s.hs) {
+    if (h.n) {
+      l.push(h.n);
+    }
+  }
+  const c: Node[] = [];
+  for (const n of l) {
+    if (n.child) {
+      c.push(n.child);
+    }
+  }
+  return [...l, ...c];
+}
+
+function l15_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk2 = (to: Node[]): Node => {
+      const n = new Node(3);
+      n.child = new Node(4);
+      to.push(n);
+      return n.child;
+    };
+    g.more.push(mk2(o.more));
+  });
+  return seen(m, o);
+}
+
+function mk1_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (): Node => {
+      const n = new Node(9);
+      o.more.push(n);
+      return n;
+    };
+    g.more.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk2_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (): Node => {
+      const n = new Node(9);
+      o.more.push(n);
+      return n;
+    };
+    const x = mk();
+    g.more.push(x);
+  });
+  return seen(m, o);
+}
+
+function mk4_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (to: Node[]): Node => {
+      const n = new Node(9);
+      to.push(n);
+      return n;
+    };
+    g.more.push(mk(o.more));
+  });
+  return seen(m, o);
+}
+
+function mk5_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    let n = new Node(9);
+    const mk = (): Node => {
+      n = new Node(10);
+      o.more.push(n);
+      return n;
+    };
+    g.more.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk5_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    let n = new Node(9);
+    const mk = (): Node => {
+      n = new Node(10);
+      g.more.push(n);
+      return n;
+    };
+    o.more.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk6_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (): Node[] => {
+      const l: Node[] = [new Node(9)];
+      o.ls.push(l);
+      return l;
+    };
+    g.ls.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk7_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (): Node => {
+      const n = new Node(9);
+      o.nodes[0]!.child = n;
+      return n;
+    };
+    g.more.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk8_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const mk = (): Hold => {
+      const h = new Hold();
+      h.n = new Node(9);
+      o.more.push(h.n);
+      return h;
+    };
+    g.hs.push(mk());
+  });
+  return seen(m, o);
+}
+
+function mk9_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const add = (n: Node): Node => {
+      o.more.push(n);
+      return n;
+    };
+    g.more.push(add(new Node(9)));
+  });
+  return seen(m, o);
+}
+
+function mk9_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const add = (n: Node): Node => {
+      g.more.push(n);
+      return n;
+    };
+    o.more.push(add(new Node(9)));
+  });
+  return seen(m, o);
+}
+
+function q18_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const put2 = ([a, b2]: [Node, Node]): void => {
+      o.more.push(a);
+      g.more.push(b2);
+    };
+    put2(mkPair());
+  });
+  return seen(m, o);
+}
+
+function q18_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const put2 = ([a, b2]: [Node, Node]): void => {
+      g.more.push(a);
+      o.more.push(b2);
+    };
+    put2(mkPair());
+  });
+  return seen(m, o);
+}
+
+function rec_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const go = (k: number): Node => {
+      const n = new Node(k);
+      o.more.push(n);
+      return k > 0 ? go(k - 1) : n;
+    };
+    g.more.push(go(2));
+  });
+  return seen(m, o);
+}
+
+function rec_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const go = (k: number): Node => {
+      const n = new Node(k);
+      g.more.push(n);
+      return k > 0 ? go(k - 1) : n;
+    };
+    o.more.push(go(2));
+  });
+  return seen(m, o);
+}
+
+function tf2_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const f3 = (n: Node): void => {
+      o.more.push(n);
+      throw new Error("x");
+    };
+    const n = new Node(9);
+    try {
+      f3(n);
+    } catch (e) {
+      g.more.push(n);
+    }
+  });
+  return seen(m, o);
+}
+
+function tf2_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const f3 = (n: Node): void => {
+      g.more.push(n);
+      throw new Error("x");
+    };
+    const n = new Node(9);
+    try {
+      f3(n);
+    } catch (e) {
+      o.more.push(n);
+    }
+  });
+  return seen(m, o);
+}
+
+function tf4_i(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const f3 = (): Node => {
+      const n = new Node(9);
+      try {
+        o.more.push(n);
+        return n;
+      } finally {
+        o.more.length;
+      }
+    };
+    g.more.push(f3());
+  });
+  return seen(m, o);
+}
+
+function tf4_o(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const f3 = (): Node => {
+      const n = new Node(9);
+      try {
+        g.more.push(n);
+        return n;
+      } finally {
+        g.more.length;
+      }
+    };
+    o.more.push(f3());
+  });
+  return seen(m, o);
+}
+
+function setThroughClosure(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    let h: Node | null = null;
+    const w = (n: Node): void => {
+      h = n;
+    };
+    w(new Node(2));
+    if (h !== null) {
+      g.more.push(h);
+      o.more.push(h);
+    }
+  });
+  return seen(m, o);
+}
+
+function fieldThroughClosure(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const h = new Hold();
+    const w = (n: Node): void => {
+      h.n = n;
+    };
+    w(new Node(2));
+    if (h.n !== null) {
+      g.more.push(h.n);
+      o.more.push(h.n);
+    }
+  });
+  return seen(m, o);
+}
+
+function oneOfTwo(): string {
+  const m = new Mutex<S>(new S());
+  const o = new S();
+  m.with((g) => {
+    const n = new Node(2);
+    const c = (): Node => (o.nodes.length > 5 ? g.more[0]! : n);
+    g.more.push(c());
+    o.more.push(n);
+  });
+  return seen(m, o);
+}
+
+function main(): void {
+  console.log("l15_o", l15_o());
+  console.log("mk1_i", mk1_i());
+  console.log("mk2_i", mk2_i());
+  console.log("mk4_i", mk4_i());
+  console.log("mk5_i", mk5_i());
+  console.log("mk5_o", mk5_o());
+  console.log("mk6_i", mk6_i());
+  console.log("mk7_i", mk7_i());
+  console.log("mk8_i", mk8_i());
+  console.log("mk9_i", mk9_i());
+  console.log("mk9_o", mk9_o());
+  console.log("q18_i", q18_i());
+  console.log("q18_o", q18_o());
+  console.log("rec_i", rec_i());
+  console.log("rec_o", rec_o());
+  console.log("tf2_i", tf2_i());
+  console.log("tf2_o", tf2_o());
+  console.log("tf4_i", tf4_i());
+  console.log("tf4_o", tf4_o());
+  console.log("setThroughClosure", setThroughClosure());
+  console.log("fieldThroughClosure", fieldThroughClosure());
+  console.log("oneOfTwo", oneOfTwo());
+}
+
+main();

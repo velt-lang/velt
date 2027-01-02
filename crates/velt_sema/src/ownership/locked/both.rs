@@ -244,7 +244,7 @@ impl Ways {
     }
 
     /// Does only one of `a` and `b` run: in two branches of one, or the later one not after the first?
-    fn exclude(&self, a: Span, b: Span) -> bool {
+    pub(super) fn exclude(&self, a: Span, b: Span) -> bool {
         let (a, b) = if a.lo <= b.lo { (a, b) } else { (b, a) };
         self.branches.iter().any(|&(x, whole)| {
             let other = |y: &(Span, Span)| y.1 == whole && y.0 != x && within(b, y.0);

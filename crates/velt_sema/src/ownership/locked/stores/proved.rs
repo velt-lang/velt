@@ -11,8 +11,9 @@ use velt_common::Span;
 use super::super::both::Ways;
 use super::super::regions::{Key, Regions};
 use super::unshared;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Lit, PatKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Lit, PatKind, TyId};
 
+mod apart;
 mod origins;
 
 /// So many names and calls of one another are followed.
@@ -63,8 +64,20 @@ pub(in super::super) struct Origins {
     inits: FxHashMap<Key, At>,
     parts: FxHashMap<Key, (At, Vec<Step>)>,
     assigned: FxHashSet<Key>,
-    /// Where a part of a variable's object is given another value, or the elements of a list there change (`true`).
-    writes: Vec<(At, bool)>,
+    /// Where a part of some object may be given another value: a call but for a few known ones, and an assignment of
+    /// what isn't a plain value to a field or an element.
+    writes: Vec<(DefId, Span)>,
+    /// Where the elements of some list may move, and the calls that may give one object under two names.
+    moves: Vec<(DefId, Span)>,
+    twice: FxHashSet<Span>,
+    /// The calls that give some element of their receiver (`xs.find(..)`, `xs.pop()`).
+    elements: FxHashSet<Span>,
+    /// The closures that a method of a list is given, which gets each element of it in turn (`xs.forEach((x) => ..)`).
+    turns: FxHashMap<DefId, (At, Span)>,
+    /// The types of plain values among what literals are made of.
+    plain: FxHashSet<TyId>,
+    /// The calls that give an object they made and put into what they were given.
+    gives: FxHashSet<Span>,
     /// What is pushed or set into a variable's container.
     puts: FxHashMap<Key, Vec<At>>,
     /// What is put into a part of a variable's object (`h.list.push(x)`).
@@ -73,6 +86,8 @@ pub(in super::super) struct Origins {
     calls: FxHashMap<DefId, Vec<(DefId, Span, Vec<Expr>)>>,
     /// What a `catch` variable holds, where one thing is thrown.
     thrown: FxHashMap<Key, At>,
+    /// Where the `try` block ends that threw it.
+    caught: FxHashMap<Span, (DefId, Span)>,
     /// The calls that give one object only, under two names.
     ones: FxHashSet<Span>,
     /// The calls `xs.at(0)` and `by.get(1)`, with the index or the key.
@@ -96,11 +111,16 @@ impl Origins {
         let of = self.ids(r, value, 0);
         lefts.iter().any(|left| {
             let (d, at) = (left.value.0, left.value.1.span);
-            let given = of
-                .iter()
-                .any(|i| matches!(i.root, Root::Call(c) if within(at, c)) && i.path.is_empty());
+            let given = of.iter().any(|i| {
+                matches!(i.root, Root::Call(c) if within(at, c) && self.gives.contains(&c))
+                    && i.path.is_empty()
+            });
             let from = self.ids(r, &left.value, 0);
             let whole = |i: &Id| {
+                // (The call that put it outside isn't one between.)
+                if !i.path.is_empty() && self.written(self.past(&left.value), i.read) {
+                    return false;
+                }
                 let steps = i.path.iter();
                 let all = steps
                     .clone()
@@ -230,50 +250,41 @@ impl Origins {
         (!self.changed(long, i.read, o.read)).then_some(loops)
     }
 
-    /// May the path of `of` lead elsewhere at one of the two places than at the other?
+    /// May the path of `of` lead elsewhere at one of the two places than at the other? So it may where anything between
+    /// them can write: the list or the object may have another name.
     fn changed(&self, of: &Id, a: (DefId, Span), b: (DefId, Span)) -> bool {
-        if of.path.is_empty() {
-            return false;
-        }
-        let (lo, hi) = (a.1.lo.min(b.1.lo), a.1.hi.max(b.1.hi));
-        self.writes.iter().any(|((d, place), elements)| {
-            if !self.touches(of, place, *elements) {
-                return false;
-            }
-            let loops = self.ways.get(d).map(|w| &w.loops[..]).unwrap_or(&[]);
-            let again = loops
-                .iter()
-                .any(|l| within(place.span, *l) && (within(a.1, *l) || within(b.1, *l)));
-            a.0 != *d || b.0 != *d || again || place.span.lo >= lo && place.span.hi <= hi
-        })
+        !of.path.is_empty() && self.written(a, b)
     }
 
-    /// Does a change of `place`, or of its `elements`, change where the path of `of` leads?
-    fn touches(&self, of: &Id, place: &Expr, elements: bool) -> bool {
-        let Some((root, path)) = raw_path(place) else {
-            return true;
-        };
-        let Root::Local(k) = of.root else {
-            return false;
-        };
-        if k.1 != root {
-            return false;
-        }
-        let n = path.len().min(of.path.len());
-        let meets = path[..n]
+    /// Where the store that puts `x` somewhere is done.
+    fn past(&self, (d, x): &At) -> (DefId, Span) {
+        let round = self
+            .writes
             .iter()
-            .zip(&of.path[..n])
-            .all(|(a, b)| match (a, b) {
-                (Some(a), b) => {
-                    a == b
-                        || !matches!(
-                            (a, b),
-                            (Step::Field(_), Step::Field(_)) | (Step::Index(_), Step::Index(_))
-                        )
-                }
-                (None, _) => true,
-            });
-        meets && (of.path.len() > path.len() || !elements && of.path.len() == path.len())
+            .filter(|w| w.0 == *d && within(x.span, w.1));
+        let store = round
+            .map(|w| w.1)
+            .min_by_key(|w| w.hi - w.lo)
+            .unwrap_or(x.span);
+        let lo = store.hi;
+        (*d, Span { lo, ..store })
+    }
+
+    fn written(&self, a: (DefId, Span), b: (DefId, Span)) -> bool {
+        if a.0 != b.0 {
+            return true;
+        }
+        let (a, b, d) = match a.1.lo <= b.1.lo {
+            true => (a.1, b.1, a.0),
+            false => (b.1, a.1, a.0),
+        };
+        let loops = self.ways.get(&d).map_or(&[][..], |w| &w.loops[..]);
+        self.writes.iter().filter(|w| w.0 == d).any(|(_, w)| {
+            // (What the later one is an argument of runs after it.)
+            let between = w.hi > a.lo && w.lo < b.hi && !(within(b, *w) && *w != b);
+            let again = |l: &Span| within(*w, *l) && (within(a, *l) || within(b, *l));
+            between || loops.iter().any(again)
+        })
     }
 
     /// Is `o` put together with one of the objects `small`: a literal or a `new` given it, a list it was put into?
@@ -327,7 +338,7 @@ impl Origins {
                     thrown: None,
                     inner: false,
                 };
-                let kept = |x: &At| !self.changed(&whole, (x.0, x.1.span), (d, e.span));
+                let kept = |x: &At| !self.changed(&whole, self.past(x), (d, e.span));
                 if let Some(x) = self.inits.get(&k).filter(|x| kept(x)) {
                     self.held_in(r, x, depth + 1, out);
                 }
@@ -421,7 +432,7 @@ impl Origins {
             E::Call { callee, args } => {
                 let mut out = vec![id(Root::Call(e.span))];
                 out.extend(
-                    self.kept_by(r, d, args)
+                    self.kept_by(r, d, e.span, args)
                         .iter()
                         .flat_map(|(b, x)| more(*b, x)),
                 );
@@ -440,7 +451,7 @@ impl Origins {
     }
 
     /// The one value that the map or the weak reference `args[0]` of a method call holds (`q.get(k)`, `w.deref()`).
-    fn kept_by(&self, r: &Regions, d: DefId, args: &[Expr]) -> Option<At> {
+    fn kept_by(&self, r: &Regions, d: DefId, at: Span, args: &[Expr]) -> Option<At> {
         let E::Local(l, _) = plain(args.first()?).kind else {
             return None;
         };
@@ -454,7 +465,11 @@ impl Origins {
             .flatten();
         match (weak, self.puts.get(&k).map(Vec::as_slice)) {
             (Some(x), None) => Some((*b, x)),
-            (None, Some([one])) if args.len() == 2 => Some(one.clone()),
+            (None, Some([one])) if args.len() == 2 => {
+                let empty = matches!(&init.kind, E::New { args, .. } if args.is_empty());
+                let same = !self.written(self.past(one), (d, at));
+                (empty && same).then(|| one.clone())
+            }
             _ => None,
         }
     }
@@ -525,6 +540,11 @@ impl Origins {
         let mut part = i.clone();
         part.path.push(s);
         part.read = here.unwrap_or(i.read);
+        if let Step::Each(round) = s {
+            // (Read turn by turn.)
+            let (lo, hi) = (part.read.1.lo.min(round.lo), part.read.1.hi.max(round.hi));
+            part.read.1 = Span { lo, hi, ..round };
+        }
         if let Some((d, x)) = thrown {
             let held = match &plain(x).kind {
                 E::New { args, .. } => match self.held.get(&plain(x).span).map(Vec::as_slice) {
@@ -534,6 +554,8 @@ impl Origins {
                 // (What a function was given that throws an error with it.)
                 _ => Some(x.clone()),
             };
+            let caught = self.caught.get(&x.span).copied().unwrap_or((*d, x.span));
+            let held = held.filter(|_| !self.written(caught, part.read));
             if let Some(held) = held {
                 let ids = self.ids(r, &(*d, held), depth + 1).into_iter();
                 out.extend(ids.map(|i| Id {
@@ -652,21 +674,12 @@ fn literal(e: &Expr) -> Option<u128> {
     }
 }
 
-/// The variable that `place` is a part of, and which part (`None`: an element that isn't told).
-fn raw_path(place: &Expr) -> Option<(crate::hir::LocalId, Vec<Option<Step>>)> {
+/// The variable that `place` is, or is a part of (`true`).
+fn rooted(place: &Expr) -> Option<(crate::hir::LocalId, bool)> {
     let place = plain(place);
     match &place.kind {
-        E::Local(l, _) => Some((*l, vec![])),
-        E::Field { base, index, .. } => {
-            let (l, mut path) = raw_path(base)?;
-            path.push(Some(Step::Field(*index)));
-            Some((l, path))
-        }
-        E::Index { base, index, .. } => {
-            let (l, mut path) = raw_path(base)?;
-            path.push(literal(index).map(Step::Index));
-            Some((l, path))
-        }
+        E::Local(l, _) => Some((*l, false)),
+        E::Field { base, .. } | E::Index { base, .. } => Some((rooted(base)?.0, true)),
         _ => None,
     }
 }

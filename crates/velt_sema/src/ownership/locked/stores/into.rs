@@ -6,7 +6,7 @@ use velt_common::Span;
 use super::super::facts::Facts;
 use super::super::later::Stored;
 use super::super::links::{link_of, sources, Link};
-use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, LEFT, MIXED, MOVED, OUT};
+use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, LEFT, MIXED, MOVED, OUT, SENT};
 use super::super::summary::Summaries;
 use super::proved::{Origins, Went};
 use super::{holds_shared, is_handle, unshared, Stores};
@@ -26,6 +26,7 @@ pub(in super::super) fn grow(
         r.changed = false;
         if r.some_given && r.origins.is_none() {
             r.origins = Some(Origins::of(cx, r, s, bodies).into());
+            r.main = Some(r.by_plain_rule(cx, s, bodies).into());
         }
         for (d, f) in bodies.iter_mut() {
             super::visit(cx, r, s, *d, f, false);
@@ -93,6 +94,58 @@ impl Stores<'_, '_, '_, '_> {
         }
     }
 
+    /// May a store of `value` into `place`, which reaches `dest`, share an object of the callback's own between the two
+    /// sides, without that it is proved? Then the plain rule decides ([`Regions::main`]), but where the objects are known
+    /// to be two.
+    pub(super) fn may_share(
+        &mut self,
+        place: &Expr,
+        itself: bool,
+        value: &Expr,
+        (dest, b): (u8, u8),
+    ) -> bool {
+        let inside = IN | MOVED;
+        let out = b & GIVEN != 0 && dest & OUT != 0;
+        let within = b & SENT != 0 && dest & inside != 0;
+        if !out && !within || self.r.read.is_some() {
+            return false;
+        }
+        let side = if out { OUT } else { inside };
+        if !self.is_of(place, itself, side) {
+            return false;
+        }
+        let at = (self.def, value.clone());
+        let others = [(out, &self.r.went_in), (within, &self.r.was_sent)];
+        let meets = self.r.origins.as_ref().is_some_and(|o| {
+            let mut stores = others.iter().filter(|x| x.0).flat_map(|x| x.1);
+            stores.any(|s| o.may_meet(self.r, &at, s))
+        });
+        let Some(main) = self.r.main.as_ref().filter(|_| meets) else {
+            return false;
+        };
+        let to = match place_root(place) {
+            Some(l) => main.get(self.def, l),
+            None => main.mentions(self.cx, self.def, place),
+        };
+        super::crosses(to, main.mentions(self.cx, self.def, value))
+    }
+
+    /// `value` is stored into `place`, which reaches `dest`: where that is outside, what is reached from it is so now
+    /// ([`SENT`]).
+    pub(super) fn sent(&mut self, place: &Expr, itself: bool, value: &Expr, dest: u8) {
+        if self.rewrite || self.r.plain || dest & OUT == 0 || self.r.read.is_some() {
+            return;
+        }
+        if self.cx.inert(value.ty) || !self.is_of(place, itself, OUT) {
+            return;
+        }
+        for k in self.own_reached(value) {
+            self.r.some_given = true;
+            self.r.add(k.0, k.1, SENT);
+        }
+        self.went(value, true, |r| &mut r.was_sent);
+    }
+
     /// Does a store of `value` into `place`, which reaches `dest`, put something into the locked value that a call
     /// surely put outside as it is ([`LEFT`])?
     pub(super) fn left_comes_in(
@@ -114,6 +167,9 @@ impl Stores<'_, '_, '_, '_> {
 
     /// A call puts a part of `value`, an object of the callback's own, outside, and gets it as it is.
     pub(super) fn leaves(&mut self, value: &Expr) {
+        if self.r.plain {
+            return;
+        }
         for k in self.own_reached(value) {
             self.r.some_given = true;
             self.r.add(k.0, k.1, LEFT);
@@ -182,6 +238,9 @@ impl Stores<'_, '_, '_, '_> {
     /// holds is of the value too ([`GIVEN`]).
     pub(super) fn given_beside(&mut self, callee: &Callee, span: Span, args: &[Expr], bits: &[u8]) {
         let inside = IN | MOVED;
+        if self.r.plain {
+            return;
+        }
         for (_, i, j, _) in self.s.both(callee, span) {
             for (i, j) in [(i, j), (j, i)] {
                 let (Some(a), Some(b)) = (args.get(i), args.get(j)) else {
@@ -209,7 +268,7 @@ impl Stores<'_, '_, '_, '_> {
     /// reached from it is so now ([`GIVEN`]).
     pub(super) fn goes_in(&mut self, place: &Expr, itself: bool, value: &Expr, dest: u8) {
         let inside = IN | MOVED;
-        if self.rewrite || dest & inside == 0 || self.r.read.is_some() {
+        if self.rewrite || self.r.plain || dest & inside == 0 || self.r.read.is_some() {
             return;
         }
         if self.cx.inert(value.ty) || !self.is_of(place, itself, inside) {

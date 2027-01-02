@@ -49,6 +49,26 @@ function mk2(i: number): Nd[] {
   return [new Nd(i), new Nd(i + 1)];
 }
 
+class Two {
+  a: Nd;
+  b: Nd;
+  constructor(a: Nd, b: Nd) {
+    this.a = a;
+    this.b = b;
+  }
+  flip(): void {
+    const t = this.a;
+    this.a = this.b;
+    this.b = t;
+  }
+  get fresh(): Nd {
+    return new Nd(3);
+  }
+  get cur(): Nd {
+    return this.a;
+  }
+}
+
 function st(g: G): string {
   return g.l.map((n) => n.id + (n.kid === null ? "" : "/" + n.kid.id)).join() +
     "|" +
@@ -501,6 +521,107 @@ function p30(): string {
   return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
 }
 
+function p31(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const t = new Two(mk(2), mk(3));
+    g.l.push(t.a);
+    const k = t;
+    k.a = mk(3);
+    out.push(t.a);
+    t.a.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p32(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    q.set(1, mk(3));
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p33(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    const k = q;
+    k.set(1, mk(3));
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p34(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    const f = (): void => {
+      q.set(1, mk(3));
+    };
+    f();
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p35(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2)];
+    const h = { l };
+    g.l.push(l[0]);
+    h.l[0] = mk(3);
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p36(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2)];
+    const ls = [l];
+    g.l.push(l[0]);
+    ls.forEach((e) => {
+      e[0] = mk(3);
+    });
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p37(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2), mk(3)];
+    g.l.push(l[0]);
+    const k = l;
+    k.reverse();
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
 console.log(
   [
     p1(),
@@ -533,5 +654,12 @@ console.log(
     p28(),
     p29(),
     p30(),
+    p31(),
+    p32(),
+    p33(),
+    p34(),
+    p35(),
+    p36(),
+    p37(),
   ].join("\n"),
 );

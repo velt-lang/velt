@@ -158,11 +158,13 @@ impl Stores<'_, '_, '_, '_> {
         }
         let goes_out = !rebind
             && (self.given_goes_out(place, true, value, (dest, b))
-                || self.left_comes_in(place, true, value, (dest, b)));
+                || self.left_comes_in(place, true, value, (dest, b))
+                || self.may_share(place, true, value, (dest, b)));
         self.into_given = self.is_given_back(place);
         if !goes_out && (rebind || own || dest == 0 || !crosses(dest, b)) {
             if !rebind {
                 self.goes_in(place, true, value, dest);
+                self.sent(place, true, value, dest);
             }
             if let (false, Some(root)) = (self.rewrite, root) {
                 let mixed = match own && crosses(dest, b) {
@@ -311,6 +313,7 @@ impl Stores<'_, '_, '_, '_> {
             let sides = (dest, bits[a]);
             let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, &args[a], sides));
             let comes_in = b.is_some_and(|b| self.left_comes_in(&args[b], own, &args[a], sides));
+            let untold = b.is_some_and(|b| self.may_share(&args[b], own, &args[a], sides));
             let across = !own_new && crosses(dest, bits[a]);
             // What only holds new objects of both sides, or puts only what it makes there, is changed by the call and
             // can't be passed as a copy: its parts are copied where they go into the value.
@@ -318,7 +321,8 @@ impl Stores<'_, '_, '_, '_> {
             let changes = (across || may || comes_in)
                 && (!across || b.is_some_and(|b| self.s.only_made(callee, span, (a, b))))
                 && self.s.changes_arg(self.cx, (callee, span), args, a);
-            let stays = changes && (across || goes_out || comes_in);
+            let copied = across || goes_out || comes_in || untold;
+            let stays = changes && copied;
             if stays && self.rewrite && comes_in && done.insert(a) {
                 let name = self.callee_name(callee);
                 self.r.both.push((span, name, args[a].span, false));
@@ -327,11 +331,12 @@ impl Stores<'_, '_, '_, '_> {
                 let value = args[a].clone();
                 self.leaves(&value);
             }
-            let cross = !stays && (goes_out || comes_in || across);
+            let cross = !stays && copied;
             self.into_given = b.is_some_and(|b| self.is_given_back(&args[b]));
             if let (false, Some(b)) = (cross, b) {
                 let (place, value) = (args[b].clone(), args[a].clone());
                 self.goes_in(&place, own, &value, dest);
+                self.sent(&place, own, &value, dest);
             }
             if let (false, Some(b), false) = (self.rewrite, b, cross) {
                 let (place, value) = (args[b].clone(), args[a].clone());
