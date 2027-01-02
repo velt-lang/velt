@@ -97,7 +97,7 @@ pub use jsx::first_jsx;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
-pub use options::{lazy_std_bodies, LoadOptions};
+pub use options::{lazy_std_bodies, Apart, LoadOptions};
 pub use own_code::{OwnCode, OwnUses};
 pub use parsed::ParsedFiles;
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
@@ -333,8 +333,9 @@ struct Loader<'a, 'o> {
     /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
     parsed_alone: std::collections::HashSet<FileId>,
     parses: usize,
-    /// The bytes of the source that counts for [`LoadOptions::stop_above`].
-    size: usize,
+    /// The bytes of the source that counts for [`LoadOptions::stop_above`], and of the packages'
+    /// [`LoadOptions::apart`].
+    size: (usize, usize),
 }
 
 impl Loader<'_, '_> {

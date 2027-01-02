@@ -227,7 +227,9 @@ describe("native.c", () => {
 
   it("takes a framework only under `darwin`", () => {
     for (const condition of ["linux", "win32", "native", "default"]) {
-      expect(system("framework:Accelerate", condition)).toContain("a framework is macOS-only");
+      expect(system("framework:Accelerate", condition)).toContain(
+        "only macOS and iOS have frameworks",
+      );
     }
     expect(system("framework:Accelerate", "darwin")).toBe("accepted");
     expect(system("x", "macos")).toContain("`macos` is not a condition of a native target");
@@ -366,11 +368,11 @@ describe("native.c", () => {
     ["x: 1", "a C library must be an object, not a number"],
     [
       `x: { sources: ["native/a.m"] }`,
-      "only macOS compiles: list it in `platforms.darwin.sources`",
+      "only macOS and iOS compile: list it in `platforms.darwin.sources`",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { sources: ["native/a.m"] } } }`,
-      "an Objective-C file is macOS-only",
+      "only macOS and iOS compile an Objective-C file",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { freebsd: {} } }`,
@@ -378,7 +380,7 @@ describe("native.c", () => {
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { links: ["framework:Cocoa"] } } }`,
-      "a framework is macOS-only",
+      "only macOS and iOS have frameworks",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { links: ["-lfoo"] } } }`,
