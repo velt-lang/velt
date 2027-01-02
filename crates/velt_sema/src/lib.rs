@@ -195,6 +195,7 @@ mod kept_unchanged;
 mod kept_unfree;
 mod kept_versions;
 mod kept_views;
+mod kept_within;
 mod key_groups;
 mod known;
 mod known_classes;

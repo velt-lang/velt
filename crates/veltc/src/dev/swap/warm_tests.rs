@@ -59,6 +59,8 @@ mod tested;
 mod throws;
 mod two_in_one;
 mod views_kept;
+mod within;
+mod within_by_hand;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
@@ -308,7 +310,7 @@ fn random_edits(
     seed: usize,
     edits: usize,
     guard: bool,
-) -> Option<((usize, usize), usize, usize)> {
+) -> Option<((usize, usize), usize, usize, usize)> {
     let src = golden(name);
     let mut d = Differential::start(&[("main.velt", &src)])?;
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
@@ -342,7 +344,7 @@ fn random_edits(
             }
         }
     }
-    Some((done, d.spliced, d.literals))
+    Some((done, d.spliced, d.literals, d.within))
 }
 
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
@@ -375,20 +377,21 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         .collect();
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
-    let mut literals = 0;
+    let (mut literals, mut within) = (0, 0);
     for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
         let run = std::panic::AssertUnwindSafe(|| random_edits(name, at, edits, guard));
         match std::panic::catch_unwind(run) {
-            Ok(Some(((w, r), s, l))) => {
+            Ok(Some(((w, r), s, l, i))) => {
                 (warm, refused, spliced) = (warm + w, refused + r, spliced + s);
                 literals += l;
+                within += i;
             }
             Ok(None) => {}
             Err(_) => bad.push(name.clone()),
         }
     }
     println!(
-        "{warm} warm reloads ({spliced} spliced, {literals} of literals alone), {refused} refused; wrong: {bad:?}"
+        "{warm} warm reloads ({spliced} spliced, {literals} of literals alone, {within} within their functions), {refused} refused; wrong: {bad:?}"
     );
     assert!(bad.is_empty(), "{bad:?}");
 }

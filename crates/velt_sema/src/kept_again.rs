@@ -23,6 +23,43 @@ pub(crate) fn finish(
         .map_err(|why| format!("the cold check: {why}"))
 }
 
+/// What is left of a check after its passes, but for the program: where it starts, and its generated code. `Err`: it
+/// isn't at its end.
+pub(crate) fn ended(
+    cx: &mut Ctx,
+    opts: crate::CheckOptions,
+    before: usize,
+    assumed: &mut crate::body::lazy_std::Assumed,
+) -> Result<(Option<DefId>, crate::generated::bind::Bound), String> {
+    cx.report_missing_hooks();
+    let root_mod = cx.modules[cx.root];
+    let entry = crate::main_fn::check_main(cx, cx.root, root_mod, opts.require_main);
+    crate::lock_copies::check(cx, entry);
+    crate::alias_expand::check_unused_aliases(cx);
+    if cx.diags.len() > before || crate::error_count(cx) > 0 {
+        let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
+        return Err(format!(
+            "it reports something: {}",
+            d.map_or("", |d| &d.message)
+        ));
+    }
+    let left = crate::timings::pass("kept: unfinished", || {
+        crate::rounds::unfinished(cx, assumed)
+    });
+    if let Some(why) = left {
+        return Err(why.into());
+    }
+    crate::union_views::finish(cx);
+    cx.upcast_writes();
+    if cx.checked_again(false).is_some() {
+        return Err("another round".into());
+    }
+    let Ok(generated) = crate::generated::instances(cx) else {
+        return Err("generated code".into());
+    };
+    Ok((entry, generated))
+}
+
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
 /// order of the first checks. `Err` when an edit changes what other bodies' checks read of its function
