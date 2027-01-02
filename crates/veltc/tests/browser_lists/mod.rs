@@ -4,8 +4,10 @@
 /// The `lang` goldens that also run in the browser glue (`goldens_in_the_browser_glue`, with the
 /// M1, M2 and M3 ones): the executor's order, which a JS host runs on the executor in Velt as
 /// natively and on WASI (#3905), where the runtime's executor it ran on before differed from
-/// Node (https://veltlang.com/docs/reference/async/), and std's table of views.
+/// Node (https://veltlang.com/docs/reference/async/), std's table of views, and numbers.
 pub const BROWSER_LANG: &[&str] = &[
+    // The powers a double's digits need are made there, not read from a table.
+    "number_every_power",
     // Before: the runtime's race orders its losers' steps differently from Node (#3077).
     "promise_race_array_mixed",
     "promise_race_running_call",
