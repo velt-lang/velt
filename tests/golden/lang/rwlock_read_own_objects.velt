@@ -180,6 +180,47 @@ function rankAll(rs: Row[]): void {
   }
 }
 
+class OwnT implements Nts {
+  c: Node;
+  last: Node | null = null;
+  d: Node;
+  constructor(c: Node, d: Node) {
+    this.c = c;
+    this.d = d;
+  }
+  note(): number {
+    const t = this.last;
+    this.last = this.c;
+    this.c = this.d;
+    this.d = t ?? this.last;
+    return this.c.id;
+  }
+}
+
+interface Nts {
+  note(): number;
+}
+
+function touch(o: Nts): number {
+  return o.note();
+}
+
+function touchO(o: OwnT): number {
+  return o.note();
+}
+
+function setT(h: Hold, n: Node): void {
+  h.n = n;
+}
+
+function each(l: OwnT[], f: (o: OwnT) => number): number {
+  let s = 0;
+  for (const o of l) {
+    s += f(o);
+  }
+  return s;
+}
+
 function run(k: string, st: Store, s2: Store): number {
   const c = new Node(7);
   const d = new Node(9);
@@ -489,6 +530,81 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return t + counts(hs);
     }
+    case "nm_set": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        hs.forEach((h) => setT(h, c));
+        hs.forEach((h) => setT(h, d));
+        const s2 = setT;
+        s2(hs[0]!, c);
+        t = hs[0]!.n!.id;
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_var": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        const f = touch;
+        t = f(o) + f(o);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_list": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        const fs = [touch, touch];
+        t = fs[0]!(o) + fs[1]!(o);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_map": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = [o, o].map(touch).length;
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_each": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = each([o, o], touch);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "a_eachvar": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        hs.forEach((h) => setT(h, c));
+        const s2 = setT;
+        s2(hs[0]!, d);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "d_directvar": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        setT(hs[0]!, c);
+        setT(hs[1]!, d);
+        const s2 = setT;
+        s2(hs[0]!, d);
+        s2(hs[0]!, c);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
     case "thrownew": {
       const b: Box2 = new B4();
       let m = 0;
@@ -565,6 +681,13 @@ async function main() {
     "rw_rowseach",
     "rw_groups",
     "rw_mapped",
+    "nm_set",
+    "nm_var",
+    "nm_list",
+    "nm_map",
+    "nm_each",
+    "a_eachvar",
+    "d_directvar",
     "thrownew",
     "thrownewin",
   ];

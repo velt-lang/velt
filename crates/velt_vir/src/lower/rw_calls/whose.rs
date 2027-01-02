@@ -460,6 +460,22 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// May a call by name of `def` change its argument `i`, passed as `mode`? A method may change its
+    /// receiver. One lent may be changed too: sema says so of a function that is also used as a value.
+    pub(in crate::lower) fn may_change(
+        &mut self,
+        def: DefId,
+        i: usize,
+        mode: hir::PassMode,
+    ) -> bool {
+        match mode {
+            _ if i == 0 && self.cx.fn_def(def).self_ty.is_some() => true,
+            hir::PassMode::BorrowMut => true,
+            hir::PassMode::Borrow => self.cx.changes_arg(def, i as u32),
+            hir::PassMode::Owned | hir::PassMode::Copy => false,
+        }
+    }
+
     /// Does the call by name of `def` with `args` (by `modes`), which may change what is the caller's among
     /// them, run by the caller's counts, its result of type `ret` handed to the reader? It counts
     /// whatever it is given so: where that may be the store's too, which other readers are at, or the
