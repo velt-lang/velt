@@ -1,0 +1,56 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_DEBUG_ALLOC=1
+// Lists and objects in module constants that tasks on several workers change through a view of another
+// type: each task finds them whole in its own turn.
+import { workerCount } from "velt/task";
+
+type Row = { id: number; name: string };
+type Named = { name: string };
+
+const ROWS: Row[] = Array.from({ length: 8 }, (_, i) => ({ id: i, name: `row ${i}` }));
+const BOX = { kind: "box", size: 1 };
+const all = (): Row[] => ROWS;
+const box = () => BOX;
+const held = (x: unknown): any => x;
+
+async function changes(task: i64): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    const named = held(all()) as Named[];
+    const was = named[round % 8];
+    named[round % 8] = named[(round + 1) % 8];
+    named[round % 8] = was;
+    const keys = held(box()) as Record<string, any>;
+    keys["kind"] = `box of ${task}`;
+    wrong += box().kind === `box of ${task}` ? 0 : 1;
+    keys["kind"] = "box";
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function reads(): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    let s = "";
+    for (const row of all()) {
+      s += row.name + row.id;
+    }
+    wrong += s.length === 48 && box().kind === "box" ? 0 : 1;
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let i: i64 = 0; i < 4; i++) {
+    tasks.push(spawn(changes(i), { worker: i % workerCount() }));
+    tasks.push(spawn(reads(), { worker: (i + 1) % workerCount() }));
+  }
+  console.log((await Promise.all(tasks)).join());
+  console.log(JSON.stringify(ROWS), JSON.stringify(BOX));
+}
+
+main();

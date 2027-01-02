@@ -274,8 +274,8 @@ impl FnLower<'_, '_> {
     /// The end of `velt_main` with exit code `code`: when it is 0, the tasks still alive run to
     /// completion.
     pub(super) fn sched_finish(&mut self, code: &Operand) {
-        // A JS host's turns end the program themselves (sched_host.velt).
-        if !super::host::js_host(&self.cx.target) {
+        // A JS host's turns end the program themselves (sched_host.velt), a library's host does.
+        if !super::host::js_host(&self.cx.target) && !self.cx.library {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
             // It drops module state, which the disposes of cyclic garbage may read.
             self.cycles_exit();

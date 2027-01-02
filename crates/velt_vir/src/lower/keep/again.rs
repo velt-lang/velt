@@ -223,6 +223,9 @@ impl<'h> Cx<'h> {
             viewed_as: |t| TyId => cx.lw().viewed_as(t);
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
+            lasting_class: |d| DefId => cx.lasting_family(d);
+            lasting_value: |t| TyId => cx.lasting_value(t);
+            assigned_in_class: |t, i| TyId, u32 => cx.assigned_in_class(t, i);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
             closure_type: |d| DefId => cx.closure_type(d);
@@ -238,6 +241,7 @@ impl<'h> Cx<'h> {
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
+            cycle_cell: |t| TyId => cx.cycle_cell(t);
             cycle_object: |t| TyId => cx.cycle_object(t);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();

@@ -645,7 +645,7 @@ impl FnLower<'_, '_> {
             return p;
         }
         if self.cx.counted(ty) {
-            self.counted_alloc_of(oa, ty)
+            self.counted_alloc_copy(oa, ty)
         } else {
             self.alloc(oa)
         }

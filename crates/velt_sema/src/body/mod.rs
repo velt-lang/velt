@@ -83,6 +83,7 @@ mod for_map;
 mod for_map_held;
 mod for_start;
 mod for_tuple;
+mod for_union;
 mod forward_consts;
 mod forward_trials;
 mod fractions;
@@ -600,6 +601,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub jsx_list_folded: bool,
     /// The function of the list being written: it writes its rows (`expr/jsx/write.rs`).
     pub jsx_row: Option<Span>,
+    /// The children of a JSX tag are only held against its props (`expr/jsx/tag_children.rs`).
+    pub jsx_children_tried: bool,
     /// What the function about to be checked writes, for an element that is a value
     /// (`expr/jsx/write_later.rs`).
     pub jsx_later: Option<Vec<expr::jsx::Later>>,

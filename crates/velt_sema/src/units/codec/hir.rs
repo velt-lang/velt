@@ -33,7 +33,7 @@ structs! {
         shares_captures, let_go, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share, counted }
+    Capture { outer, inner, mode, share, counted, late }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
@@ -71,7 +71,7 @@ structs! {
     // `process` (#5224) and `keys` came without a new `FORMAT`: std's unit holds no program's module state.
     ModuleState { ty, slots, keys, gone, deferred, process, fns }
     Decorator { def, args, span }
-    CExport { def, name, params, ret, span }
+    CExport { def, name, params, ret, first, span }
 }
 
 enums! {

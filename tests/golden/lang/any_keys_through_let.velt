@@ -1,0 +1,21 @@
+// An object held by a `let` takes the keys it is given through it, as one held by a `const` does.
+type Opts = { a: number; b?: string };
+let top: any = { a: 1 };
+top.added = 2;
+function main(): void {
+  const x = { a: 1 };
+  let y: any = x;
+  y.added = 2;
+  y["more"] = [3];
+  console.log(JSON.stringify(x), JSON.stringify(y), y.added, Object.keys(y).join());
+  let p: any = { a: 1, b: "q" } as Opts;
+  p.extra = true;
+  console.log(JSON.stringify(p));
+  const add = () => {
+    y.late = "l";
+    top.late = [1];
+  };
+  add();
+  console.log(JSON.stringify(y), top);
+}
+main();

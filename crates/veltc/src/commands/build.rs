@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use velt_common::target::System;
+
 use crate::backend::Backend;
 use crate::cli::{BuildArgs, Emit};
 use crate::driver::{self, Artifact, BuildError, BuildOptions, Session};
@@ -125,9 +127,21 @@ fn runnable_here(target: &str) -> Result<(), String> {
     if super::wasm::is_wasm(target) {
         return Ok(());
     }
+    if System::of(target) == Some(System::Android) {
+        return Err(format!(
+            "`velt run` cannot run a `{target}` program: build it with `velt build --target \
+             {target}`, copy it to a device or an emulator (`adb push <program> /data/local/tmp`) \
+             and start it there (`adb shell /data/local/tmp/<program>`)"
+        ));
+    }
     let host = velt_link::TargetOs::host();
     match velt_link::TargetOs::from_triple(target) {
         Some(os) if os == host => Ok(()),
+        Some(velt_link::TargetOs::Ios) => Err(format!(
+            "`velt run` cannot run a `{target}` program: build it with `velt build --target \
+             {target}` and start it where it is for: in the simulator (`xcrun simctl spawn booted \
+             <program>`), or signed, as an app, on a device"
+        )),
         Some(_) => Err(format!(
             "`velt run` cannot run a `{target}` program on this machine ({}); build it with \
              `velt build --target {target}` and run it on that system",
@@ -321,18 +335,25 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         if let Some(why) = velt_common::target::refusal(target) {
             return Err(why);
         }
+        // Else std would say that it has no file for the build.
+        if velt_common::target::System::of(target).is_none() {
+            return Err(super::check::unsupported(target));
+        }
+        if args.emit == Emit::Exe {
+            velt_link::refuse_link_here(target)?;
+        }
     }
     let backend = match args.emit {
         // Printing IR needs neither clang nor a backend choice.
         Emit::Vir | Emit::Llvm => args.backend,
         // WebAssembly exists only in the LLVM backend (the driver rejects an explicit cranelift).
         // A host package's target is one the JavaScript glue runs: WebAssembly.
-        Emit::Obj | Emit::Exe
+        Emit::Obj | Emit::Lib | Emit::StaticLib | Emit::Exe
             if args.host.is_some() || args.target.as_deref().is_some_and(super::wasm::is_wasm) =>
         {
             Some(args.backend.unwrap_or(Backend::Llvm))
         }
-        Emit::Obj | Emit::Exe => {
+        Emit::Obj | Emit::Lib | Emit::StaticLib | Emit::Exe => {
             let (backend, note) = Backend::resolve(args.backend, args.release);
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -359,7 +380,13 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let mut project = Project::find(dir, args.locked, &opts.target())?;
+            let mut project =
+                match args.tool {
+                    false => Project::find(dir, args.locked, &opts.target())?,
+                    true => Some(super::tools::installed(&opts.target())?.ok_or(
+                        "the packages of this project are not installed as they are written",
+                    )?),
+                };
             if let Some(name) = &args.host {
                 let stem = file.file_stem().unwrap_or_default().to_string_lossy();
                 let graph = project.as_ref().map(|p| &p.graph);
@@ -460,6 +487,7 @@ fn package_output(target_dir: &Path, name: &str, emit: Emit, target: &str) -> Pa
                 "o"
             }
         )),
+        Emit::Lib | Emit::StaticLib => target_dir.join(driver::library_name(name, target, emit)),
         Emit::Exe | Emit::Vir | Emit::Llvm => target_dir.join(name),
     }
 }

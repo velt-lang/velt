@@ -49,6 +49,8 @@ pub(crate) struct Writer {
     pub key: Option<DefId>,
     /// `jsxWritten(write)`: what a function that only writes gives, as a value.
     pub written: DefId,
+    /// The tags whose children are no markup (`write_raw.rs`), where the runtime names some.
+    pub(super) raw: Option<super::write_raw::RawChildren>,
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +130,7 @@ pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<O
         tags,
         key,
         written,
+        raw: None,
     }))
 }
 
@@ -545,14 +548,21 @@ impl FnCx<'_, '_> {
             }
         }
         let folds = matches!(parts, Parts::Markup(_));
+        // What of the opening tag the source says (`write_raw.rs`), and whether that is all of it.
+        let (mut opens, mut fixed) = (format!("<{tag}"), true);
         for a in attrs {
             match a.fixed {
                 Some(Fixed::Text(s)) if folds && !s.contains('\'') => {
                     let text = format!(" {}=\"{}\"", a.name, escape_html(&s));
+                    opens.push_str(&text);
                     t.markup.push_str(&text);
                 }
-                Some(Fixed::Bare) if folds => t.markup.push_str(&format!(" {}", a.name)),
+                Some(Fixed::Bare) if folds => {
+                    opens.push_str(&format!(" {}", a.name));
+                    t.markup.push_str(&format!(" {}", a.name));
+                }
                 _ => {
+                    fixed = false;
                     let span = a.value.span;
                     let name = self.str_lit(&a.name, span);
                     let value = a.own.unwrap_or(a.value);
@@ -563,8 +573,12 @@ impl FnCx<'_, '_> {
         match parts {
             Parts::Markup(_) => {
                 t.markup.push('>');
+                opens.push('>');
                 if !t.p.is_void(tag) {
-                    self.write_children(t, el);
+                    match t.w.raw.filter(|r| r.has(self.cx, tag)) {
+                        Some(raw) => self.write_raw_children(t, &raw, el, (tag, &opens, fixed)),
+                        None => self.write_children(t, el),
+                    }
                     t.markup.push_str(&format!("</{tag}>"));
                 }
             }

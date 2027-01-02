@@ -35,6 +35,11 @@ impl FnLower<'_, '_> {
                 self.weak_gone(Operand::Copy(Place::local(obj)));
                 self.terminate(Terminator::Return(unit()));
             }
+            Glue::CycleCell => {
+                let vt = self.cx.ty(ty);
+                self.drop_glue(proj(&Place::local(obj), Proj::Deref(vt)), ty);
+                self.terminate(Terminator::Return(unit()));
+            }
             _ => self.cycle_fields_body(obj, ty),
         }
     }
@@ -116,6 +121,18 @@ impl FnLower<'_, '_> {
         hooks::cycle_safepoint_keeping(self, Construct::Cycles).emit(self);
     }
 
+    /// Before a captured variable of type `ty` gets its cell, as before an object literal: a program may make
+    /// cycles of closures and such cells alone.
+    pub(in crate::lower) fn cycle_safepoint_cell(&mut self, ty: TyId) {
+        if self.dead() || !self.cx.cycle_cell(ty) || self.in_std() {
+            return;
+        }
+        match self.cx.collections_run_code() {
+            true => hooks::cycle_safepoint_keeping(self, Construct::Cycles).emit(self),
+            false => hooks::cycle_safepoint(self, Construct::Cycles).emit(self),
+        };
+    }
+
     /// Before a call copies what its closure captured, for itself (an async closure's state) or for
     /// a function in `shared(...)`: such a copy of a cycle is garbage when the call is over, and a
     /// program that only calls the function makes no `new` a collection could run at. The callee's
@@ -190,8 +207,9 @@ impl FnLower<'_, '_> {
 
     pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), |_| {
-            (self.cx.boxing.cycles.0.as_ref())
-                .is_some_and(|c| !c.walked.is_empty() || !c.objects.is_empty())
+            (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| {
+                !c.walked.is_empty() || !c.objects.is_empty() || !c.cells.is_empty()
+            })
         })
     }
 }
@@ -222,12 +240,6 @@ impl super::super::Cx<'_> {
             None,
             self.weak_capable(ty).then_some(Glue::CycleGone),
         ];
-        let relocs = words
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
-            .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
-            .collect();
         debug_assert!(
             !self.is_generator_obj(ty),
             "no collection frees a generator"
@@ -236,11 +248,56 @@ impl super::super::Cx<'_> {
             true => self.payload_ty(ty),
             false => vir::Ty::Agg(self.obj_agg(ty)),
         };
+        let edges = match self.is_class(ty) {
+            true => self.adt_edge_tys(ty),
+            false => self.part_types(ty),
+        };
+        let id = self.cycle_desc_with(ty, words, layout, edges);
+        self.cycle_descs.insert(ty, id);
+        id
+    }
+
+    /// The descriptor of the tracked cells of variables of type `ty` ([`Self::cycle_cell`]), made once.
+    pub(in crate::lower) fn cycle_cell_desc(&mut self, ty: TyId) -> StaticId {
+        record::named("cycle_cell_desc", || ty.say());
+        let _apart = record::apart();
+        if let Some(&id) = self.cycle_cell_descs.get(&ty) {
+            return id;
+        }
+        let words = [
+            Some(Glue::WeakBoxTrace),
+            None,
+            Some(Glue::CycleCell),
+            None,
+            None,
+            None,
+        ];
+        let layout = self.ty(ty);
+        let id = self.cycle_desc_with(ty, words, layout, vec![ty]);
+        self.cycle_cell_descs.insert(ty, id);
+        id
+    }
+
+    /// A descriptor of the glue `words` for `ty`, for a counted block of a `layout` that holds values of the
+    /// types `edges`.
+    fn cycle_desc_with(
+        &mut self,
+        ty: TyId,
+        words: [Option<Glue>; 6],
+        layout: vir::Ty,
+        edges: Vec<TyId>,
+    ) -> StaticId {
+        let relocs = words
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
+            .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
+            .collect();
         let (size, header) = self.counted_block(layout);
         let mut bytes = vec![0; 48];
         bytes[24..28].copy_from_slice(&size.to_le_bytes());
         bytes[28..32].copy_from_slice(&header.to_le_bytes());
-        bytes[32] = u8::from(self.hides(ty));
+        bytes[32] = u8::from(self.hides(edges));
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
             bytes,
@@ -248,7 +305,6 @@ impl super::super::Cx<'_> {
             relocs,
             ..Default::default()
         });
-        self.cycle_descs.insert(ty, id);
         id
     }
 
@@ -260,15 +316,11 @@ impl super::super::Cx<'_> {
         }
     }
 
-    /// May an object of class `ty` hold a reference its trace glue does not report: a function's
+    /// May an object that holds values of the types `work` hold a reference its trace glue does not report: a function's
     /// captures, what an `any`, an interface value or a promise holds, `shared` values and a record
     /// view's source? An object of another counted class is reported, and asked for itself.
-    fn hides(&mut self, ty: TyId) -> bool {
+    fn hides(&mut self, mut work: Vec<TyId>) -> bool {
         let mut seen = FxHashSet::default();
-        let mut work = match self.is_class(ty) {
-            true => self.adt_edge_tys(ty),
-            false => self.part_types(ty),
-        };
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -358,8 +410,8 @@ impl super::super::Cx<'_> {
     /// types of [`Self::ways_to_tracked`], and the environments of the closures and the cells of the
     /// variables they capture that lead to a tracked class. Every function is built by now: a block
     /// whose trace glue none of them names is one no collection meets, and has no entry.
-    fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<vir::FuncId> {
-        let (mut blocks, leads) = self.ways_to_tracked(of);
+    fn cycle_blocks(&mut self, of: Vec<TyId>, tracked: &[TyId]) -> Vec<vir::FuncId> {
+        let (mut blocks, leads) = self.ways_to_tracked(of, tracked);
         blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
         let mut fns: Vec<TyId> = (leads.iter())
             .filter_map(|n| match *n {
@@ -385,6 +437,8 @@ impl super::super::Cx<'_> {
                 cells.extend(owned.iter().filter(|(_, cell)| *cell).map(|&(c, _)| c));
             }
         }
+        // (A tracked one has a descriptor.)
+        cells.retain(|c| !tracked.contains(c));
         cells.sort_by_cached_key(|&t| (self.type_key(t), t.0));
         cells.dedup();
         // By name too, not in the order they were met: a version made from the one before meets them in another
@@ -410,20 +464,30 @@ impl super::super::Cx<'_> {
         let Some(table) = self.cycle_table else {
             return;
         };
-        let mut descs: Vec<(TyId, StaticId)> =
-            self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
-        descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
-        let types: Vec<TyId> = descs.iter().map(|&(t, _)| t).collect();
+        let by_name = |cx: &Self, of: &rustc_hash::FxHashMap<TyId, StaticId>| {
+            let mut descs: Vec<(TyId, StaticId)> = of.iter().map(|(&t, &d)| (t, d)).collect();
+            descs.sort_by_cached_key(|&(t, d)| (cx.type_key(t), d.0));
+            descs
+        };
+        let objects = by_name(self, &self.cycle_descs);
+        let cells = by_name(self, &self.cycle_cell_descs);
+        let types: Vec<TyId> = objects.iter().chain(&cells).map(|&(t, _)| t).collect();
         let runs = self.drops_run_code(&types);
+        let mut descs: Vec<(TyId, Glue, StaticId)> = vec![];
+        for (t, d) in objects {
+            descs.push((t, self.own_trace(t), d));
+        }
+        descs.extend((cells.iter()).map(|&(t, d)| (t, Glue::WeakBoxTrace, d)));
         let mut relocs = vec![];
-        for (i, (t, d)) in descs.iter().enumerate() {
+        for (i, (t, trace, d)) in descs.iter().enumerate() {
             self.statics[d.0 as usize].bytes[32] |= u8::from(runs.contains(t)) << 1;
-            let own = self.own_trace(*t);
-            let trace = self.func(Work::Glue(own, *t));
+            let trace = self.func(Work::Glue(*trace, *t));
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
+        let of = types[..types.len() - cells.len()].to_vec();
+        let cells: Vec<TyId> = cells.into_iter().map(|(t, _)| t).collect();
+        let blocks = self.cycle_blocks(of, &cells);
         let envs = self.table_envs();
         let n = descs.len() + blocks.len() + envs.len();
         let mut bytes = vec![0u8; 8 + n * 16];

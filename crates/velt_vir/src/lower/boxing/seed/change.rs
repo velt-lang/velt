@@ -372,6 +372,7 @@ impl CountedSeed {
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
             .or_else(|| self.tag_change(next))
+            .or_else(|| self.workers_change(next))
     }
 
     /// A type whose objects live objects point to by its number has another one, or none.
