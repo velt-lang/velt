@@ -3,6 +3,8 @@
 //! for by-reference bindings), and `drop_rest` drops whatever a pattern did not move out of an
 //! owned value.
 
+mod in_place;
+
 use std::rc::Rc;
 
 use velt_sema::hir::{self, Lit, Pat, PatKind, TyId, TyKind, UseMode};
