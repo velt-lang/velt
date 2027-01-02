@@ -1,0 +1,11 @@
+import { f32x8 } from "velt/simd";
+// Eight numbers not all inside a plain array of a view type, in a loop: std's words at the call (#7696).
+function sum(a: f32[], n: i64): f32 {
+  let s = f32x8.splat(0.0);
+  for (let i: i64 = 0; i < n; i++) s = s.add(f32x8.load(a, (i * 2) as usize));
+  return s.lane(0);
+}
+const held: any[] = [[1.0, 2.0]];
+console.log((held[0] as f32[]).length);
+console.log(sum([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], 1));
+console.log(sum([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], 2));

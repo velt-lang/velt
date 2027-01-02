@@ -1,0 +1,25 @@
+import { f32x4 } from "velt/simd";
+// A vector read out of an array that may be a view (#7696): a view's elements are read as they are now, and
+// one that is no number throws to the `catch` around, from a loop, a length and a copy too.
+// check: no leaks
+function sum(a: f32[], n: i64): f32 {
+  let s = f32x4.splat(0.0);
+  for (let i: i64 = 0; i < n; i++) s = s.add(f32x4.loadPartial(a, (i * 4) as usize));
+  return s.lane(0) + s.lane(1) + s.lane(2) + s.lane(3);
+}
+const good: any[] = [[1.0, 2.0, 3.0, 4.0, 5.0], ["x", 2.0, 3.0, 4.0]];
+const v = good[0] as f32[];
+console.log(sum(v, 2), v.length);
+(good[0] as any)[1] = 10.0;
+console.log(sum(v, 2));
+const bad = good[1] as f32[];
+function tried(): string {
+  try { return String(sum(bad, 1)); } catch (e) { return (e as Error).message; }
+}
+console.log(tried(), tried());
+function len(a: f32[]): string {
+  try { let n = 0; for (let i = 0; i < 3; i++) n += a.length; return String(n); } catch (e) { return (e as Error).message; }
+}
+console.log(len(v), len(bad), len([]));
+function out(a: f32[]): f32[] { return a.slice(); }
+try { console.log(out(v).length, out(bad).length); } catch (e) { console.log("caught", (e as Error).message); }
