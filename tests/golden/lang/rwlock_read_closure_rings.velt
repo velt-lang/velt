@@ -14,6 +14,11 @@ function ring(x: Node): number {
   return e(3);
 }
 
+function param(x: Node, e: F1): number {
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
 function pairs(x: Node): number {
   let t = 0;
   const a = (n: number): void => {
@@ -248,6 +253,28 @@ function map(s: Store, r: number, c: Node, d: Node): number {
   return sum;
 }
 
+function parameter(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const go = (x: Node, e: F1): number => {
+    e = (n) => n == 0 ? x.id : e(n - 1);
+    return e(3);
+  };
+  sum += s.read((g) => param(g.nodes[1], (n) => n) + param(c, (n) => n)) + go(d, (n) => n);
+  return sum;
+}
+
+function parameterEach(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    let t = 0;
+    g.nodes.forEach((x) => {
+      t += param(x, (n) => n);
+    });
+    return t;
+  });
+  return sum;
+}
+
 function generator(s: Store, r: number, c: Node, d: Node): number {
   let sum = 0;
   sum += s.read((g) => {
@@ -361,6 +388,8 @@ function ways(): Way[] {
     ["method", method],
     ["virtual", virtual],
     ["map", map],
+    ["parameter", parameter],
+    ["parameterEach", parameterEach],
     ["generator", generator],
     ["generator_half", generator_half],
     ["two_stores", two_stores],

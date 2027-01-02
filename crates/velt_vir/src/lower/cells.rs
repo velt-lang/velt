@@ -74,7 +74,9 @@ impl FnLower<'_, '_> {
     /// in the closure alone (sema `reentrant.rs`). The environment has the only reference.
     pub(super) fn capture_cell(&mut self, id: hir::LocalId, v: Operand) -> Operand {
         let info = &self.info[id.0 as usize];
-        let (l, vt) = (info.vir, self.cx.ty(info.ty));
+        let (l, ty) = (info.vir, info.ty);
+        let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let c = self.counted_alloc(vt);
         let name = l.and_then(|l| self.locals[l.0 as usize].name().map(str::to_string));
@@ -226,6 +228,7 @@ impl FnLower<'_, '_> {
         }
         let ty = self.info[i].ty;
         let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(self.local_place(p.local));
         let v = match p.mode {
             PassMode::Borrow | PassMode::BorrowMut => self.share_value(v, ty),

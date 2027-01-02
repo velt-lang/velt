@@ -11,6 +11,11 @@ function ring(x: Node): number {
   return e(3);
 }
 
+function param(x: Node, e: F1): number {
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
 function pairs(x: Node): number {
   let t = 0;
   const a = (n: number): void => {
