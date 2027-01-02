@@ -67,8 +67,9 @@ function text(what: string): string {
         return JSON.stringify(a);
       }
       case "list of keys":
-        // Parsed JSON is written without calls per level; its text is then laid out with them.
-        return JSON.stringify(nestedArrays(150000), ["a"]);
+        // Parsed JSON is written without calls per level; its text is then laid out with them, whose
+        // frames are small: 16 MB of stack have room for 250,000.
+        return JSON.stringify(nestedArrays(1000000), ["a"]);
       default:
         return JSON.stringify(linkChain(20), null, 1);
     }
