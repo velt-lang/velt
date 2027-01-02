@@ -93,7 +93,11 @@ const CHANGES: [(&str, &str); 43] = [
 
 /// Bodies of `main` of their own: what changes the object is on its way before the cast, or the object is
 /// in another when it is changed.
-const WAYS: [(&str, &str); 33] = [
+const WAYS: [(&str, &str); 37] = [
+    ("const a: any = JSON.parse(TEXT); const o = a as P; kept.push(id(a)); bumpKept(); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const h = { x: id(a) }; h.x.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const l = [inner(a)]; l[0].k = 6; console.log(o.in.k);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b = await Promise.all([given(a)]); b[0].n = 6; console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); const o = a as P; const f = (): any => a; f().n = 6; console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); const o = a as P; [1].map(() => a)[0].n = 6; console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); const o = a as P; const f = (): any => a.in; f().k = 6; console.log(o.in.k);", "6"),

@@ -385,8 +385,13 @@ impl Sites<'_, '_> {
                         .collect();
                     self.flow.followed.extend(read);
                 }
-                Does::Other => {}
+                Does::Other => args.iter().for_each(|a| self.hands_on(a)),
             },
+            E::AdtLit { fields: all, .. }
+            | E::ArrayLit(all)
+            | E::Tuple(all)
+            | E::New { args: all, .. }
+            | E::Variant { args: all, .. } => all.iter().for_each(|a| self.hands_on(a)),
             E::Match { scrutinee, arms } => {
                 let mut bound = vec![];
                 arms.iter().for_each(|a| bindings(&a.pat, &mut bound));
@@ -399,6 +404,25 @@ impl Sites<'_, '_> {
                     self.flows((self.f, *l), value);
                     self.flow.followed.insert(place.span);
                 }
+            }
+            _ => {}
+        }
+    }
+
+    /// What a function of the program's returns goes elsewhere where it is `e`, which is put in another
+    /// value or given to a function that may keep it: `kept.push(id(a))`, `g(a).then(f)`.
+    fn hands_on(&mut self, e: &Expr) {
+        match &e.kind {
+            E::WrapSome(x) | E::Await(x) | E::ToDyn { expr: x, .. } => self.hands_on(x),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::Share),
+                args,
+            } => args.iter().for_each(|x| self.hands_on(x)),
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } if !std_def(self.cx, *d) && looks::gives_dynamic(self.cx, e.ty) => {
+                self.flow.goes.insert(result(*d));
             }
             _ => {}
         }
