@@ -36,6 +36,7 @@ use super::flow::{place, Flow, Later};
 use super::touched::{container, object, Changed, Into, Touched, ELEMENT};
 use super::{unshared, Whose, MAX_CALLS};
 
+mod carried;
 mod installed;
 mod replaced;
 
@@ -235,6 +236,7 @@ impl Body<'_, '_> {
             }
             _ => return,
         }
+        self.carried(p, at);
         for (v, before, into) in given {
             let Some((name, ty)) = self.named(v) else {
                 continue;

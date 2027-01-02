@@ -79,6 +79,13 @@ pub(super) struct Part {
     held: bool,
 }
 
+/// Where in a value a function is: the fields up to it, in an object literal; the key it has in a `Map`.
+#[derive(Clone, Default)]
+pub(super) struct At {
+    pub path: Option<Vec<String>>,
+    pub key: Option<Key>,
+}
+
 /// The call that starts a task, and the change the task makes.
 #[derive(Clone, Copy)]
 pub(super) struct Spawned<'a> {
