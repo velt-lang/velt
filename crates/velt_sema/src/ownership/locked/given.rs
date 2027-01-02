@@ -8,7 +8,7 @@ use velt_common::Span;
 
 use super::facts::Facts;
 use super::gives::Results;
-use super::regions::{reach_by, Key, Regions};
+use super::regions::{reach_by, Key, Regions, GIVEN};
 use super::stores::{std_def, unshared};
 use super::summary::bits_of;
 use crate::ctx::Ctx;
@@ -84,16 +84,20 @@ impl Regions {
         self.read.is_none() && self.own_new.contains(&self.key((d, l)))
     }
 
-    /// Finds the variables of [`Regions::own_new`]: declared with a new array, `Map` or `Set`, or as another name
-    /// of such a one, and never assigned. (Another class's constructor may put the object somewhere.)
+    /// Finds the variables of [`Regions::own_new`]: declared with a new array, `Map` or `Set`, an object literal or a
+    /// `new` that is given nothing counted (a constructor may put the object into what it is given), or as another
+    /// name of such a one, and never assigned.
     pub(super) fn find_own_new(&mut self, cx: &mut Ctx, bodies: &[(DefId, FnDef)]) {
         let mut assigned = FxHashSet::default();
         let mut named = vec![];
         for (d, f) in bodies {
             let mut made = Made::default();
             visit_ref::block(&f.body.block, &mut made);
-            let new = made.new.into_iter().filter(|(_, ty)| container(cx, *ty));
-            self.own_new.extend(new.map(|(l, _)| (*d, l)));
+            for (l, ty, args) in made.new {
+                if container(cx, ty) || args.iter().all(|t| cx.inert(*t)) {
+                    self.own_new.insert((*d, l));
+                }
+            }
             assigned.extend(made.assigned.into_iter().map(|l| self.key((*d, l))));
             let names = made.names.into_iter();
             named.extend(names.map(|(l, of)| ((*d, l), self.key((*d, of)))));
@@ -123,7 +127,35 @@ impl Regions {
         let mut call = |cx: &mut Ctx, f: &Expr, args: &[Expr]| {
             self.call_gives(cx, d, (f, args), depth).map(u64::from)
         };
-        reach_by(cx, &self.sums, e, &local, &captured, &mut call) as u8
+        let b = reach_by(cx, &self.sums, e, &local, &captured, &mut call) as u8;
+        // What a closure makes, puts into the locked value and gives back is of no variable here.
+        if !self.some_given || b & GIVEN != 0 || depth >= MAX_DEPTH || cx.inert(e.ty) {
+            return b;
+        }
+        let mut given = 0;
+        for n in self.closures_in(e) {
+            for x in self.results.get(&n).iter().flat_map(|r| r.iter()) {
+                given |= self.mentions_at(cx, n, x, depth + 1) & GIVEN;
+            }
+        }
+        b | given
+    }
+
+    /// The closures whose results what `e` gives may hold: made in it, given to a call there, or called.
+    pub(super) fn closures_in(&self, e: &Expr) -> Vec<DefId> {
+        let mut out = vec![];
+        visit_ref::exprs_in(e, &mut |x| match &x.kind {
+            E::Closure(n) => out.push(*n),
+            E::Local(..) => out.extend(self.closures.get(&x.span).into_iter().flatten()),
+            E::Call {
+                callee: Callee::Indirect(f),
+                ..
+            } => out.extend(self.closures.get(&f.span).into_iter().flatten()),
+            _ => {}
+        });
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The regions the call `f(args)` of a function value in body `d` may give, by what the functions it may be
@@ -210,11 +242,11 @@ impl Visit for Uses {
     }
 }
 
-/// The variables a body declares with a new object, each with its type; those declared as another's value; and
-/// those it assigns.
+/// The variables a body declares with a new object, each with its type and those of its constructor's arguments;
+/// those declared as another's value; and those it assigns.
 #[derive(Default)]
 struct Made {
-    new: Vec<(LocalId, TyId)>,
+    new: Vec<(LocalId, TyId, Vec<TyId>)>,
     names: Vec<(LocalId, LocalId)>,
     assigned: Vec<LocalId>,
 }
@@ -230,7 +262,11 @@ impl Visit for Made {
         };
         let x = unshared(init);
         match &x.kind {
-            E::New { .. } | E::ArrayLit(_) => self.new.push((*local, x.ty)),
+            E::New { args, .. } => {
+                let args = args.iter().map(|a| a.ty).collect();
+                self.new.push((*local, x.ty, args));
+            }
+            E::ArrayLit(_) | E::AdtLit { .. } => self.new.push((*local, x.ty, vec![])),
             E::Local(l, _) => self.names.push((*local, *l)),
             _ => {}
         }

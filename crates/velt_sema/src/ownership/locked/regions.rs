@@ -15,6 +15,7 @@ use velt_common::Span;
 
 use super::facts::Facts;
 use super::gives::{held, Sums};
+use super::later::Stored;
 use super::links::{Link, Links};
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, PatKind, TyId, TyKind};
@@ -30,8 +31,14 @@ pub(super) const MOVED: u8 = 4;
 /// Went through a container of the callback's own that holds objects of both sides (`super::given`): of a part
 /// of it isn't told which side it is of.
 pub(super) const MIXED: u8 = 8;
+/// Made in the callback, and it, or a part of it, went into the locked value: into the outside state it goes as a
+/// copy, as a part of the value does.
+pub(super) const GIVEN: u8 = 16;
 
 pub(super) type Key = (DefId, LocalId);
+
+/// See [`Regions::both`].
+pub(super) type BothSides = (Span, Option<String>, Span, bool);
 
 /// The regions of the locals of a callback and its closures.
 pub(super) struct Regions {
@@ -40,7 +47,7 @@ pub(super) struct Regions {
     pub(super) alias: FxHashMap<Key, Key>,
     /// The callback's parameter and captures: storing into them is a store across the boundary
     /// (assigning any other local only rebinds it).
-    homes: FxHashSet<Key>,
+    pub(super) homes: FxHashSet<Key>,
     /// Captured variables of each closure (in the creating body).
     captured: FxHashMap<DefId, Vec<LocalId>>,
     /// Parameters of each closure (after its captures).
@@ -85,7 +92,7 @@ pub(super) struct Regions {
     /// `const r = c.rows`) → those roots: what is stored into the first reaches the root too.
     pub(super) roots: FxHashMap<Key, Vec<Key>>,
     /// What the variables may be a part of, or hold (`super::links`).
-    links: Links<Key>,
+    pub(super) links: Links<Key>,
     /// What the program's functions do with their arguments (`super::summary`).
     pub(super) sums: Rc<Sums>,
     /// The sets hold what the variables reach by themselves: stores are followed through
@@ -98,9 +105,14 @@ pub(super) struct Regions {
     pub(super) own_new: FxHashSet<Key>,
     /// The closures that are only called, each call of which is known (`super::given`).
     pub(super) only_called: FxHashSet<DefId>,
+    /// Calls that put one object into the locked value and outside it (`super::both`): where, the function's name, the
+    /// argument outside, and whether that is sure.
+    pub(super) both: Vec<BothSides>,
+    /// Something is [`GIVEN`].
+    pub(super) some_given: bool,
     /// Captured variables stored into what may be of the locked value or a part of what the callback made
-    /// ([`MIXED`]), with where.
-    pub(super) mixed: Vec<(LocalId, Span)>,
+    /// ([`MIXED`]), or through a call that hands them back (`super::handed_back`), with where.
+    pub(super) mixed: Vec<(LocalId, Span, Stored)>,
     /// Stores of a variable of the bodies into the caller's containers (body, variable, where).
     pub(super) outed: Vec<(DefId, LocalId, Span)>,
     /// Stores of what may be the caller's objects into a variable of the bodies (body, variable,
@@ -141,6 +153,8 @@ impl Regions {
             call_locals: FxHashSet::default(),
             own_new: FxHashSet::default(),
             only_called: FxHashSet::default(),
+            both: vec![],
+            some_given: false,
             mixed: vec![],
             outed: vec![],
             inbound: vec![],

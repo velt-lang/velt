@@ -89,6 +89,18 @@ function main(): void {
   });
   ids("merged by a map");
   console.log(fresh[1].kids.length);
+  // An object of the callback's own holds what may be of either side.
+  const mine = new Node(70);
+  m.with((s) => {
+    let v = s.nodes[0];
+    if (k === 0) {
+      v = mine;
+    }
+    const own = { n: new Node(0) };
+    own.n = v;
+    own.n.id += 1;
+  });
+  console.log("own object", mine.id);
 
   const rw = new RwLock<Store>(new Store());
   rw.write((s) => {

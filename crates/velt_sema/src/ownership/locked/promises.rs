@@ -19,7 +19,7 @@ use velt_common::Span;
 
 use super::dispatch::dispatched;
 use super::gives::passed_fns;
-use super::regions::{Regions, IN, MOVED};
+use super::regions::{Regions, IN, MIXED, MOVED};
 use super::stores::wrap;
 use super::summary::outer_mode;
 use super::summary::Summaries;
@@ -109,7 +109,10 @@ impl Promises<'_, '_, '_, '_> {
         }
         if let Callee::Indirect(c) = callee {
             // A function kept in the value: its promise may use what it captured.
-            if self.reaches_value(c) && super::kept::may_promise_captures(self.cx, c.ty) {
+            // (Of what went through a container of both sides it isn't told that it is the value's.)
+            let b = self.r.mentions(self.cx, self.def, c);
+            let of_value = b & (IN | MOVED) != 0 && b & MIXED == 0;
+            if of_value && super::kept::may_promise_captures(self.cx, c.ty) {
                 self.found.push(Made::Kept(e.span));
                 return;
             }

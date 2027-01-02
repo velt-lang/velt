@@ -17,13 +17,16 @@
 //! no function it may be crosses the lock ([`candidates`]). std's own keep identity through stores.
 
 mod asked;
+mod both;
 mod callbacks;
 mod candidates;
 mod dispatch;
 pub(in crate::ownership) use dispatch::never_runs;
 mod facts;
+mod flows;
 mod given;
 mod gives;
+mod handed_back;
 mod handles;
 pub(crate) mod hidden;
 mod kept;
@@ -301,7 +304,9 @@ struct Crossings {
     unfixable: Vec<stores::Unfixable>,
     inward: Vec<(crate::hir::LocalId, Span, bool)>,
     /// Stored into what may be of the locked value (`regions::MIXED`).
-    mixed: Vec<(crate::hir::LocalId, Span)>,
+    mixed: Vec<(crate::hir::LocalId, Span, later::Stored)>,
+    /// Calls that put one object into the value and outside it (`both`).
+    both: Vec<regions::BothSides>,
     stored_fns: Vec<(DefId, Span)>,
     made_stored: Vec<(DefId, crate::hir::LocalId, Span)>,
     kept: wrapped::Kept,
@@ -376,6 +381,7 @@ fn crossings(
         unfixable,
         inward,
         mixed: std::mem::take(&mut r.mixed),
+        both: std::mem::take(&mut r.both),
         stored_fns,
         made_stored: std::mem::take(&mut r.made_stored),
         kept: wrapped::Kept {
@@ -443,6 +449,11 @@ fn check_callback(
         }
         unfixable_error(cx, u);
     }
+    for x in found.both {
+        if reported.insert(x.0) {
+            both_error(cx, x);
+        }
+    }
     // A resource stored as itself is taken along into the lock, or an error (`resources`).
     // So is one at an `RwLock`'s `write`, which takes nothing else along.
     let take = direct && (at_mutex || at_write);
@@ -450,9 +461,12 @@ fn check_callback(
     let inward = (found.inward.into_iter())
         .filter(|(l, ..)| !refused.contains(l))
         .collect();
-    later::later_uses(cx, res, c, (inward, false), reported);
-    let mixed = found.mixed.into_iter().map(|(l, at)| (l, at, false));
-    later::later_uses(cx, res, c, (mixed.collect(), true), reported);
+    later::later_uses(cx, res, c, (inward, later::Stored::Named), reported);
+    for how in [later::Stored::HandedBack, later::Stored::Perhaps] {
+        let of = found.mixed.iter().filter(|m| m.2 == how);
+        let of = of.map(|&(l, at, _)| (l, at, false)).collect();
+        later::later_uses(cx, res, c, (of, how), reported);
+    }
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);
 }
@@ -647,6 +661,29 @@ fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<
         }
     }
     out
+}
+
+/// The last part of the name of function `g`.
+fn short_name(cx: &Ctx, g: DefId) -> Option<String> {
+    let name = cx.try_fn(g)?.name.rsplit(['.', ':']).next()?.to_string();
+    (!name.starts_with(['#', '<'])).then_some(name)
+}
+
+/// A call that puts one object into the locked value and outside it (`both`).
+fn both_error(cx: &mut Ctx, (at, name, outside, sure): regions::BothSides) {
+    let name = name.map_or_else(|| "this call".to_string(), |n| format!("`{n}`"));
+    let does = match sure {
+        true => "puts",
+        false => "may put",
+    };
+    let msg = format!("{name} {does} one object into the locked value and into what is outside it, where it is used without the lock");
+    let d = match sure {
+        true => Diagnostic::error(msg, at),
+        false => Diagnostic::warning(msg, at),
+    };
+    cx.error(d.with_label(outside, "this is outside the lock").with_note(
+        "let the function return the object, and store that here (`out.push(v.add(1))`): what goes out is a copy then; or give out a copy in the function (`x.clone()`)",
+    ));
 }
 
 fn promise_error(cx: &mut Ctx, m: promises::Made) {

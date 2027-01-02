@@ -3,8 +3,9 @@
 
 use velt_common::Span;
 
+use super::super::facts::Facts;
 use super::super::links::{link_of, sources, Link};
-use super::super::regions::{pat_locals, Regions};
+use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, MIXED, MOVED, OUT};
 use super::super::summary::Summaries;
 use super::{unshared, Stores};
 use crate::body::places::{is_place, place_root};
@@ -34,6 +35,141 @@ pub(in super::super) fn grow(
 }
 
 impl Stores<'_, '_, '_, '_> {
+    /// Is `place`, which a store goes into and whose root reaches one of `side`, of that side: not only an object
+    /// of the callback's own that holds something of it? `itself`: into the object at `place`, not a part of it.
+    fn is_of(&self, place: &Expr, itself: bool, side: u8) -> bool {
+        let object = match &unshared(place).kind {
+            E::Local(l, _) => Some(*l),
+            E::Field { base, .. } | E::Index { base, .. } => match unshared(base).kind {
+                E::Local(l, _) => Some(l),
+                _ => None,
+            },
+            _ => None,
+        };
+        // (A new object holds what it is made of, and is of neither side.)
+        let new = matches!(
+            unshared(place).kind,
+            E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_)
+        );
+        let Some(l) = object.filter(|_| itself) else {
+            return !(itself && new);
+        };
+        let home = |k: Key| self.r.homes.contains(&k) && self.r.get(k.0, k.1) & side != 0;
+        self.r.links.part_of(self.r.key((self.def, l)), home)
+    }
+
+    /// Does a store into `place`, which reaches `dest`, put something that is in the locked value too into the
+    /// outside state ([`GIVEN`])?
+    pub(super) fn given_goes_out(&self, place: &Expr, itself: bool, (dest, b): (u8, u8)) -> bool {
+        let both = b & GIVEN != 0 && dest & OUT != 0 && self.r.read.is_none();
+        both && self.is_of(place, itself, OUT)
+    }
+
+    /// Does the call at `span` put one object into the locked value and outside it: into which argument outside, and
+    /// whether that is sure? It gets the arguments as they are, so no copy of one helps.
+    pub(super) fn puts_on_both(
+        &self,
+        callee: &Callee,
+        span: Span,
+        args: &[Expr],
+        bits: &[u8],
+    ) -> Option<(usize, bool)> {
+        // (A `read` callback puts nothing into the value.)
+        if self.r.read.is_some() {
+            return None;
+        }
+        let inside = IN | MOVED;
+        let of = |i: usize, side: u8, others: u8| {
+            let b = bits.get(i).copied().unwrap_or(0);
+            let is = b & side != 0 && args.get(i).is_some_and(|a| self.is_of(a, true, side));
+            is.then_some(b & (others | MIXED) == 0)
+        };
+        let mut found = None;
+        for (_, i, j, sure) in self.s.both(callee, span) {
+            for (i, j) in [(i, j), (j, i)] {
+                let (Some(a), Some(b)) = (of(i, inside, OUT), of(j, OUT, inside)) else {
+                    continue;
+                };
+                if sure && a && b {
+                    return Some((j, true));
+                }
+                found = Some((j, false));
+            }
+        }
+        found
+    }
+
+    /// The call at `span` puts one object into the locked value and into something of the callback's own: what that
+    /// holds is of the value too ([`GIVEN`]).
+    pub(super) fn given_beside(&mut self, callee: &Callee, span: Span, args: &[Expr], bits: &[u8]) {
+        let inside = IN | MOVED;
+        for (_, i, j, _) in self.s.both(callee, span) {
+            for (i, j) in [(i, j), (j, i)] {
+                let (Some(a), Some(b)) = (args.get(i), args.get(j)) else {
+                    continue;
+                };
+                if bits[i] & inside == 0 || !self.is_of(a, true, inside) {
+                    continue;
+                }
+                for l in self.sources(b) {
+                    if !self.r.is_home(self.def, l) {
+                        self.r.some_given = true;
+                        self.r.add(self.def, l, GIVEN);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `value` is stored into `place`, which reaches `dest`: where that is of the locked value, all that is
+    /// reached from it is so now ([`GIVEN`]).
+    pub(super) fn goes_in(&mut self, place: &Expr, itself: bool, value: &Expr, dest: u8) {
+        let inside = IN | MOVED;
+        if self.rewrite || dest & inside == 0 || self.r.read.is_some() {
+            return;
+        }
+        if self.cx.inert(value.ty) || !self.is_of(place, itself, inside) {
+            return;
+        }
+        let mut given = vec![];
+        self.held_by(self.def, value, &mut vec![], &mut given);
+        for k in given {
+            for k in self.r.links.reached(k) {
+                if !self.r.homes.contains(&k) {
+                    self.r.some_given = true;
+                    self.r.add(k.0, k.1, GIVEN);
+                }
+            }
+        }
+    }
+
+    /// The variables that `e`, in body `d`, may be, be a part of or hold: those of a closure that gives it too.
+    /// `seen`: the closures looked at.
+    fn held_by(&mut self, d: DefId, e: &Expr, seen: &mut Vec<DefId>, out: &mut Vec<Key>) {
+        let mut of = vec![];
+        {
+            let r = &*self.r;
+            sources(self.cx, &r.sums, e, &|n| r.captures(n), &mut of);
+        }
+        out.extend(of.into_iter().map(|l| self.r.key((d, l))));
+        for n in self.r.closures_in(e) {
+            if seen.contains(&n) {
+                continue;
+            }
+            seen.push(n);
+            for x in self
+                .r
+                .results
+                .get(&n)
+                .cloned()
+                .iter()
+                .flat_map(|r| r.iter())
+            {
+                self.held_by(n, x, seen, out);
+            }
+        }
+    }
+
     /// The closures that are called at `at` get `args`, which reach `bits`, where that is all their
     /// parameters get ([`Regions::only_called`]).
     pub(super) fn given_to(&mut self, at: Span, args: &[Expr], bits: &[u8]) {
@@ -50,6 +186,7 @@ impl Stores<'_, '_, '_, '_> {
                 }
                 let to = self.sources(x);
                 self.r.relate(n, p, link_of(x), self.def, &to);
+                self.relate_made((n, p), Link::Part, x);
             }
         }
     }
@@ -62,6 +199,21 @@ impl Stores<'_, '_, '_, '_> {
         for l in ls {
             self.r.add(self.def, l, b);
             self.r.relate(self.def, l, Link::Part, self.def, &to);
+            self.relate_made((self.def, l), Link::Part, of);
+        }
+    }
+
+    /// Variable `k` is `link` of what the closures that `e` calls, or gives to a call, made and gave back.
+    pub(super) fn relate_made(&mut self, k: Key, link: Link, e: &Expr) {
+        if self.r.closures_in(e).is_empty() {
+            return;
+        }
+        let mut made = vec![];
+        self.held_by(self.def, e, &mut vec![], &mut made);
+        for (d, l) in made {
+            if d != self.def {
+                self.r.relate(k.0, k.1, link, d, &[l]);
+            }
         }
     }
 
@@ -86,6 +238,7 @@ impl Stores<'_, '_, '_, '_> {
             self.r.stored(self.def, l, b, part);
             if !self.r.is_home(self.def, l) {
                 self.r.relate(self.def, l, Link::Holds, self.def, &held);
+                self.relate_made((self.def, l), Link::Holds, value);
             }
         }
     }

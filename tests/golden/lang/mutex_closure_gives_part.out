@@ -4,5 +4,6 @@ find 31,22
 by a function that stores it 41,32
 merged by a map 100,32
 1
+own object 71
 write 9
 read true

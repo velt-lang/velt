@@ -12,12 +12,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
+use super::flows::call_flows;
 use super::handles::is_handle;
+use super::later::Stored;
 use super::links::{link_of, Link};
 use super::read_parts::read_part;
 use super::regions::{crosses, holds_shared, Regions, IN, MIXED, OUT};
 use super::stored_parts::stored_parts;
-use super::summary::{call_flows, outer_mode, Summaries};
+use super::summary::{outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_value;
@@ -149,7 +151,11 @@ impl Stores<'_, '_, '_, '_> {
             self.note_made(value, dest, false);
             self.note_order(root, value, (dest, b), true);
         }
-        if rebind || own || dest == 0 || !crosses(dest, b) {
+        let goes_out = !rebind && self.given_goes_out(place, true, (dest, b));
+        if !goes_out && (rebind || own || dest == 0 || !crosses(dest, b)) {
+            if !rebind {
+                self.goes_in(place, true, value, dest);
+            }
             if let (false, Some(root)) = (self.rewrite, root) {
                 let mixed = match own && crosses(dest, b) {
                     true => MIXED,
@@ -162,6 +168,7 @@ impl Stores<'_, '_, '_, '_> {
                     (E::Local(l, _), true) => {
                         let to = self.sources(value);
                         self.r.relate(self.def, *l, link_of(value), self.def, &to);
+                        self.relate_made((self.def, *l), Link::Part, value);
                     }
                     // Into the object the place is a field or an element of.
                     (E::Field { base, .. } | E::Index { base, .. }, _) => {
@@ -197,6 +204,7 @@ impl Stores<'_, '_, '_, '_> {
             if let Callee::Indirect(f) = callee {
                 self.given_to(f.span, args, &bits);
             }
+            self.given_beside(callee, span, args, &bits);
             // A closure passed to a call is given what the other arguments reach.
             for (i, a) in args.iter().enumerate() {
                 if let E::Closure(n) = a.kind {
@@ -215,6 +223,16 @@ impl Stores<'_, '_, '_, '_> {
                     }
                 }
             }
+        }
+        if let Some((n, sure)) = (self.rewrite)
+            .then(|| self.puts_on_both(callee, span, args, &bits))
+            .flatten()
+        {
+            let name = match callee {
+                Callee::Def(g, _) => crate::ownership::locked::short_name(self.cx, *g),
+                _ => None,
+            };
+            self.r.both.push((span, name, args[n].span, sure));
         }
         let mut done = FxHashSet::default();
         let flows = match callee {
@@ -284,7 +302,12 @@ impl Stores<'_, '_, '_, '_> {
                 _ => false,
             };
             let own_new = own && b.is_some_and(|b| self.r.is_own_new(self.def, &args[b]));
-            let cross = !own_new && crosses(dest, bits[a]);
+            let goes_out = b.is_some_and(|b| self.given_goes_out(&args[b], own, (dest, bits[a])));
+            let cross = goes_out || !own_new && crosses(dest, bits[a]);
+            if let (false, Some(b)) = (cross, b) {
+                let (place, value) = (args[b].clone(), args[a].clone());
+                self.goes_in(&place, own, &value, dest);
+            }
             if let (false, Some(b), false) = (self.rewrite, b, cross) {
                 let (place, value) = (args[b].clone(), args[a].clone());
                 self.stored(&place, own, &value, bits[a]);
@@ -434,9 +457,17 @@ impl Stores<'_, '_, '_, '_> {
         let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
         if let (Some(outer), true) = (outer, identity) {
             match dest & MIXED != 0 && !itself {
-                true => self.r.mixed.push((outer, e.span)),
+                true => self.r.mixed.push((outer, e.span, Stored::Perhaps)),
                 false => self.inward.push((outer, e.span, itself)),
             }
+        } else if let (false, true, true) = (itself, identity, !matches!(x.kind, E::Local(..))) {
+            let (vars, how) = self.r.handed_back(self.cx, self.def, x);
+            let how = match dest & MIXED != 0 {
+                true => Stored::Perhaps,
+                false => how,
+            };
+            let vars = vars.into_iter().map(|l| (l, e.span, how));
+            self.r.mixed.extend(vars);
         }
     }
 
@@ -645,6 +676,7 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                 };
                 let to = self.sources(x);
                 self.r.relate(self.def, *local, link, self.def, &to);
+                self.relate_made((self.def, *local), Link::Part, x);
                 let b = self.mentions(init);
                 self.r.add(self.def, *local, b);
             }

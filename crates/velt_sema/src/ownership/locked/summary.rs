@@ -20,13 +20,15 @@ use std::rc::Rc;
 
 use velt_common::Span;
 
+use super::both::{of_puts, stored, Both, Put, Ways};
 use super::dispatch::{dispatched, Dispatch};
 use super::facts::{Facts, Remembered, TypeFacts};
+use super::flows::call_flows;
 use super::gives::{passed_fns, thrown, Sums};
-use super::links::{given, link_of, sources, Link, Links};
+use super::links::{link_of, sources, Link, Links};
 use super::of_unit::Holding;
 use super::regions::{pat_locals, reach};
-use crate::body::places::{is_place, place_root};
+use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
 use crate::hir::{
@@ -42,8 +44,11 @@ pub(crate) struct Summary {
     pub(super) flows: BTreeSet<(usize, usize)>,
     /// Arguments a promise the call makes (and may leave running) may use.
     pub(super) promises: u64,
-    /// Arguments the result may hold a part of, as the body returns it ([`Summary::returned`]).
+    /// Arguments the result may hold a part of, as the body returns it ([`Summary::returned`]): also those a
+    /// part of the result was stored into (`this.last = o; return o;`).
     returns: u64,
+    /// The pairs of arguments that one object goes into (`super::both`).
+    pub(super) both: BTreeSet<Both>,
 }
 
 impl Summary {
@@ -194,7 +199,12 @@ impl Summaries {
                         new.flows.extend(old.flows.iter().copied());
                         new.promises |= old.promises;
                         new.returns |= old.returns;
+                        new.both.extend(old.both.iter().copied());
                     }
+                }
+                // (The library's own functions don't.)
+                if cx.try_fn(d).is_some_and(|f| cx.scopes[f.module].is_std) {
+                    new.both.clear();
                 }
                 if s.sums.get(&d) != Some(&new) {
                     *n += 1;
@@ -300,6 +310,11 @@ fn summarize<F: Facts + ?Sized>(
         bits: FxHashMap::default(),
         alias: FxHashMap::default(),
         links: Links::default(),
+        given: FxHashMap::default(),
+        params: f.params.iter().map(|p| p.local).collect(),
+        puts: vec![],
+        both: BTreeSet::new(),
+        at: Span::DUMMY,
         names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
         changed: false,
@@ -312,6 +327,7 @@ fn summarize<F: Facts + ?Sized>(
     }
     loop {
         w.changed = false;
+        w.puts.clear();
         visit::block(&f.body.block, &mut w);
         if let Some(v) = &f.body.block.value {
             w.returned(v);
@@ -321,26 +337,39 @@ fn summarize<F: Facts + ?Sized>(
             w.out.returns = u64::MAX;
         }
         if !w.changed {
+            if w.puts.len() > 1 {
+                let more = of_puts(&w.puts, &Ways::of(&f.body.block), |l| w.param(l));
+                w.both.extend(more);
+            }
+            w.out.both = std::mem::take(&mut w.both);
             return (w.out, w.callees);
         }
     }
 }
 
-struct Walk<'a, 's, F: Facts + ?Sized> {
-    facts: &'a mut F,
-    s: &'s Summaries,
+pub(super) struct Walk<'a, 's, F: Facts + ?Sized> {
+    pub(super) facts: &'a mut F,
+    pub(super) s: &'s Summaries,
     /// The parameters each local may reach.
-    bits: FxHashMap<LocalId, u64>,
+    pub(super) bits: FxHashMap<LocalId, u64>,
     /// The parameters each local may be a part of (bound or assigned to one), a subset of
     /// `bits`: a local also reaches what is stored into it (`const out = []; out.push(this.x)`),
     /// which a store into the local itself does not change (`out.push(other)`).
-    alias: FxHashMap<LocalId, u64>,
+    pub(super) alias: FxHashMap<LocalId, u64>,
     /// What the locals may be a part of, or hold (`super::links`).
-    links: Links<LocalId>,
+    pub(super) links: Links<LocalId>,
+    /// The parameters that what each local is or holds was stored into.
+    pub(super) given: FxHashMap<LocalId, u64>,
+    pub(super) params: Vec<LocalId>,
+    /// The stores into what parameters reach, and the calls that put one object into two (`super::both`).
+    pub(super) puts: Vec<Put>,
+    pub(super) both: BTreeSet<Both>,
+    /// The store the walk is at.
+    pub(super) at: Span,
     /// May the body name a function as a value ([`passed_fns`])?
     names_fns: bool,
     out: Summary,
-    changed: bool,
+    pub(super) changed: bool,
     /// Spans of the calls `spawn` takes.
     spawned: FxHashSet<Span>,
     /// The functions called by name, whose summaries this one depends on.
@@ -373,7 +402,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
-    fn sources(&mut self, e: &Expr) -> Vec<LocalId> {
+    pub(super) fn sources(&mut self, e: &Expr) -> Vec<LocalId> {
         let s = self.s;
         let mut out = vec![];
         sources(self.facts, &s.sums, e, &|n| s.captured(n), &mut out);
@@ -401,9 +430,6 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         };
         let held = self.sources(value);
         self.follow(&into, !itself, &held, b);
-        if b == 0 {
-            return;
-        }
         let dest = match place_root(place) {
             // Into the local's own object: what the local is a part of.
             Some(l) if matches!(place.kind, E::Local(..)) => {
@@ -414,6 +440,8 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             None => self.mentions(place),
         };
         self.flow(b, dest);
+        let itself = matches!(stored(value).kind, E::Local(..));
+        self.give(&held, dest, itself);
     }
 
     /// What reaches `b` goes into what reaches `dest`.
@@ -473,7 +501,12 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
 
     /// `e` is the result, or one of them.
     fn returned(&mut self, e: &Expr) {
-        let b = self.out.returns | self.mentions(e);
+        let mut b = self.out.returns | self.mentions(e);
+        for of in self.sources(e) {
+            for l in self.links.reached(of) {
+                b |= self.given.get(&l).copied().unwrap_or(0);
+            }
+        }
         self.changed |= b != self.out.returns;
         self.out.returns = b;
     }
@@ -542,6 +575,8 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             let all = bits.iter().fold(fn_bits, |b, x| b | x);
             self.promise(all);
         }
+        self.puts_both((callee, span), args, &bits);
+        self.at = span;
         for (a, b) in call_flows(self.s, callee, span, args) {
             match b {
                 // A call changes what is inside an argument; one whose type holds no shared
@@ -591,119 +626,6 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             }
         }
     }
-}
-
-/// The flows of the call at `span`: `(argument, destination)` pairs, the destination an argument
-/// index or `None` for the function value called. A known callee follows its summary; any other
-/// may store any argument into any argument it modifies, or keep it in the function value; a
-/// dispatched call also does what the methods it may run do (`dispatched_flows`).
-pub(super) fn call_flows<A: Borrow<Expr>>(
-    s: &Summaries,
-    callee: &Callee,
-    span: Span,
-    args: &[A],
-) -> Vec<(usize, Option<usize>)> {
-    if let Callee::Def(g, _) = callee {
-        if let Some(sum) = s.get(*g) {
-            // A constructor `new` runs (`Dispatch::as_ctor_call`): its `this` is the object the
-            // `new` makes, holding the arguments stored into it (no flow into it adds to that),
-            // so a store of `this` is a store of each of those.
-            if let Some((_, this)) = s.dispatch.ctor(span).filter(|c| c.0 == *g) {
-                let held = s.held(span, args.len().saturating_sub(this));
-                let mut out = vec![];
-                for &(a, b) in sum.flows.iter().filter(|f| f.1 >= this && f.1 < args.len()) {
-                    if a >= this {
-                        out.extend((a < args.len()).then_some((a, Some(b))));
-                    } else {
-                        out.extend(
-                            held.iter()
-                                .map(|h| h + this)
-                                .filter(|&h| h != b)
-                                .map(|h| (h, Some(b))),
-                        );
-                    }
-                }
-                return out;
-            }
-            return sum
-                .flows
-                .iter()
-                .filter(|(a, b)| *a < args.len() && *b < args.len())
-                .map(|&(a, b)| (a, Some(b)))
-                .collect();
-        }
-    }
-    dispatched_flows(s, callee, span, args).unwrap_or_else(|| unknown_flows(callee, args))
-}
-
-/// The flows of a call whose callee is not known: any argument into any argument it may modify,
-/// and into a function value it calls.
-fn unknown_flows<A: Borrow<Expr>>(callee: &Callee, args: &[A]) -> Vec<(usize, Option<usize>)> {
-    if let Callee::Intrinsic(i) = callee {
-        if let Some(kept) = any_keeps(*i, args.len()) {
-            let kept = kept.map(|a| (a, Some(0)));
-            // `apply` with an object: the function may store into that as well.
-            let with = (2..args.len()).filter(|_| *i == Intrinsic::AnyApplyThis);
-            return kept.chain(with.map(|a| (a, Some(1)))).collect();
-        }
-    }
-    let mut out = vec![];
-    for (b, d) in args.iter().map(A::borrow).enumerate() {
-        // What another call gave (`b.errors.push(x)`) has no mode: of the builtins `push` changes
-        // it, and a callee that isn't known may.
-        let taken = match callee {
-            Callee::Intrinsic(i) => b == 0 && *i == Intrinsic::ArrayPush,
-            _ => true,
-        };
-        if is_place(d) && outer_mode(d) == Some(UseMode::BorrowMut) || taken && given(d) {
-            out.extend((0..args.len()).filter(|a| *a != b).map(|a| (a, Some(b))));
-        }
-    }
-    if matches!(callee, Callee::Indirect(_)) {
-        out.extend((0..args.len()).map(|a| (a, None)));
-    }
-    out
-}
-
-/// Which of the `n` arguments of a builtin on an `any`, its first argument, that value may keep:
-/// what is written into a member of it (`e.part = v`, `e[k] = v`), and what a function it is, or
-/// a method it has, is called with, whose body is not known (#6833).
-fn any_keeps(i: Intrinsic, n: usize) -> Option<std::ops::Range<usize>> {
-    match i {
-        Intrinsic::AnySet | Intrinsic::AnySetIndex => Some(2..n),
-        Intrinsic::AnyCall | Intrinsic::AnyApply | Intrinsic::AnyApplyThis => Some(1..n),
-        _ => None,
-    }
-}
-
-/// The flows of a dispatched call whose targets are summarized: what the methods it may run
-/// store (an argument into another, as `b.item = o`), and for targets found by name, what an
-/// unknown callee may do. `None` for a call with no targets, or one not summarized.
-fn dispatched_flows<A: Borrow<Expr>>(
-    s: &Summaries,
-    callee: &Callee,
-    span: Span,
-    args: &[A],
-) -> Option<Vec<(usize, Option<usize>)>> {
-    let targets = s.dispatch.targets(span);
-    if !dispatched(callee) || targets.is_empty() {
-        return None;
-    }
-    let mut out = vec![];
-    for &t in targets {
-        for &(a, b) in &s.get(t.0)?.flows {
-            let arg = |p| s.dispatch.arg_of(t, p).filter(|&x| x < args.len());
-            if let (Some(a), Some(b)) = (arg(a), arg(b)) {
-                out.push((a, Some(b)));
-            }
-        }
-    }
-    // Targets found by name may not be all the call runs: it may do what any callee may as well.
-    // Known targets do only what their summaries say, as a call by name does.
-    if s.dispatch.by_name(span) {
-        out.extend(unknown_flows(callee, args));
-    }
-    Some(out)
 }
 
 /// The use mode of a place's outermost node.
@@ -762,7 +684,10 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                         self.add_alias(l, b);
                         self.relate(l, link_of(value), value);
                     }
-                    _ => self.store(place, value, b, (true, false)),
+                    _ => {
+                        self.at = e.span;
+                        self.store(place, value, b, (true, false));
+                    }
                 }
             }
             E::Call { callee, args } => self.call(e.ty, e.span, callee, args),
@@ -789,5 +714,5 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
 }
 
 crate::units::codec::structs! {
-    Summary { flows, promises, returns }
+    Summary { flows, promises, returns, both }
 }

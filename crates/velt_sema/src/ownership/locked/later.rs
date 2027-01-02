@@ -11,14 +11,24 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S, TyId};
 use crate::visit::{self, VisitMut};
 
+/// How sure it is that a variable went into the locked value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stored {
+    /// By its name.
+    Named,
+    /// A call handed it back (`super::handed_back`): a warning.
+    HandedBack,
+    /// A call may have, or it may have gone into what isn't of the value: a warning.
+    Perhaps,
+}
+
 /// Report a variable used after the callback `c` stored it into the value as a copy, or as
-/// itself (a resource without `clone()`, `later`). `may`: a warning, as it may have gone into what isn't of the
-/// value.
+/// itself (a resource without `clone()`, `later`).
 pub(super) fn later_uses(
     cx: &mut Ctx,
     res: &mut values::Resolver,
     c: DefId,
-    (inward, may): (Vec<(LocalId, Span, bool)>, bool),
+    (inward, how): (Vec<(LocalId, Span, bool)>, Stored),
     reported: &mut FxHashSet<Span>,
 ) {
     let Some(f) = res.parent(cx, c) else { return };
@@ -45,13 +55,13 @@ pub(super) fn later_uses(
             resource_used_later(cx, &name, ty, use_at, stored);
             continue;
         }
-        let msg = match may {
-            true => format!("`{name}` is still used after `with` may have stored it in the locked value, which got a copy"),
-            false => format!("`{name}` is still used after `with` stored it in the locked value, which got a copy"),
+        let msg = match how {
+            Stored::Perhaps => format!("`{name}` is still used after `with` may have stored it in the locked value, which got a copy"),
+            Stored::Named | Stored::HandedBack => format!("`{name}` is still used after `with` stored it in the locked value, which got a copy"),
         };
-        let d = match may {
-            true => Diagnostic::warning(msg, use_at),
-            false => Diagnostic::error(msg, use_at),
+        let d = match how {
+            Stored::Named => Diagnostic::error(msg, use_at),
+            Stored::HandedBack | Stored::Perhaps => Diagnostic::warning(msg, use_at),
         };
         cx.error(
             d
