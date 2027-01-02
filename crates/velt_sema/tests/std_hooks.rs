@@ -595,6 +595,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // A write of a frozen array through `any`.
             "frozen_array_refusal",
             "mutex_lock_checked",
+            "mutex_lock_held",
+            "mutex_unlock_held",
             "rw_read",
             "rw_read_unlock",
             "rw_write",

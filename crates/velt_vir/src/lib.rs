@@ -312,6 +312,9 @@ pub struct LowerOptions<'a> {
     /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops
     /// the program when two tasks use one cell (#916). Off, the generated code is unchanged.
     pub cell_checks: bool,
+    /// Debug builds: a `with` inside a `with` of the same `Mutex` stops the program with a message, where a
+    /// release build's waits for itself (std/lang/hooks/mutex_slow.velt `mutexLockHeld`).
+    pub lock_checks: bool,
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
     pub debug_info: bool,
