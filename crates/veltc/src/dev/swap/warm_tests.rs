@@ -21,6 +21,7 @@ mod comments;
 mod components;
 mod constant_circles;
 mod copied_constants;
+mod counted_names;
 mod differential;
 mod errors_asked;
 mod few;

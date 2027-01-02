@@ -394,7 +394,7 @@ pub(in crate::lower) fn without_seed<'a>(
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
     pub(in crate::lower) fn seed(&mut self, b: &Boxing) -> CountedSeed {
-        let mut seed = self.names_in(b, &Names::default());
+        let mut seed = self.names_in(b, &Names::default(), true);
         let all = &mut *seed;
         all.keeping = self.keeping_types();
         all.known = self.known_names();
@@ -408,13 +408,13 @@ impl Cx<'_> {
     /// what only tells two versions apart.
     pub(in crate::lower) fn start(&mut self, b: &Boxing) -> CountedSeed {
         let names = self.numbered_names().clone();
-        let mut seed = self.names_in(b, &names);
+        let mut seed = self.names_in(b, &names, false);
         seed.modules = modules_of(self.hir.all_defs(record::between()));
         seed
     }
 
-    /// The names of what `b` holds.
-    fn names_in(&mut self, b: &Boxing, names: &Names) -> CountedSeed {
+    /// The names of what `b` holds. `of_version`: for the next version of a running program.
+    fn names_in(&mut self, b: &Boxing, names: &Names, of_version: bool) -> CountedSeed {
         let tables = b.iface_traced.whole(record::between());
         let iface_tables = self.tables_named(tables, names);
         // Every field, so that a new one cannot be forgotten here.
@@ -530,7 +530,7 @@ impl Cx<'_> {
         let made = held.chain(proxy_traced.all(o)).chain(traced).copied();
         let made = made.chain(traced::env_types(env_traced.whole(o)));
         let made = made.chain(self.list_types());
-        let made = self.made_types(made, names);
+        let made = self.made_types(made, names, of_version);
         let looks = weak_graph.get() || !env_traced.whole(o).is_empty();
         CountedSeed(Arc::new(Counted {
             made,
