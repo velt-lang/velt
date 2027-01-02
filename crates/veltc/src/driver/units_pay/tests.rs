@@ -147,8 +147,9 @@ fn a_note_reads_back_and_a_damaged_one_is_none() {
     }
 }
 
-/// A large program goes by the unit only once a whole check without errors took few rounds, which a
-/// check by the unit doesn't take away; one of another std knows of none.
+/// What is known of a large program's whole checks: the last one's rounds, if it had no errors, which a
+/// check by the unit doesn't take away; before any, the single round one by the unit took. One of another
+/// std knows of none.
 #[test]
 fn a_large_program_asks_what_its_last_whole_check_took() {
     let after = |by_unit, last: Option<usize>, rounds, ended| {
@@ -170,6 +171,10 @@ fn a_large_program_asks_what_its_last_whole_check_took() {
     assert!(!goes(None) && !goes(Some(MOST_ROUNDS + 1)) && goes(Some(MOST_ROUNDS)));
     assert_eq!(after(false, None, 2, true), Some(2));
     assert_eq!(after(true, Some(2), 9, true), Some(2));
+    // One by the unit tells of a whole one only that it takes no fewer.
+    assert_eq!(after(true, None, 1, true), Some(1));
+    assert_eq!(after(true, None, 2, true), None);
+    assert_eq!(after(true, None, 1, false), None);
     // Its errors may have ended it before its rounds.
     assert_eq!(after(false, None, 1, false), None);
     assert_eq!(after(false, Some(2), 7, false), Some(7));
@@ -187,7 +192,8 @@ fn large_builds(rounds: impl IntoIterator<Item = (usize, usize)>) -> Vec<usize> 
     let mut note = Note::default();
     let mut by_unit = vec![];
     for (k, (whole, unit)) in rounds.into_iter().enumerate() {
-        let goes = note.many_rounds(false).is_none() && note.not_for_large().is_none();
+        let goes =
+            note.many_rounds(false).is_none() && (note.untried() || note.not_for_large().is_none());
         by_unit.extend(goes.then_some(k));
         let took = if goes { unit } else { whole };
         let count = counted(goes, note.clone());
@@ -205,20 +211,25 @@ fn large_builds(rounds: impl IntoIterator<Item = (usize, usize)>) -> Vec<usize> 
 #[test]
 fn a_large_program_goes_by_the_unit_while_that_takes_no_more_rounds() {
     let same = |rounds| large_builds([rounds; 250]);
-    // The first is whole. One of as many rounds goes by the unit from then on.
-    for few in [(1, 1), (2, 1), (2, 2), (3, 3)] {
-        assert_eq!(same(few), (1..250).collect::<Vec<_>>(), "{few:?}");
+    // The first is by the unit, and so are all of one that takes a single round so.
+    for few in [(1, 1), (2, 1)] {
+        assert_eq!(same(few), (0..250).collect::<Vec<_>>(), "{few:?}");
     }
-    // One of more is tried once.
+    // After more the next one is whole, and tells. One of as many rounds goes by the unit from then on.
+    for few in [(2, 2), (3, 3)] {
+        let but_the_second = (0..250).filter(|&k| k != 1);
+        assert_eq!(same(few), but_the_second.collect::<Vec<_>>(), "{few:?}");
+    }
+    // One of more was tried once.
     for more in [(1, 2), (1, 3), (2, 3), (1, 9)] {
-        assert_eq!(same(more), [1], "{more:?}");
+        assert_eq!(same(more), [0], "{more:?}");
     }
     // An edit that takes a round away from a whole check brings another program.
     let edits = (0..8).map(|k| if k < 4 { (2, 3) } else { (1, 1) });
-    assert_eq!(large_builds(edits), [1, 5, 6, 7]);
+    assert_eq!(large_builds(edits), [0, 5, 6, 7]);
     // One that gives a whole check as many as the unit took leaves nothing to lose.
     let edits = (0..8).map(|k| if k < 4 { (1, 2) } else { (2, 2) });
-    assert_eq!(large_builds(edits), [1, 5, 6, 7]);
+    assert_eq!(large_builds(edits), [0, 5, 6, 7]);
 }
 
 /// Another compiler may take fewer rounds, and what an older velt left without its name is another's: a large

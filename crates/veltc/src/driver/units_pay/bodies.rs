@@ -197,12 +197,16 @@ fn uses_of<'m>(modules: impl Iterator<Item = &'m ast::Module>) -> OwnUses {
                 // What the parser makes of `/ab+c/` too.
                 ast::ExprKind::New { class, .. } => {
                     if let ast::TypeExprKind::Named { path, .. } = &class.kind {
-                        self.0.regex |= matches!(path.as_slice(), [id] if id.name == "RegExp");
+                        let is = |name| matches!(path.as_slice(), [id] if id.name == name);
+                        self.0.regex |= is("RegExp");
+                        self.0.reflects |= is("Proxy");
                     }
                 }
                 ast::ExprKind::Member { object, prop, .. } => {
-                    self.0.json |= matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == "JSON")
-                        && matches!(&*prop.name, "parse" | "stringify");
+                    let of =
+                        |name| matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == name);
+                    self.0.json |= of("JSON") && matches!(&*prop.name, "parse" | "stringify");
+                    self.0.reflects |= of("Reflect") || of("Proxy");
                 }
                 _ => {}
             }
