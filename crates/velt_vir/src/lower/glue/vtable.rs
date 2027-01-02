@@ -228,7 +228,9 @@ impl Cx<'_> {
                 (entries, id)
             }
             VtableKey::Closure(index, targs) => {
-                let ty = self.hir.imp(index).ty;
+                let imp = self.hir.imp(index);
+                let (iface, ty) = (imp.iface, imp.ty);
+                self.note_iface_impl(iface, index, ty);
                 (self.closure_entries(index, ty, targs), 0)
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
@@ -609,6 +611,12 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// The address of the `any` table of `ty` as a `Ptr` operand, for code that only compares a value's
+    /// descriptor with it ([`Cx::table_mark`]).
+    pub(in crate::lower) fn table_mark_addr(&mut self, ty: TyId) -> Operand {
+        Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr)
+    }
+
     /// Address of a vtable as a `Ptr` operand.
     pub(in crate::lower) fn vtable_addr(&mut self, key: VtableKey) -> Operand {
         Operand::Const(Const::Static(self.cx.vtable(key)), Ty::Ptr)

@@ -1007,6 +1007,17 @@ version, a worker's isolate, and a variable the program assigns. In a program th
 such a function has no environment either: its code, which makes one function only, is its identity, as
 a declared function's is ("Function properties" below).
 
+A module constant whose function has captures (`const Page = component(setup)`) keeps its environment in
+its slot. Once an initializer has filled the slot, and `schedModuleLasting()` says so (not with the leak
+counters on), the function is made to *last*: the three header words of its environment go to null and its
+count to `RC_IMMORTAL`, so a share, a drop and a transfer leave it alone, as they do any environment without
+these entries, and tasks use it at the same time. An environment lasts if all it captured does: values
+without a count or with an atomic one, and functions whose environments last. The environment's drop entry
+is asked, called with the count `1 << 42`: it answers with the count `RC_IMMORTAL`, or, as every entry that
+doesn't know the question, with another one, and the count is put back (velt_vir `module_state/lasting.rs`).
+A read calls `schedModuleFixed` and looks at the function's first header word: not null, it calls
+`schedModuleState`, so a function whose captures change, or that captured an object, takes the lock.
+
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
 which are module state: every callback sema does not list in `Program::lock_free_callbacks`
@@ -1278,6 +1289,10 @@ program that may give functions properties calls `schedModuleWith` before each `
 on an identity keeps its entries. The table keeps identities to the end; with the leak counters
 on (`VELT_RC_STATS=1`), `velt_main` calls `fnPropsExit` at a normal end, after module state
 went, which frees them with their properties.
+
+An environment that lasts (a module constant's function, "Module state" above) keeps its null entries when
+it gets a property, as an identity keeps its own; one that has properties when it is asked to last is asked
+with its original entries back in place, and keeps them null.
 
 The first `fnPropSet` on an environment replaces its drop entry (its first word) and its transfer
 entry (its third) with std's (`envDrop`, `envTransfer`: C-callable functions of

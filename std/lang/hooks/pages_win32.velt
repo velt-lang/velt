@@ -1,0 +1,31 @@
+// velt/lang/hooks (internal): memory straight from the system, a part of the `#heap-os` variant of Windows
+// (pages_posix.velt says what it is for).
+
+import { Ptr } from "velt/ffi/ptr";
+
+declare c("c") function VirtualAlloc$pages(
+  addr: Ptr<u8> | null,
+  size: usize,
+  kind: u32,
+  protect: u32,
+): Ptr<u8> | null;
+declare c("c") function VirtualFree$pages(addr: Ptr<u8> | null, size: usize, kind: u32): i32;
+
+/** `MEM_COMMIT | MEM_RESERVE`, `MEM_RELEASE` and `PAGE_READWRITE`. */
+const COMMIT: u32 = 0x3000;
+const RELEASE: u32 = 0x8000;
+const READ_WRITE: u32 = 4;
+
+/** The address of `bytes` (> 0) zeroed bytes, or 0 where the system has none; `givePages` ends them. */
+export function takePages(bytes: usize): usize {
+  // SAFETY: reserves and commits fresh memory of its own.
+  return Ptr.addressOf(unsafe { VirtualAlloc$pages(null, bytes, COMMIT, READ_WRITE) });
+}
+
+/** Ends the `bytes` at `at`, which `takePages(bytes)` gave and nothing uses after. */
+export function givePages(at: usize, bytes: usize): void {
+  // SAFETY: a whole region of `takePages`, which nothing uses any more; `MEM_RELEASE` takes size 0.
+  unsafe {
+    VirtualFree$pages(Ptr.orNull<u8>(at), 0, RELEASE);
+  }
+}
