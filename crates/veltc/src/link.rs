@@ -19,11 +19,12 @@ pub enum Linked {
     UpToDate,
 }
 
-/// Link the program's objects (the first is the main one) into `exe` for `target`.
+/// Link the program's objects (the first is the main one) into `exe` for `target`; the link's stamp
+/// is named after `stamps`.
 pub fn link_executable(
     target: &str,
     program_objects: &[PathBuf],
-    exe: &Path,
+    (exe, stamps): (&Path, &Path),
     strip_debug: bool,
     native: &[velt_link::NativeLink],
     c_libs: &[String],
@@ -41,7 +42,7 @@ pub fn link_executable(
         write_if_changed(&entry, &bytes)?;
         objects.push(entry);
     }
-    let stamp_path = stamp_path(exe);
+    let stamp_path = stamp_path(stamps);
     let linker = velt_link::linker_identity(target);
     let key_of = |objects: Objects| {
         let rest = (native, c_libs);

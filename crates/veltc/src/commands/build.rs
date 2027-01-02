@@ -376,6 +376,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
     };
     let mut opts = BuildOptions {
         output: args.output.clone(),
+        objects_away: args.objects_away,
         release: args.release,
         debug_info: args.debug_info,
         target: args.target.clone(),

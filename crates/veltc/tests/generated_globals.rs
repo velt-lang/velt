@@ -6,6 +6,7 @@
 use std::path::Path;
 
 mod no_window;
+mod objects_of;
 mod test_dir;
 
 /// `velt <args> main.velt` with the files `files` in `dir`: its output and what it said.
@@ -111,7 +112,8 @@ fn numbers_in_an_any_leave_the_buffer_encoders_unloaded() {
         .env_remove("VELT_EAGER_STD")
         .env_remove("VELT_CHECK_ALL_STD");
     output(cmd);
-    let stamp = dir.join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX));
+    let stamp = format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX);
+    let stamp = objects_of::dir(dir, "main").join(stamp);
     let stamp = std::fs::read_to_string(stamp).unwrap();
     let loaded = |name: &str| {
         stamp

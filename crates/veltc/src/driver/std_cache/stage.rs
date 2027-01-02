@@ -30,8 +30,7 @@ pub(in crate::driver) fn optimize(
         Use::NoInline if !no_inline::applies(program) => Use::Off,
         other => other,
     };
-    let place =
-        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
+    let place = OutputPaths::of(opts, target).std_objects();
     if !matches!(wanted, Use::Off | Use::Hooks) && sess.turn.is_none() {
         sess.turn = place.lock(sess.verbose);
     }

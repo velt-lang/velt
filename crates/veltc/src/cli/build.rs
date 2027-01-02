@@ -49,7 +49,8 @@ pub(super) fn parse_build(
                 b.timings = true;
             }
             "-o" | "--output" if !is_run => {
-                b.output = Some(PathBuf::from(take_value(inline.as_deref(), &mut it, flag)?))
+                b.output = Some(PathBuf::from(take_value(inline.as_deref(), &mut it, flag)?));
+                b.objects_away = true;
             }
             "--target" => b.target = Some(take_value(inline.as_deref(), &mut it, flag)?),
             "--static" if cmd != "dev" => static_link = true,

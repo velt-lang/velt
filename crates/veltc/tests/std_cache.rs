@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod objects_of;
 #[path = "std_cache/release.rs"]
 mod release;
 mod test_dir;
@@ -179,16 +180,17 @@ fn the_stamp_records_the_std_objects() {
     assert!(!stamped(), "first build");
     assert!(stamped(), "unchanged: the std objects are linked again");
     assert_eq!(run(dir, "a"), OUTPUT);
-    // Those the program links lie beside it: one the cache holds as it is, and one written there
+    // Those the program links lie with its own: one the cache holds as it is, and one written there
     // from an entry of two versions (driver/std_cache/prebuilt_pair.rs), whose own file no link
     // reads. Windows has none of these: the second version is for objects that name Velt's
     // personality, and no object does there.
     let held: Vec<Vec<u8>> = (entries(&cache).iter())
         .map(|e| std::fs::read(e).unwrap())
         .collect();
-    let mut linked: Vec<PathBuf> = (std::fs::read_dir(dir.join("a.std")).unwrap())
-        .map(|e| e.unwrap().path())
-        .collect();
+    let mut linked: Vec<PathBuf> = (std::fs::read_dir(objects_of::dir(dir, "a").join("a.std"))
+        .unwrap())
+    .map(|e| e.unwrap().path())
+    .collect();
     linked.sort();
     let (shared, written): (Vec<_>, Vec<_>) =
         (linked.into_iter()).partition(|o| held.contains(&std::fs::read(o).unwrap()));
@@ -401,8 +403,8 @@ fn outside_line(
     }
     let o = cmd.output().unwrap();
     assert!(o.status.success(), "{}", text(&o.stderr));
-    let stem = format!("{out}{}.build-stamp", std::env::consts::EXE_SUFFIX);
-    let stamp = std::fs::read_to_string(dir.join(stem)).unwrap();
+    let name = format!("{out}{}.build-stamp", std::env::consts::EXE_SUFFIX);
+    let stamp = std::fs::read_to_string(objects_of::dir(dir, out).join(name)).unwrap();
     let line = stamp.lines().find(|l| l.starts_with("outside "));
     line.unwrap().to_string()
 }
@@ -629,7 +631,10 @@ fn a_build_says_what_it_waits_for() {
     let dir = tmp.path();
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), PROGRAM).unwrap();
-    let lock = std::fs::File::create(dir.join("taken.std.lock")).unwrap();
+    // Built once, for its objects to have their place.
+    debug_build(dir, "a.velt", "taken", &cache, &[]);
+    let lock = objects_of::dir(dir, "taken").join("taken.std.lock");
+    let lock = std::fs::File::create(lock).unwrap();
     lock.lock().unwrap();
     let mut child = debug_command(dir, "a.velt", "taken", &cache)
         .stderr(std::process::Stdio::piped())
@@ -656,7 +661,7 @@ fn a_failed_compile_takes_no_turn() {
         .output()
         .unwrap();
     assert!(!o.status.success());
-    assert!(!dir.join("bad.std.lock").exists());
+    assert!(!objects_of::dir(dir, "bad").join("bad.std.lock").exists());
 }
 
 /// What a served function does is what the compiled one does: its output, its panics and where
