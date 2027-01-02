@@ -1,2 +1,3 @@
 :23:5: warning: this changes `u` after the locked value got a copy of it, which doesn't have the change
 :31:5: warning: this changes `u` after the locked value got a copy of it, which doesn't have the change
+:51:5: warning: this changes `u` after the locked value got a copy of it, which doesn't have the change

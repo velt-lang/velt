@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use super::flows::call_flows;
+use super::given::container;
 use super::regions::{Key, Regions, GIVEN, IN, OUT};
 use super::stores::unshared;
 use super::summary::{outer_mode, Summaries};
@@ -100,6 +101,10 @@ pub(super) fn may_reach(cx: &mut Ctx, t: TyId, of: TyId, seen: &mut FxHashSet<Ty
     }
     match cx.ty.kind(t).clone() {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
+        // (What the library's own containers keep their entries in is nobody else's.)
+        TyKind::Adt(_, args) if container(cx, t) => {
+            (args.iter()).any(|p| may_reach(cx, *p, of, seen))
+        }
         k => (cx.parts_of(k).into_iter()).any(|p| may_reach(cx, p, of, seen)),
     }
 }

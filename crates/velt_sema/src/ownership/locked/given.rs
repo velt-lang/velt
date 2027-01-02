@@ -209,7 +209,7 @@ impl Regions {
 }
 
 /// Is `ty` an array, or the library's `Map` or `Set`?
-fn container(cx: &Ctx, ty: TyId) -> bool {
+pub(super) fn container(cx: &Ctx, ty: TyId) -> bool {
     match cx.ty.kind(ty) {
         TyKind::Array(_) | TyKind::Map(..) => true,
         TyKind::Adt(c, _) => {
