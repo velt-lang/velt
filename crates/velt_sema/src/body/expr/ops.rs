@@ -353,6 +353,7 @@ impl FnCx<'_, '_> {
         // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
         // number`, #4025).
         let (l, r) = (self.bound_operand(l), self.bound_operand(r));
+        let (l, r) = self.bound_member_operands(op, l, r);
         // An enum value beside a value of its type is that string or number (`enum_values.rs`).
         let (l, r) = self.enum_operands(l, r, matches!(op, B::Eq | B::NotEq));
         let (l, r) = match op {

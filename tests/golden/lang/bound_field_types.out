@@ -1,0 +1,9 @@
+true false true
+false true
+number 5 string 5
+true false
+true false true
+true false
+[ { kind: 'b', n: 2 } ]
+2 q true
+add [ 1, 'one' ] <clear> <add>

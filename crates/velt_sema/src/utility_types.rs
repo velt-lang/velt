@@ -230,6 +230,35 @@ impl Ctx<'_> {
         if t == self.ty.error || k == self.ty.error {
             return self.ty.error;
         }
+        let written = match &object.kind {
+            ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
+            _ => None,
+        };
+        // Of a union of object types (`Event["type"]`): what each of them gives.
+        let objects = self.union_members(t).filter(|ms| {
+            (ms.iter()).all(|m| matches!(self.ty.kind(*m), TyKind::Adt(..) | TyKind::Dyn(..)))
+        });
+        let Some(members) = objects else {
+            return self.indexed_type(t, k, written, (object.span, key.span));
+        };
+        let mut tys = vec![];
+        for m in members {
+            match self.indexed_type(m, k, None, (object.span, key.span)) {
+                one if one == self.ty.error => return one,
+                one => tys.push(one),
+            }
+        }
+        self.union_of(&tys, false, key.span)
+    }
+
+    /// `t[k]`, of one object type, an array or a tuple `t`, which is `written` so.
+    fn indexed_type(
+        &mut self,
+        t: TyId,
+        k: TyId,
+        written: Option<String>,
+        (object_span, key_span): (Span, Span),
+    ) -> TyId {
         // `any[K]` is `any`, and `never[K]` is `never`: what a conditional type gives of a type argument
         // it doesn't match, in a body or signature it is open in.
         if self.dynamic(t) == Some(crate::any::Dynamic::Any) || t == self.ty.never {
@@ -248,20 +277,16 @@ impl Ctx<'_> {
                 }
             }
         }
-        if let Some(e) = self.array_rest_key(t, k, key.span) {
+        if let Some(e) = self.array_rest_key(t, k, key_span) {
             return e;
         }
-        if let Some(f) = self.class_member_type(t, k, key.span) {
+        if let Some(f) = self.class_member_type(t, k, key_span) {
             return f;
         }
-        if let Some(e) = self.element_type(t, k, key.span) {
+        if let Some(e) = self.element_type(t, k, key_span) {
             return e;
         }
         let op = "an indexed access type";
-        let written = match &object.kind {
-            ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
-            _ => None,
-        };
         // `Events["change"]` of a record with named members (`crate::index_signatures`).
         if let Some((base, _)) = self.record_view(t) {
             let v = self.record_type_args(base).map(|(_, v)| v);
@@ -274,7 +299,7 @@ impl Ctx<'_> {
                 });
             match (reads.as_deref(), v) {
                 (Some([one]), _) => return *one,
-                (Some(tys), _) => return self.union_of(tys, false, key.span),
+                (Some(tys), _) => return self.union_of(tys, false, key_span),
                 (None, Some(v)) if k == self.ty.str_ => return v,
                 _ => {}
             }
@@ -297,20 +322,20 @@ impl Ctx<'_> {
                 let (shown, key_shown) = (self.display(t), self.display(k));
                 self.err(
                     format!("`{shown}[{key_shown}]` is not supported yet (#934)"),
-                    key.span,
+                    key_span,
                 );
                 return self.ty.error;
             }
             Some(_) => self.relatable_fields(t),
             None => match self.indexed_iface_members(t) {
                 Some(members) => Some(members),
-                None => self.object_fields(op, t, written, object.span),
+                None => self.object_fields(op, t, written, object_span),
             },
         };
         let Some(fields) = fields else {
             return self.ty.error;
         };
-        let Some(keys) = self.utility_keys(op, t, &fields, k, key.span) else {
+        let Some(keys) = self.utility_keys(op, t, &fields, k, key_span) else {
             return self.ty.error;
         };
         let tys: Vec<TyId> = keys
@@ -328,7 +353,7 @@ impl Ctx<'_> {
             .collect();
         match tys.as_slice() {
             [one] => *one,
-            _ => self.union_of(&tys, false, key.span),
+            _ => self.union_of(&tys, false, key_span),
         }
     }
 
