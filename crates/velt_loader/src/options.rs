@@ -41,6 +41,9 @@ pub struct LoadOptions<'a> {
     /// `--host`'s host package's condition (`vpm::host`), added to the target's for `#name`s.
     pub host_condition: Option<String>,
     pub debug_runtime: bool, // A debug runtime is linked: std's `debug-runtime` condition holds.
+    /// The build is no `--release` one: a package's `development` condition holds
+    /// ([`vpm::imports::DEVELOPMENT`]).
+    pub development: bool,
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`crate::variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
