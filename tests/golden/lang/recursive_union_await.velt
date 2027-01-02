@@ -1,0 +1,31 @@
+/** @jsxImportSource ./_jsx_recursive_union */
+// A promise of a union that holds itself: what its text is was asked of the union without end.
+import { Element, type Child } from "./_jsx_recursive_union/jsx-runtime";
+
+type Nest = string | Nest[];
+type Loose = unknown[] | { [key: string]: Loose } | number;
+
+async function later(): Promise<Nest> {
+  return ["a", ["b"]];
+}
+
+async function row(name: string): Promise<Element> {
+  return (
+    <b>
+      {await Promise.resolve(name)}
+      {[await Promise.resolve(<i>in</i>), "x"]}
+    </b>
+  );
+}
+
+async function main(): Promise<void> {
+  const one: Nest = await Promise.resolve("b");
+  const two: Nest = await Promise.resolve<Nest>(["c", ["d"]]);
+  console.log(one, JSON.stringify(two), JSON.stringify(await later()));
+  const loose: Loose = await Promise.resolve<Loose>({ k: [1] });
+  console.log(JSON.stringify(loose));
+  const child: Child = await Promise.resolve("e");
+  console.log(child, (await row("n")).html);
+}
+
+main();

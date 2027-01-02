@@ -15,7 +15,7 @@ import { localShape } from "./shape";
 export const LOCAL_FILE = "package.local.velt";
 
 /** The fields that say what the package is, which no local file changes. */
-const FIXED: string[] = ["name", "version", "velt", "registry", "registries"];
+const FIXED: string[] = ["name", "version", "velt", "registry", "registries", "tools"];
 
 /** The one field only a local file has. */
 const FROM_SOURCE = "nativeFromSource";

@@ -956,3 +956,19 @@ of Named Named {"w":2}
 class A { static #n = 0; now!: number; readonly at!: Map<string, number>; set() { this.now = 1; A.#n++; return A.#n; } } const a = new A(); console.log(Object.keys(a), a.set(), a.now);
 --- prints
 [ 'now', 'at' ] 1 1
+=== ts
+const a = 1;
+declare const d: any;
+console.log(a);
+declare let e: number, f: string
+[a].forEach((x) => console.log(x + 1));
+declare var g: { x: number; y: string };
+if (a) { console.log(3); }
+export declare const h: (x: number) => void;
+console.log(4);
+declare const last: any
+--- prints
+1
+2
+3
+4

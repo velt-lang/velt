@@ -62,16 +62,36 @@ fn a_method_std_calls_is_none_the_program_calls() {
     assert_eq!(run(&src, "2"), whole);
 }
 
-/// One the program calls so itself is refused both ways: Node passes it the literal.
+/// One the program calls so itself is refused both ways where the class's method may be the function: a key
+/// that isn't written reads a member of an `any` that holds a `Counter`. Node passes it the literal.
 #[test]
 fn a_method_the_program_calls_is_still_refused() {
-    let src = JOBS.replace("$CALL", "\n  await job.run();");
+    let read = "const counter = new Counter();
+const held: any = counter;
+const part: string = \"count\";
+console.log(held[part]);";
+    let src = JOBS.replace("const counter = new Counter();", read);
+    assert_eq!(
+        run(&src.replace("$CALL", ""), "off").1,
+        "0\nfunction\n1 1\n"
+    );
+    let src = src.replace("$CALL", "\n  await job.run();");
     let whole = run(&src, "off");
     assert!(
         whole.2.contains("a method named `run` may use `this`"),
         "{}",
         whole.2
     );
+    assert_eq!(run(&src, "2"), whole);
+}
+
+/// The same call without that read: the key is read of the literals alone, whose functions are none of the
+/// class's (#8408).
+#[test]
+fn a_method_nothing_takes_as_a_value_refuses_no_call() {
+    let src = JOBS.replace("$CALL", "\n  await job.run();");
+    let whole = run(&src, "off");
+    assert_eq!(whole.1, "function\nran\n1 1\n", "{}", whole.2);
     assert_eq!(run(&src, "2"), whole);
 }
 

@@ -1,0 +1,59 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on iOS (`#ulock`):
+// `os_sync_wait_on_address` (<os/os_sync_wait_on_address.h>), the public function for what
+// ulock_macos.velt does with `__ulock_wait`, as an app may call no other kind. iOS has it
+// from 17.4, the oldest one programs run on; macOS from 14.4, later than its programs' oldest.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+/** The word's bytes. */
+const WORD: usize = 4;
+/** `OS_CLOCK_MACH_ABSOLUTE_TIME`, the only clock a wait takes. */
+const MACH_ABSOLUTE_TIME: u32 = 32;
+
+declare c("c") function os_sync_wait_on_address(
+  addr: Ptr<u8> | null,
+  value: u64,
+  size: usize,
+  flags: u32,
+): i32;
+declare c("c") function os_sync_wait_on_address_with_timeout(
+  addr: Ptr<u8> | null,
+  value: u64,
+  size: usize,
+  flags: u32,
+  clock: u32,
+  timeoutNs: u64,
+): i32;
+declare c("c") function os_sync_wake_by_address_any(
+  addr: Ptr<u8> | null,
+  size: usize,
+  flags: u32,
+): i32;
+
+/** Sleeps while the `u32` at `word` is `expected`, at most `us` microseconds (0: no such limit). */
+export function waitOn(word: usize, expected: u32, us: u32): void {
+  // SAFETY: an aligned word of the caller's, alive at the call.
+  unsafe {
+    if (us === 0) {
+      os_sync_wait_on_address(m.ptr(word), expected as u64, WORD, 0);
+    } else {
+      os_sync_wait_on_address_with_timeout(
+        m.ptr(word),
+        expected as u64,
+        WORD,
+        0,
+        MACH_ABSOLUTE_TIME,
+        us as u64 * 1000,
+      );
+    }
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wakeOne(word: usize): void {
+  // SAFETY: a wake only names the address.
+  unsafe {
+    os_sync_wake_by_address_any(m.ptr(word), WORD, 0);
+  }
+}
