@@ -535,6 +535,7 @@ fn lower_checked(
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
+        std_places_short: opts.release && !opts.debug_info && velt_codegen_llvm::is_wasm(&target),
         file_names: Some(&|path| names.name(path)),
         edited_files: match sess.keep_lowering {
             true => Some(&edited),

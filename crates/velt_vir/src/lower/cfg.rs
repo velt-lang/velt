@@ -348,11 +348,13 @@ impl FnLower<'_, '_> {
             self.switch_to(bb);
             // A caller-tracking instance called from glue has no caller location to point at,
             // and one that takes its caller's location has it only at run time.
-            let known = |l: &crate::vir::SrcLoc| {
-                *l != super::srcloc::UNKNOWN_LOC && *l != super::srcloc::ARG_LOC
-            };
-            self.loc = at.filter(known);
+            // (`STD_LOC` is a place to tell, but none of a statement.)
+            use super::srcloc::{ARG_LOC, STD_LOC, UNKNOWN_LOC};
+            self.loc = at.filter(|l| ![UNKNOWN_LOC, ARG_LOC, STD_LOC].contains(l));
+            let caller = self.caller_loc;
+            self.caller_loc = at.filter(|l| *l == STD_LOC).or(caller);
             self.panic_here("division by zero");
+            self.caller_loc = caller;
         }
     }
 }
