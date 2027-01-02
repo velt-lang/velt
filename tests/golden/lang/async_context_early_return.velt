@@ -1,4 +1,5 @@
 // check: no leaks
+// requires: unwinding
 // The end of an async function releases its async context, on a block every way out of it shares: what one
 // of them owned (a half-made object, a value a `throw` left) is no part of it. In a program that catches
 // panics, whose calls have cleanup pads.
