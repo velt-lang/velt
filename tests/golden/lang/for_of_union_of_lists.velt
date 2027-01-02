@@ -1,0 +1,98 @@
+// `for...of` over a union that `Array.isArray` narrowed to two kinds of list walks the list the
+// union holds (#8403): it sees what the body adds, and `break`, `continue`, labels, patterns and
+// kept elements behave as in any loop.
+type Here = { id: number } | string | number | boolean | null | undefined;
+type Kid = Here | Here[] | Kid[];
+
+function show(k: Kid): string {
+  if (Array.isArray(k)) {
+    const parts: string[] = [];
+    for (const c of k) {
+      parts.push(show(c));
+    }
+    return "[" + parts.join() + "]";
+  }
+  if (typeof k === "object" && k !== null) {
+    return "#" + k.id;
+  }
+  return String(k);
+}
+
+function kept(k: Kid): Kid[] {
+  const all: Kid[] = [];
+  if (Array.isArray(k)) {
+    for (let c of k) {
+      if (c === null) continue;
+      if (c === "stop") break;
+      if (c === 1) c = "one";
+      all.push(c);
+    }
+  }
+  return all;
+}
+
+function pairs(k: Kid): number {
+  let n = 0;
+  if (!Array.isArray(k)) return -1;
+  outer: for (const a of k) {
+    for (const b of k) {
+      if (b === false) continue outer;
+      if (a === "end") break outer;
+      n += 1;
+    }
+  }
+  return n;
+}
+
+function grows(rows: number[] | string[]): string {
+  let seen = "";
+  for (const r of rows) {
+    seen += r + ";";
+    if (rows.length < 5) {
+      if (typeof r === "number") (rows as number[]).push(r + 1);
+      else (rows as string[]).push(r + "'");
+    }
+  }
+  return seen;
+}
+
+function swapped(rows: number[] | string[]): string {
+  let seen = "";
+  for (const r of rows) {
+    seen += r + ";";
+    rows = ["other"];
+  }
+  return seen + rows.length;
+}
+
+function later(rows: number[] | string[]): (() => string)[] {
+  const all: (() => string)[] = [];
+  for (const r of rows) {
+    all.push(() => "r" + r);
+  }
+  return all;
+}
+
+async function waits(rows: number[] | string[]): Promise<string> {
+  let seen = "";
+  for (const r of rows) {
+    await Promise.resolve();
+    seen += r + ";";
+  }
+  return seen;
+}
+
+function* each(rows: number[] | string[]): Generator<number | string> {
+  for (const r of rows) yield r;
+}
+
+const one = { id: 1 };
+const inner: Kid[] = [one, []];
+const mixed: Kid[] = [one, "a", 2, null, undefined, [true, inner], false];
+console.log(show(mixed), show([]), show("x"));
+console.log(show(kept([1, null, one, "b", "stop", "c"])), show(kept("no")));
+console.log(pairs(["a", 1, false]), pairs(["a", "end", 2]), pairs(3));
+console.log(grows([1, 2]), grows(["a"]));
+console.log(swapped([1, 2, 3]), swapped(["a", "b"]));
+console.log(later([1, 2]).map((f) => f()).join(), later(["x"]).map((f) => f()).join());
+waits([1, 2]).then((s) => console.log(s, [...each(["p", "q"])].join()));

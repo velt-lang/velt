@@ -334,6 +334,25 @@ fn a_reload_that_brings_the_first_yield_goes_on() {
     }
 }
 
+/// The first `spawn` of a program whose executor runs with one worker, as it had none: no other
+/// worker would run the task. One that has a `spawn` already takes another in.
+#[test]
+fn a_reload_that_brings_the_first_spawn_restarts() {
+    let twice = "calls.push(async () => { await sleep(1); });";
+    let one = replaced(RUNS_ON, twice, "spawn(pause());");
+    for reloaded in reload_both(RUNS_ON, &one) {
+        let Reloaded::Restart { reason, .. } = reloaded else {
+            panic!("{reloaded:?}");
+        };
+        assert!(reason.contains("first `spawn`"), "{reason}");
+    }
+    let shows = replaced(RUNS_ON, "await pause();", "spawn(pause());");
+    let more = replaced(&shows, "return 7;", "spawn(pause()); return 7;");
+    for reloaded in reload_both(&shows, &more) {
+        assert!(matches!(reloaded, Reloaded::Swapped { .. }), "{reloaded:?}");
+    }
+}
+
 /// `src` with `from` replaced, which it has.
 fn replaced(src: &str, from: &str, to: &str) -> String {
     assert!(src.contains(from), "{from}");

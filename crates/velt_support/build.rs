@@ -79,7 +79,7 @@ const BUILTINS: &[&str] = &[
 ];
 
 /// The objects of the compiler helpers for this target (see [`BUILTINS`]), and an input older
-/// than this run for [`place`]. macOS adds what C and Objective-C code calls for `@available`
+/// than this run for [`place`]. macOS and iOS add what C and Objective-C code calls for `@available`
 /// and `__builtin_available` (`__isPlatformVersionAtLeast`): `cc` links clang's own copy, which
 /// a link with the bundled lld hasn't.
 fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
@@ -92,7 +92,7 @@ fn builtins(out: &Path) -> Result<(Vec<PathBuf>, PathBuf)> {
     let mut build = helpers_build(&dir);
     build.files(BUILTINS.iter().map(|f| dir.join(f)));
     match var("CARGO_CFG_TARGET_OS").as_str() {
-        "macos" => _ = build.file(dir.join("os_version_check.c")),
+        "macos" | "ios" => _ = build.file(dir.join("os_version_check.c")),
         "linux" | "android" if var("CARGO_CFG_TARGET_ARCH") == "aarch64" => {
             aarch64_linux(&mut build, &dir, out)?;
         }
@@ -171,19 +171,20 @@ const F128: &[&str] = &[
 
 /// A build of C sources. For macOS they are compiled for the oldest version programs run on
 /// (velt_link's `macos_min_version`), unless `$MACOSX_DEPLOYMENT_TARGET` says another: without
-/// it cc takes the version of the SDK, and clang may then use what only that macOS has.
+/// it cc takes the version of the SDK, and clang may then use what only that macOS has. For iOS
+/// the same with its own variable and oldest version (velt_common's `target::IOS_OLDEST`).
 fn c_build() -> cc::Build {
-    const DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";
     let mut build = cc::Build::new();
-    if var("CARGO_CFG_TARGET_OS") == "macos" {
-        println!("cargo::rerun-if-env-changed={DEPLOYMENT_TARGET}");
-        if var(DEPLOYMENT_TARGET).is_empty() {
-            let oldest = match var("CARGO_CFG_TARGET_ARCH") == "x86_64" {
-                true => "10.12",
-                false => "11.0",
-            };
-            build.env(DEPLOYMENT_TARGET, oldest);
-        }
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    let (variable, oldest) = match var("CARGO_CFG_TARGET_OS").as_str() {
+        "macos" if arch == "x86_64" => ("MACOSX_DEPLOYMENT_TARGET", "10.12"),
+        "macos" => ("MACOSX_DEPLOYMENT_TARGET", "11.0"),
+        "ios" => ("IPHONEOS_DEPLOYMENT_TARGET", "17.4"),
+        _ => return build,
+    };
+    println!("cargo::rerun-if-env-changed={variable}");
+    if var(variable).is_empty() {
+        build.env(variable, oldest);
     }
     build
 }
@@ -406,7 +407,7 @@ fn mimalloc(out: &Path) -> Result<cc::Build> {
             build.flag_if_supported("-ftls-model=initial-exec");
         }
     }
-    if var("CARGO_CFG_TARGET_OS") == "macos" {
+    if var("CARGO_CFG_TARGET_VENDOR") == "apple" {
         // mimalloc's destructor, which clang would otherwise register with
         // `__cxa_atexit(…, &__dso_handle)`: ld bound that to the `___dso_handle` a zig-built C
         // package dylib exports, and could not reach it.

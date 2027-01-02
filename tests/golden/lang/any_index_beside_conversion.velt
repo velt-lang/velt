@@ -1,0 +1,21 @@
+type Opt = { a?: number | undefined; b?: string | undefined };
+const src: any = JSON.parse(`{"a":1}`);
+const c: Opt = structuredClone(src as Opt);
+console.log("a" in c, "b" in c, Object.keys(c).join());
+// The same reads, with a number for a key.
+function at(o: any, i: number): any { return o[i]; }
+const rec: Record<string, any> = { "0": "zero", "1": undefined };
+const rany: any = rec;
+console.log(at(rany, 0), at(rany, 1), at(rany, 2));
+const parsed: any = JSON.parse(`{"0":"x","2":null}`);
+console.log(at(parsed, 0), at(parsed, 1), at(parsed, 2));
+const lit: any = { 0: "l", 1: undefined };
+console.log(at(lit, 0), at(lit, 1), at(lit, 2));
+type N = { 3?: string | undefined; x: number };
+const n: N = { 3: undefined, x: 1 }; const nany: any = n;
+console.log(at(nany, 3), at(nany, 4));
+const added: any = JSON.parse(`{"x":2,"7":"seven"}`); const typed = added as N; const back: any = typed;
+console.log(at(back, 7), at(back, 3), back.x);
+class K { 5?: number; y = 1; }
+const k: any = new K(); console.log(at(k, 5), at(k, 6), k.y);
+const o2 = src as Opt; o2.b = undefined; console.log(Object.keys(src).join(), src["b"], at(src, 0));
