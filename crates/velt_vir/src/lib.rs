@@ -170,6 +170,9 @@ pub const ARRAY_LEN_MESSAGE: &str =
 /// array header.
 pub const STR_TEXT_AGG_NAME: &str = "string text";
 
+/// The name of the aggregate that is the module state's block.
+pub const STATE_AGG_NAME: &str = "module slots";
+
 /// The end of the name of every class object's aggregate (`<class> object`), which no other
 /// aggregate's name has: the LLVM backend tags the scalar fields of such objects for alias
 /// analysis (velt_codegen_llvm `tbaa.rs`).
