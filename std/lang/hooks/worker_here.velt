@@ -27,6 +27,14 @@ export const T_CYCLES_END: usize = 232;
 export const T_FLAGS: usize = 20;
 /** It reached module state: each of its polls holds the module lock (sched_module.velt). */
 export const TOUCHED: u32 = 2048;
+/**
+ * A task flag (sched_task.velt `T_FLAGS`, a bit no other flag has: sched_flags.test.velt): it
+ * runs in its worker's isolate. Its module state is the worker's copy, reached without the module
+ * lock, so it stays on that worker (set with `PINNED`), and the tasks it spawns do too. Set when
+ * it is made (sched_make.velt `pinned`); never cleared. Its polls leave `run`'s straight path,
+ * which pins its spawns while they run.
+ */
+export const ISOLATED: u32 = 268435456;
 
 /**
  * 1 while a collection of the cycle collector frees the garbage it found (cycles_garbage.velt), which
