@@ -414,6 +414,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
+            Some(super::srcloc::STD_LOC) => symbol.push_str("_LS"),
             Some(at) => {
                 let file = lw.cx.file_tag(at.file);
                 symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))

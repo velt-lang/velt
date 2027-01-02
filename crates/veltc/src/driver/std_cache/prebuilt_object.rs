@@ -145,6 +145,7 @@ fn world(
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),
         std_root: Some(std_root),
+        std_places_short: velt_codegen_llvm::is_wasm(target),
         file_names: None,
         edited_files: None,
         debug_as_shown: false,
