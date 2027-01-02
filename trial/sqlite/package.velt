@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "sqlite-trial",
+  version: "0.1.0",
+  dependencies: { "velt/db/sqlite": { path: "../../db/packages/sqlite" } },
+  native: { c: {} },
+  allowNative: ["sqlite-trial", "velt/db/sqlite"],
+};
