@@ -155,7 +155,7 @@ fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
     args.extend(native::lld_shared_args(req.native));
     args.extend(native::c_lib_args(req.c_libs, BIONIC_LIBS));
     args.push("--as-needed".into());
-    args.extend(android::LIBS.map(|(soname, _)| kit.file(soname).into()));
+    args.extend(android::LIBS.map(|soname| kit.file(soname).into()));
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
     Ok(args)
