@@ -1,0 +1,8 @@
+array_of_generic_fn_text.velt:9:19: error: mismatched types
+  = note: expected f64, found (<T>(T) => T)[]
+array_of_generic_fn_text.velt:10:19: error: mismatched types
+  = note: expected f64, found (<T>(T) => T[])[]
+array_of_generic_fn_text.velt:11:19: error: mismatched types
+  = note: expected f64, found <T>(T) => T[]
+array_of_generic_fn_text.velt:12:19: error: mismatched types
+  = note: expected f64, found (<T>(T) => T) | undefined

@@ -1,0 +1,4 @@
+declare_system_function.velt:1:9: error: expected `function`, found `system`
+  = note: a function of the system's C library is declared with `declare c function name(…): R;`, one of another library with `declare c("<library>") function …`
+
+declare_system_function.velt:1:25: error: function implementation is missing or not immediately following the declaration of `close`

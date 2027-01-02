@@ -231,6 +231,14 @@ impl<'a> Parser<'a> {
     /// one).
     fn parse_declare(&mut self, lo: u32) -> PResult<FnSig> {
         self.bump(); // declare
+        if self.at_word("system") && matches!(self.nth(1), Tok::Kw(Kw::Function) | Tok::LParen) {
+            let at = self.cur_span();
+            self.report(
+                velt_common::Diagnostic::error("expected `function`, found `system`", at)
+                    .with_note("a function of the system's C library is declared with `declare c function name(…): R;`, one of another library with `declare c(\"<library>\") function …`"),
+            );
+            return Err(Fail);
+        }
         let is_unsafe = self.at_word("unsafe") && self.nth(1) == Tok::Kw(Kw::Function);
         if is_unsafe {
             self.bump(); // unsafe

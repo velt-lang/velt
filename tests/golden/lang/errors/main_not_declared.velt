@@ -1,0 +1,9 @@
+// `main` is not found in a program of statements that declares none: the function made of them isn't the
+// program's to call.
+function again(): void {
+  main();
+}
+
+again();
+await main();
+console.log(typeof main);
