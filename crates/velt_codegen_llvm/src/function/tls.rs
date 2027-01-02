@@ -50,7 +50,18 @@ pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
 ///
 /// `velt_stack_low` beside them is the guard's of the threads' stacks (`llc/stack_guard.rs`).
 /// Beside them, for all threads, the size of the memory (`growth.rs`).
-pub(crate) fn thread_blocks(program: &vir::Program) -> String {
+///
+/// The unit that defines `velt_main` defines them (`define`) and the others declare what they use:
+/// the linker exports each by its name, and a program has one of each.
+pub(crate) fn thread_blocks(program: &vir::Program, define: bool) -> String {
+    if !define {
+        return format!(
+            "@{BASE} = external addrspace(1) global i32\n\
+             @{LOW} = external addrspace(1) global i32\n\
+             @{} = external global i32, align 4\n\n",
+            super::growth::PAGES
+        );
+    }
     let values: Vec<String> = (by_symbol(program).values())
         .map(|c| format!("i64 {}", signed(c.init(), 64)))
         .collect();
@@ -214,7 +225,8 @@ mod tests {
     #[test]
     fn a_threads_block_has_every_value() {
         let get = |id, init| TlsCall::Get { id, bits: 64, init };
-        let ir = super::thread_blocks(&program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]));
+        let program = program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]);
+        let ir = super::thread_blocks(&program, true);
         assert!(
             ir.contains("<{ i64 16, [2 x i64] [i64 -1, i64 5] }>"),
             "{ir}"
