@@ -130,7 +130,7 @@ async function open(address) {
     console.error(`${browser} ${started.version()}`);
     const page = await started.newPage();
     page.on("pageerror", (error) => end(`the page: ${error}`));
-    page.on("crash", () => end("the page crashed"));
+    page.on("crash", () => end(`${name(runs[at])}: the page crashed in run ${at + 1} of ${runs.length}`));
     await page.goto(address);
     return () => started.close();
   }
