@@ -1,0 +1,17 @@
+same other other other 0 7
+other same other other 1 7
+other other same other 2 7
+other other other same 3 7
+4 0:0 1:1 2:2 3:3
+4
+0 triple
+1 thrice
+2 arrow
+3 dart
+4 Left
+5 Right
+297780
+true false Left <a>
+false true Right <b>
+RangeError: left
+RangeError: right
