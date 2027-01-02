@@ -273,7 +273,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::GenNew(def, targs) => Self::build_gen_new(cx, *def, targs),
             Work::GenFree(def, targs) => Self::build_gen_free(cx, *def, targs),
             Work::GenTrace(def, targs) => Self::build_gen_trace(cx, *def, targs),
-            Work::ModuleInit(from, to) => Self::build_module_init(cx, *from, *to),
+            Work::ModuleInit(slots) => Self::build_module_init(cx, *slots),
             Work::ModuleSlot(slot) => Self::build_module_slot(cx, *slot),
             Work::ModuleSlotDrop(slot) => Self::build_module_slot_drop(cx, *slot),
             Work::Constant(d) => Self::build_constant(cx, *d),
@@ -340,6 +340,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        cx.note_list_writes(def, targs);
         let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;

@@ -1,0 +1,22 @@
+any TypeError Cannot assign to read only property 'n' of object '#<Object>'
+any, new TypeError Cannot add property q, object is not extensible
+any, delete TypeError Cannot delete property 'n' of #<Object>
+any, delete of none true
+{"n":3,"s":"a","in":{"k":5}}
+inner TypeError Cannot assign to read only property 'k' of object '#<Object>'
+inner, new TypeError Cannot add property j, object is not extensible
+{"n":7,"s":"a","in":{"k":2}}
+record TypeError Cannot assign to read only property 'n' of object '#<Object>'
+record, new TypeError Cannot add property q, object is not extensible
+record, delete TypeError Cannot delete property 'n' of #<Object>
+record, delete of none true
+record, assign TypeError Cannot assign to read only property 's' of object '#<Object>'
+record, assign of nothing 1
+{"n":1,"s":"a","in":{"k":2}} 3
+other type TypeError Cannot assign to read only property 'n' of object '#<Object>'
+other type, new TypeError Cannot add property extra, object is not extensible
+define TypeError Cannot redefine property: n
+define, new TypeError Cannot define property q, object is not extensible
+define, the same 1
+{"n":1,"s":"a","in":{"k":2}}
+{"n":8,"in":{"k":2},"q":9}

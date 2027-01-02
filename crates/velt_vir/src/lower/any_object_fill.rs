@@ -423,6 +423,9 @@ impl FnLower<'_, '_> {
             Ty::U64,
         );
         let payload = self.cx.payload_ty(ty);
+        if !self.dead() {
+            self.cx.note_made(ty);
+        }
         let b = self.counted_alloc_of(payload, ty);
         let made = self.as_usize(b.clone());
         let found = hooks::any_memo_take(
@@ -480,10 +483,9 @@ impl FnLower<'_, '_> {
     /// Release the reference to the unfilled box `b` of the boxed type `ty`, freeing the box
     /// (not its contents) with the last.
     fn release_unfilled(&mut self, b: Operand, ty: TyId) {
-        let payload = self.cx.payload_ty(ty);
         let weak = self.cx.weak_capable(ty);
         let q = b.clone();
-        self.release_of(b, ty, weak, |lw| lw.counted_free(q, payload));
+        self.release_of(b, ty, weak, |lw| lw.boxed_free(q, ty));
     }
 
     /// The box `b` of [`Self::fill_memo_or_box`], given its fields `ops` (as `filled_object`).

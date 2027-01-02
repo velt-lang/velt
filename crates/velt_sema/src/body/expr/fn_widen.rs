@@ -568,6 +568,25 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Where no frame holds a hidden local: the argument `h`, the function `arg` gives, whose type was
+    /// told before the parameter's was (`[...names.flatMap(keys)]` of a module constant, where `U` is
+    /// what `keys` returns), converted to `exp` in a body, as in a function.
+    pub(super) fn frameless_arg(
+        &mut self,
+        h: hir::Expr,
+        arg: Option<&ast::Expr>,
+        exp: TyId,
+    ) -> hir::Expr {
+        let differs = self.frameless() && h.ty != exp && self.fn_widens(h.ty, exp, true);
+        let Some(arg) = arg.filter(|_| differs) else {
+            return h;
+        };
+        match self.try_coerce(h, exp) {
+            Ok(h) => h,
+            Err(h) => self.converted_in_body(arg, exp).unwrap_or(h),
+        }
+    }
+
     /// `value`, made of the constant `arg`, which is read where the value is made too, so a read
     /// before its initializer runs is reported as for any other (`crate::module_state`, #4021).
     fn after_reading(&mut self, arg: &ast::Expr, value: hir::Expr) -> hir::Expr {

@@ -1,5 +1,8 @@
-//! `velt build --js <file> [-o <dir>]`: the file and what it imports, written as JavaScript
+//! `velt build --js <file> [-o <dir>] [--release]`: the file and what it imports, written as JavaScript
 //! modules for a page (`velt_js`), with a source map each and `js.json`, the list of them.
+//! With `--release` the modules are written small, as a page is shipped: without comments and
+//! without the white space nothing needs (`velt_js::How::small`); the maps lead to the sources
+//! all the same.
 //!
 //! The build has the condition `browser`, so a `#name` can give a page another file than a program.
 //! What may reach a page is held by three rules, each an error with the imports that lead there
@@ -8,6 +11,7 @@
 //! linted as `velt check --ts-compat` does. The page's own files are the first one, and what a
 //! `#name` gives to `browser` with all that only it imports.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -42,12 +46,14 @@ pub(super) fn build_command(args: &BuildArgs) -> ExitCode {
 /// The folder written to.
 fn build(sess: &mut Session, args: &BuildArgs) -> Result<PathBuf, BuildError> {
     let input = args.input.as_deref().unwrap_or(Path::new(""));
-    let page = Page::read(std::mem::take(sess), input, args.locked).map_err(|failed| {
+    let page = Page::read(std::mem::take(sess), input, args.locked, args.release);
+    let mut page = page.map_err(|failed| {
         let (read, e) = *failed;
         *sess = read;
         e
     })?;
-    shared(sess, input, &page.shared, args.locked)?;
+    page.small = args.release;
+    shared(sess, input, &page.shared, (args.locked, args.release))?;
     let dir = match &args.output {
         Some(dir) => dir.clone(),
         None => (driver::default_dir(input).join("js")).join(input.file_stem().unwrap_or_default()),
@@ -65,6 +71,8 @@ pub(crate) struct Page {
     loaded: velt_loader::Loaded,
     files: Vec<reach::File>,
     shared: Vec<PathBuf>,
+    /// Written as it is shipped (`velt build --js --release`).
+    small: bool,
 }
 
 /// A module as JavaScript, and its source map as JSON.
@@ -75,19 +83,21 @@ pub(crate) struct Module {
 
 impl Page {
     /// Reads what `input` reaches. An error comes with the session, which has the diagnostics and the
-    /// files read.
+    /// files read. `release`: for `--release`, without the condition `development`.
     pub(crate) fn read(
         mut sess: Session,
         input: &Path,
         locked: bool,
+        release: bool,
     ) -> Result<Page, Box<(Session, BuildError)>> {
         let opts = super::project::check_input_file(input)
             .map_err(BuildError::Failed)
             .and_then(|()| super::check::options_for(input, locked));
-        let opts = match opts {
+        let mut opts = match opts {
             Ok(opts) => opts,
             Err(e) => return Err(Box::new((sess, e))),
         };
+        opts.release = release;
         let loaded = match driver::load_for_js(&mut sess, &opts) {
             Ok(loaded) => loaded,
             Err(e) => return Err(Box::new((sess, e))),
@@ -100,6 +110,8 @@ impl Page {
             None => true,
         });
         sess.diagnostics.extend(reached.errors);
+        let halves = half_runtimes(&loaded, &reached.files);
+        sess.diagnostics.extend(halves);
         if let Err(e) = failed(&sess) {
             return Err(Box::new((sess, e)));
         }
@@ -109,12 +121,42 @@ impl Page {
             loaded,
             files: reached.files,
             shared: reached.shared,
+            small: false,
         })
+    }
+
+    /// How many files the script has; the page's first is 0.
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Where they were read.
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+        let path = |f: &reach::File| self.sess.sm.get(f.file).path.clone();
+        self.files.iter().map(path).collect()
+    }
+
+    /// Does the program have some of them too?
+    pub(crate) fn shares(&self) -> bool {
+        !self.shared.is_empty()
     }
 
     /// The files of the script that file `i` imports.
     pub(crate) fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.files[i].imports.iter().filter_map(|(_, to)| *to)
+    }
+
+    /// Is file `i` of another package than the program's?
+    pub(crate) fn is_package_s(&self, i: usize) -> bool {
+        self.loaded.modules[self.files[i].module].package.is_some()
+    }
+
+    /// The packages that the modules import and the script hasn't: whoever joins the modules finds
+    /// them, or the page says where they are.
+    pub(crate) fn external(&self) -> BTreeSet<&str> {
+        let imports = self.files.iter().flat_map(|f| &f.imports);
+        let left = imports.filter(|(_, to)| to.is_none());
+        left.map(|(spec, _)| spec.as_str()).collect()
     }
 
     /// `src/page.tsx` for a file of the program's own package, `<package>/<module>` for another's.
@@ -130,14 +172,27 @@ impl Page {
         vpm::relpath::relative(&absolute(path), &absolute(&root))
     }
 
+    /// Does file `i` export `name`?
+    pub(crate) fn gives(&self, i: usize, name: &str) -> bool {
+        reach::gives(&self.loaded, &self.files, i, name)
+    }
+
     /// File `i` as JavaScript, with `address` of each file it imports.
     pub(crate) fn write(&self, i: usize, address: &dyn Fn(usize) -> String) -> Module {
         let f = &self.files[i];
         let source = self.sess.sm.get(f.file).text();
         let to = |spec: &str| (f.imports.iter()).find(|i| i.0 == spec).and_then(|i| i.1);
+        let tokens = self.small.then(|| {
+            let read = velt_syntax::ParseOptions {
+                for_js: true,
+                ..vpm::sources::parse_options(&self.sess.sm.get(f.file).path)
+            };
+            velt_syntax::token_ranges_as(source, &read)
+        });
         let how = How {
             tsx: self.form(i),
             specifier: &|spec| to(spec).map_or_else(|| spec.to_string(), address),
+            small: tokens.as_deref(),
         };
         let out = velt_js::written(&self.loaded.modules[f.module].ast, source, &how);
         let out = out.expect("ICE: a module that was written once is refused");
@@ -150,7 +205,6 @@ impl Page {
     /// The form the TSX of file `i` is written in: shapes when its runtime has their functions, else the
     /// calls every runtime has.
     fn form(&self, i: usize) -> Tsx<'static> {
-        const SHAPES: [&str; 4] = ["template", "block", "child", "spread"];
         let mut imports = self.files[i].imports.iter();
         let runtime = imports.find(|(spec, _)| spec == reach::RUNTIME);
         let gives = |to, n: &&str| reach::gives(&self.loaded, &self.files, to, n);
@@ -159,6 +213,50 @@ impl Page {
             _ => Tsx::Calls(reach::RUNTIME),
         }
     }
+}
+
+/// What a runtime gives that takes shapes (`velt_js::Tsx::Shapes`).
+const SHAPES: [&str; 7] = [
+    "template",
+    "block",
+    "child",
+    "spread",
+    "model",
+    "style",
+    "attributes",
+];
+
+/// An error for each runtime of the files that gives `template` or `block`, which only shapes
+/// have, and not all seven: its TSX would be written as `jsx` calls, which it is not made for,
+/// and nothing would say so.
+fn half_runtimes(loaded: &velt_loader::Loaded, files: &[reach::File]) -> Vec<Diagnostic> {
+    let runtimes = files.iter().flat_map(|f| &f.imports);
+    let runtimes = runtimes.filter(|(spec, _)| spec == reach::RUNTIME);
+    let runtimes: BTreeSet<usize> = runtimes.filter_map(|(_, to)| *to).collect();
+    let mut errors = vec![];
+    for to in runtimes {
+        let gives = |n: &&&str| reach::gives(loaded, files, to, n);
+        let quoted = |names: Vec<&&str>| {
+            let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+            names.join(", ")
+        };
+        let (has, lacks): (Vec<&&str>, Vec<&&str>) = SHAPES.iter().partition(gives);
+        if lacks.is_empty() || !has.iter().any(|n| matches!(**n, "template" | "block")) {
+            continue;
+        }
+        let module = &loaded.modules[files[to].module];
+        let at = velt_common::Span::new(module.file, module.ast.span.lo, module.ast.span.lo);
+        let message = format!(
+            "this runtime gives a page {} but not {}",
+            quoted(has),
+            quoted(lacks)
+        );
+        errors.push(Diagnostic::error(message, at).with_note(
+            "a runtime that takes shapes gives all of `template`, `block`, `child`, `spread`, \
+             `model`, `style` and `attributes`; one with neither `template` nor `block` gets `jsx` calls",
+        ));
+    }
+    errors
 }
 
 fn failed(sess: &Session) -> Result<(), BuildError> {
@@ -174,14 +272,14 @@ fn shared(
     sess: &mut Session,
     entry: &Path,
     files: &[PathBuf],
-    locked: bool,
+    (locked, release): (bool, bool),
 ) -> Result<(), BuildError> {
     if files.is_empty() {
         return Ok(());
     }
     // A session of its own: the same files are loaded here for a program.
     let mut check = Session::new();
-    let (result, findings) = ts_compat::lint_files(&mut check, entry, files, locked);
+    let (result, findings) = ts_compat::lint_files(&mut check, entry, files, (locked, release));
     let package = lint::Package::around(entry);
     let diags = findings
         .iter()

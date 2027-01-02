@@ -59,7 +59,7 @@ mod lists;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
@@ -76,6 +76,7 @@ mod traced;
 mod wanted;
 
 use self::traced::with_weak;
+use super::flags::{flags, FLAGS, FLAG_COUNT};
 use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
@@ -226,7 +227,7 @@ struct ProxySeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 8] = [
+const TYPE_SETS: [Option<&str>; 16] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -235,6 +236,14 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
     Some("an overload set with its function"),
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    Some("cycle-capable (released through the cycle collector)"),
+    Some("cycle-capable as a captured variable"),
 ];
 
 /// Which of [`CountedSeed::types`] are the arrays that may be views.
@@ -244,6 +253,11 @@ const TUPLE_VIEWS: usize = 10;
 
 /// And the records.
 const RECORD_VIEWS: usize = 8;
+
+/// And the object types the collector tracks.
+const CYCLE_OBJECTS: usize = 14;
+/// And those whose captured variables' cells it tracks.
+const CYCLE_CELLS: usize = 15;
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
@@ -266,38 +280,6 @@ const UNSEEDED_SETS: [&str; 3] = [
     "weak-capable",
     "a possible proxy",
     "reached from a weak map",
-];
-
-/// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 24;
-
-/// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
-/// they point at.
-const FLAGS: [&str; FLAG_COUNT] = [
-    "how `any` values hold objects",
-    "the identity of function values",
-    "the `any` tables of generic closures",
-    "the `any` tables' write slots",
-    "the properties of function values",
-    "the `any` tables' `in` slot",
-    "the transfer entries of environments",
-    "the `any` tables' delete slot",
-    "the `any` tables' keys slot",
-    "the `any` tables' reflection slot",
-    "whether a read of a record held as `any` asks again",
-    "the `any` tables' number slot",
-    "what a shared read counts",
-    "the `any` tables' member slots",
-    "the wrappers of function values",
-    "whether a function's apply slot calls one that returns a promise",
-    "how `any` values compare promises of two types",
-    "the `any` tables' try-write slot",
-    "whether an array's drop tests for an owner of its buffer",
-    "the environments of rest wrappers",
-    "the scoped many-threads walk of values that can hold cycles",
-    "functions whose call can't be made held as `any`",
-    "what a function made from an `any` with properties is as an `any`",
-    "whether a `with` takes the module lock for the record view of a function",
 ];
 
 impl CountedSeed {
@@ -431,6 +413,7 @@ impl Cx<'_> {
             env_traced,
             // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
+            weak_cells: _,
             // Said by `env_traced` (`with_seed`).
             closures_traced: _,
             built_classes,
@@ -452,6 +435,9 @@ impl Cx<'_> {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            // Not seeded: what the code of this version writes.
+            unwritten: _,
+            written_after: _,
             // Not seeded: what a call asks, no representation.
             never_fns: _,
             lock_values,
@@ -479,6 +465,8 @@ impl Cx<'_> {
             any_members: _,
             fn_wrappers: _,
             any_applies: _,
+            any_calls: _,
+            any_indexes: _,
             any_promise_types: _,
             any_try_writes: _,
             array_owners: _,
@@ -534,6 +522,8 @@ impl Cx<'_> {
                 types(&mut record_shaped.all(o)),
                 types(&mut direct_fns.all(o)),
                 types(&mut built_classes.whole(o).iter()),
+                types(&mut cycles.0.iter().flat_map(|c| c.objects.iter())),
+                types(&mut cycles.0.iter().flat_map(|c| c.cells.iter())),
             ],
             iface_tables,
             defs: vec![
@@ -573,43 +563,6 @@ impl Cx<'_> {
             lists: self.lists_named(names),
             ..Counted::default()
         }))
-    }
-
-    /// Is `d` no code's of this version: what stands there for its number alone (`hir::LeftOver`), or what a warm
-    /// check leaves of a closure that is gone? A build of the same sources has none.
-    pub(in crate::lower) fn is_left_over(&self, d: DefId) -> bool {
-        let gone = |d: DefId| match self.hir.def(d) {
-            velt_sema::hir::Def::Fn(f) => velt_sema::interface::is_gone_closure(&f.name),
-            _ => false,
-        };
-        self.types.left.has_def(d) || gone(d)
-    }
-
-    /// Not a class of std's that no value is of, there for the tables that name it alone, nor a function of std's
-    /// that no live code calls, whose body was never checked: what is said of them holds of no value and no call.
-    pub(super) fn is_used(&self, d: DefId) -> bool {
-        match self.hir.def(d) {
-            velt_sema::hir::Def::Adt(a) => !a.absent,
-            velt_sema::hir::Def::Fn(_) => !self.hir.unchecked().contains(&d),
-            _ => true,
-        }
-    }
-
-    /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
-    /// in an earlier pass around one of its shape placeholders are left out: no value has them. So are those
-    /// left over from the version before (`hir::LeftOver`): what that one counted of them is kept by itself
-    /// (`CountedSeed::representation_change`), for the day they return.
-    fn known_names(&self) -> known::Known {
-        let (stale, o) = (self.stale_ph_types(), record::between());
-        let types = (0..self.types.len())
-            .filter(|&i| !stale.get(i).copied().unwrap_or(true))
-            .filter(|&i| !self.types.left.has_type(TyId(i as u32)))
-            .map(|i| self.type_key(TyId(i as u32)));
-        let defs = (0..self.hir.all_defs(o).len())
-            .map(|i| DefId(i as u32))
-            .filter(|&d| !self.is_left_over(d));
-        let defs = defs.filter(|&d| self.is_used(d));
-        known::Known::of(types.chain(defs.filter_map(|d| self.plain_def_name(d))))
     }
 
     /// `b` with what `seed` names that this program has added: the counted types the first
@@ -688,7 +641,14 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3, HoldsDefs::Roots));
         b.any_held.extend(d(5, HoldsDefs::Roots));
         let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
-        if seed.any_walked || seed.collections_run_code || !cycle_roots.is_empty() {
+        let cells: FxHashSet<TyId> = t(CYCLE_CELLS, Holds::Any).into_iter().collect();
+        let objects: FxHashSet<TyId> = t(CYCLE_OBJECTS, Holds::Boxed).into_iter().collect();
+        if seed.any_walked
+            || seed.collections_run_code
+            || !cycle_roots.is_empty()
+            || !objects.is_empty()
+            || !cells.is_empty()
+        {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
@@ -697,7 +657,14 @@ impl Cx<'_> {
             (held.any).extend(named_defs(Some(any), HoldsDefs::Roots));
             (held.only).extend(named_defs(Some(only), HoldsDefs::Roots));
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
-            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.objects.extend(objects.iter().copied());
+            cycles.cells.extend(cells.iter().copied());
+            cycles.seeded = (
+                cycle_roots.into_iter().collect(),
+                seed.any_walked,
+                objects,
+                cells,
+            );
             cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
@@ -725,6 +692,8 @@ impl Cx<'_> {
             &mut b.any_never_calls,
             &mut b.callable_anys,
             &mut b.fn_views,
+            &mut b.any_calls,
+            &mut b.any_indexes,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;
@@ -765,34 +734,4 @@ impl Cx<'_> {
         self.excludes_by_facts(next)
             || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
     }
-}
-
-/// The program-wide choices of `b`, as [`FLAGS`] names them.
-pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
-    [
-        b.any_identity.get(),
-        b.fn_identity.get(),
-        b.generic_any.get(),
-        b.any_writes.get(),
-        b.fn_props.get(),
-        b.any_has.get(),
-        b.shared_fns.get(),
-        b.any_delete.get(),
-        b.any_keys.get(),
-        b.any_reflect.get(),
-        b.any_named_reads.get(),
-        b.any_number.get(),
-        b.read_indirect.get(),
-        b.any_members.get(),
-        b.fn_wrappers.get(),
-        b.any_applies.get(),
-        b.any_promise_types.get(),
-        b.any_try_writes.get(),
-        b.array_owners.get(),
-        b.rest_wrappers.get(),
-        b.cycle_walks.get(),
-        b.any_never_calls.get(),
-        b.callable_anys.get(),
-        b.fn_views.get(),
-    ]
 }

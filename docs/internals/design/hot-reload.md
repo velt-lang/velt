@@ -38,7 +38,7 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
 
 `velt dev [<file>]` builds and runs like `velt run`, then stays up as a **supervisor**:
 
-- It **watches** the files the loader actually read (plus `package.velt` and the lockfile), not a
+- It **watches** the files the loader actually read (plus `package.velt`, those of the packages that can be edited here, and the lockfile), not a
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against
@@ -271,14 +271,18 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      memory of replaced module-level values`). Not with `VELT_DEV_VERIFY=1`, whose cold builds
      take more than that.
 
-   An edit that changes the layout (a module-level `let`
-   added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
-   state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
-   the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
-   already ran)`); see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
-   In a program whose workers have copies of the module state (`installOnWorkers`), a
-   save that would make a value again restarts too (`` `made` would be made again, and workers have copies of it ``):
-   the copies are of the values there were as they were made.
+   A module-level variable more, one fewer or one renamed leaves the others where they are (velt_sema
+   `closure_names/slots.rs`), and a block has room at its end: the descriptor's size under `velt dev` is the next
+   multiple of 4096 with at least 1 KB to spare. So such a version takes the running block over as well
+   (`facts.rs` `ModuleState::takes`), with the same values in it, and runs the initializers of the variables that are
+   new. What stood in the place of one that is gone stays there, as code that runs may hold it. It restarts where a
+   worker may have a copy of the block, where there is no room (`module state gained a slot`), where a new
+   initializer may throw, and where a slot's type changes (`the type of a module state slot changed`); one in the root
+   file is initialized by `main`, which ran (`main changed (it already ran)`); see
+   [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
+   In a program whose workers have copies of the block (velt/task `installOnWorkers`) an initializer that would run again
+   restarts it too (`` `made` would be made again, and workers have copies of it ``), and so does another set of
+   variables (`workers have copies of the module state that the edit changes`): the copies stay as they are.
    State in `shared(...)` or in class instances owned by `main` or handlers carries over. So do a
    static atomic (`const X = new Atomic<T>(literal)`, not module state) and a `ThreadLocal`'s
    key: the session owns one word or key per constant, named by its qualified name and type,
@@ -597,6 +601,43 @@ in a static atomic of std/dev/outdated.velt:
 A table is replaced, never changed or freed, as a thread may be reading it; only a swap that leaves a closure, or
 one after it, makes one, and only for a program that uses `outdated`. A program that gave `onSwap` a function has
 three seconds instead of one until its old code asks for a restart, as such a library mends itself first.
+
+## A page's script
+
+`velt dev --js src/page.tsx` keeps what a program sends to a browser as current as the program
+(`dev/script.rs`). A thread of the supervisor reads the page's modules, writes them as `velt build
+--js` does, and does so again after a save of one of them. It shares no work with the program's own
+rebuild, so neither waits for the other; a file that both have goes both ways.
+
+The texts are in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole once all it
+names is there: `number` (of the newest change), `changes` (`[number, addresses]` of each that brought modules, one
+before those that import it), `from` (the changes after this number are in the list), `error`, `entry` and
+`files` (address → text; its source map is that name and `.map`). An address is written as a browser asks for it, percent-encoded (`/src/my%20list.tsx`). A folder and not calls, so that it is the
+same in JIT and `--exe` mode, and an address, which comes from a network, is looked up in a list and never
+opened as a path. A package's module `tiny/list` is at `/@/tiny/list`, where the program has no page of its
+own. What the script imports and Velt hasn't (an npm package) keeps its name, and is named once in the output: the
+page gives its address in an import map. A module that changed gets a new address, `/src/list.tsx?v=<number>`, and so do all that
+import it, directly or by others, as a browser loads one address once. A page is always sent with the
+first address of its first file: once that has a newer one, the first gives a module that only exports
+what the newest does.
+
+`velt/dev` gives a program all this (std/dev/script.velt): `script(address)` the module, `scriptChange(since)` what
+changed after a number, and `onScript(wake)` has a C function called after each change, as `onSwap` does. It
+starts a thread that connects to the dev channel and says `watch-script`: `ok`, then the number there is, then one
+after each change. Without `velt dev --js` they give null, and nothing is called.
+
+A server asks with the number each page has, as two changes may wake it once: those after it come as one, each module
+once, by its newest address. A page is never told "nothing changed" when something did. Numbers begin with
+the time `velt dev` started, in milliseconds, so one that an earlier `velt dev` gave is lower than all of this
+one's; and the last 100 changes are kept, with the texts a page from after them may ask for. For any other number
+the answer is `reload`: the page is loaded again. `error` is of now alone.
+
+A file with a mistake leaves the script as it was, with `error`. The files that the page shares with the
+program are checked after the new text is there, by a `velt build --js` in a process of its own that the
+next save ends: `error` then says what it found. `velt dev` prints both.
+
+From a save to the new list: 5 to 7 ms for six modules with a debug `velt`; the check took about a second.
+From the save to the picture in Chromium, with a page that asks its server every 5 ms: 24 ms, the median of 20.
 
 ## Runtime cost
 

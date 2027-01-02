@@ -10,6 +10,7 @@
 import {
   addressAtomicCasWeak,
   addressAtomicRmw,
+  addressAtomicLoad,
   addressAtomicStore,
   addressStore,
   atomicSpinHint,
@@ -23,7 +24,7 @@ import {
 import { DfaTables, grew } from "velt/text/regex/dfa_tables";
 import { Program } from "velt/text/regex/program";
 import { Search } from "velt/text/regex/search";
-import { SHAPE } from "velt/text/regex/words";
+import { SHAPE, SHOWN, shownBy } from "velt/text/regex/words";
 
 // The words of a block: the lock and the number of calls (32 bits each), then a value in each, and the
 // pattern's shape (words.velt `SHAPE`), which the program reads in place. A block fills a cache line,
@@ -43,11 +44,26 @@ export function blockOf(prog: shared<Program>): u64 {
   unsafe {
     addressStore<u64>(h + LOCK, 0);
     addressStore<u64>(h + SHAPE, shape);
+    addressStore<u64>(h + SHOWN, 0);
     slotStore<shared<Program>>(h + PROGRAM, prog);
     slotStore<shared<DfaTables> | null>(h + ENDS, null);
     slotStore<shared<DfaTables> | null>(h + STARTS, null);
   }
   return h as u64;
+}
+
+/** The new block `h` is kept for the life of the process: its regexes use it itself, show `shown`
+ * (words.velt `SHOWN`), and none frees it. */
+export function lasts(h: u64, shown: usize): void {
+  // SAFETY: the block is its maker's alone.
+  unsafe {
+    addressStore<u64>(h as usize + SHOWN, shown as u64);
+  }
+}
+
+/** Is the block `h` kept for the life of the process? */
+export function isLasting(h: u64): bool {
+  return shownBy(h) != 0;
 }
 
 /** A new block of the program of `h`, for a copy of its regex: the tables its automatons worked out so
@@ -95,8 +111,13 @@ export function searchOf(h: u64, prog: Program, slots: usize): Search {
 
 /** Makes `m` the search of the next call of `h`, with the tables that earlier calls kept. */
 function prepare(h: u64, prog: Program, m: Search): void {
+  // Only whether there was one before matters: then the word is read alone, which threads do side by side.
   // SAFETY: the block's own word, changed atomically alone.
-  m.uses = unsafe { addressAtomicRmw<u32>(h as usize + CALLS, "add", 1, "relaxed") } + 1;
+  m.uses = unsafe { addressAtomicLoad<u32>(h as usize + CALLS, "relaxed") } + 1;
+  if (m.uses == 1) {
+    // SAFETY: as above.
+    m.uses = unsafe { addressAtomicRmw<u32>(h as usize + CALLS, "add", 1, "relaxed") } + 1;
+  }
   if (!prog.automaton) {
     return;
   }

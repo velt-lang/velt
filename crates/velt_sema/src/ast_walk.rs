@@ -114,21 +114,27 @@ pub(crate) fn jsx_tag_roots<'a>(el: &'a ast::JsxElement, f: &mut dyn FnMut(&'a a
     }
 }
 
-/// Gives `f` each name (also a JSX tag's) that `e` has inside an arrow or function expression.
-pub(crate) fn names_in_fn_values(e: &ast::Expr, f: &mut dyn FnMut(&str)) {
+/// Gives `f` each name (also a JSX tag's) that `e` has inside an arrow or function expression, and each member
+/// read of a name there (`S.table`), with that name.
+pub(crate) fn names_in_fn_values(e: &ast::Expr, f: &mut dyn FnMut(Option<&str>, &str)) {
     use velt_syntax::visit::{walk_expr, Visit};
-    struct Names<'f>(&'f mut dyn FnMut(&str));
+    struct Names<'f>(&'f mut dyn FnMut(Option<&str>, &str));
     impl Visit<'_> for Names<'_> {
         fn expr(&mut self, e: &ast::Expr) {
             match &e.kind {
-                E::Ident(i) => (self.0)(&i.name),
-                E::Jsx(el) => jsx_tag_roots(el, &mut |id| (self.0)(&id.name)),
+                E::Ident(i) => (self.0)(None, &i.name),
+                E::Member { object, prop, .. } => {
+                    if let E::Ident(of) = &object.kind {
+                        (self.0)(Some(&of.name), &prop.name);
+                    }
+                }
+                E::Jsx(el) => jsx_tag_roots(el, &mut |id| (self.0)(None, &id.name)),
                 _ => {}
             }
         }
     }
     /// The outermost functions: the one before ended at `.1`.
-    struct Fns<'f>(&'f mut dyn FnMut(&str), u32);
+    struct Fns<'f>(&'f mut dyn FnMut(Option<&str>, &str), u32);
     impl Visit<'_> for Fns<'_> {
         fn expr(&mut self, e: &ast::Expr) {
             if matches!(e.kind, E::Arrow { .. } | E::Function(_)) && e.span.lo >= self.1 {

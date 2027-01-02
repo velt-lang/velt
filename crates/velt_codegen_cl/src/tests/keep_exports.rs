@@ -33,6 +33,7 @@ fn a_macos_link_keeps_the_programs_exports_to_c() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap_or_else(|e| panic!("{triple}: {e}"));
         let file = object::File::parse(&*bytes).unwrap();

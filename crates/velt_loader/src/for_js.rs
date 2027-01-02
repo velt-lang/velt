@@ -47,3 +47,19 @@ pub(crate) fn parse_variant(file: FileId, src: &str, page: bool) -> (ast::Module
     let parsed = velt_syntax::parse_with(file, src, &options);
     (parsed.module, parsed.diags)
 }
+
+/// What to do instead for an import of a file that bundlers take and a browser doesn't: a style, data, a picture.
+pub(crate) fn no_module(spec: &str) -> Option<&'static str> {
+    let extension = std::path::Path::new(spec).extension()?.to_str()?;
+    match extension.to_ascii_lowercase().as_str() {
+        "css" | "scss" | "sass" | "less" => {
+            Some("link the style in the page's HTML: `<link rel=\"stylesheet\" href=\"…\">`")
+        }
+        "json" => Some("`fetch` it, or export the value from a `.ts` file"),
+        "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "ico" | "woff" | "woff2"
+        | "mp3" | "mp4" | "webm" | "pdf" | "txt" | "html" | "md" | "wasm" => {
+            Some("name it by the address that the server gives it at")
+        }
+        _ => None,
+    }
+}
