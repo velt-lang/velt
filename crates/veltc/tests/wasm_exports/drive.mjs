@@ -51,13 +51,14 @@ if (!isMainThread) {
     let sum = 0;
     for (let phase = 1; phase <= 500; phase++) {
       sum += exports.work(phase, lane);
-      // All lanes are done with a phase before one begins the next.
+      // All lanes are done with a phase before one begins the next. (The notify of the phase before may come
+      // late and wake one that waits in this: it waits on.)
       const turn = Atomics.load(gate, 1);
       if (Atomics.add(gate, 0, 1) === LANES - 1) {
         Atomics.store(gate, 0, 0);
         Atomics.add(gate, 1, 1);
         Atomics.notify(gate, 1);
-      } else Atomics.wait(gate, 1, turn);
+      } else while (Atomics.load(gate, 1) === turn) Atomics.wait(gate, 1, turn);
     }
     parentPort.postMessage(`lane ${lane} ${sum} of ${exports.total()} starts ${exports.starts()} ${each(exports)} ${again(exports)}`);
   });
