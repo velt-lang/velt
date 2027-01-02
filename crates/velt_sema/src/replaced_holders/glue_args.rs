@@ -184,6 +184,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RestOf
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::Truthy
         | I::IsNull
@@ -203,6 +204,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow

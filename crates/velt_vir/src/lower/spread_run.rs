@@ -491,7 +491,7 @@ impl FnLower<'_, '_> {
         let way = if takes { Way::Takes } else { Way::Shares };
         self.copy_present([&made, &from], way, ty);
         if takes && self.cx.boxed(ty) && self.take_frees(ty) {
-            self.counted_free(block, payload);
+            self.boxed_free(block, ty);
         }
         self.pop_scope();
         self.terminate(vir::Terminator::Return(super::unit()));
