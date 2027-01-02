@@ -1,0 +1,152 @@
+// Several `velt install` at once in one machine: of one project and of several that share a package, into
+// an empty cache, one that holds the package and one that holds a changed copy of it, and after one was
+// killed. Each is a process of its own, as from several terminals.
+
+import { mkdirSync, readDirSync, rmSync } from "velt/fs";
+import { spawn } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Upstream } from "../../vpm/tests/git/_upstream";
+import { Ran, Sandbox } from "./support/sandbox";
+
+/** As many modules as make writing and reading the package take a while. */
+const MODULES: i64 = 200;
+const AT_ONCE: i64 = 8;
+const ROUNDS: i64 = 10;
+
+/** The packages `first` and `second`, published, and the apps `app0`… that need `deps`. */
+async function machine(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  for (const name of ["first", "second"]) {
+    s.write(
+      `${name}/package.velt`,
+      `export const pkg: Package = { name: "${name}", version: "1.0.0" };\n`,
+    );
+    s.write(`${name}/src/lib.velt`, `export const v = "${name}";\n`);
+    for (let i: i64 = 0; i < MODULES; i++) {
+      s.write(`${name}/src/m${i}.velt`, `export const n${i} = ${i};\n`);
+    }
+    await s.ok(name, ["publish"]);
+  }
+  apps(s, `first: "1.0.0", second: "1.0.0"`);
+  return s;
+}
+
+function apps(s: Sandbox, deps: string): void {
+  for (let i: i64 = 0; i < AT_ONCE; i++) {
+    s.write(
+      `app${i}/package.velt`,
+      `export const pkg: Package = { name: "app${i}", version: "0.1.0", dependencies: { ${deps} } };\n`,
+    );
+    s.write(`app${i}/src/main.velt`, "console.log(1);\n");
+  }
+}
+
+/** Starts `velt install` in every directory of `dirs` at once; what the ones that failed printed. */
+async function together(s: Sandbox, dirs: string[]): Promise<string[]> {
+  const ran = await Promise.all(dirs.map((dir: string): Promise<Ran> => s.run(dir, ["install"])));
+  return ran.filter((r: Ran): bool => r.code != 0).map((r: Ran): string => r.text);
+}
+
+function everyApp(): string[] {
+  const dirs: string[] = [];
+  for (let i: i64 = 0; i < AT_ONCE; i++) {
+    dirs.push(`app${i}`);
+  }
+  return dirs;
+}
+
+/** What the cache holds, without the files installs take turns by. */
+function cached(s: Sandbox): string[] {
+  const names = readDirSync(s.path("home/cache")).filter(
+    (name: string): bool => name != "stamps" && !name.endsWith(".lock"),
+  );
+  names.sort();
+  return names;
+}
+
+function empty(s: Sandbox): void {
+  rmSync(s.path("home/cache"), { recursive: true, force: true });
+}
+
+describe("several installs at once", () => {
+  it("of several projects fill an empty cache and use a full one", async () => {
+    const s = await machine();
+    for (let round: i64 = 0; round < ROUNDS; round++) {
+      empty(s);
+      expect(await together(s, everyApp())).toEqual([]);
+      expect(await together(s, everyApp())).toEqual([]);
+      expect(cached(s)).toEqual(["first-1.0.0", "second-1.0.0"]);
+    }
+  });
+
+  it("of one project work", async () => {
+    const s = await machine();
+    for (let round: i64 = 0; round < ROUNDS; round++) {
+      empty(s);
+      rmSync(s.path("app0/velt.lock.json"), { force: true });
+      rmSync(s.path("app0/target"), { recursive: true, force: true });
+      expect(await together(s, everyApp().map((dir: string): string => "app0"))).toEqual([]);
+      expect(cached(s)).toEqual(["first-1.0.0", "second-1.0.0"]);
+    }
+    expect(await s.ok("app0", ["install", "--locked"])).not.toContain("error");
+  });
+
+  it("replace a changed copy once", async () => {
+    const s = await machine();
+    await s.ok("app0", ["install"]);
+    for (let round: i64 = 0; round < ROUNDS; round++) {
+      s.write("home/cache/first-1.0.0/src/m7.velt", "changed\n");
+      rmSync(s.path("home/cache/second-1.0.0/package.velt"));
+      expect(await together(s, everyApp())).toEqual([]);
+      expect(s.read("home/cache/first-1.0.0/src/m7.velt")).toBe("export const n7 = 7;\n");
+      expect(cached(s)).toEqual(["first-1.0.0", "second-1.0.0"]);
+    }
+  });
+
+  it("go on when one of them is killed", async () => {
+    const s = await machine();
+    for (let round: i64 = 0; round < ROUNDS; round++) {
+      empty(s);
+      const env = new Map<string, string>(Object.entries(s.env));
+      const killed = spawn(s.velt, ["install"], {
+        cwd: s.path("app0"),
+        env,
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      const others = together(s, everyApp().slice(1));
+      // While it writes a package: its folder beside the finished ones is there.
+      while (killed.exitCode == null && !writing(s, killed.pid as i64)) {
+        // timing: another process makes the folder, and nothing but a look tells.
+        await Promise.race([killed.wait(), sleep(1)]);
+      }
+      killed.kill("SIGKILL");
+      await killed.wait();
+      killed.close();
+      expect(await others).toEqual([]);
+      expect(await together(s, everyApp())).toEqual([]);
+    }
+  });
+
+  it("check out one commit of a git repository", async () => {
+    const s = await Sandbox.make();
+    const repo = new Upstream();
+    repo.write("package.velt", `export const pkg: Package = { name: "demo", version: "0.1.0" };\n`);
+    repo.write("src/lib.velt", "export const v = 1;\n");
+    repo.commit("first");
+    apps(s, `demo: { git: "${repo.url}", branch: "main" }`);
+    for (let round: i64 = 0; round < ROUNDS; round++) {
+      empty(s);
+      expect(await together(s, everyApp())).toEqual([]);
+    }
+  });
+});
+
+/** Whether the process `pid` has a package half written in the cache. */
+function writing(s: Sandbox, pid: i64): bool {
+  mkdirSync(s.path("home/cache"), { recursive: true });
+  return readDirSync(s.path("home/cache")).some(
+    (name: string): bool => name.includes(`.partial-${pid}-`),
+  );
+}

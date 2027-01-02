@@ -1,0 +1,9 @@
+import { Server } from "lib";
+
+async function main() {
+  const server = new Server();
+  server.on((n) => n + 1);
+  console.log(await server.start(2));
+}
+
+await main();

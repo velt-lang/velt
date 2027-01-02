@@ -85,3 +85,89 @@ fn a_type_whose_objects_hold_kept_keys_has_its_table() {
     let (slots, _) = kept_keys("console.log(other({ title: \"a\", rows: new Row() }));");
     assert!(slots, "a value held as `any` without its type's slots");
 }
+
+/// A program with a `Proxy` whose typed values may be one: `part` uses `Small`, which `held` makes an
+/// `any` or doesn't. Has it the `any` slots of `Small`, and what it prints.
+fn beside_proxies(part: &str, held: &str) -> (bool, String) {
+    let src = format!(
+        "type Small = {{ readonly left: number }};
+type Either = {{ kind: \"a\"; left: number; right: string }} | {{ kind: \"b\"; code: number }};
+function reactive<T extends object>(v: T): T {{
+  return new Proxy(v, {{
+    get(target: any, key: string | symbol, r: any): any {{ return Reflect.get(target, key, r); }},
+    set(target: any, key: string | symbol, value: any, r: any): bool {{
+      return Reflect.set(target, key, value, r);
+    }},
+  }});
+}}
+const counter = reactive({{ n: 0 }});
+counter.n += 1;
+const own: Small = {{ left: 3 }};
+const kept: Record<string, any> = {{ n: counter.n }};
+{part}
+{held}
+console.log(typeof kept.on, counter.n, own.left);
+"
+    );
+    let p = super::std_src::check_src(&src);
+    let v = super::lower_ok(&p);
+    let get = "_Ganyget_25_7b_20left_3a_20f64_20_7d";
+    let slots = v.funcs.iter().any(|f| f.symbol == get);
+    (slots, super::run(&p).stdout)
+}
+
+/// Holds a `Small` as `any` and reads it as one.
+const HELD: &str = "const held: any = own;\nconsole.log(held.left, (held as Small) === own);";
+
+/// The glue that visits a proxy's target, and the one that takes a union from an `any`, compare a table with
+/// that of every type the value may be one of.
+#[test]
+fn a_type_glue_only_compares_with_beside_proxies_has_no_any_glue() {
+    let part = "function show(s: Small) { console.log(s.left); }
+function on(e: Either) { if (e.kind === \"a\") { show(e); } }
+on({ kind: \"a\", left: 1, right: \"r\" });
+kept.on = on;
+kept.on({ kind: \"a\", left: 2, right: \"s\" });";
+    let (slots, out) = beside_proxies(part, "");
+    assert_eq!(out, "1\n2\nfunction 1 3\n");
+    assert!(!slots, "the `any` slots of a type no `any` holds");
+    let (slots, out) = beside_proxies(part, HELD);
+    assert_eq!(out, "1\n2\n3 true\nfunction 1 3\n");
+    assert!(slots, "a value held as `any` without its type's slots");
+}
+
+/// Code that runs for a proxy alone makes an `any` of it, whose table is the proxy's.
+#[test]
+fn a_type_held_as_any_only_as_a_proxy_has_no_any_glue() {
+    // The function takes one from an `any`, so a `Small` may be a proxy.
+    let part = "function copy(s: Small): Small { return { ...s }; }
+kept.on = (s: Small) => { console.log(s.left); };
+console.log(copy(own).left);";
+    let (slots, out) = beside_proxies(part, "");
+    assert_eq!(out, "3\nfunction 1 3\n");
+    assert!(!slots, "the `any` slots of a type no `any` holds");
+    // A proxy of one holds it.
+    let held = "console.log(copy(reactive(own)).left);";
+    let (slots, out) = beside_proxies(part, held);
+    assert_eq!(out, "3\n3\nfunction 1 3\n");
+    assert!(slots, "a value held as `any` without its type's slots");
+}
+
+/// `Object.isFrozen` of a value that may be a proxy compares what is behind it with every type that keeps
+/// a mark.
+#[test]
+fn a_type_that_keeps_a_frozen_mark_has_no_any_glue_for_it() {
+    let part = "const all: Small[] = [own, { left: 4 }];
+Object.freeze(all[1]);
+Object.freeze(counter);
+console.log(Object.isFrozen(all[1]), Object.isFrozen(all[0]), Object.isFrozen(counter));";
+    let (slots, out) = beside_proxies(part, "");
+    assert_eq!(out, "true false true\nundefined 1 3\n");
+    assert!(!slots, "the `any` slots of a type no `any` holds");
+    let frozen = "Object.freeze(own);
+const held: any = own;
+console.log(held.left, Object.isFrozen(reactive(own)));";
+    let (slots, out) = beside_proxies(part, frozen);
+    assert_eq!(out, "true false true\n3 true\nundefined 1 3\n");
+    assert!(slots, "a value held as `any` without its type's slots");
+}

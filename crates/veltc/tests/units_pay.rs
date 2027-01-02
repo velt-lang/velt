@@ -170,13 +170,11 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let whole = |why: &'static str| Err(why);
     // Each program, and whether its build starts from the unit, or why it doesn't.
     let steps = [
-        ("little", LITTLE.to_string(), whole("modules of std, fewer")),
+        // It has tasks.
+        ("little", LITTLE.to_string(), Ok(())),
+        ("little noted", edited(LITTLE), Ok(())),
         ("more", more.clone(), Ok(())),
-        (
-            "little again",
-            LITTLE.to_string(),
-            whole("modules of std, fewer"),
-        ),
+        ("little again", LITTLE.to_string(), Ok(())),
         // Nothing tells of its rounds before the first check.
         ("rounds", rounds.clone(), Ok(())),
         ("rounds noted", edited(&rounds), whole("rounds, more than")),
@@ -270,8 +268,8 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let edits = [small, regex, regex, small, small, json, json, small];
     let by_unit = [false, true, true, false, false, true, true, false];
     assert_eq!(builds("edits.velt", &edits), by_unit);
-    // No `async` code, and nothing in its text tells that it uses much.
-    assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // No `async` code, regular expression or JSON, but a `Map`.
+    assert_eq!(builds("much.velt", &[MUCH; 4]), [true; 4]);
     // Its text says so, the unit is left less than what sends a program by it, and a whole build looks at
     // more: it is built whole once at the most, and goes one way from then on.
     let groups = "const m = \"a1 b22 c333\".match(/([a-z])(\\d+)/);\n\
@@ -356,9 +354,9 @@ fn a_program_with_syntax_errors_is_loaded_once() {
     let dir = tmp.path();
     std::fs::write(dir.join("good.velt"), BEHIND).unwrap();
     std::fs::write(dir.join("bad.velt"), format!("{BEHIND}const = 1;\n")).unwrap();
-    let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
+    let (ok, _, said) = velt(dir, "cache", &["check", "good.velt"], None);
     assert!(ok && said.contains("loaded again"), "{said}");
-    let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
+    let (ok, _, said) = velt(dir, "cache", &["check", "bad.velt"], None);
     assert!(!ok && !said.contains("loaded again"), "{said}");
 }
 
@@ -627,6 +625,23 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     assert_eq!(ways("small", "check", 3), [true; 3]);
     assert_eq!(loads.take(), [1; 3], "it is loaded for the unit at once");
     assert_eq!(ways("second", "check", 1), [false]);
+}
+
+/// The first check of a program that asks an object of any type what it has, or that prints a dynamic
+/// value before another, goes by the unit: whole it takes three times as long, as it looks at most of
+/// what std has for an `any`, and starts over where it finds that it needs JSON.
+#[test]
+fn a_first_check_with_reflect_or_a_dynamic_print_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let has = "const a: any = { x: 1 };\nconsole.log(Reflect.has(a, \"x\"));\n";
+    assert_eq!(ways(dir, "has.velt", "check", &[has; 3]), [true; 3]);
+    let prints = "const m: any = new Map<string, number>([[\"a\", 1]]);\n\
+                  m.forEach((v: any, k: any) => console.log(k, v));\n";
+    assert!(ways(dir, "prints.velt", "check", &[prints; 3])[0]);
+    // Another value first: nothing starts over, and whole costs less.
+    let typed = "const a: any = 1;\nconst name = \"n\";\nconsole.log(name, 2);\nconsole.log(a);\n";
+    assert_eq!(ways(dir, "typed.velt", "check", &[typed; 3]), [false; 3]);
 }
 
 /// What tells that the unit pays may be in a file the root file imports: the first build, large or not, and

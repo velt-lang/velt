@@ -1,7 +1,10 @@
 //! `console.log` / `console.error`. Lines made only of numbers, bools and strings are written
 //! piecewise straight to the stream (the fast path: no builder, no allocation), a number in one
 //! write with the space or newline after it; any other line is formatted by the shared format
-//! glue (glue/format.rs) into one builder and written at once.
+//! glue (glue/format.rs) into one builder and written at once. Standard error has no buffer: each
+//! write is one of the OS, and another thread's line could come between two, so a line to it is
+//! written piecewise only where it is one piece, or where the program has one thread for good
+//! (WebAssembly without `--threads`).
 
 use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
@@ -51,6 +54,8 @@ impl FnLower<'_, '_> {
         if stream == 1 {
             _ = hooks::stdout_written(self).emit(self);
         }
+        let apart = stream == 2 && self.has_other_threads();
+        let constant = (stream == 2).then(|| self.constant_line(&vals)).flatten();
         let stream = cint(stream, Ty::U32);
         // A literal format string with specifiers (console_format.rs, #3662).
         let fmt = match (args.first(), vals.first()) {
@@ -60,14 +65,18 @@ impl FnLower<'_, '_> {
             _ => None,
         };
         let vals = match fmt {
-            Some(fmt) => match self.print_with_format(&stream, &fmt, vals) {
+            Some(fmt) => match self.print_with_format(&stream, &fmt, vals, apart) {
                 Ok(()) => return unit(),
                 Err(vals) => vals,
             },
             None => vals,
         };
         let direct = |lw: &Self, t: TyId| lw.writes_directly(t) || lw.option_scalar(t).is_some();
-        if vals.iter().all(|&(_, t)| direct(self, t)) {
+        if let Some(line) = constant {
+            self.write_text(&stream, &line);
+        } else if vals.iter().all(|&(_, t)| direct(self, t))
+            && (!apart || self.is_one_integer(&vals))
+        {
             self.print_direct(stream, vals);
         } else {
             self.print_formatted(stream, vals, &soft);
@@ -87,6 +96,32 @@ impl FnLower<'_, '_> {
                 | TyKind::Never
                 | TyKind::Literal(LitValue::Str(_) | LitValue::Int(..) | LitValue::Bool(_))
         )
+    }
+
+    /// Can the program have several threads? Not on WebAssembly, unless built with `--threads`.
+    fn has_other_threads(&self) -> bool {
+        let target = self.cx.target.trim();
+        !super::c_call::wasm32(target) || target.ends_with("-threads")
+    }
+
+    /// The line of `vals` when their types say it: literals and `undefined`, or no value at all.
+    fn constant_line(&self, vals: &[(Operand, TyId)]) -> Option<String> {
+        let words: Option<Vec<String>> = (vals.iter())
+            .map(|&(_, t)| match self.cx.kind(t) {
+                TyKind::Unit => Some("undefined".to_string()),
+                TyKind::Literal(LitValue::Str(s)) => Some(s.to_string()),
+                TyKind::Literal(LitValue::Int(it, n)) => Some(super::glue::int_literal_text(it, n)),
+                TyKind::Literal(LitValue::Bool(b)) => Some(b.to_string()),
+                _ => None,
+            })
+            .collect();
+        words.map(|w| w.join(" ") + "\n")
+    }
+
+    /// Is `vals` one integer, written in one write with the newline after it? (Most floats' texts
+    /// are made first and written by themselves.)
+    fn is_one_integer(&self, vals: &[(Operand, TyId)]) -> bool {
+        matches!(vals, [(_, t)] if matches!(self.cx.kind(*t), TyKind::Int(_)))
     }
 
     fn print_direct(&mut self, stream: Operand, vals: Vec<(Operand, TyId)>) {
