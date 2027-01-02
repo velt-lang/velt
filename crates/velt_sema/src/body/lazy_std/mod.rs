@@ -260,6 +260,8 @@ pub(crate) struct Lazy {
     pub jit: bool,
     /// `velt dev` runs the program (`CheckOptions::supervised`).
     pub supervised: bool,
+    /// The build makes the patterns' programs (`CheckOptions::regex_images`).
+    pub regex_images: bool,
     /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
@@ -368,6 +370,7 @@ impl Lazy {
             check_all: false,
             jit: false,
             supervised: false,
+            regex_images: false,
             check_only: false,
             modules: vec![],
             unnoted: None,
@@ -783,7 +786,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, supervised, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
+        on, check_all, jit, supervised, regex_images, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, sched_jobs, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

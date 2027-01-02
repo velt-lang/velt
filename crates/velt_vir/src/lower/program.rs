@@ -64,6 +64,7 @@ impl<'h> Cx<'h> {
             cpu_checks: Default::default(),
             not_there: Default::default(),
             native_threads: vec![],
+            regex_images: None,
             unavailable: vec![],
             unreduced: vec![],
             rest_closures: Default::default(),
