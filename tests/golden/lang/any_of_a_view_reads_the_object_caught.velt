@@ -1,0 +1,32 @@
+// An `any` made of a view, every way there is, reads the object itself: a getter still throws into `try`.
+type V = { n: number; s?: string };
+let late = false;
+class G { n = 1; get g(): number { if (late) throw new Error("late"); return 7; } }
+interface HasG { g: number; n: number }
+const raw: any = { n: 1, s: "a" };
+const bad: any = JSON.parse(`{"n":1}`); const badView = bad as V; bad.n = "str";
+const gv = (new G() as any) as HasG;
+const v = raw as V; v.n = 2;
+function t(what: string, f: () => any): void { try { console.log(what, String(f())); } catch (e) { console.log(what, "caught", (e as Error).message.length > 0); } }
+function id<T>(x: T): T { return x; }
+// An `any` made of a view, every way.
+const direct: any = v; t("direct", () => direct.n);
+const u: V | any = v; t("union", () => (u as any).n);
+const opt: V | null = v; const oa: any = opt; t("nullable", () => oa.n);
+const g: any = id<any>(v); t("generic", () => g.n);
+const g2: any = id(v); t("generic of the view", () => g2.s);
+const list: V[] = [v, badView]; const la: any = list; t("list", () => la[0].n); t("list bad", () => la[1].n);
+const xs: any[] = [v, gv]; t("any list", () => xs[0].n + xs[1].g);
+const rec: Record<string, V> = { a: v, b: badView }; const ra: any = rec; t("record", () => ra.a.n); t("record bad", () => ra["b"].n);
+const holder = { v, deep: { v } }; const ha: any = holder; t("field", () => ha.v.n + ha.deep.v.n);
+class K { constructor(public v: V, public g: HasG) {} } const ka: any = new K(v, gv); t("class", () => ka.v.n + ka.g.g);
+const m = new Map<string, V>([["k", v]]); const ma: any = m; t("map", () => ma.get("k").n);
+const tup: [V, number] = [v, 1]; const ta: any = tup; t("tuple", () => ta[0].n);
+const fn = (): V => v; const fa: any = fn; t("result", () => fa().n);
+const cl: any = structuredClone(v); t("clone", () => cl.n + cl.s);
+const un: unknown = v; t("unknown", () => (un as any).n);
+const sp: any = { ...v, w: v }; t("spread", () => sp.n + sp.w.n);
+t("reads", () => (direct === raw) + "" + (oa === raw) + (la[0] === raw) + (ra.a === raw) + (ka.v === raw));
+for (const x of xs) t("loop", () => x.n);
+late = true;
+t("late any", () => (gv as any).g); t("late class", () => ka.g.g); t("late list", () => xs[1].g); t("late view", () => gv.g);

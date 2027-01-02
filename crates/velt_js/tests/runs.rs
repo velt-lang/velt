@@ -39,9 +39,12 @@ fn js(p: &Program) -> String {
     let options = ParseOptions {
         plain_ts: p.plain_ts,
         tsx: !p.plain_ts,
+        for_js: true,
         ..Default::default()
     };
     let parsed = parse_with(FileId(0), &p.source, &options);
+    let errors: Vec<_> = parsed.diags.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{}: {errors:?}", p.name);
     let how = How {
         tsx: Tsx::Calls("./jsx-runtime.mjs"),
         specifier: &|s| s.to_string(),

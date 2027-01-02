@@ -4,11 +4,13 @@
 
 use velt_common::FileId;
 use velt_js::{written, How, Tsx, Written};
+use velt_syntax::ast::Lit;
 use velt_syntax::{parse_with, ParseOptions};
 
 fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
     let options = ParseOptions {
         tsx: true,
+        for_js: true,
         ..Default::default()
     };
     let parsed = parse_with(FileId(0), source, &options);
@@ -114,7 +116,7 @@ fn classes() {
         "export  class A  extends B  {}",
     );
     strips(
-        "class A {\n  private static readonly a?: B = 1;\n  declare b: 1;\n  c?: 1;\n  readonly = 2;\n}",
+        "class A {\n  private static readonly a?: B = 1;\n  declare b: 1;\n  c!: 1;\n  readonly = 2;\n}",
         "class A {\n static a  = 1;\n ;\n  c ;\n  readonly = 2;\n}",
     );
     strips(
@@ -163,8 +165,8 @@ fn enums_find_a_number_s_name_too() {
 #[test]
 fn an_enum_s_texts_and_its_second_part() {
     assert_eq!(
-        js("enum E { A = \"a\" + \"b\", B = A, C = (`c`) }"),
-        "var E = {}; E[\"A\"] = \"a\" + \"b\"; E[\"B\"] = E.A; E[\"C\"] = (`c`);"
+        js("const c = \"c\"; enum E { A = \"a\" + \"b\", B = A, C = (c) }"),
+        "const c = \"c\"; var E = {}; E[\"A\"] = \"a\" + \"b\"; E[\"B\"] = E.A; E[\"C\"] = (c);"
     );
     assert_eq!(
         js("export enum E { A }\nexport enum E { B = 1 }\n{ enum E { C } }"),
@@ -209,6 +211,65 @@ fn specifiers_are_the_caller_s() {
     );
 }
 
+#[test]
+fn what_only_javascript_has() {
+    assert_eq!(
+        js("const p = import('./page'), n: bigint = 10n; import(p + \"./x\");"),
+        "const p = import(\"/assets/page\"), n         = 10n; import(p + \"./x\");"
+    );
+    strips(
+        "f(class<T> extends B<T> { a!: T }, class C implements D {});",
+        "f(class extends B { a }, class C {});",
+    );
+    strips(
+        "f(new (a as any).b[c!](d as E), new (g())!.h);",
+        "f(new (a ).b[c ](d ), new (g()) .h);",
+    );
+    strips(
+        "#!/usr/bin/env node\nlet a: 1;",
+        "#!/usr/bin/env node\nlet a ;",
+    );
+}
+
+#[test]
+fn import_meta_stands_as_it_is() {
+    strips(
+        "f(a ? import.meta : b, import.meta.url as string);",
+        "f(a ? import.meta : b, import.meta.url );",
+    );
+}
+
+#[test]
+fn a_defined_name_is_its_value() {
+    let defines = [
+        ("__DEV__", Lit::Bool(false)),
+        ("__NAME__", Lit::Str("a\"b".into())),
+        (
+            "__N__",
+            Lit::Int {
+                value: 5u128.into(),
+                suffix: None,
+            },
+        ),
+    ];
+    let defines = defines.map(|(n, l)| (n.to_string(), l)).into();
+    let source =
+        "f(__DEV__, { __NAME__ }, (__DEV__) => __DEV__, true, null, __N__, __N__.toFixed());";
+    let options = ParseOptions {
+        defines: Some(&defines),
+        ..Default::default()
+    };
+    let module = parse_with(FileId(0), source, &options).module;
+    let how = How {
+        tsx: Tsx::Calls(""),
+        specifier: &|s| s.to_string(),
+    };
+    let out = written(&module, source, &how).expect("JavaScript").text;
+    let expected =
+        "f(false, { __NAME__: \"a\\\"b\" }, (__DEV__) => __DEV__, true, null, 5, (5).toFixed());";
+    assert_eq!(out, expected);
+}
+
 const PAGE: &str = "import { Row } from \"./row\";
 export const Page = (p: P) => <main class=\"a\" id={p.id as string}>
   Hello &amp; {p.name}
@@ -241,16 +302,100 @@ fn tsx_as_shapes() {
     let shape = "const _shape1 = _template([\"main\", { \"class\": \"a\" }, [[\"id\", 0]], \
                  [\"Hello & \", 1, 2, [\"i\", {  }, [[\"onClick\", 3]], [4]]]], [2, 0, 0, 3, 1]); ";
     assert!(out.contains(shape), "{out}");
-    let page = "_block(_shape1, [p.id          , p.name, _child(Row, { ...p.row, \
+    let page = "_block(_shape1, [p.id          , p.name, _child(Row, { ..._spread(p.row), \
                 children: [_shape0.still, (p.a, p.b)] }, 1), () => go(p ), `n ${p.n}`])";
     assert!(out.contains(page), "{out}");
     assert_eq!(out.lines().count(), PAGE.lines().count());
 }
 
 #[test]
+fn the_attributes_beside_a_spread_are_one_value() {
+    // What stands later wins, a handler too; a model is a value of its own, after it, and a key is none.
+    let source = "f(<input key={k} b=\"1\" model={m} {...p as any} onInput={go} c={2} {...q} d/>);";
+    let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let shape = "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1]], []], [6, 4], \
+                 { 4: _model, 6: _attributes }); ";
+    assert!(out.contains(shape), "{out}");
+    let values =
+        "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"onInput\": go, \"c\": 2, \
+                  ..._spread(q), \"d\": true }, m], k));";
+    assert!(out.ends_with(values), "{out}");
+}
+
+/// On both sides of the spread, and in the order in which they stand.
+#[test]
+fn a_handler_beside_a_spread_is_taken_and_run_in_its_place() {
+    let text = |source: &str| write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let out = text("f(<b onClick={h()} {...p()}/>);");
+    assert!(
+        out.ends_with("[{ \"onClick\": h(), ..._spread(p()) }]));"),
+        "{out}"
+    );
+    let out = text("f(<b {...p()} onClick={h()}/>);");
+    assert!(
+        out.ends_with("[{ ..._spread(p()), \"onClick\": h() }]));"),
+        "{out}"
+    );
+    let out = text("f(<b onClick={h()} id={i()}/>);");
+    assert!(
+        out.contains("[[\"onClick\", 0], [\"id\", 1]], []], [3, 2]);"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_style_is_a_kind_of_its_own_when_it_is_an_expression() {
+    let text = |source: &str| write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let out = text("f(<a style={s} id={i}/>);");
+    assert!(
+        out.contains("[[\"style\", 0], [\"id\", 1]], []], [5, 2], { 5: _style });"),
+        "{out}"
+    );
+    let out = text("f(<a style=\"color: red\"/>);");
+    assert!(
+        out.contains("{ \"style\": \"color: red\" }, [], []], []);"),
+        "{out}"
+    );
+}
+
+#[test]
+fn only_what_is_called_is_imported() {
+    let head = |source: &str| {
+        let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+        out.split(" from ").next().unwrap_or_default().to_string()
+    };
+    let two = "import { block as _block, template as _template }";
+    assert_eq!(head("f(<a b={1}/>);"), two);
+    // An input's model is given to its template.
+    let source = "f(<input model={m}/>);";
+    assert!(head(source).contains("model as _model"));
+    let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    assert!(out.contains("[4], { 4: _model })"), "{out}");
+}
+
+#[test]
+fn what_is_still_imported() {
+    let source = "import { a, type B, c as d } from \"m\";\nimport * as n from \"n\";\n\
+                  import { T } from \"t\";\nexport { e as f } from \"e\";\nexport * from \"s\";\n\
+                  let x: T = a(d, n);";
+    let out = write(source, Tsx::Calls("ui")).expect("JavaScript");
+    let names = |i: &velt_js::Imported| {
+        let names: Vec<&str> = i.names.iter().map(|n| n.0.as_str()).collect();
+        format!("{}: {}", i.from, names.join(" "))
+    };
+    let all: Vec<String> = out.imports.iter().map(names).collect();
+    assert_eq!(all, ["m: a c", "n: ", "e: e", "s: "]);
+    for (name, span) in out.imports.iter().flat_map(|i| &i.names) {
+        assert_eq!(&source[span.lo as usize..span.hi as usize], name);
+    }
+}
+
+#[test]
 fn names_tsx_adds_are_new_ones() {
     let out = js("const _jsx = 1; f(<a/>);");
-    assert!(out.contains("jsx as __jsx,") && out.ends_with("const _jsx = 1; f(__jsx(\"a\", {}));"));
+    assert!(
+        out.contains("{ jsx as __jsx }") && out.ends_with("const _jsx = 1; f(__jsx(\"a\", {}));")
+    );
 }
 
 #[test]
