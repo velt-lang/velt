@@ -124,8 +124,7 @@ impl FnCx<'_, '_> {
         }
         let way = inner.and_then(|t| self.field_in_the_way(t));
         let way = way.map_or_else(String::new, |(name, ty)| {
-            let locks = [self.cx.mutex_ty(), self.cx.rwlock_ty()];
-            let locked = (self.adt_of(ty)).is_some_and(|(d, _)| locks.contains(&Some(d)));
+            let locked = self.is_lock(ty);
             let (name, ty) = (self.cx.shown_name(&name), self.cx.display(ty));
             match locked {
                 true => format!("; here it is `{name}: {ty}`: make it a `shared<{ty}>`"),
@@ -150,7 +149,13 @@ impl FnCx<'_, '_> {
         (known && self.unreadable_shared(t)).then(|| self.unreadable_shared_note(t))
     }
 
-    /// The field of `t` that keeps a `shared` of it from being read in place, with its type.
+    fn is_lock(&self, t: hir::TyId) -> bool {
+        let locks = [self.cx.mutex_ty(), self.cx.rwlock_ty()];
+        (self.adt_of(t)).is_some_and(|(d, _)| locks.contains(&Some(d)))
+    }
+
+    /// The field of `t` that keeps a `shared` of it from being read in place, with its type: a lock
+    /// where it has one.
     fn field_in_the_way(&mut self, t: hir::TyId) -> Option<(String, hir::TyId)> {
         // (A class with subclasses or a `clone()` is in the way itself.)
         let (d, args) = self.adt_of(t)?;
@@ -159,10 +164,21 @@ impl FnCx<'_, '_> {
         }
         let fields = self.cx.adt(d)?.fields.iter();
         let fields: Vec<_> = fields.map(|f| (f.name.clone(), f.ty)).collect();
-        fields.into_iter().find_map(|(name, ty)| {
+        let mut found = None;
+        for (name, ty) in fields {
             let ty = self.cx.subst(ty, &args);
-            (!self.frozen_readable_here(ty)).then_some((name, ty))
-        })
+            if self.frozen_readable_here(ty) {
+                continue;
+            }
+            if self.is_lock(ty) {
+                return Some((name, ty));
+            }
+            // (`next: T | null` is in the way only because of another field.)
+            if found.is_none() && self.cx.ty.core(ty).unwrap_or(ty) != t {
+                found = Some((name, ty));
+            }
+        }
+        found
     }
 
     /// Is `h` a value read out of a `shared<T>` (`frozen_view`)?

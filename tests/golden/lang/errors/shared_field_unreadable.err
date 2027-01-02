@@ -1,10 +1,12 @@
-shared_field_unreadable.velt:20:12: error: no field `k` on type `shared<A>`
+shared_field_unreadable.velt:26:12: error: no field `k` on type `shared<A>`
   = note: `shared<A>` cannot be read like a `A`: other threads read it at the same time, so it is read in place only when nothing in `A` could change it or run code on it (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a type parameter, or a class with subclasses or with a `clone()` of its own); here it is `m: Mutex<L>`: make it a `shared<Mutex<L>>`
 
-shared_field_unreadable.velt:20:18: error: no method named `three` found for type `shared<A>`
+shared_field_unreadable.velt:26:18: error: no method named `three` found for type `shared<A>`
   = note: `shared<A>` cannot be read like a `A`: other threads read it at the same time, so it is read in place only when nothing in `A` could change it or run code on it (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a type parameter, or a class with subclasses or with a `clone()` of its own); here it is `m: Mutex<L>`: make it a `shared<Mutex<L>>`
 
-shared_field_unreadable.velt:20:30: error: no field `k` on type `shared<F>`
+shared_field_unreadable.velt:26:30: error: no field `k` on type `shared<F>`
   = note: `shared<F>` cannot be read like a `F`: other threads read it at the same time, so it is read in place only when nothing in `F` could change it or run code on it (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a type parameter, or a class with subclasses or with a `clone()` of its own); here it is `f: () => void`
 
-shared_field_unreadable.velt:20:36: error: no field `zz` on type `shared<A>`
+shared_field_unreadable.velt:26:36: error: no field `zz` on type `shared<A>`
+shared_field_unreadable.velt:26:43: error: no field `k` on type `shared<Link>`
+  = note: `shared<Link>` cannot be read like a `Link`: other threads read it at the same time, so it is read in place only when nothing in `Link` could change it or run code on it (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a type parameter, or a class with subclasses or with a `clone()` of its own); here it is `m: Mutex<L>`: make it a `shared<Mutex<L>>`
