@@ -55,10 +55,18 @@ pub(super) fn of_system(target: &str) -> bool {
 /// Whether this machine may have no clang for `target` though headers exist, and has none: no NDK, no Xcode. A
 /// program needs one for the constants it takes of headers, not for what its declarations are compared
 /// with.
-pub(super) fn is_missing(target: &str) -> bool {
+pub fn is_missing(target: &str) -> bool {
     match ios_sdk(target) {
         Some(sdk) => sdk_version(sdk).is_none(),
         None => is_android(target) && Ndk::find().is_err(),
+    }
+}
+
+/// The machine that reads the headers of the phone's system `target`.
+pub fn machine(target: &str) -> &'static str {
+    match is_android(target) {
+        true => "a machine with Android's NDK",
+        false => "a Mac with Xcode",
     }
 }
 

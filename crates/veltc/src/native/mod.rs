@@ -137,7 +137,8 @@ pub use c_sources::{
     Linked as LinkedLibraries,
 };
 pub use headers::{
-    header_target, inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,
+    file_digest as header_digest, header_target, inputs_hold as c_inputs_hold,
+    is_missing as headers_missing, machine as headers_machine, never_met as std_c_files_never_met,
     read_constants as read_c_constants, stamp_entry_holds as c_stamp_entry_holds,
     stamp_inputs as c_stamp_inputs, Checked as CChecked, Constants as CConstants,
 };
