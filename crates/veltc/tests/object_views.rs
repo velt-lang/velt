@@ -520,8 +520,8 @@ console.log(sum(1), sum(2));
 /// copy: by a write after it to either that the other shows (#7757).
 #[test]
 fn a_later_cast_is_a_view_only_where_a_write_may_follow() {
-    // What a view's object of type `Req` is shared with, as an `any`.
-    let shared = "_Gdynshare_57_7b_20p_3a_20f64_3b_20s_3f";
+    // What the collector visits of a `Req`: the object a view looks through to, and nothing of a copy.
+    let visited = "_Gtrace_57_7b_20p_3a_20f64_3b_20s_3f";
     for (later, view) in [
         ("", false),
         ("m.p = 9;", false),
@@ -529,7 +529,7 @@ fn a_later_cast_is_a_view_only_where_a_write_may_follow() {
         ("m.p = 9; n = (o as Opt).p ?? 0;", true),
     ] {
         let vir = vir_of_source("later", &GOT_A_FIELD.replace("LATER", later), true);
-        assert_eq!(vir.contains(shared), view, "written later: `{later}`");
+        assert_eq!(vir.contains(visited), view, "written later: `{later}`");
     }
 }
 
