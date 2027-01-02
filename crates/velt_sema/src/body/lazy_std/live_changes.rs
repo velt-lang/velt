@@ -31,6 +31,7 @@ impl Assumed {
             views,
             view_extends,
             lists_any,
+            assigns_given,
             // Come with `view_extends`.
             added_classes: _,
             view_tests,
@@ -69,6 +70,10 @@ impl Assumed {
             (
                 *lists_any,
                 "lists the keys given to an object without fields",
+            ),
+            (
+                !assigns_given.is_empty(),
+                "assigns from an object that was given keys",
             ),
             (!view_tests.is_empty(), "tests writes through other types"),
             (

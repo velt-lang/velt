@@ -197,6 +197,9 @@ pub(crate) struct Assumed {
     /// What `Object.values` and `Object.entries` list of an object of a type without fields is of any
     /// type: the program gives such an object keys (`extra_keys::named::grown`).
     pub(crate) lists_any: bool,
+    /// The types of the sources of an `Object.assign` whose objects may have keys these lack, by name
+    /// (`extra_keys::named::grown`).
+    pub(crate) assigns_given: Vec<String>,
     /// The classes one of them adds a field to an instance of, and theirs that extend them, by name
     /// (`Views::added_classes`).
     pub(crate) added_classes: Vec<String>,
@@ -608,7 +611,7 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
-        constructs, defs, record_conversion, tasks, jobs, hooks, own, module_state, promises, host_text, views, view_extends, lists_any, added_classes, view_tests, no_views,
+        constructs, defs, record_conversion, tasks, jobs, hooks, own, module_state, promises, host_text, views, view_extends, lists_any, assigns_given, added_classes, view_tests, no_views,
         no_fills, fills_late, literal_views, deleted, widened, record_refusals,
     }
 }
