@@ -340,5 +340,5 @@ of every later poll. Here one task serves a connection for its whole life, so a 
 touches module state once makes its connection take the lock for every request after that: the
 connections then run one at a time (a TSX page reading a module-level array did 110k requests
 a second; built per request, 665k). Compare paths with string literals (`req.pathIs("/json")`),
-build data per request, and keep shared mutable state in a `shared(new Mutex(...))` passed to
-the handler.
+build data per request, keep what the handlers only read in a `shared(...)` value, and shared mutable
+state in a `shared(new Mutex(...))` passed to the handler.
