@@ -1,0 +1,10 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "velt/net/http/router",
+  version: "0.1.0",
+  description:
+    "A small router and middleware on velt/net/http/server: the guide to building a framework",
+  entry: "src/lib.velt",
+  dependencies: { "velt/net/http/server": { path: "../http-server", version: "0.1.0" } },
+};

@@ -1,0 +1,17 @@
+// What two targets share: components are functions that also take the output of the target they run
+// for, a class each of them extends.
+
+export abstract class Out {
+  abstract add(text: string): void;
+}
+
+/** A component made without knowing the target. */
+export function component<P>(draw: (props: P, out: Out) => void): (props: P, out: Out) => void {
+  return draw;
+}
+
+export class Other extends Out {
+  add(text: string): void {
+    console.log(`other: ${text}`);
+  }
+}

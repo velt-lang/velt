@@ -53,6 +53,7 @@ mod cursor_params;
 mod elems_stay;
 mod fitting;
 mod groups;
+mod held_lock;
 pub(crate) mod intrinsic_code;
 mod iteration;
 mod keeps;
@@ -271,7 +272,7 @@ fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId, counted: bool) {
         for cap in f.captures.iter_mut().filter(|cap| cap.outer == outer) {
             match cap.mode {
                 PassMode::Owned => cap.share = true,
-                PassMode::Borrow if counted => {
+                PassMode::Borrow | PassMode::BorrowMut if counted => {
                     cap.mode = PassMode::Owned;
                     cap.share = true;
                 }
@@ -418,6 +419,10 @@ impl Checker<'_, '_> {
                 u.access = Access::Unique;
             }
         }
+        if mutex_with && behind_shared {
+            let first = usize::from(held.is_some());
+            held_lock::hold(&col, args, &mut uses, first);
+        }
         if key_only && held.is_none() && uses.len() == 2 {
             drop_key_through_receiver(&mut uses);
         }
@@ -480,6 +485,10 @@ impl Checker<'_, '_> {
                     && u.text != w.text
                     && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
+        // An intrinsic works on its operand in place: a closure may not put another there meanwhile.
+        let in_place = matches!(callee, Some(Callee::Intrinsic(_)));
+        let instance =
+            |l: LocalId| !in_place && (self.cx.class_of(self.locals[l.0 as usize].ty)).is_some();
         let mut conflict = first_conflict(&uses, &skip);
         let mut changed_shares = vec![];
         if let Some(d) = &conflict {
@@ -492,10 +501,22 @@ impl Checker<'_, '_> {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         // The closure may call the interface value's own methods, which change it
-                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
-                        let inside = kept || !by_reference(outer);
+                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517), and a class instance's.
+                        let inside = kept || !by_reference(outer) || instance(outer);
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
+                    uses = tried;
+                    conflict = None;
+                }
+            }
+        }
+        if let Some(d) = conflict.as_ref().filter(|_| !system) {
+            // A closure argument that changes a class instance shares it as well.
+            let mut tried = uses.clone();
+            if let Some(caps) = changed::share_changing_captures(&mut tried, instance) {
+                if first_conflict(&tried, &skip).is_none() {
+                    let shares = caps.into_iter();
+                    changed_shares.extend(shares.map(|(c, l)| (c, l, Some(d.clone()), true, true)));
                     uses = tried;
                     conflict = None;
                 }
@@ -543,10 +564,15 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
-                // A closure may change an interface value the callee only reads, as one bound to a
-                // `const` first may (`ctx.run(() => ctx.add(2))`, #6517).
+                // A closure may change an interface value or an instance of a class the callee only
+                // reads, as one bound to a `const` first may (`ctx.run(() => ctx.add(2))`, #6517;
+                // `box.match({ ready: () => box.bump() })`): the object is counted then. One that
+                // only reads the instance leaves it as it is. Not an array, whose elements the
+                // callee may be walking.
                 for (_, c, outer) in shared {
-                    let inside = iface(outer);
+                    let ty = self.locals[outer.0 as usize].ty;
+                    let changed = || modifies_capture(self.cx, c, outer, 0, false);
+                    let inside = iface(outer) || self.cx.class_of(ty).is_some() && changed();
                     self.shares
                         .push((c, outer, Some(err.clone()), inside, inside));
                 }

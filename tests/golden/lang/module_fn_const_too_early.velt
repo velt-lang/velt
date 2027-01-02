@@ -1,0 +1,13 @@
+// A function constant read before its module has initialized it is Node's `ReferenceError`, in a
+// program on the executor too, where a later read takes no lock.
+const early = (): number => late(1);
+
+async function main() {
+  await Promise.resolve();
+  console.log("not reached");
+}
+
+console.log("first");
+early();
+const late = (n: number): number => n;
+main();
