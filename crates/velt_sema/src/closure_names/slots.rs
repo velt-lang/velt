@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::chunks::{self, Chunks};
 
-use crate::hir::{Def, FloatTy, IntTy, ModuleState, Program, TyId, TyKind, TyTable};
+use crate::hir::{AdtKind, Def, FloatTy, IntTy, ModuleState, Program, TyId, TyKind, TyTable};
 
 /// So many places of slots that are gone are left at most: with more, they start anew.
 const MOST_GONE: usize = 1_000;
@@ -37,26 +37,40 @@ enum Holds {
     Bool,
     Int,
     Array,
+    Object,
 }
 
 impl Holds {
-    const ALL: [Holds; 6] = [
+    const ALL: [Holds; 7] = [
         Holds::Function,
         Holds::Text,
         Holds::Number,
         Holds::Bool,
         Holds::Int,
         Holds::Array,
+        Holds::Object,
     ];
 
-    fn of(kind: &TyKind) -> Option<Holds> {
+    /// (Lowering compares what the places hold, and starts anew where an object or its absence isn't an address.)
+    fn of(p: &Program, kind: &TyKind) -> Option<Holds> {
         Some(match kind {
+            TyKind::Adt(d, _) => match p.defs.get(d.0 as usize) {
+                Some(Def::Adt(a)) if matches!(a.kind, AdtKind::Class | AdtKind::Anon) => {
+                    Holds::Object
+                }
+                _ => return None,
+            },
+            TyKind::Option(of, _) if Self::of(p, p.types.kind(*of)) == Some(Holds::Object) => {
+                Holds::Object
+            }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => Holds::Function,
             TyKind::Str => Holds::Text,
             TyKind::Float(FloatTy::F64) => Holds::Number,
             TyKind::Bool => Holds::Bool,
             TyKind::Int(IntTy::I64) => Holds::Int,
             TyKind::Array(_) => Holds::Array,
+            // (What [`Self::ty`] makes of an object.)
+            TyKind::Ptr(_) => Holds::Object,
             _ => return None,
         })
     }
@@ -76,6 +90,7 @@ impl Holds {
             Holds::Bool => TyKind::Bool,
             Holds::Int => TyKind::Int(IntTy::I64),
             Holds::Array => TyKind::Array(bool_),
+            Holds::Object => TyKind::Ptr(bool_),
         };
         types.intern(kind)
     }
@@ -93,7 +108,7 @@ impl SlotNames {
             key: m.key(i, true),
             holds: tys
                 .get(i as usize)
-                .and_then(|t| Holds::of(p.types.kind(*t))),
+                .and_then(|t| Holds::of(p, p.types.kind(*t))),
         };
         SlotNames((0..m.slots.len() as u32).map(slot).collect())
     }

@@ -322,7 +322,7 @@ mod object_define;
 mod object_frozen;
 pub(crate) mod object_keys;
 mod object_method;
-mod object_own;
+pub(crate) mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
