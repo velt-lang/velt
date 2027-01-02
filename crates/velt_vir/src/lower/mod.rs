@@ -46,6 +46,7 @@ mod any_get_builtin;
 mod any_glue;
 mod any_has;
 mod any_has_builtin;
+mod any_holds;
 mod any_iface;
 mod any_iface_adapters;
 mod any_index_key;
