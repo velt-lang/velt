@@ -404,8 +404,7 @@ impl FnLower<'_, '_> {
         s: &Source,
         hit: impl FnOnce(&mut Self),
     ) {
-        let any_imp = self.cx.hir.any_impl().unwrap_or(0);
-        let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
+        let own = self.table_mark_addr(s.desc_ty);
         let hit_now = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(hit_now, yes, no);

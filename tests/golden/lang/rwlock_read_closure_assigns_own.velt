@@ -1,0 +1,525 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// A closure a reader of an `RwLock` makes gives the reader's own variable another value, where the
+// variable holds an object of the store: the object stays in the store, as it was. Node, with
+// `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+  words: string[] = [];
+}
+
+type Pair = { a: Node; n: number };
+
+class Hold {
+  n: Node | null = null;
+}
+
+type Store = shared<RwLock<Graph>>;
+
+function fill(s: Store) {
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      if (i > 0) {
+        n.next = g.nodes[i - 1];
+      }
+      g.lists.push([n]);
+      g.words.push(`word ${i}, long enough for the heap`);
+    }
+  });
+}
+
+// How many of the store's objects are not as they were made.
+function changed(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (
+        n.id != i ||
+        n.text != `node ${i}, long enough for the heap` ||
+        g.lists[i][0].id != i ||
+        g.words[i] != `word ${i}, long enough for the heap`
+      ) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function bestOf(ns: Node[]): number {
+  let b = ns[0];
+  ns.forEach((x) => {
+    if (x.id > b.id) {
+      b = x;
+    }
+  });
+  return b.id;
+}
+
+function setter(ns: Node[]): () => number {
+  let b = ns[0];
+  return () => {
+    b = ns[1];
+    b = ns[2];
+    return b.id;
+  };
+}
+
+function opt(
+  b: Node,
+  f: (n: Node) => void = (n) => {
+    b = n;
+  },
+): number {
+  f(b);
+  return b.id;
+}
+
+function* gen(ns: Node[]): Generator<number> {
+  let b = ns[0];
+  const h = () => {
+    b = ns[1];
+  };
+  h();
+  yield b.id;
+  h();
+  yield b.id;
+}
+
+function run(k: string, st: Store, s2: Store): number {
+  switch (k) {
+    case "assign":
+      return st.read((g) => {
+        let at = g.nodes[0];
+        const h = () => {
+          at = g.nodes[1];
+        };
+        h();
+        h();
+        return at.id;
+      });
+    case "foreach":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        g.nodes.forEach((x) => {
+          if (x.id > b.id) {
+            b = x;
+          }
+        });
+        return b.id;
+      });
+    case "nullish":
+      return st.read((g) => {
+        let b: Node | null = null;
+        g.nodes.forEach((x) => {
+          b ??= x;
+        });
+        g.nodes.forEach((x) => {
+          b = null;
+          b ??= x;
+        });
+        return b!.id;
+      });
+    case "oror":
+      return st.read((g) => {
+        let b: Node | null = g.nodes[0];
+        g.nodes.forEach((x) => {
+          b &&= x;
+        });
+        g.nodes.forEach((x) => {
+          b = null;
+          b ||= x;
+        });
+        return b!.id;
+      });
+    case "destruct":
+      return st.read((g) => {
+        let a = g.nodes[0];
+        let b = g.nodes[1];
+        const h = () => {
+          [a, b] = [b, a];
+        };
+        h();
+        h();
+        h();
+        return a.id;
+      });
+    case "destobj":
+      return st.read((g) => {
+        let a = g.nodes[0];
+        const h = () => {
+          ({ a } = { a: g.nodes[2] });
+        };
+        h();
+        h();
+        return a.id;
+      });
+    case "loopvar":
+      return st.read((g) => {
+        let s = 0;
+        for (let x: Node | null = g.nodes[3]; x != null;) {
+          const h = () => {
+            x = x!.next;
+          };
+          s += x!.id;
+          h();
+        }
+        return s;
+      });
+    case "defparam":
+      return st.read((g) => opt(g.nodes[0], (n) => {}) + opt(g.nodes[1]));
+    case "field":
+      return st.read((g) => {
+        const o: Hold = new Hold();
+        o.n = g.nodes[0];
+        g.nodes.forEach((x) => {
+          o.n = x;
+        });
+        return o.n!.id;
+      });
+    case "fieldvar":
+      return st.read((g) => {
+        let o: Hold = new Hold();
+        g.nodes.forEach((x) => {
+          o = new Hold();
+          o.n = x;
+        });
+        return o.n!.id;
+      });
+    case "elem":
+      return st.read((g) => {
+        const o: Node[] = [g.nodes[0]];
+        g.nodes.forEach((x) => {
+          o[0] = x;
+          o.push(x);
+        });
+        return o[0].id + o.length;
+      });
+    case "pair":
+      return st.read((g) => {
+        let o: Pair = { a: g.nodes[0], n: 0 };
+        g.nodes.forEach((x) => {
+          o = { a: x, n: o.n + 1 };
+        });
+        g.nodes.forEach((x) => {
+          o.a = x;
+        });
+        return o.a.id + o.n;
+      });
+    case "tuple":
+      return st.read((g) => {
+        let o: [Node, number] = [g.nodes[0], 0];
+        g.nodes.forEach((x) => {
+          o = [x, o[1] + 1];
+        });
+        return o[0].id + o[1];
+      });
+    case "list":
+      return st.read((g) => {
+        let o = g.lists[0];
+        g.lists.forEach((x) => {
+          o = x;
+        });
+        return o[0].id;
+      });
+    case "listown":
+      return st.read((g) => {
+        let o: Node[] = [];
+        g.nodes.forEach((x) => {
+          o = [...o, x];
+        });
+        return o.length;
+      });
+    case "text":
+      return st.read((g) => {
+        let o = g.words[0];
+        g.words.forEach((x) => {
+          o = x;
+        });
+        return o.length;
+      });
+    case "textadd":
+      return st.read((g) => {
+        let o = "";
+        g.words.forEach((x) => {
+          o += x;
+        });
+        return o.length;
+      });
+    case "map":
+      return st.read((g) => {
+        let m = new Map<string, Node>();
+        g.nodes.forEach((x) => {
+          m = new Map<string, Node>();
+          m.set(x.text, x);
+          m.set(x.text, x);
+        });
+        return m.size;
+      });
+    case "fnvar":
+      return st.read((g) => {
+        let f = () => g.nodes[0].id;
+        g.nodes.forEach((x) => {
+          f = () => x.id;
+        });
+        return f();
+      });
+    case "nestedclosure":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        const h = () => {
+          const k = () => {
+            b = g.nodes[2];
+          };
+          k();
+          k();
+        };
+        h();
+        h();
+        return b.id;
+      });
+    case "nestedeach":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        g.lists.forEach((l) => {
+          l.forEach((x) => {
+            b = x;
+          });
+        });
+        return b.id;
+      });
+    case "named":
+      return st.read((g) => bestOf(g.nodes));
+    case "namedout": {
+      const ns = [new Node(3), new Node(5), new Node(4)];
+      return bestOf(ns) + st.read((g) => bestOf(g.nodes));
+    }
+    case "escape":
+      return st.read((g) => {
+        const f = setter(g.nodes);
+        const r = f() + f();
+        return r;
+      });
+    case "frameassigns":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        const fs: (() => number)[] = [];
+        fs.push(() => b.id);
+        const n = fs.length;
+        b = g.nodes[1];
+        b = g.nodes[2];
+        return n + b.id;
+      });
+    case "namesitself":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        let e: (n: number) => number = (n) => n;
+        e = (n) => n == 0 ? b.id : e(n - 1);
+        const a = e(2);
+        b = g.nodes[3];
+        const s = a + e(2);
+        e = (n) => n;
+        return s;
+      });
+    case "gen":
+      return st.read((g) => {
+        let n = 0;
+        for (const x of gen(g.nodes)) {
+          n += x;
+        }
+        return n;
+      });
+    case "second":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        return s2.read((h) => {
+          h.nodes.forEach((x) => {
+            b = x.clone();
+          });
+          g.nodes.forEach((x) => {
+            b = x;
+          });
+          return b.id;
+        }) +
+          b.id;
+      });
+    case "secondvar":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        s2.read((h) => {
+          b = h.nodes[1].clone();
+          b = h.nodes[3].clone();
+          return 0;
+        });
+        return b.id;
+      });
+    case "made":
+      return st.read((g) => {
+        let b = new Node(1);
+        g.nodes.forEach((x) => {
+          b = new Node(x.id);
+        });
+        g.nodes.forEach((x) => {
+          b = x;
+          b = new Node(8);
+        });
+        return b.id;
+      });
+    case "result":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        g.nodes.forEach((x) => {
+          b = x;
+        });
+        return b.clone();
+      }).id;
+    case "reduce":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        const n = g.nodes.reduce(
+          (a, x) => {
+            b = a;
+            a = x;
+            return a;
+          },
+          g.nodes[0],
+        );
+        return n.id + b.id;
+      });
+    case "param":
+      return st.read((g) => {
+        let n = 0;
+        g.nodes.forEach((x) => {
+          const h = () => {
+            x = g.nodes[0];
+          };
+          h();
+          h();
+          n += x.id;
+        });
+        return n;
+      });
+    case "throws":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        try {
+          g.nodes.forEach((x) => {
+            b = x;
+            if (x.id == 2) {
+              throw new Error("no");
+            }
+          });
+        } catch (e) {
+          return b.id;
+        }
+        return 9;
+      });
+    case "sort":
+      return st.read((g) => {
+        let b = g.nodes[0];
+        const c = [...g.nodes];
+        c.sort((x, y) => {
+          b = y;
+          return y.id - x.id;
+        });
+        return c[0].id + (b.id >= 0 ? 1 : 0);
+      });
+    case "write":
+      return st.write((g) => {
+        let b = g.nodes[0];
+        g.nodes.forEach((x) => {
+          b = x;
+        });
+        return b.id;
+      });
+  }
+  return -1;
+}
+
+async function reader(st: Store, s2: Store, names: string[]): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 3; r++) {
+    for (const k of names) {
+      sum += run(k, st, s2);
+    }
+    await Promise.resolve(0);
+  }
+  return sum;
+}
+
+async function main() {
+  const st: Store = shared(new RwLock<Graph>(new Graph()));
+  const s2: Store = shared(new RwLock<Graph>(new Graph()));
+  fill(st);
+  fill(s2);
+  const names = [
+    "assign",
+    "foreach",
+    "nullish",
+    "oror",
+    "destruct",
+    "destobj",
+    "loopvar",
+    "defparam",
+    "field",
+    "fieldvar",
+    "elem",
+    "pair",
+    "tuple",
+    "list",
+    "listown",
+    "text",
+    "textadd",
+    "map",
+    "fnvar",
+    "nestedclosure",
+    "nestedeach",
+    "named",
+    "namedout",
+    "escape",
+    "frameassigns",
+    "namesitself",
+    "gen",
+    "second",
+    "secondvar",
+    "made",
+    "result",
+    "reduce",
+    "param",
+    "throws",
+    "sort",
+    "write",
+  ];
+  let sum = 0;
+  for (const k of names) {
+    const v = run(k, st, s2);
+    sum += v;
+    console.log(k, v, run(k, st, s2), changed(st) + changed(s2));
+  }
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, s2, names)));
+  }
+  let wrong = 0;
+  for (const t of all) {
+    if ((await t) != sum * 3) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, "objects changed:", changed(st) + changed(s2));
+}

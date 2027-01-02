@@ -1,0 +1,39 @@
+// velt/lang/number (internal): `#fives` on WebAssembly: the powers that reading a double multiplies by,
+// made where they are first asked for and kept (powers_made.velt), instead of the table of fives.velt.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+import { block, keep, power, read } from "velt/lang/number/powers_made";
+
+/** 128 bits: the high word, then the low one. */
+export struct PowerOfFive {
+  hi: u64;
+  lo: u64;
+}
+
+/** The powers asked for: 5^-342 to 5^308. */
+const FIRST: i64 = -342;
+const COUNT: usize = 651;
+/** Those made so far, two words each (the high one 0: not yet); 0 before the first. */
+const FIVES = new Atomic<usize>(0);
+
+/** `5^q` for reading a double (eisel_lemire.velt), 128 bits. */
+@inline("always")
+export function five(q: i64): PowerOfFive {
+  const kept = FIVES.load("acquire");
+  if (kept !== 0) {
+    const p = read(kept + ((q - FIRST) as usize) * 16);
+    if (p.hi !== 0) {
+      return { hi: p.hi, lo: p.lo };
+    }
+  }
+  return makeFive(q);
+}
+
+@noInline
+function makeFive(q: i64): PowerOfFive {
+  const p = power(q);
+  // The exact reciprocals of what a word holds are rounded up there.
+  const lo = q < 0 && q >= -27 ? p.lo + 1 : p.lo;
+  keep(block(FIVES, COUNT) + ((q - FIRST) as usize) * 16, { hi: p.hi, lo });
+  return { hi: p.hi, lo };
+}

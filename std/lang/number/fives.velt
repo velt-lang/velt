@@ -1,0 +1,18 @@
+// velt/lang/number (internal): `#fives` natively: the powers that reading a double multiplies by,
+// from their table (pow5.velt, some 10 KB).
+
+import { inline } from "velt/lang/intrinsics";
+import { POW5, POW5_SMALLEST } from "velt/lang/number/pow5";
+
+/** 128 bits: the high word, then the low one. */
+export struct PowerOfFive {
+  hi: u64;
+  lo: u64;
+}
+
+/** `5^q` for reading a double (eisel_lemire.velt), 128 bits. */
+@inline("always")
+export function five(q: i64): PowerOfFive {
+  const at = ((q - POW5_SMALLEST) * 2) as usize;
+  return { hi: POW5[at], lo: POW5[at + 1] };
+}

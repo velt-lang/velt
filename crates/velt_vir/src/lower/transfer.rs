@@ -1,28 +1,25 @@
-//! Thread transfer (docs/internals/design/semantics.md "Threads"). Counts are not
-//! atomic, so a counted object must never be reachable from two threads. A value entering
-//! another task (a `spawn` argument or capture, a channel send, the HTTP handler environment, a
-//! value settled on a promise from another task, a promise's result) is *transferred*, in
-//! place, by the transfer glue (glue/transfer.rs): what the sender holds the only reference to
-//! moves as it is (count 1, checked at run time), and only what is still shared is deep-copied
-//! for the task — like JS's structured clone at a worker boundary — and the sender's reference
-//! released. So a uniquely owned disposable crosses without a copy, and
-//! its `[Symbol.dispose]()` runs once (#122, #263).
+//! Thread transfer (docs/internals/design/semantics.md "Threads"). Counts are not atomic, so a counted object
+//! must never be reachable from two threads. A value entering another task (a `spawn` argument or capture, a
+//! channel send, the HTTP handler environment, a value settled on a promise from another task, a promise's
+//! result) is *transferred*, in place, by the transfer glue (glue/transfer.rs): what the sender holds the
+//! only reference to moves as it is (count 1, checked at run time), and only what is still shared is
+//! deep-copied for the task — like JS's structured clone at a worker boundary — and the sender's reference
+//! released. So a uniquely owned disposable crosses without a copy, and its `[Symbol.dispose]()` runs once
+//! (#122, #263).
 //!
 //! A deep copy of a value owning a `[Symbol.dispose]` resource calls the type's own `clone()`
 //! (glue/clone.rs); one that has no `clone()` cannot be copied: sema rejects the visible cases
 //! (a value still used after the boundary, velt_sema `ownership/boundary.rs`) and the transfer
 //! glue panics on the rest instead of releasing the resource twice.
 //!
-//! One transfer copies an object it reaches several times once, keeping `p.x === p.y` and
-//! copying a cycle as a cycle (std's transfer map, the `TransferRoot` glue): the clone and
-//! transfer glue of counted objects look up and record copies while a transfer is under way;
-//! only counted types a transfer can reach (boxing/transfers.rs) get the lookup in their clone
-//! glue.
+//! One transfer copies an object it reaches several times once, keeping `p.x === p.y` and copying a cycle as
+//! a cycle (std's transfer map, the `TransferRoot` glue): the clone and transfer glue of counted objects look
+//! up and record copies while a transfer is under way; only counted types a transfer can reach
+//! (boxing/transfers.rs) get the lookup in their clone glue.
 //!
-//! A spawned call through a function value, vtable or interface passes its arguments with the
-//! borrow ABI and the callee shares the ones it keeps, so the caller passes a copy instead and
-//! releases it before the task starts ([`transfer_copy`](FnLower::transfer_copy),
-//! `async_fn/tasks.rs` `spawn`).
+//! A spawned call through a function value, vtable or interface passes its arguments with the borrow ABI and
+//! the callee shares the ones it keeps, so the caller passes a copy instead and releases it before the task
+//! starts ([`transfer_copy`](FnLower::transfer_copy), `async_fn/tasks.rs` `spawn`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -201,8 +198,7 @@ impl Cx<'_> {
     }
 
     /// Can a value of `t` reach a function or interface value (the many-threads check,
-    /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
-    /// reachable from it.
+    /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
         super::record::answer("reaches_fn", t, |_| self.find_reaches_fn(t))
     }
@@ -219,8 +215,7 @@ impl Cx<'_> {
     }
 
     /// [`Cx::reaches_fn`] of `t` with the types in `seen` already looked through. Only an answer
-    /// with nothing seen yet is the whole one, which `reaches_fn` keeps; a kept answer holds
-    /// here too.
+    /// with nothing seen yet is the whole one, which `reaches_fn` keeps; a kept answer holds here too.
     fn reaches_fn_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         if let Some(&r) = self.reaches_fn_memo.get(&t) {
             return r;
@@ -315,8 +310,7 @@ impl Cx<'_> {
             .map(|i| i as u32)
     }
 
-    /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and
-    /// classes' fields)?
+    /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and classes' fields)?
     fn holds_type(&mut self, p: TyId, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         if p == t {
             return true;
@@ -333,6 +327,22 @@ impl Cx<'_> {
         parts.into_iter().any(|q| self.holds_type(q, t, seen))
     }
 
+    /// The types of `t`'s parts that a value of it can hold something in: all
+    /// ([`part_types`](Self::part_types)), but for a `Record`'s accessors in a program that defines
+    /// none (`Object.defineProperty`; std/lang/record/symbols.velt `[RECORD_PUT_ACCESSOR]`, the one place
+    /// that makes them). That field is `null` in each of its records, and the function types in it
+    /// say nothing of a `Record<string, string>`.
+    pub(super) fn held_part_types(&mut self, t: TyId) -> Vec<TyId> {
+        let mut parts = self.part_types(t);
+        if self.is_record(t) && !self.std_used("recordAccessors") {
+            let Some(at) = self.field_index(t, "accessors") else {
+                super::ice("a `Record` without `accessors`");
+            };
+            parts.remove(at as usize);
+        }
+        parts
+    }
+
     /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
     /// own fields, and each class of the program that extends it, as a type, so that what is asked
     /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
@@ -343,7 +353,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return Some(self.part_types(t));
         };
-        let mut parts = self.part_types(t);
+        let mut parts = self.held_part_types(t);
         for s in self.subclasses(d) {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;
@@ -434,8 +444,7 @@ impl Cx<'_> {
     /// Can a deep copy of a `t` call a class's own `clone()` (`own_clone`), or hold a promise?
     /// Then the copy is transferred in turn (glue/transfer_settle.rs `settle_copy`): what `clone()`
     /// returned may share objects, and a promise's copy is another holder of it, which is handed
-    /// over to the other task (#212). Function and interface values may hold any type: assumed
-    /// to.
+    /// over to the other task (#212). Function and interface values may hold any type: assumed to.
     pub(super) fn reaches_own_clone(&mut self, t: TyId) -> bool {
         self.reaches_own_clone_in(t, &mut FxHashSet::default())
     }
@@ -473,8 +482,7 @@ impl Cx<'_> {
     }
 
     /// The part of `t` that a function value capturing a `t` cannot share between threads
-    /// calling it at once (glue/many.rs): an `uncopyable` resource, or a promise, which is
-    /// awaited on one task.
+    /// calling it at once (glue/many.rs): an `uncopyable` resource, or a promise, which is awaited on one task.
     pub(super) fn unshareable_part(&mut self, t: TyId) -> Option<TyId> {
         self.uncopyable_in(t, true, true, &mut FxHashSet::default())
     }
@@ -521,8 +529,7 @@ impl Cx<'_> {
     /// field-by-field copy would duplicate (a `[Symbol.dispose]` hook, its own or a part's, or
     /// a promise), and std's `RegExp`'s: what a deep copy of an instance calls instead (#122,
     /// #3883). Any other class is deep-copied field by field whatever its `clone()` does, so a
-    /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread
-    /// least of all).
+    /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread least of all).
     pub(super) fn own_clone(&mut self, t: TyId) -> Option<DefId> {
         super::record::answer("own_clone", t, |o| self.find_own_clone(t, o))
     }
@@ -692,8 +699,7 @@ impl FnLower<'_, '_> {
         ));
     }
 
-    /// Why a value of `ty` cannot be deep-copied (`Cx::uncopyable_part`): `it owns …` or `it
-    /// holds …`.
+    /// Why a value of `ty` cannot be deep-copied (`Cx::uncopyable_part`): `it owns …` or `it holds …`.
     pub(super) fn uncopyable_why(&mut self, ty: TyId) -> String {
         let part = match self.cx.uncopyable_part(ty) {
             Some(p) => p,

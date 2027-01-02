@@ -1,0 +1,55 @@
+// velt/lang/hooks (internal): Android's log (`#log-entry`), read with `adb logcat`: stdout's entries are
+// an `I`, stderr's an `E`.
+//
+// The tag is the process's name, an app's package: the log takes it by itself from Android 11 on, or the
+// one the host gave it (`__android_log_set_default_tag`); before, it is handed over.
+
+import { Ptr } from "velt/ffi/ptr";
+import { strDataAddress } from "velt/lang/intrinsics";
+import { HEADER, freeBlock, newBlock } from "./stdout_block";
+
+declare c("c") function readlink$log(path: Ptr<u8> | null, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function memcmp$log(a: Ptr<u8> | null, b: Ptr<u8> | null, n: usize): i32;
+declare c("c") function getprogname$log(): Ptr<u8> | null;
+declare c("c") function android_get_device_api_level$log(): i32;
+declare c("c") function __android_log_write$log(
+  priority: i32,
+  tag: Ptr<u8> | null,
+  text: Ptr<u8> | null,
+): i32;
+
+/** `ANDROID_LOG_INFO` and `ANDROID_LOG_ERROR` (android/log.h). */
+const INFO: i32 = 4;
+const ERROR: i32 = 6;
+/** The first Android whose log has a tag of its own: 11. */
+const DEFAULT_TAG: i32 = 30;
+/** The bytes of a line in one entry: the log's 4,068 less a tag's. */
+export const ROOM: usize = 4000;
+
+/** Whether `fd` (1 or 2) leads to /dev/null. */
+export function leadsNowhere(fd: i32): bool {
+  const block = newBlock(16);
+  if (block === 0) {
+    return false;
+  }
+  const out = "/proc/self/fd/1\0";
+  const err = "/proc/self/fd/2\0";
+  const path = fd === 1 ? strDataAddress(out) : strDataAddress(err);
+  const nowhere = "/dev/null";
+  // SAFETY: a path that ends with a NUL, the block's 16 bytes, and the 9 that both texts have then.
+  const log = unsafe {
+    readlink$log(Ptr.orNull<u8>(path), Ptr.orNull<u8>(block + HEADER), 16) === 9 &&
+      memcmp$log(Ptr.orNull<u8>(block + HEADER), Ptr.orNull<u8>(strDataAddress(nowhere)), 9) === 0
+  };
+  freeBlock(block);
+  return log;
+}
+
+/** Writes the C string at `text`, of stream `fd`, as one entry. */
+export function writeEntry(fd: i32, text: usize): void {
+  // SAFETY: the tag is null or the process's name, a C string that stays; the text is one too.
+  unsafe {
+    const tag = android_get_device_api_level$log() >= DEFAULT_TAG ? null : getprogname$log();
+    __android_log_write$log(fd === 1 ? INFO : ERROR, tag, Ptr.orNull<u8>(text));
+  }
+}

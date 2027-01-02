@@ -288,6 +288,8 @@ fn std_files_are_layers_by_what_they_hold() {
         "std/lang/hooks/unwind_itanium.velt",
         "std/lang/math/fma_arm64.velt",
         "std/lang/hooks/heap_mimalloc.velt",
+        // Of an entry on one line.
+        "std/dev/stop_win32.velt",
         "std/sync/slot.velt",
     ] {
         assert!(
@@ -304,6 +306,7 @@ fn std_files_are_layers_by_what_they_hold() {
     assert!(why("std/lang/hooks/unwind_seh.velt").contains("for win32"));
     assert!(why("std/lang/hooks/reactor_kqueue.velt").contains("for darwin"));
     assert!(why("std/lang/math/fma_arm64.velt").contains("for arm64"));
+    assert!(why("std/dev/stop_win32.velt").contains("for win32"));
     assert!(why("std/lang/hooks/unwind_itanium.velt").contains("for native"));
     assert_eq!(why("std/sync/slot.velt"), "it declares C functions");
     // Only `export declare c type timespec;`: clock_darwin and out_darwin use it.

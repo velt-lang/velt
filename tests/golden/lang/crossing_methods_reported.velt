@@ -1,0 +1,116 @@
+// requires: unwinding
+// A closure that changes what it captured by calling a method of it goes to another task, and the
+// task that made it still has the object: it is reported, as one that writes a field itself is.
+// Called by its name, bound, kept in an array, in a field or in a list of listeners. What its maker is
+// done with moves, and so does a closure that reads.
+import { catchPanic } from "velt/task";
+
+class Counter {
+  hits = 0;
+  press(): void {
+    this.hits += 1;
+  }
+  seen(): number {
+    return this.hits;
+  }
+}
+
+class Bus {
+  handlers: ((v: number) => void)[] = [];
+  on(f: (v: number) => void): void {
+    this.handlers.push(f);
+  }
+  emit(v: number): void {
+    for (const h of this.handlers) h(v);
+  }
+}
+
+// The arrow is in a part of the object it changes: it goes along with that.
+class Child {
+  onTap: () => void = () => {};
+}
+class Parent {
+  taps = 0;
+  child = new Child();
+  constructor() {
+    this.child.onTap = () => {
+      this.taps++;
+    };
+  }
+}
+
+async function tried(name: string, run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await catchPanic(run));
+  } catch (p) {
+    console.log(name, (p as Error).message.replace(/ \(at .*/, ""));
+  }
+}
+
+async function main(): Promise<void> {
+  await tried("arrow", async () => {
+    const k = new Counter();
+    const press = () => k.press();
+    await spawn(async () => {
+      press();
+    });
+    return k.hits;
+  });
+  await tried("bound", async () => {
+    const k = new Counter();
+    const press = k.press.bind(k);
+    await spawn(async () => {
+      press();
+    });
+    return k.hits;
+  });
+  await tried("array", async () => {
+    const k = new Counter();
+    const all = [() => k.press()];
+    await spawn(async () => {
+      for (const f of all) f();
+    });
+    return k.hits;
+  });
+  await tried("field", async () => {
+    const k = new Counter();
+    const held = { f: () => k.press() };
+    await spawn(async () => {
+      held.f();
+    });
+    return k.hits;
+  });
+  await tried("listener", async () => {
+    const bus = new Bus();
+    const k = new Counter();
+    bus.on((v) => k.press());
+    await spawn(async () => {
+      bus.emit(2);
+    });
+    return k.hits;
+  });
+  await tried("not used again", async () => {
+    const k = new Counter();
+    const press = () => k.press();
+    return await spawn(async () => {
+      press();
+      press();
+      return 2;
+    });
+  });
+  await tried("only read", async () => {
+    const k = new Counter();
+    k.press();
+    const read = () => k.seen();
+    return (await spawn(async () => read())) + k.hits;
+  });
+  await tried("through its own object", async () => {
+    const p = new Parent();
+    return await spawn(async () => {
+      p.child.onTap();
+      return p.taps;
+    });
+  });
+}
+
+await main();

@@ -240,6 +240,21 @@ impl FnLower<'_, '_> {
         (captured && self.caller_capture(root)) || self.caller_alias(root)
     }
 
+    /// Is `l` a variable counted by the mode this code runs in: its own one that lives in a
+    /// cell, or one it captured of a reader or of code of the same mode? Not one of the code outside read mode
+    /// (`captured_root`): a closure that gives such a variable another value in read mode is
+    /// `Work::ReadOwn` code (takes_out/captured_stores.rs).
+    pub(super) fn readers_variable(&mut self, l: LocalId) -> bool {
+        let captured = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
+            Some(hir::Def::Fn(f)) => f.captures.iter().any(|c| c.inner == l),
+            _ => false,
+        };
+        match captured {
+            true => !(self.own_captures && self.caller_capture(l)),
+            false => self.info[l.0 as usize].cell,
+        }
+    }
+
     /// [`place_root`], not through a copy of an object type's fields (`part_copy_upcast`),
     /// which is a new object rather than a part of its operand.
     fn own_place_root(&mut self, e: &hir::Expr) -> Option<LocalId> {
@@ -252,6 +267,19 @@ impl FnLower<'_, '_> {
             | K::UnwrapVariant { expr: base, .. }
             | K::Downcast(base)
             | K::Upcast(base) => self.own_place_root(base),
+            // `o.a!.n`: the object `o.a` holds, or a panic.
+            K::Match { scrutinee, arms } => {
+                let held = arms.iter().all(|a| {
+                    let t = self.sub(a.body.ty);
+                    self.cx.is_never(t)
+                        || matches!(a.body.kind, K::Local(l, _) if super::caller_aliases::binds(&a.pat, l))
+                });
+                let t = self.sub(e.ty);
+                match held && self.cx.ty(t) == Ty::Ptr {
+                    true => self.own_place_root(super::takes_out::strip(scrutinee)),
+                    false => None,
+                }
+            }
             _ => None,
         }
     }
