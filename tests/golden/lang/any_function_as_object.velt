@@ -1,0 +1,18 @@
+// check: no leaks
+// A function held as an `any` and seen as an object type is the function: a write to a property of one is seen
+// in the other (#7529).
+interface HasK { k: number; label?: string }
+interface Two { k: number; name2: string }
+function tag(): number { return 1; }
+const f: any = tag; f.k = 1; f.label = "a";
+const i: HasK = f; f.k = 7; console.log(i.k, i.label); i.k = 9; i.label = "b"; console.log(f.k, f.label, f());
+const h = (n: number): number => n * 2; const a: any = h; a.k = 3; a.name2 = "z";
+const t = a as Two; t.k++; console.log(a.k, t.name2, a(4));
+function use(o: HasK): void { o.k += 10; }
+use(f); use(a); console.log(f.k, a.k);
+const list: any = [f, { k: 1 }, a]; for (const o of list as HasK[]) o.k = 0; console.log(f.k, list[1].k, a.k);
+const back: any = i; console.log(back === f, typeof back, back());
+class Holder { it: HasK | null = null; }
+const hd = new Holder(); const w: any = hd; w.it = f; hd.it!.k = 77; console.log(f.k);
+const plain: any = { k: 5 }; const pi: HasK = plain; pi.k = 6; console.log(plain.k);
+const n: any = null; try { const x: HasK = n; console.log(x.k); } catch (e) { console.log("null refused"); }

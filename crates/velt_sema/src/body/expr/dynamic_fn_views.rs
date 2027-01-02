@@ -255,6 +255,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     crate::object_ifaces::make_dynamic_object_impls(cx);
     cx.make_partial_impls();
     make_fn_views(cx);
+    crate::fn_hiding::settle_entries(cx);
     // Before the passes that see every body (`lazy_std::finish_live`).
     if std::mem::take(&mut cx.fn_views.generators) {
         crate::body::lazy_std::reach(cx);
@@ -391,7 +392,7 @@ fn make_view(
     let env = TyEnv::new(module, &[]);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, Some(t)));
     // A value widened later passes every argument on.
-    g.dyn_fn.widened = fns.widened.clone();
+    g.dyn_fn.widened = Some(fns.widened.clone());
     g.fn_name = name.clone();
     g.body_def = Some(def);
     g.cx.checking.push(def);

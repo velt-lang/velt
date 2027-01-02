@@ -55,6 +55,8 @@ pub(super) const TAG_OBJECT: u64 = 7;
 pub(super) const TAG_ARRAY_BIT: u64 = 8;
 /// A byte array (Buffer). Its table also has [`TAG_ARRAY_BIT`].
 pub(super) const TAG_BUFFER_BIT: u64 = 16;
+/// A function whose box a cycle collection looks into (weak_object.rs `traces_fn_box`).
+pub(super) const TAG_FN_BOX_BIT: u64 = 32;
 pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
