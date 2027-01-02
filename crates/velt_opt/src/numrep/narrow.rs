@@ -161,7 +161,9 @@ pub(super) fn plan(env: &Env, flow: &Flow, func: &Function) -> Plan {
     }
     let rules = Rules {
         may_neg_zero,
-        arith,
+        arith: (arith.iter().zip(from_memory(func)))
+            .map(|(a, memory)| *a && !memory)
+            .collect(),
         sources,
         reads: reads.list,
         f64_locals: func.locals.iter().map(|l| l.ty == Ty::F64).collect(),
@@ -174,7 +176,8 @@ pub(super) fn plan(env: &Env, flow: &Flow, func: &Function) -> Plan {
 /// What `settle` checks.
 struct Rules {
     may_neg_zero: Vec<bool>,
-    /// Per local: some definition is arithmetic (not a copy or conversion).
+    /// Per local: some definition is arithmetic (not a copy or conversion) that may gain by itself
+    /// from being an integer's ([`from_memory`]).
     arith: Vec<bool>,
     /// `i64` candidates and the locals they copy, which must become `i32` too.
     sources: Vec<(Local, Operand)>,
@@ -256,6 +259,38 @@ impl Rules {
         }
         changed
     }
+}
+
+/// The locals whose every definition is a constant or computes with constants and doubles just loaded
+/// (`ys[i] = xs[i] * xs[i]`, of two arrays of doubles): each operand would be converted to an integer for
+/// it. It gains only where a read does.
+fn from_memory(func: &Function) -> Vec<bool> {
+    let all = |ok: &dyn Fn(&Rvalue) -> bool| {
+        let mut out = vec![true; func.locals.len()];
+        for s in func.blocks.iter().flat_map(|b| &b.stmts) {
+            if let Stmt::Assign(d, rv) = s {
+                out[d.local.0 as usize] &= d.proj.is_empty() && ok(rv);
+            }
+        }
+        for b in &func.blocks {
+            if let Terminator::Call { dest: Some(d), .. } = &b.term {
+                out[d.local.0 as usize] = false;
+            }
+        }
+        (0..func.params.len()).for_each(|i| out[i] = false);
+        out
+    };
+    let loaded = all(&|rv| matches!(rv, Rvalue::Use(Operand::Copy(p)) if !p.proj.is_empty()));
+    let plain = |op: &Operand| match op {
+        Operand::Copy(p) => !p.proj.is_empty() || loaded[p.local.0 as usize],
+        Operand::Const(..) => true,
+    };
+    all(&|rv| match rv {
+        Rvalue::Binary(_, a, b) => plain(a) && plain(b),
+        Rvalue::Unary(_, a) => plain(a),
+        Rvalue::Use(Operand::Const(..)) => true,
+        _ => false,
+    })
 }
 
 /// Does `rv` copy or convert a 64-bit integer?

@@ -302,3 +302,102 @@ fn arrays_whose_elements_meet_no_conversion_get_no_facts() {
     assert_eq!(arrays::groups(&env, &q.funcs[0]).len(), 1);
     assert_eq!(arrays::useful_groups(&env, &q.funcs[0]).len(), 0);
 }
+
+/// `f(x)`: four elements `xs[i] = i`, then four times over the squares of them into `ys` and the sum of those
+/// onto `x` (`for (const v of xs.map((n) => n * n)) s += v`).
+fn squares() -> Program {
+    let mut pb = ProgramBuilder::new();
+    let alloc = pb.ext("velt_heap_alloc", &[Ty::U64, Ty::U64], Ty::Ptr, false);
+    let free = pb.ext(
+        "velt_heap_free",
+        &[Ty::Ptr, Ty::U64, Ty::U64],
+        Ty::Unit,
+        false,
+    );
+    let mut fb = FuncBuilder::export("f", &[Ty::F64], Ty::F64);
+    let x = fb.param(0);
+    let sum = fb.local(Ty::F64);
+    let entry = fb.block();
+    let mut at = entry;
+    let mut buffers = vec![];
+    for _ in 0..2 {
+        let p = fb.local(Ty::Ptr);
+        let args = vec![int(32, Ty::U64), int(8, Ty::U64)];
+        at = fb.call(at, Callee::Extern(alloc), args, Some(p));
+        buffers.push(p);
+    }
+    let (xs, ys) = (buffers[0], buffers[1]);
+    fb.assign(at, sum, Rvalue::Use(copy_local(x)));
+    // `for (let i = 0; i < 4; i++) { … }` from `at`: the counter, the body and the block after it.
+    let turns = |fb: &mut FuncBuilder, at: BlockId| {
+        let (i, c) = (fb.local(Ty::I64), fb.local(Ty::Bool));
+        let (head, body, after) = (fb.block(), fb.block(), fb.block());
+        fb.assign(at, i, Rvalue::Use(int(0, Ty::I64)));
+        fb.goto(at, head);
+        fb.assign(head, c, bin(BinOp::Lt, copy_local(i), int(4, Ty::I64)));
+        fb.branch(head, c, body, after);
+        (i, head, body, after)
+    };
+    let next = |fb: &mut FuncBuilder, i: Local, at: BlockId, head: BlockId| {
+        fb.assign(at, i, bin(BinOp::Add, copy_local(i), int(1, Ty::I64)));
+        fb.goto(at, head);
+    };
+    let element = |fb: &mut FuncBuilder, at: BlockId, p: Local, i: Local| {
+        let (off, q) = (fb.local(Ty::I64), fb.local(Ty::Ptr));
+        fb.assign(at, off, bin(BinOp::Mul, copy_local(i), int(8, Ty::I64)));
+        fb.assign(at, q, bin(BinOp::PtrAdd, copy_local(p), copy_local(off)));
+        q
+    };
+    let (i, head, body, at) = turns(&mut fb, at);
+    let (q, v) = (element(&mut fb, body, xs, i), fb.local(Ty::F64));
+    fb.assign(body, v, Rvalue::Cast(copy_local(i), Ty::F64));
+    fb.push(body, Stmt::Assign(elem(q), Rvalue::Use(copy_local(v))));
+    next(&mut fb, i, body, head);
+    let (m, outer, body, done) = turns(&mut fb, at);
+    let (i, head, inner, at) = turns(&mut fb, body);
+    let (from, to) = (
+        element(&mut fb, inner, xs, i),
+        element(&mut fb, inner, ys, i),
+    );
+    let (n, square) = (fb.local(Ty::F64), fb.local(Ty::F64));
+    fb.assign(inner, n, Rvalue::Use(copy_place(elem(from))));
+    fb.assign(inner, square, bin(BinOp::Mul, copy_local(n), copy_local(n)));
+    fb.push(
+        inner,
+        Stmt::Assign(elem(to), Rvalue::Use(copy_local(square))),
+    );
+    next(&mut fb, i, inner, head);
+    let (i, head, inner, at) = turns(&mut fb, at);
+    let (q, v) = (element(&mut fb, inner, ys, i), fb.local(Ty::F64));
+    fb.assign(inner, v, Rvalue::Use(copy_place(elem(q))));
+    fb.assign(inner, sum, bin(BinOp::Add, copy_local(sum), copy_local(v)));
+    next(&mut fb, i, inner, head);
+    next(&mut fb, m, at, outer);
+    let mut at = done;
+    for p in [xs, ys] {
+        let args = vec![copy_local(p), int(32, Ty::U64), int(8, Ty::U64)];
+        at = fb.call(at, Callee::Extern(free), args, None);
+    }
+    fb.ret(at, copy_local(sum));
+    pb.add(fb.finish());
+    pb.finish()
+}
+
+/// A product of doubles just loaded that is only stored as one is no reason for integers: it would be
+/// converted to one and back, or the elements would be at each read of the sum.
+#[test]
+fn a_product_of_elements_that_is_only_stored_stays_a_double() {
+    let p = squares();
+    let mut q = p.clone();
+    run_program(&mut q);
+    assert_valid(&q);
+    assert_eq!(run(&q, 0.5), 4.0 * 14.0 + 0.5);
+    assert_eq!(derefs(&q, Ty::I64), 0);
+    let casts = |p: &Program| {
+        let stmts = p.funcs[0].blocks.iter().flat_map(|b| &b.stmts);
+        stmts
+            .filter(|s| matches!(s, Stmt::Assign(_, Rvalue::Cast(..))))
+            .count()
+    };
+    assert_eq!(casts(&q), casts(&p), "only the one of `xs[i] = i`");
+}
