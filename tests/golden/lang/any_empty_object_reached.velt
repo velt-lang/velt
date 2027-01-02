@@ -1,0 +1,54 @@
+// An object made empty where an `any` is expected takes the keys of a write that reaches it through
+// a `let`, a parameter, a result, a field or an element, by name or by a key known only when the
+// program runs (#8399). No constant here is made of such an object and written itself.
+// check: no leaks
+function key(s: string): string {
+  return s.slice(process.argv.length * 0);
+}
+
+function fill(target: any, names: readonly string[]): any {
+  for (const n of names) target[n] = n.length;
+  target.named = true;
+  return target;
+}
+function make(): any {
+  return {};
+}
+class Holder {
+  bag: any = {};
+  put(name: string, v: any): void {
+    this.bag[name] = v;
+  }
+}
+async function later(): Promise<any> {
+  let o: any = {};
+  await null;
+  o[key("late")] = 1;
+  return o;
+}
+
+let changed: any = {};
+changed[key("first")] = 1;
+changed.second = 2;
+console.log(JSON.stringify(changed), JSON.stringify(fill({}, ["one", "three"])));
+changed = {};
+changed.third = 3;
+const given = make();
+given[key("r")] = null;
+given.s = "s";
+const h = new Holder();
+h.put("x", 1);
+h.bag.y = [2];
+const list: any[] = [{}, {}];
+list[0][key("p")] = 1;
+list[1].q = 2;
+list[1][process.argv.length * 0 + 7] = "seven";
+const optional: { bag?: any } = {};
+optional.bag = {};
+optional.bag[key("o")] = 1;
+const fixed: Readonly<{ bag: any }> = { bag: {} };
+fixed.bag.r = 1;
+console.log(JSON.stringify(changed), JSON.stringify(given), given.r === null, JSON.stringify(h.bag));
+console.log(JSON.stringify(list), list[1][7], JSON.stringify(optional), JSON.stringify(fixed));
+console.log(Object.keys(given).join(), "s" in given, key("q") in list[1], "q" in list[0]);
+later().then((o) => console.log(JSON.stringify(o)));

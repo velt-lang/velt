@@ -264,6 +264,10 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Lit(ast::Lit::Str(k)) => Some(k.as_str()),
             _ => None,
         };
+        let obj = match self.keyed_constructor(obj, key, want, span) {
+            Ok(h) => return Ok(h),
+            Err(obj) => obj,
+        };
         let (obj, any) = self.dynamic_receiver(obj, Some(key))?;
         // A symbol constant (`o[KEY]`, `o[Symbol.iterator]`) names the member it keys.
         if let Some(name) = self.symbol_const_of(index) {

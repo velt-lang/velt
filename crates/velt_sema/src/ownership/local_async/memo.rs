@@ -124,7 +124,13 @@ impl WholeProgram {
             .clone()
     }
 
-    /// The same, found with something else.
+    /// The same and the function values, as a kept check found them.
+    pub(super) fn found_before(&self, lits: Rc<Literals>, d: Dynamic) {
+        let _ = self.lits.set(lits);
+        self.found(d);
+    }
+
+    /// What is converted, found with something else.
     pub(super) fn found(&self, d: Dynamic) {
         let _ = self.dynamic.set(Rc::new(d));
     }

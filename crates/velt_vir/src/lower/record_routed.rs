@@ -235,7 +235,8 @@ impl FnLower<'_, '_> {
     }
 
     /// The `delete` or the `Object.assign` that std's method `def` makes with `argv` on a record that
-    /// may be a view (a write has an arm for a view: record_view_caught.rs), by the function of std/lang/hooks/any_record.velt that throws the
+    /// may be a view (a write has an arm for a view: record_view_caught.rs), or a write of one that
+    /// may be frozen, by the function of std/lang/hooks/any_record.velt that throws the
     /// `TypeError` of one the view's source refuses (#379), as
     /// [`refusable_set`](Self::refusable_set) gives it. Where that error reaches a `catch`; `None`
     /// elsewhere, where the refusal stops the program.
@@ -252,6 +253,10 @@ impl FnLower<'_, '_> {
         let hook = match record_method(&f.name)? {
             velt_common::std_key!(record_delete) => velt_common::std_hook!(record_delete_caught),
             velt_common::std_key!(record_extend) => velt_common::std_hook!(record_extend_caught),
+            // (The record itself refuses where it was frozen through a view of it.)
+            velt_common::std_key!(record_set) if self.frozen_record().is_some() => {
+                velt_common::std_hook!(record_set_caught)
+            }
             _ => return None,
         };
         let rty = self.sub(args.first()?.ty);

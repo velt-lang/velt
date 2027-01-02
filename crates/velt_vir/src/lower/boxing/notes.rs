@@ -3,6 +3,7 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use crate::lower::any_member;
 use crate::lower::ask::{Known, Set, Sorted};
 use crate::lower::kept::About;
 use crate::lower::late_answers::No;
@@ -77,6 +78,7 @@ impl Cx<'_> {
     /// through `any`: the write must reach the object itself, so an object type converted to
     /// `any` is then one counted object, never a copy (`note_dyn_identity`).
     pub(in crate::lower) fn note_any_write(&mut self, key: Option<&str>) {
+        self.note_list_any_write(key);
         let any = self.any_ty();
         self.facts.any_set.set();
         match key {
@@ -138,7 +140,7 @@ impl Cx<'_> {
         self.facts.rest_unwrap.set();
     }
 
-    /// A member slot is called in a program sema gave none (`Boxing::any_members`).
+    /// A member slot is called (`Boxing::any_members`).
     pub(in crate::lower) fn note_any_member_call(&mut self) {
         self.facts.any_member_call.set();
     }
@@ -203,9 +205,14 @@ impl Cx<'_> {
         self.facts.any_number.set();
     }
 
-    /// Record that a value held as `any` is called.
-    pub(in crate::lower) fn note_any_apply(&mut self) {
-        self.facts.any_applies.set();
+    /// Record that code calls the member slot `slot` of an `any`.
+    pub(in crate::lower) fn note_any_slot(&mut self, slot: i128) {
+        match slot {
+            any_member::SLOT_APPLY => self.facts.any_applies.set(),
+            any_member::SLOT_CALL => self.facts.any_calls.set(),
+            any_member::SLOT_INDEX => self.facts.any_indexes.set(),
+            _ => {}
+        }
     }
 
     /// Record that code looks for the instantiations of generic class `d` by their tables

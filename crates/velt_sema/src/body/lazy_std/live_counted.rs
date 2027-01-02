@@ -19,6 +19,10 @@ enum Node {
     Class(DefId),
     /// An object type: the type, where its type arguments are known.
     Object(DefId, Option<TyId>),
+    /// A captured variable of this type that closures share: it may come to hold one of them.
+    Cell(TyId),
+    /// An array, or a class at its type arguments (a `Map<string, F>`): what holds its elements.
+    Of(TyId),
     /// The environments of the closures a value of this function type may be ([`Shape::fits`]): the
     /// type does not say which.
     Fn(TyId),
@@ -86,13 +90,17 @@ impl Shape {
     }
 }
 
-/// Notes the types that `d` captures, if it is a closure.
+/// Notes the types that `d` captures, if it is a closure, each with whether the variable may get its value
+/// later (`Capture::late`).
 pub(super) fn note_captures(cx: &mut Ctx, d: DefId) {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
         return;
     };
-    let locals = (f.captures.iter()).map(|c| &f.body.locals[c.inner.0 as usize]);
-    let held: Vec<TyId> = locals.filter(|l| !l.weak).map(|l| l.ty).collect();
+    let locals = (f.captures.iter()).map(|c| (&f.body.locals[c.inner.0 as usize], c.late));
+    let held = locals
+        .filter(|(l, _)| !l.weak)
+        .map(|(l, late)| (l.ty, late));
+    let held: Vec<(TyId, bool)> = held.collect();
     let live = &mut cx.lazy.live;
     let was = match held.is_empty() {
         true => live.captured.remove(&d),
@@ -265,8 +273,8 @@ impl Implementers {
     }
 }
 
-/// Is a live class, or an object type that isn't std's own, on a cycle of what objects and closures hold
-/// ([`held_by_node`])? A cycle of closures alone is none that a collection starts from.
+/// Is a live class, an array or an object type that isn't std's own, on a cycle of what objects and closures hold
+/// ([`held_by_node`])? Or a variable that closures share: a cycle of closures alone is none.
 fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
     let live = &cx.lazy.live;
     let mut nodes: Vec<Node> = (live.adts.iter())
@@ -299,6 +307,7 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
         let starts = match n {
             Node::Class(_) => true,
             Node::Object(d, _) => own_object(cx, *d),
+            Node::Of(_) | Node::Cell(_) => true,
             Node::Fn(_) | Node::Closure(_) => false,
         };
         starts && (size[of[i as usize] as usize] > 1 || to.contains(&i))
@@ -358,6 +367,17 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
     let captured = &cx.lazy.live.captured;
     match n {
         Node::Class(d) => held_classes(cx, held_by, d),
+        Node::Cell(t) => classes_in(cx, held_by, vec![t]),
+        Node::Of(t) => {
+            let kind = cx.ty.kind(t);
+            let mut held = classes_in(cx, held_by, crate::types::contents(kind));
+            if let TyKind::Adt(d, _) = kind {
+                held.nodes.push(Node::Class(*d));
+            }
+            // What a dynamic element leads to is asked of the class that holds the array, as before.
+            held.dynamic = false;
+            held
+        }
         Node::Object(d, t) => {
             let fields = cx.adt(d).into_iter().flat_map(|a| &a.fields);
             let fields = fields.filter(|f| !f.weak).map(|f| f.ty);
@@ -372,7 +392,7 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
         }
         Node::Closure(d) => {
             let held = captured.get(&d).cloned().unwrap_or_default();
-            classes_in(cx, held_by, held)
+            captured_by(cx, held_by, held)
         }
         Node::Fn(t) => {
             let TyKind::FnPtr {
@@ -396,11 +416,22 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
             };
             let fitting = (captured.iter()).filter(|(&d, _)| any_fits || fits(d));
             let held = fitting.flat_map(|(_, held)| held.iter().copied()).collect();
-            let mut held = classes_in(cx, held_by, held);
+            let mut held = captured_by(cx, held_by, held);
             held.dynamic |= held_by.from_any.iter().any(|s| s.fits(&of));
             held
         }
     }
+}
+
+/// What closures that capture variables of the types `held` hold: a variable that gets its value later by
+/// a node of its own, which a cycle may go through alone.
+fn captured_by(cx: &Ctx, held_by: &Implementers, held: Vec<(TyId, bool)>) -> Held {
+    let cells: Vec<Node> = (held.iter().filter(|h| h.1))
+        .map(|h| Node::Cell(h.0))
+        .collect();
+    let mut out = classes_in(cx, held_by, held.into_iter().map(|h| h.0).collect());
+    out.nodes.extend(cells);
+    out
 }
 
 /// The classes whose objects an object of exactly the class `d` may hold by a reference that a
@@ -474,9 +505,17 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, todo: Vec<TyId>) -> Held {
                 }
                 todo.extend(more.drain(..).map(|t| (t, of_class)));
                 of_class |= class;
+                if class && !crate::types::contents(kind).is_empty() {
+                    out.nodes.push(Node::Of(t));
+                }
                 more.extend(crate::types::contents(kind));
             }
-            _ => more.extend(crate::types::contents(kind)),
+            _ => {
+                if matches!(kind, TyKind::Array(_)) {
+                    out.nodes.push(Node::Of(t));
+                }
+                more.extend(crate::types::contents(kind));
+            }
         }
         out.dynamic |= dynamic;
         out.of_class |= dynamic && of_class;

@@ -44,30 +44,35 @@ pub(crate) fn second_of(cx: &Ctx, d: DefId) -> Option<DefId> {
 /// Declares the second definitions of the modules `ms` whose runtime asks for them; once every module's items are declared and the runtimes bound.
 pub(super) fn declare(cx: &mut Ctx, ms: impl Iterator<Item = usize>, items: &mut ItemDefs) {
     for m in ms {
-        let Some(t) = asks(cx, m) else { continue };
-        // An editor asks what each name of the source is, which the first definition tells.
-        // (Without an `Out` the runtime is refused, `write::writer`.)
-        let Some(out) = export_of(cx, t, "Out").filter(|_| !cx.recording()) else {
+        declare_from(cx, m, 0, items);
+    }
+}
+
+/// [`declare`] for the functions of module `m` from its item `from` on.
+pub(super) fn declare_from(cx: &mut Ctx, m: usize, from: usize, items: &mut ItemDefs) {
+    let Some(t) = asks(cx, m) else { return };
+    // An editor asks what each name of the source is, which the first definition tells.
+    // (Without an `Out` the runtime is refused, `write::writer`.)
+    let Some(out) = export_of(cx, t, "Out").filter(|_| !cx.recording()) else {
+        return;
+    };
+    cx.scopes[m].items.insert(OUT_TYPE.to_string(), out);
+    let module = cx.modules[m];
+    for item in &module.ast.items[from..] {
+        let Some(f) = second(item) else { continue };
+        let Some(Item::Def(first)) = cx.scopes[m].items.get(first_name(item)).copied() else {
             continue;
         };
-        cx.scopes[m].items.insert(OUT_TYPE.to_string(), out);
-        let module = cx.modules[m];
-        for item in &module.ast.items {
-            let Some(f) = second(item) else { continue };
-            let Some(Item::Def(first)) = cx.scopes[m].items.get(first_name(item)).copied() else {
-                continue;
-            };
-            // Definitions borrow their syntax for the whole check (as `default_snapshots`).
-            let item = Box::leak(Box::new(ast::Item {
-                kind: ast::ItemKind::Function(f),
-                exported: false,
-                span: item.span,
-            }));
-            let from = items.len();
-            super::declare::declare_item(cx, m, item, items);
-            if let [d] = items[from..] {
-                cx.static_copy_of.insert(d, first);
-            }
+        // Definitions borrow their syntax for the whole check (as `default_snapshots`).
+        let item = Box::leak(Box::new(ast::Item {
+            kind: ast::ItemKind::Function(f),
+            exported: false,
+            span: item.span,
+        }));
+        let from = items.len();
+        super::declare::declare_item(cx, m, item, items);
+        if let [d] = items[from..] {
+            cx.static_copy_of.insert(d, first);
         }
     }
 }

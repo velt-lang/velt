@@ -1,8 +1,8 @@
 //! The packages of a program checked with std in one unit, before the program
 //! (`VELT_UNITS_PACKAGES`, velt_sema `units::at`, #7066 part B): the program prints and reports
 //! what a whole-program build of it does, and the unit kept on disk serves an edit of the program
-//! and no edit of a package or of what the program changes in one. `all` puts packages in the unit
-//! whose files can be edited, as these are; `1` only those of the package store.
+//! and no edit of a package or of what the program changes in one. `all` puts every package in the
+//! unit; `1` those that may be in it by themselves.
 
 mod no_window;
 mod test_dir;
@@ -32,6 +32,92 @@ console.log(String(b), b.toString("hex"), b.toString("base64"));
     let ran = same(dir, ALL);
     assert!(ran.ok, "{}", ran.said);
     assert_eq!(ran.out, "hi 6869 aGk=\n");
+    let again = run(dir, ALL);
+    assert!(again.ok && again.loaded > 0, "{}", again.said);
+    assert_eq!(again.out, ran.out);
+}
+
+/// Only the package writes through an `any`, and only the program makes the empty objects it is
+/// given: they take the keys, as in a build of the whole (#8399).
+#[test]
+fn an_empty_object_of_the_program_takes_the_keys_a_package_writes() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(
+        dir,
+        "a",
+        "n",
+        r#"import { fill } from "lib";
+let o: any = {};
+console.log(JSON.stringify(fill(o, ["one", "three"])), JSON.stringify(fill({}, ["x"])));
+"#,
+    );
+    std::fs::write(
+        dir.join("lib/src/lib.velt"),
+        r#"export function fill(target: any, names: string[]): any {
+  for (const n of names) target[n] = n.length;
+  target.named = true;
+  return target;
+}
+"#,
+    )
+    .unwrap();
+    let ran = same(dir, ALL);
+    assert!(ran.ok, "{}", ran.said);
+    let both = "{\"one\":3,\"three\":5,\"named\":true} {\"x\":1,\"named\":true}\n";
+    assert_eq!(ran.out, both);
+    let again = run(dir, ALL);
+    assert!(again.ok && again.loaded > 0, "{}", again.said);
+    assert_eq!(again.out, ran.out);
+}
+
+/// A package gives the program's objects keys, through constants that name the object and through a
+/// type parameter: it is checked ahead of the program all the same, and the objects keep the keys.
+#[test]
+fn a_package_that_gives_named_objects_keys_is_checked_ahead() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(
+        dir,
+        "a",
+        "n",
+        r#"import { mark, put, tag } from "lib";
+const row = { n: 1 };
+const other = { name: "x" };
+console.log(put(row, "late"), (row as any).late, JSON.stringify(row));
+console.log(tag(other, "seen"), (other as any).seen, JSON.stringify(other));
+const last = { n: 2 };
+mark(last);
+console.log(JSON.stringify(last));
+"#,
+    );
+    std::fs::write(
+        dir.join("lib/src/lib.velt"),
+        r#"export interface Row {
+  n: number;
+}
+export function put(o: Row, k: string): string {
+  const c: any = o;
+  c[k] = 7;
+  return Object.keys(c).join();
+}
+export function tag<T>(o: T, k: string): string {
+  (o as any)[k] = true;
+  return Object.keys(o as any).join();
+}
+export function mark(o: Row): void {
+  const c: any = o;
+  c.marked = "yes";
+}
+"#,
+    )
+    .unwrap();
+    let ran = same(dir, ALL);
+    assert!(ran.ok, "{}", ran.said);
+    let all = "n,late 7 {\"n\":1,\"late\":7}\nname,seen true {\"name\":\"x\",\"seen\":true}\n\
+               {\"n\":2,\"marked\":\"yes\"}\n";
+    assert_eq!(ran.out, all);
+    assert!(left_out(&ran).is_empty(), "{}", ran.said);
     let again = run(dir, ALL);
     assert!(again.ok && again.loaded > 0, "{}", again.said);
     assert_eq!(again.out, ran.out);
@@ -129,29 +215,33 @@ fn a_package_of_the_same_name_and_version_with_other_code_has_its_own_unit() {
     assert_eq!(units(dir).len(), both.len());
 }
 
-/// A package whose files can be edited (here a path dependency) is never in the unit: it is
-/// checked with the program over std's unit, which an edit of it leaves as it is.
+/// While a package is edited (here a path dependency) no unit has it as it is: it is checked with
+/// the program over std's unit, which an edit of it leaves as it is.
 #[test]
-fn a_package_that_can_be_edited_is_checked_with_the_program_over_std_s_unit() {
-    let stored = |make| How::Units {
+fn a_package_being_edited_is_checked_with_the_program_over_std_s_unit() {
+    let stored = How::Units {
         packages: "1",
-        make,
+        make: false,
+    };
+    let std_alone = How::Units {
+        packages: "0",
+        make: true,
     };
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     write(dir, "a", "n + 1", APP);
-    let first = same(dir, stored(true));
+    let first = same(dir, std_alone);
     assert_eq!((first.ok, first.loaded), (true, 0), "{}", first.said);
     let made = units(dir);
     assert_eq!(made.len(), 1, "{made:?}");
 
     write(dir, "a", "n + 2", APP);
-    let edited = same(dir, stored(false));
+    let edited = same(dir, stored);
     assert_eq!(edited.loaded, 1, "{}", edited.said);
     assert_eq!(edited.out, "a3 2 13\n");
     // An error in it is reported as in a whole check.
     write(dir, "a", "n.nothing", APP);
-    let refused = same(dir, stored(false));
+    let refused = same(dir, stored);
     assert!(!refused.ok && refused.loaded == 1, "{}", refused.said);
     assert!(refused.err.contains("helper.velt"), "{}", refused.err);
     assert_eq!(units(dir), made);
