@@ -11,11 +11,14 @@ const LIMIT: i64 = 1500;
 /** What Windows answers while a file is open: also for one that may never be replaced. */
 const BUSY: string[] = ["EPERM", "EACCES", "EBUSY"];
 
-/** Runs `act`, and again after `wait` (given the milliseconds) while it fails as for an open file. */
-export function retryBusy(act: () => void, wait: (ms: i64) => void): void {
+/**
+ * Runs `act`, and again after `wait` (given the milliseconds) while it fails as for an open file, for
+ * `limit` milliseconds in all.
+ */
+export function retryBusy(act: () => void, wait: (ms: i64) => void, limit: i64 = LIMIT): void {
   let waited: i64 = 0;
   let next: i64 = 1;
-  while (waited < LIMIT) {
+  while (waited < limit) {
     try {
       act();
       return;

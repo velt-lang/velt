@@ -42,9 +42,9 @@
 
 import { inline, noInline, noteStdUse } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
-import { WORKER, here } from "./worker_here";
+import { T_FLAGS, WORKER, here } from "./worker_here";
 
-export { E_CURRENT, T_CYCLES, T_CYCLES_END, here } from "./worker_here";
+export { E_CURRENT, T_CYCLES, T_CYCLES_END, T_FLAGS, TOUCHED, here } from "./worker_here";
 
 /** Worker 0's block, which holds what is process-wide (0 until the executor starts). */
 const EXEC = new Atomic<u64>(0);
@@ -439,7 +439,6 @@ export const D_GRANT: u32 = 5;
 /** A task's fields. */
 export const T_REFS: usize = 8;
 export const T_STATE: usize = 16;
-export const T_FLAGS: usize = 20;
 export const T_NEXT: usize = 24;
 export const T_POLL: usize = 32;
 export const T_DROP: usize = 40;
@@ -578,8 +577,6 @@ export const POLLED: u32 = 512;
 export const PINNED: u32 = 1024;
 /** It was polled once (a task never polled is fresh: it may start on any worker). */
 export const STARTED: u32 = 8192;
-/** It reached module state: each of its polls holds the module lock (sched_module.velt). */
-export const TOUCHED: u32 = 2048;
 /**
  * Anchored to its home worker: it made a sleep or a wait with a deadline, which
  * live in that worker's timer block or I/O block and touch the task from there; it runs only on

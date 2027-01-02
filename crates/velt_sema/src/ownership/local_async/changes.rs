@@ -43,10 +43,10 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, TyId, TyKind,
     UseMode,
 };
-use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::body_parts::reassigns;
 use super::change_messages::{report, text, written_call};
-use super::events::{Event, Events};
+use super::events::Event;
 use super::fn_names::callee_name;
 use super::held_types::shares;
 pub(super) use super::memo::Memo;
@@ -55,6 +55,7 @@ use super::reach::{constructor, plain, reached_locals, reaches};
 use super::readers::reader;
 use super::record::writer;
 use super::settled::{any_change, asking, body, give_back};
+use super::spawned::NewValues;
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
@@ -225,9 +226,14 @@ pub(super) fn changes(
     let apart = super::deep_copies::apart(cx, f, roots, memo);
     let around = std::mem::replace(&mut memo.apart, apart);
     let taint = reached_locals(cx, f, roots, memo);
+    if memo.certain && taint.keys().any(|l| reassigns(f, *l)) {
+        memo.apart = around;
+        return;
+    }
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
-    let mut events = vec![];
-    walk::block(&f.body.block, &mut Events(&mut events));
+    // (Of a walk that is to see everything: a name that is given a new value is followed too.)
+    let mut anew = NewValues::of(f);
+    let events = super::events::of(cx, f, memo.certain);
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
@@ -259,10 +265,13 @@ pub(super) fn changes(
                     continue;
                 };
                 let site = memo.via_site.take();
-                if !has(out, r.local, span, memo) {
+                let new = memo.whole && anew.changed(cx, (&place, span), false);
+                if !new && !has(out, r.local, span, memo) {
                     out.push((r.local, span, text(cx, &names, &place), None, site));
                 }
             }
+            // (Another count on a value: what is changed by it is seen there.)
+            Event::Call(Callee::Intrinsic(Intrinsic::Share), ..) if memo.whole || memo.certain => {}
             Event::Call(callee, args, span) => {
                 let mut reached: Vec<(usize, Root, bool, Option<super::keyed::Site>)> = vec![];
                 for (i, a) in args.iter().enumerate() {
@@ -336,6 +345,11 @@ pub(super) fn changes(
                     else {
                         continue;
                     };
+                    if memo.whole
+                        && anew.changed(cx, (a, span), super::events::deep(cx, &callee, a))
+                    {
+                        continue;
+                    }
                     out.push((r.local, span, place, Some(via), site));
                 }
             }
@@ -376,6 +390,9 @@ pub(super) fn changes(
                     // Not looked into: no "none" that is kept may come of it.
                     if let Some(s) = &mut memo.settled {
                         s.cut();
+                    }
+                    if let (true, Some((r, _))) = (memo.whole, roots.values().next()) {
+                        out.push((r.local, f.span, "…".to_string(), None, None));
                     }
                     continue;
                 }
@@ -521,6 +538,21 @@ fn call_changes(
                 TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
                 _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped),
             };
+            // An object literal's own method: the one function its field holds.
+            if let Some((g, name)) = super::spawned::own_method(cx, callee, args) {
+                let via = match i {
+                    0 => format!("{base}.{name}(…)"),
+                    _ => via,
+                };
+                return follow(
+                    cx,
+                    &[(g, 0)],
+                    (i, direct, root_ty),
+                    (base, via),
+                    depth,
+                    memo,
+                );
+            }
             let lits = memo.lits.clone();
             sideways(memo);
             match super::targets::value_targets(cx, &lits, &want, read, 0) {
@@ -557,10 +589,9 @@ fn call_changes(
         // joined over what may be called. A new value (`plugin.render(ctx)` of `new Ctx(app)`)
         // is changed only where one of the methods the call may run changes what it may hold,
         // followed like a function whatever the mode (`c.app.n++` borrows `c` only to read
-        // `app`); the library's are not looked into, and a call whose methods are not all known
-        // here changes it.
+        // `app`); the library's are not looked into, and a call whose methods are not all known here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
-            if mutable || !direct || mode.is_none() =>
+            if mutable || !direct || mode.is_none() || memo.exact =>
         {
             let recv = args.first().map(|r| r.ty);
             if mutable && direct && !super::targets::may_change(cx, callee, recv, i) {
@@ -568,7 +599,8 @@ fn call_changes(
             }
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
-            // A receiver computed from the value has no mode to go by: followed too.
+            // A receiver computed from the value has no mode to go by: followed too, as is every one
+            // for a change that is known (the mode leaves out what an object literal's own method does).
             let computed = direct && !mutable;
             if !direct || computed {
                 sideways(memo);
@@ -588,8 +620,7 @@ fn call_changes(
             }
             let targets = all.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)));
             // Methods not all known here may change what a new value holds whatever the mode
-            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the
-            // mode says so.
+            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the mode says so.
             let Some(targets) = targets else {
                 return (!memo.exact || mutable && direct).then(|| (base.to_string(), via));
             };
@@ -632,8 +663,7 @@ fn follow(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<(String, String)> {
-    // For a change that is known, every one of them must make one: one that doesn't may be the one
-    // that runs.
+    // For a change that is known, every one of them must make one: one that doesn't may be the one that runs.
     let every = memo.exact;
     let mut first = None;
     for &(g, skip) in targets {
@@ -705,7 +735,7 @@ pub(super) fn callee_changes(
         return r.clone();
     }
     if depth > MAX_DEPTH {
-        return None;
+        return memo.whole.then(|| "…".to_string());
     }
     memo.calls.insert(key, None);
     let r = param_changes(cx, key, depth, memo);
@@ -721,8 +751,7 @@ pub(super) fn param_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     crate::check_work::add_change_walk();
-    // A body being walked further up (a recursive call) finds no change here; the walk up
-    // there finds it.
+    // A body being walked further up (a recursive call) finds no change here; the walk up there finds it.
     let f = body(cx, d, memo)?;
     let mut found = vec![];
     // A closure's leading params are its captures.
@@ -730,7 +759,7 @@ pub(super) fn param_changes(
         let ty = f.body.locals[p.local.0 as usize].ty;
         // A parameter the body assigns may hold another object when it is changed
         // (`o = o.clone(); o.n++`): not followed.
-        if !plain(cx, ty) && !reassigns(&f, p.local) {
+        if !plain(cx, ty) && (memo.whole || !reassigns(&f, p.local)) {
             // The parameter stands for the caller's root: what a new value holds is judged by
             // the captured value's type, not the parameter's.
             let root = Root {
@@ -751,23 +780,6 @@ pub(super) fn param_changes(
     }
     give_back(cx, d, f, memo);
     found.into_iter().next().map(|x| x.2)
-}
-
-/// Does body `f` assign local `l` as a whole?
-fn reassigns(f: &FnDef, l: LocalId) -> bool {
-    struct Assigns(LocalId, bool);
-    impl Visit for Assigns {
-        fn expr(&mut self, e: &Expr) {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-                if matches!(place.kind, E::Local(x, _) if x == self.0) {
-                    self.1 = true;
-                }
-            }
-        }
-    }
-    let mut v = Assigns(l, false);
-    walk::block(&f.body.block, &mut v);
-    v.1
 }
 
 pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {

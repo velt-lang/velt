@@ -68,6 +68,7 @@ impl FnCx<'_, '_> {
             args: all,
         };
         let call = self.mk(kind, self.cx.ty.unit, span);
+        let call = self.noting_regex_tables(call, ctor, args);
         self.guarded_call(call, ck.guard)
     }
 
