@@ -1,0 +1,17 @@
+// A value of another type, read through a view of an `any`: a `TypeError` that the `catch` around the read takes
+// (#7966). JavaScript checks no cast and prints `text1` and `undefined`.
+type Row = { name: string; n: number };
+const x: any = JSON.parse('{ "name": "x", "n": "text" }');
+const r = x as Row;
+r.name = "new";
+try {
+  console.log(r.n + 1);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+x.name = 5;
+try {
+  console.log(r.name.length);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

@@ -41,6 +41,16 @@ function main() {
   console.log(renderToStringSync(<Counter client:load={false} {...present} />));
   console.log(renderToStringSync(<Counter client:idle {...absent} {...present} />));
   console.log(renderToStringSync(<Counter {...present} {...absent} />));
+  // There and `undefined`: that is its value.
+  const unset: { "client:load"?: boolean; start: number; label: string } = {
+    "client:load": undefined,
+    start: 5,
+    label: "unset",
+  };
+  console.log(renderToStringSync(<Counter client:load={false} {...unset} />));
+  console.log(renderToStringSync(<Counter {...unset} />));
+  console.log(renderToStringSync(<Counter {...present} {...unset} {...absent} />));
+  console.log(renderToStringSync(<Counter {...absent} {...present} {...absent} />));
   console.log(renderToStringSync(<Island media="print" label="forwarded" />));
   console.log(renderToStringSync(<Island label="not given" />));
 }

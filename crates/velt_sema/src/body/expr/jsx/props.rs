@@ -11,27 +11,38 @@ use velt_syntax::ast;
 use super::super::args::as_arrow;
 use super::super::key_order_sites::PlanItem;
 use super::super::spread::Src;
-use super::attrs::attr_name;
+use super::attrs::{attr_name, str_lit_ast};
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
 use super::key::{is_key, KEY};
 use super::provider::Provider;
+use super::whole_spread::Two;
 use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
 
+mod absent;
+mod extra;
+
+/// What a spread gives a field after an arrow function: the field, whether the source may lack it,
+/// the spread's attribute, and [`FnCx::over_earlier`]'s two.
+pub(super) type OverArrow = ((usize, bool), usize, Two);
+
 /// The props being built.
-struct Filled {
+pub(super) struct Filled {
     /// Field types, mentioning the component's type parameters (`slots`).
-    fields: Vec<(String, TyId)>,
+    pub(super) fields: Vec<(String, TyId)>,
     /// Values by field index, checked but not yet converted to their field type.
-    values: Vec<Option<hir::Expr>>,
+    pub(super) values: Vec<Option<hir::Expr>>,
     /// Where each value was written: the index of its attribute (`attrs.len()` for the
     /// children).
-    seq: Vec<Option<usize>>,
+    pub(super) seq: Vec<Option<usize>>,
+    /// For a value that may have no key at all, as only spreads whose objects may lack it give it: when
+    /// one has it (`props/absent.rs`).
+    pub(super) present: Vec<Option<hir::Expr>>,
     /// The temporaries of spread sources (and of values an optional spread field may keep),
     /// with the index of the attribute they belong to.
-    staged: Vec<(usize, Vec<hir::Stmt>)>,
+    pub(super) staged: Vec<(usize, Vec<hir::Stmt>)>,
     /// What was written (for the "missing" message).
     given: Vec<(String, TyId)>,
     /// The keys each attribute adds, with its index, for those an object spread here has and its
@@ -41,8 +52,12 @@ struct Filled {
     lost: Vec<(Span, Vec<String>)>,
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
+    /// The names given by arrow functions, which are checked last, with their attribute's index, and
+    /// what the spreads after one give its field.
+    pub(super) arrows: Vec<(usize, String)>,
+    pub(super) over_arrow: Vec<OverArrow>,
     /// The component's type arguments inferred so far.
-    slots: Vec<Option<TyId>>,
+    pub(super) slots: Vec<Option<TyId>>,
     /// `JSX.IntrinsicAttributes` (its def and fields besides `key`): attributes are checked
     /// against these too, as TypeScript checks `Props & IntrinsicAttributes`.
     common: Option<(DefId, Vec<CommonField>)>,
@@ -67,25 +82,25 @@ struct CommonField {
 struct Extra {
     name: String,
     span: Span,
-    /// Converted to `JSX.AttrValue`, or the field's `T | null` when `absent_if_null`.
+    /// Converted to `JSX.AttrValue`.
     value: hir::Expr,
     /// Given by a spread source: a later attribute of the same name replaces it.
     spread: bool,
     /// The index of the attribute that gave it.
     seq: usize,
-    /// An optional field of a spread source (and no earlier value): passed only when it is not
-    /// null, as JavaScript copies only the keys an object has.
-    absent_if_null: bool,
+    /// When it is passed, for one that only spreads give, whose objects may lack it: JavaScript copies
+    /// only the keys an object has.
+    present: Option<hir::Expr>,
 }
 
 /// An attribute from `JSX.IntrinsicAttributes` for the provider's `names` and `values`.
 pub(super) struct ExtraAttr {
     pub name: String,
     pub span: Span,
-    /// A `JSX.AttrValue`, or a `T | null` when `absent_if_null`.
+    /// A `JSX.AttrValue`.
     pub value: hir::Expr,
-    /// Passed only when the value is not null (an optional field of a spread source).
-    pub absent_if_null: bool,
+    /// Passed only when this holds (an optional field of a spread source).
+    pub present: Option<hir::Expr>,
 }
 
 /// A component element's props, and the attributes it was given from `JSX.IntrinsicAttributes`.
@@ -94,7 +109,7 @@ pub(super) struct ElementProps {
     pub type_args: Vec<TyId>,
     /// The `key` (`string | null`).
     pub key: hir::Expr,
-    /// In source order; their values are constants or temporaries when one is `absent_if_null`.
+    /// In source order; their values are constants or temporaries when one has a `present`.
     pub extra: Vec<ExtraAttr>,
 }
 
@@ -154,12 +169,15 @@ impl FnCx<'_, '_> {
         let mut filled = Filled {
             values: fields.iter().map(|_| None).collect(),
             seq: fields.iter().map(|_| None).collect(),
+            present: fields.iter().map(|_| None).collect(),
             staged: vec![],
             fields,
             given: vec![],
             plan: vec![],
             lost: vec![],
             written: vec![],
+            arrows: vec![],
+            over_arrow: vec![],
             slots,
             common,
             extra: vec![],
@@ -173,6 +191,14 @@ impl FnCx<'_, '_> {
         // Arrow functions last, as in TypeScript: their parameter types come from the other
         // props and the children (unless a child is an arrow function too).
         let arrow_child = el.children.iter().any(is_arrow_child);
+        filled.arrows = (attrs.iter())
+            .filter_map(|(seq, a)| match a {
+                ast::JsxAttr::Named { name, .. } if is_arrow_attr(a) => {
+                    Some((*seq, attr_name(name).0))
+                }
+                _ => None,
+            })
+            .collect();
         for arrows in [false, true] {
             for (seq, a) in attrs.iter().filter(|(_, a)| is_arrow_attr(a) == arrows) {
                 self.prop_attr(p, a, *seq, d, &shown, &mut filled);
@@ -190,13 +216,16 @@ impl FnCx<'_, '_> {
             let target = self.cx.subst(filled.fields[i].1, &type_args);
             values.push(v.map(|h| self.jsx_coerce(h, target, &what)));
         }
+        let posts = self.keys_to_set(d, &mut filled, &mut values);
         let mut key = self.jsx_key(p, el);
         // A key after a spread is evaluated in its place, else after everything else.
         let key_seq = match el.attrs.iter().position(is_key) {
             Some(k) if el.attrs[..k].iter().any(is_spread) => k,
             _ => el.attrs.len() + 1,
         };
+        let posts = self.held_posts(&mut filled, &values, posts, (&key, key_seq));
         self.in_source_order(&mut filled, &mut values, (&mut key, key_seq), lets);
+        let posts = self.left_absent(posts, &mut values);
         let args = self.adt_of(c.props).map(|(_, a)| a).unwrap_or_default();
         let slots = args
             .into_iter()
@@ -209,12 +238,17 @@ impl FnCx<'_, '_> {
                 name: e.name,
                 span: e.span,
                 value: e.value,
-                absent_if_null: e.absent_if_null,
+                present: e.present,
             })
             .collect();
-        let mut props = self.finish_struct(d, slots, values, None, el.span);
+        let props = self.finish_struct(d, slots, values, None, el.span);
         self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
-        if el.attrs.iter().any(is_spread) {
+        let mut props = self.apply_posts(props, posts, el.span, lets);
+        // (An attribute the type doesn't name is spread too.)
+        let spread = |(_, items): &(usize, Vec<PlanItem>)| {
+            items.iter().any(|i| !matches!(i, PlanItem::Key(_)))
+        };
+        if el.attrs.iter().any(is_spread) || filled.plan.iter().any(spread) {
             filled.plan.sort_by_key(|(seq, _)| *seq);
             let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
             let sources = self.spread_plan(props.ty, &plan, None);
@@ -264,7 +298,7 @@ impl FnCx<'_, '_> {
             }
         }
         let mut staged = std::mem::take(&mut filled.staged);
-        if !order.is_sorted() || filled.extra.iter().any(|e| e.absent_if_null) {
+        if !order.is_sorted() || filled.extra.iter().any(|e| e.present.is_some()) {
             for (v, s) in values.iter_mut().zip(&filled.seq) {
                 if let (Some(v), Some(s)) = (v, s) {
                     self.bind_staged(v, *s, &mut staged);
@@ -272,6 +306,9 @@ impl FnCx<'_, '_> {
             }
             self.bind_staged(key, key_seq, &mut staged);
             for e in &mut filled.extra {
+                if let Some(present) = &mut e.present {
+                    self.bind_staged(present, e.seq, &mut staged);
+                }
                 self.bind_staged(&mut e.value, e.seq, &mut staged);
             }
             staged.sort_by_key(|(s, _)| *s);
@@ -358,75 +395,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Value `h` of attribute `n` for the provider, checked against its
-    /// `JSX.IntrinsicAttributes` type and converted to `JSX.AttrValue`. `at` is where it was
-    /// given: (attribute index, `None` for a written attribute or whether the spread source's
-    /// field is optional). A later value of a name replaces an earlier one in its place, as in
-    /// an object; an optional spread field that is absent keeps the earlier one.
-    fn push_extra(
-        &mut self,
-        p: &Provider,
-        filled: &mut Filled,
-        (n, span): (&str, Span),
-        h: hir::Expr,
-        (seq, spread): (usize, Option<bool>),
-    ) {
-        let Some((_, _, ty, shown)) = Self::common_field(filled, n) else {
-            return;
-        };
-        let given = h.ty;
-        let h = self.common_coerce(h, ty, shown);
-        let note = format!(
-            "attributes of `JSX.IntrinsicAttributes` are passed to the JSX provider '{}' as `JSX.AttrValue`",
-            p.source
-        );
-        let earlier = filled.extra.iter().position(|e| e.name == n);
-        if let Some(i) = earlier {
-            if spread.is_none() && !filled.extra[i].spread {
-                self.cx.err(
-                    "JSX elements cannot have multiple attributes with the same name.",
-                    span,
-                );
-            }
-        }
-        let maybe_absent = spread == Some(true) && self.cx.ty.opt_payload(h.ty).is_some();
-        let (value, absent_if_null) = match earlier {
-            // `{ "client:load": false, ...o }` stays `false` while `o["client:load"]` is
-            // absent: the earlier value, evaluated in its place, is the default.
-            Some(i) if maybe_absent => {
-                let prev = std::mem::replace(&mut filled.extra[i].value, self.error_expr(span));
-                let mut stmts = vec![];
-                let prev = match is_constant(&prev) {
-                    true => prev,
-                    false => self.moved_temp(prev, &mut stmts),
-                };
-                filled.staged.push((filled.extra[i].seq, stmts));
-                // Both may be absent: still a `T | null` (the same field's type).
-                let still = filled.extra[i].absent_if_null;
-                let over = self.nullish_exprs(h, prev, span);
-                match still {
-                    true => (over, true),
-                    false => (self.attr_coerce(over, p.attr_value, &note), false),
-                }
-            }
-            None if maybe_absent => (h, true),
-            _ => (self.attr_coerce(h, p.attr_value, &note), false),
-        };
-        filled.given.push((n.to_string(), given));
-        let extra = Extra {
-            name: n.to_string(),
-            span,
-            value,
-            spread: spread.is_some(),
-            seq,
-            absent_if_null,
-        };
-        match earlier {
-            Some(i) => filled.extra[i] = extra,
-            None => filled.extra.push(extra),
-        }
-    }
-
     /// A prop that `JSX.IntrinsicAttributes` also declares: its value must fit both types, as
     /// TypeScript intersects them.
     fn check_common_too(&mut self, filled: &Filled, n: &str, ty: TyId, span: Span) {
@@ -481,6 +449,7 @@ impl FnCx<'_, '_> {
         filled.given.push((name, h.ty));
         filled.values[i] = Some(h);
         filled.seq[i] = Some(seq);
+        filled.present[i] = None;
     }
 
     /// What the spread at `span`, of `fields`, gives that the props' type doesn't name: all its keys
@@ -542,13 +511,27 @@ impl FnCx<'_, '_> {
                     None => self.plan_sources(&fields),
                 };
                 filled.plan.push((seq, items));
-                for (name, h, optional) in self.held_fields(fields, &mut lets) {
+                // Whether the source has each field, for one it may lack.
+                let there: Vec<Option<hir::Expr>> = (fields.iter())
+                    .map(|(_, _, src)| {
+                        (src.given.clone()).or_else(|| self.source_guard(src, expr.span))
+                    })
+                    .collect();
+                let held = self.held_fields(fields, &mut lets);
+                for ((name, h, optional), there) in held.into_iter().zip(there) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
+                        if filled.after_arrow(seq, &name) {
+                            let two = (there.clone(), h.clone());
+                            filled.over_arrow.push(((i, optional), seq, two));
+                        }
+                        let present = self.present_after(filled, i, there.clone());
+                        let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
+                        filled.present[i] = present;
                     } else {
                         let span = h.span;
-                        self.push_extra(p, filled, (&name, span), h, (seq, Some(optional)));
+                        self.push_extra(p, filled, (&name, span), h, (seq, Some(there)));
                     }
                 }
                 filled.staged.push((seq, lets));
@@ -560,6 +543,16 @@ impl FnCx<'_, '_> {
                         self.cx.rec_ref(name_span, Target::Field(d, index));
                         let (h, _) = self.attr_value(p, value, Some(ty), *span);
                         self.push_extra(p, filled, (&n, name_span), h, (seq, None));
+                        return;
+                    }
+                    // As in `tsc`, a name with a hyphen that the type doesn't give isn't held against it. The
+                    // props have it, as a key their type doesn't name: `{...{ "data-id": value }}`.
+                    if let (true, Some(given)) = (n.contains('-'), one_attr(&n, value, *span)) {
+                        let a = ast::JsxAttr::Spread {
+                            expr: given,
+                            span: *span,
+                        };
+                        self.prop_attr(p, &a, seq, d, shown, filled);
                         return;
                     }
                     let mut names: Vec<String> =
@@ -584,6 +577,7 @@ impl FnCx<'_, '_> {
                 let (h, _) = self.attr_value(p, value, Some(exp), *span);
                 self.check_common_too(filled, &n, h.ty, h.span);
                 self.set_prop(filled, (i, seq), n, h);
+                self.spreads_over_arrow(filled, i);
             }
         }
     }
@@ -697,6 +691,27 @@ pub(super) fn is_constant(h: &hir::Expr) -> bool {
         H::Variant { args, .. } => args.iter().all(is_constant),
         _ => false,
     }
+}
+
+/// `{ name: value }` for an attribute written at `span`; `None` for an element as its value.
+fn one_attr(name: &str, value: &Option<ast::JsxAttrValue>, span: Span) -> Option<ast::Expr> {
+    let made = |kind, span| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    };
+    let value = match value {
+        None => made(ast::ExprKind::Lit(ast::Lit::Bool(true)), span),
+        Some(ast::JsxAttrValue::Str { value, span }) => str_lit_ast(value, *span),
+        Some(ast::JsxAttrValue::Expr { expr, .. }) => expr.clone(),
+        Some(ast::JsxAttrValue::Element(_)) => return None,
+    };
+    let key = ast::Ident {
+        name: name.to_string(),
+        span,
+    };
+    let prop = ast::ObjectProp::KeyValue(key, value);
+    Some(made(ast::ExprKind::Object(vec![prop]), span))
 }
 
 fn is_spread(a: &ast::JsxAttr) -> bool {

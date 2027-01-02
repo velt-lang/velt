@@ -19,6 +19,7 @@ pub(crate) fn assigned_in_stmt<'a>(s: &'a ast::Stmt, out: &mut Assigned<'a>) {
         fields: false,
         paths: None,
         to_this: false,
+        closures: true,
     }
     .stmt(s);
 }
@@ -31,6 +32,7 @@ pub(crate) fn assigned_in_expr<'a>(e: &'a ast::Expr, out: &mut Assigned<'a>) {
         fields: false,
         paths: None,
         to_this: false,
+        closures: true,
     }
     .expr(e);
 }
@@ -45,6 +47,7 @@ pub(crate) fn written_paths<'a>(s: &'a ast::Stmt, out: &mut Vec<&'a ast::Expr>) 
         fields: false,
         paths: Some(out),
         to_this: false,
+        closures: true,
     }
     .stmt(s);
 }
@@ -62,9 +65,25 @@ pub(crate) fn assigned_by_closures<'a>(
         fields: false,
         paths: None,
         to_this: false,
+        closures: true,
     };
     stmts.iter().for_each(|s| w.stmt(s));
     exprs.into_iter().for_each(|e| w.expr(e));
+    out
+}
+
+/// Names assigned in `b` itself, outside the closures it creates.
+pub(crate) fn assigned_outside_closures(b: &ast::Block) -> Assigned<'_> {
+    let mut out = Assigned::default();
+    Walk {
+        out: &mut out,
+        direct: true,
+        fields: false,
+        paths: None,
+        to_this: false,
+        closures: false,
+    }
+    .block(b);
     out
 }
 
@@ -79,6 +98,7 @@ pub(crate) fn assigned_but_this(stmts: &[ast::Stmt]) -> Assigned<'_> {
         fields: false,
         paths: None,
         to_this: true,
+        closures: true,
     };
     stmts.iter().for_each(|s| w.stmt(s));
     out
@@ -94,6 +114,7 @@ pub(crate) fn this_fields_assigned(stmts: &[ast::Stmt]) -> Assigned<'_> {
         fields: true,
         paths: None,
         to_this: false,
+        closures: true,
     };
     stmts.iter().for_each(|s| w.stmt(s));
     out
@@ -115,6 +136,8 @@ struct Walk<'a, 'o> {
     paths: Option<&'o mut Vec<&'a ast::Expr>>,
     /// Leave out the assignments of `this` itself outside closures (`r = this`).
     to_this: bool,
+    /// Look into closures.
+    closures: bool,
 }
 
 impl<'a> Walk<'a, '_> {
@@ -241,6 +264,7 @@ impl<'a> Walk<'a, '_> {
                     }
                 }
             }
+            E::Arrow { .. } | E::Function(_) if !self.closures => return,
             E::Arrow { params, body, .. } => {
                 let mut names = vec![];
                 for p in params {

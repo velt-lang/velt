@@ -1,0 +1,40 @@
+// @jsxImportSource ./_jsx_hyphens
+
+// Spreads of an intrinsic element, one after the other: the last that has a name gives its value. One that is
+// always replaced isn't held against the tag's type, and one a later source lacks stays, as in `{ ...a, ...b }`.
+
+import { render } from "./_jsx_test_provider/render";
+
+type More = { title?: string; class?: string };
+
+function replaced(): JSX.Element {
+  const a = { title: 7, class: "c" };
+  const b = { title: "b" };
+  return <svg {...a} {...b}></svg>;
+}
+
+function kept(more: More, also: More | undefined): JSX.Element {
+  const a = { title: "a", class: "k" };
+  return (
+    <div>
+      <svg {...a} {...more}></svg>
+      <svg title="w" {...more}></svg>
+      <svg title={a.title + "1"} class="x" {...more} {...also}></svg>
+      <svg {...more} title="l" {...also}></svg>
+      <svg {...more} {...also} {...{ title: "z" }}></svg>
+    </div>
+  );
+}
+
+// Each source is evaluated once, in order.
+function said(name: string, m: More): More {
+  console.log("read", name);
+  return m;
+}
+
+async function main() {
+  console.log(await render(replaced()));
+  console.log(await render(kept({}, undefined)));
+  console.log(await render(kept({ title: "m" }, { class: "n" })));
+  console.log(await render(<svg {...said("one", { title: "1", class: "1" })} {...said("two", { title: "2" })}></svg>));
+}
