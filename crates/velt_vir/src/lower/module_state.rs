@@ -12,8 +12,11 @@
 
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
+mod captured;
 mod fixed;
 mod lasting;
+mod lasting_class;
+mod lasting_deep;
 mod more_slots;
 mod reassigned;
 mod unread;
@@ -177,6 +180,13 @@ impl Cx<'_> {
             }
         };
         self.isolates = mark == Some(d);
+    }
+
+    /// Does the program install values on the workers (`note_isolates`), known before the function that does
+    /// is built? A worker has a copy of the module state: an object that lasts would be handed to it as the
+    /// main thread's own, beside the copy its constant has there.
+    pub(in crate::lower) fn has_isolates(&self) -> bool {
+        self.isolates || self.std_used("isolates")
     }
 
     /// Does the program run on the executor in Velt (a task or timer hook called)? Then module
@@ -518,7 +528,7 @@ impl FnLower<'_, '_> {
                     let slot = lw.cx.hir.module_state().map(|m| m.slots[i as usize]);
                     let d = slot.unwrap_or_else(|| super::ice("a slot without module state"));
                     if let Some(at) = lw.init_slot(d, i, state) {
-                        lw.make_last(i, &at);
+                        lw.make_last(i, &at, state);
                     }
                 }
             }

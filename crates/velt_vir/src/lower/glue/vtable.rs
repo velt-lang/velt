@@ -49,6 +49,10 @@ pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 /// disposes of as one of its bases (glue/drop.rs `drop_disposed`); 0 otherwise.
 pub(in crate::lower) const SLOT_DROP_DISPOSED: i128 = -7;
 
+/// A class's `Glue::AskLast`, in the class table of one whose objects may last
+/// (module_state/lasting_class.rs), which has no dispose hook; 0 until something dispatches it (demand.rs).
+pub(in crate::lower) const SLOT_ASK_LAST: i128 = -7;
+
 /// Memo key of a vtable: the class itself, or `Program::impls[i]` for a concrete type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::lower) enum VtableKey {
