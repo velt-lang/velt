@@ -1,0 +1,1 @@
+TypeError: the getter `at` of `Place` gives a `Spot`, which is no `{ a: f64 } | null`

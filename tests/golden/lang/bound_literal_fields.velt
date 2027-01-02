@@ -58,6 +58,21 @@ function unread<T extends { at: { a: number } | null }>(t: T): boolean {
   return t instanceof Place;
 }
 console.log(unread(new Place()));
+// A getter that gives what the class's type parameter says, also where that is a type parameter of
+// the function that calls.
+class Slot<X> {
+  constructor(private x: X) {}
+  get val(): X {
+    return this.x;
+  }
+}
+function val<T extends { val: number | string | null }>(t: T): string {
+  return String(t.val);
+}
+function through<U extends number | string>(u: U): string {
+  return val(new Slot(u));
+}
+console.log(through("u"), through(3), val(new Slot(5)), val(new Slot("s")), val(new Slot(null)));
 function nullable<T extends { area: number | null }>(t: T): string {
   return String(t.area);
 }

@@ -3,6 +3,7 @@ x y
 null 3 undefined undefined
 circle! circle! line!
 true
+u 3 5 s null
 16 9 7 null
 16 9 undefined
 3

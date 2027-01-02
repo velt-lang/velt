@@ -179,7 +179,8 @@ impl Ctx<'_> {
         // Over the definition's type parameters (`Box<T>` implementing `Get<T>` and `Put<T>`),
         // else for this instance only (`Get<number> & Put<number>`).
         let own_ty = crate::collect::shapes::self_type(self, d, n);
-        let mut tries = vec![(own_ty, n)];
+        let all = !self.by_instance(ty, own_ty, iface);
+        let mut tries = Vec::from_iter(all.then_some((own_ty, n)));
         if own_ty != ty {
             tries.push((ty, 0));
         }
