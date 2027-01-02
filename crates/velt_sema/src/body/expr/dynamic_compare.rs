@@ -8,6 +8,11 @@ use crate::any::Dynamic;
 use crate::body::FnCx;
 use crate::hir::{self, Intrinsic, Nothing, TyId, TyKind};
 
+#[path = "loose_literals.rs"]
+mod loose_literals;
+#[path = "loose_unions.rs"]
+mod loose_unions;
+
 impl FnCx<'_, '_> {
     /// The type `any` (the prelude's interface); `None` without a prelude.
     pub(crate) fn any_ty(&mut self) -> Option<TyId> {
