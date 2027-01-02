@@ -17,7 +17,7 @@ pub(super) fn found(
     bundle: &Path,
 ) -> Result<BTreeSet<String>, String> {
     let mut found = BTreeSet::new();
-    let library = (req.manifest.c_source_libraries()).find(|(name, _)| *name == lib);
+    let library = (req.manifest.c_source_libraries(req.target)).find(|(name, _)| *name == lib);
     let links = library.map_or(vec![], |(_, l)| l.links_for(req.target));
     let mut asked = vec![Vec::new()];
     asked.extend(
