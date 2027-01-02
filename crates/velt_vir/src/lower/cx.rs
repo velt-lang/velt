@@ -330,6 +330,8 @@ pub(super) struct Cx<'h> {
     pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: cyclic::Cyclic<DefId>,
+    /// Whether a function changes what a parameter names (takes_out/captured_stores.rs).
+    pub(super) changed_args: FxHashMap<(DefId, u32), bool>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.

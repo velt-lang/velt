@@ -17,7 +17,7 @@ use velt_sema::hir::{
 
 use super::strip;
 use crate::lower::whole::Whole;
-use crate::lower::{cfunc, FnLower, LkMode, Work};
+use crate::lower::{cfunc, record, Cx, FnLower, LkMode, Work};
 use crate::vir::{FuncId, Operand};
 
 impl FnLower<'_, '_> {
@@ -85,8 +85,7 @@ impl FnLower<'_, '_> {
             let counts = match how {
                 How::Assigned => self.cx.reaches_lock_set(t),
                 How::Passed(d, i) => {
-                    self.cx.reaches_lock_set(t)
-                        && changes_param(hir, d, i, &mut FxHashSet::default())
+                    self.cx.reaches_lock_set(t) && self.cx.changes_arg(d, i as u32)
                 }
                 How::Given(ts) => self.array_counts(t, &ts),
             };
@@ -167,7 +166,22 @@ fn bindings(p: &hir::Pat, out: &mut Vec<LocalId>) {
     }
 }
 
-/// Does function `def` change what its parameter `i` names, a part of it?
+impl Cx<'_> {
+    /// Does function `def` change what its parameter `i` names, a part of it? By its body and those
+    /// it gives the parameter to.
+    pub(in crate::lower) fn changes_arg(&mut self, def: DefId, i: u32) -> bool {
+        record::answer("changes_arg", (def, i), |_| {
+            if let Some(&known) = self.changed_args.get(&(def, i)) {
+                return known;
+            }
+            let changes = changes_param(self.hir, def, i as usize, &mut FxHashSet::default());
+            self.changed_args.insert((def, i), changes);
+            changes
+        })
+    }
+}
+
+/// [`Cx::changes_arg`], with what was asked on the way.
 fn changes_param(
     hir: Whole<'_>,
     def: DefId,

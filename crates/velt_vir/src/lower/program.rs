@@ -185,6 +185,7 @@ impl<'h> Cx<'h> {
             callee_stores: FxHashMap::default(),
             readers: FxHashMap::default(),
             plain_returns: Default::default(),
+            changed_args: Default::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
@@ -336,8 +337,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the
-    /// same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }

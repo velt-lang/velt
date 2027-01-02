@@ -14,6 +14,8 @@
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
 //!   from its body and its callees'; transitive as well.
+//! - `changed_args`: whether a function changes what a parameter names
+//!   (takes_out/captured_stores.rs), from its body and its callees'.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
@@ -137,6 +139,7 @@ pub(super) struct Asked {
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
     plain_returns: Vec<(DefId, bool)>,
+    changed_args: FxHashMap<(DefId, u32), bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     /// `None`: kept, as only literals changed.
@@ -296,6 +299,7 @@ impl Cx<'_> {
             .map(|(d, plain)| (*d, *plain))
             .collect();
         self.plain_returns = Default::default();
+        let changed_args = std::mem::take(&mut self.changed_args);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
@@ -323,6 +327,7 @@ impl Cx<'_> {
             by_ref,
             cpu_checks,
             plain_returns,
+            changed_args,
             observers,
             whole,
             files: files.clone(),
@@ -395,6 +400,18 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` only returns tuples it made"
+                ));
+            }
+        }
+        for ((d, i), was) in asked
+            .changed_args
+            .into_iter()
+            .filter(|((d, _), _)| there(*d))
+        {
+            if self.changes_arg(d, i) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` changes what it is given"
                 ));
             }
         }

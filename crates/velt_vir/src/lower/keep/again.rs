@@ -249,6 +249,7 @@ impl<'h> Cx<'h> {
             no_cause: |d| DefId => cx.no_cause(d);
             returns_literals: |d| DefId => cx.returns_literals(d);
             returns_plain: |d| DefId => cx.returns_plain_tuples(d);
+            changes_arg: |d, i| DefId, u32 => cx.changes_arg(d, i);
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();
