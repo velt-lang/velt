@@ -20,10 +20,12 @@ mod lasting_deep;
 mod more_slots;
 mod reassigned;
 mod unread;
+mod used_in_place;
 pub(super) use lasting::MayLast;
 pub(super) use more_slots::slot_index;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
+pub(super) use used_in_place::UsedInPlace;
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -368,7 +370,7 @@ impl FnLower<'_, '_> {
         self.cx.note_slot(slot);
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
-            false if self.fixed_by_type(slot) => Access::Fixed,
+            false if self.fixed_by_type(slot) || self.slot_used_in_place(slot) => Access::Fixed,
             false => Access::State,
         };
         let f = self.cx.func(Work::ModuleAccess(access));
