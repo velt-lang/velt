@@ -62,7 +62,7 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
-    fn find_used_in_place(&mut self, d: DefId) -> bool {
+    pub(super) fn find_used_in_place(&mut self, d: DefId) -> bool {
         if self.used_in_place.is_none() {
             // Set first: what is asked below asks nothing of it.
             self.used_in_place = Some(UsedInPlace::default());
@@ -158,6 +158,11 @@ const BUILDERS: [&str; 13] = [
     "std/prelude/string::string.split",
 ];
 
+/// Is `f` one of them?
+pub(in crate::lower) fn makes_new_list(hir: crate::lower::whole::Whole<'_>, f: DefId) -> bool {
+    matches!(hir.def(f), hir::Def::Fn(f) if BUILDERS.contains(&f.name.as_str()))
+}
+
 impl Cx<'_> {
     /// Is `e` a list that one of std's [`BUILDERS`] makes, of elements without a count of their own?
     /// Those the callback gives may be held elsewhere too; the list is not.
@@ -170,8 +175,7 @@ impl Cx<'_> {
         else {
             return false;
         };
-        let builder =
-            matches!(self.hir.def(*f), hir::Def::Fn(f) if BUILDERS.contains(&f.name.as_str()));
+        let builder = makes_new_list(self.hir, *f);
         let t = self.canon(e.ty);
         match self.kind(t) {
             TyKind::Array(x) if builder => {
@@ -708,16 +712,21 @@ fn collect<'e>(e: &'e hir::Expr, out: &mut Vec<&'e hir::Expr>) {
 }
 
 /// Does `i` look at its arguments and keep nothing of them?
-fn only_reads(i: &I) -> bool {
+pub(in crate::lower) fn only_reads(i: &I) -> bool {
     matches!(
         i,
         I::ArrayLen
             | I::SpreadLen
+            | I::KeepsKeys
             | I::MayAlias
             | I::IsExactClass
             | I::NeedsDrop
             | I::IsUnique
             | I::KeyEq
+            | I::Same
+            | I::SameValue
+            | I::IncludesEq
+            | I::DropMayDispose
             | I::ArrayReadAddress
             | I::ArrayByteLength
             | I::ArrayPrefetch

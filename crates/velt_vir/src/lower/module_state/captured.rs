@@ -58,6 +58,7 @@ impl Cx<'_> {
             TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
             _ if depth == DEPTH => false,
             TyKind::Option(x, _) => self.holds_function(x, depth),
+            TyKind::Array(e) => self.may_be_captured(t) && self.holds_function(e, depth + 1),
             TyKind::Adt(d, _) if self.is_class(t) => {
                 let hir::Def::Adt(a) = self.hir.def(d) else {
                     return false;
@@ -73,10 +74,7 @@ impl Cx<'_> {
 
     /// Could a function that captured a value of type `t` last?
     fn may_be_captured(&mut self, t: TyId) -> bool {
-        match self.value_parts(t) {
-            Some(parts) => parts.into_iter().all(|p| self.stays_as_written(p)),
-            None => self.stays_as_written(t),
-        }
+        self.stays_as_written(t)
     }
 }
 
