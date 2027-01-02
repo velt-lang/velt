@@ -1,5 +1,5 @@
-//! Module constants that hold a function without captures, or a value whose counts are atomic, are read
-//! without the module lock (velt_vir `module_state/fixed.rs`): tasks that read them run beside each
+//! Module constants that hold a function, or a value whose counts are atomic, are read without the
+//! module lock (velt_vir `module_state/fixed.rs`, `lasting.rs`): tasks that read them run beside each
 //! other.
 
 mod no_window;
@@ -160,4 +160,115 @@ fn tasks_that_read_a_constant_with_atomic_counts_run_beside_each_other() {
 #[test]
 fn a_task_waits_for_a_constant_that_is_not_initialized_yet() {
     assert_eq!(said(LATE, &[]), "42 after 1 4");
+}
+
+/// Functions a call made, with what they captured: a number, a text, other functions, properties.
+#[test]
+fn tasks_that_read_a_function_a_call_made_run_beside_each_other() {
+    let make = "const plus = (by: number) => (n: number): number => n + by;\n\
+                const both = (f: (n: number) => number, name: string) => (n: number): string => \
+                `${name} ${f(n)}`;\n";
+    meets(&format!("{make}const three = plus(3);"), "three(1)", "4");
+    let deep = format!("{make}const named = both(plus(3), `made ${{plus(1)(1)}}`);");
+    meets(&deep, "named(1)", "made 2 4");
+    // The program gives functions properties: each closure has an identity.
+    let line = "interface Line {\n  (n: number): number;\n  readonly by: number;\n}\n\
+                function line(by: number): Line {\n  const call = (n: number): number => n * by;\n  \
+                return Object.assign(call, { by });\n}\nconst add = line(7);";
+    meets(line, "add(3)", "21");
+}
+
+/// Each of these keeps something a call changes: the lock lets one task in at a time. Two tasks that could
+/// be in one at once would both say `met`.
+#[test]
+fn a_function_with_something_that_changes_is_read_with_the_lock() {
+    let each = [
+        ("let n = 0; return () => ++n;", "a variable"),
+        ("return () => ++from;", "a parameter"),
+        ("let n: number | null = null; return () => (n = (n ?? 0) + 1);", "one that may be null"),
+        ("let on = false; let n = 0; return () => { on = !on; return on ? 1 : n; };", "a boolean"),
+        ("let n = 0; const step = (by: number): number => (n += by); return () => step(1);", "by a closure it has"),
+        ("let n = 0; return () => { const up = () => { n++; }; up(); return n; };", "by a closure it makes"),
+        ("let n = 0; return () => { [n] = [n + 1]; return n; };", "by taking a list apart"),
+        ("let n = 0; return () => { for (n of [1, 2]) {} return n; };", "by a loop"),
+        ("let n = 0; return () => { n ||= 3; return n; };", "if it is zero"),
+        ("let f = (): number => 1; return () => { const g = f; f = () => 2; return g(); };", "a function"),
+        ("let last = ``; return () => { last += `and more to be on the heap`; return last.length; };", "a text"),
+        ("const o = { n: 0 }; return () => ++o.n;", "an object"),
+        ("const o = { a: { n: 0 }, b: 1 }; return () => ++o.a.n;", "an object in one"),
+        ("const o: [number, number] = [0, 1]; return () => ++o[0];", "a tuple"),
+        ("const o = { n: 0, up() { return ++this.n; } }; return () => o.up();", "an object by its method"),
+        ("const all: number[] = []; return () => all.push(1);", "a list"),
+        ("const all = new Map<number, number>(); return () => all.set(1, 2).size;", "a map"),
+    ];
+    let alone = |declared: &str, used: &str, what: &str| {
+        let source = MEET
+            .replace("DECLARED", declared)
+            .replace("USE", used)
+            .replace("10_000", "300");
+        let out = said(&source, &[]);
+        assert!(out.contains("alone"), "{what}: {out}");
+    };
+    for (body, what) in each {
+        let make = format!("const make = (from: number): (() => number) => {{ {body} }};\n");
+        alone(&format!("{make}const f = make(0);"), "f()", what);
+    }
+    let counter = "const counter = (): (() => number) => { let n = 0; return () => ++n; };\n\
+                   const wrap = (g: () => number): (() => number) => () => g();\n";
+    alone(
+        &format!("{counter}const f = wrap(counter());"),
+        "f()",
+        "behind another",
+    );
+    alone(
+        &format!("{counter}const t = {{ f: counter(), k: 1 }};"),
+        "t.f()",
+        "in a table",
+    );
+}
+
+/// The changes two tasks make at once are all kept.
+#[test]
+fn no_change_of_a_function_s_own_variable_is_lost() {
+    let source = "const counter = (): (() => number) => {\n  let n = 0;\n  return () => ++n;\n};\n\
+                  const texts = (): ((s: string) => number) => {\n  let last = \"\";\n  return (s) => {\n    \
+                  last = s + last.slice(0, 40) + \"-and-more-to-be-on-the-heap\";\n    \
+                  return last.length;\n  };\n};\nconst count = counter();\nconst text = texts();\n\
+                  async function counts() {\n  for (let i = 0; i < 1000; i++) {\n    \
+                  for (let k = 0; k < 100; k++) {\n      count();\n    }\n    await null;\n  }\n}\n\
+                  async function keeps(w: number) {\n  for (let i = 0; i < 300; i++) {\n    \
+                  for (let k = 0; k < 100; k++) {\n      text(`a text of task ${w}, number ${k}`);\n    }\n    \
+                  await null;\n  }\n}\n\
+                  async function main() {\n  \
+                  await Promise.all([spawn(counts(), { worker: 0 }), spawn(counts(), { worker: 1 })]);\n  \
+                  await Promise.all([spawn(keeps(1), { worker: 0 }), spawn(keeps(2), { worker: 1 })]);\n  \
+                  console.log(count(), text(\"\"));\n}\nmain();\n";
+    assert_eq!(said(source, &[]), "200001 67");
+}
+
+/// With the leak counters on the constants are dropped at the end, and nothing is left.
+#[test]
+fn functions_a_call_made_are_dropped_with_the_leak_counters_on() {
+    let source = "const plus = (by: string) => (n: number): string => `${by}${n}`;\n\
+                  const both = (f: (n: number) => string) => (n: number): string => f(n) + f(n);\n\
+                  const made = both(plus(`a text of its own ${[1, 2].length}`));\n\
+                  async function work(): Promise<number> {\n  return made(1).length;\n}\n\
+                  async function main() {\n  console.log(await spawn(work()), await spawn(work()));\n}\n\
+                  main();\n";
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), source).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .env("VELT_RC_STATS", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{told}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "40 40");
+    let blocks = (told.split_whitespace())
+        .find_map(|w| w.strip_prefix("blocks="))
+        .expect("the block counts");
+    let (made, freed) = blocks.split_once('/').expect("made/freed");
+    assert_eq!(made, freed, "{told}");
 }

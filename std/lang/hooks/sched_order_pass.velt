@@ -46,6 +46,11 @@ export const P_CUR: usize = l.O_LOOK + 72;
 export const PASS: usize = 1;
 export const CHECK: usize = 2;
 
+/** How many busy timers still to come `wakeAt` passes over in a list, and how many are many. */
+const PASSED_MAX: usize = 64;
+/** When it looks again with many busy ones, and no other (milliseconds). */
+const SELDOM: usize = 1000;
+
 /** The clock in whole milliseconds since the process started. */
 function clockMs(): usize {
   return (sl.clock() / 1000000) as usize;
@@ -187,9 +192,19 @@ function firstDue(b: usize, now: usize): usize {
  * When the loop must look again (whole milliseconds; 0: no timer waits): the earliest list's
  * expiry, or, for a list whose first timers are busy, its first other timer's due time, so that
  * a task that runs on without a pause keeps no worker looking.
+ *
+ * A look holds the lock, which a task that makes a hundred thousand timers without a pause needs for
+ * each. So it passes over few of them, or comes seldom:
+ * - Of a list that has more than `PASSED_MAX` busy ones to come, the time of the next: no later timer
+ *   of the list is due before it.
+ * - When all timers are busy ones, and so many of them due, a time `SELDOM` from now, not 0: the next
+ *   looks pass over none until then (sched_order.velt `quiet`). None is needed: the end of each of
+ *   these tasks' polls looks (`busy`), and a timer inserted sets its own time.
  */
 export function wakeAt(b: usize): usize {
+  const now = clockMs();
   let best: usize = 0;
+  let most: usize = 0;
   let x = m.ld(b + l.O_FIRST);
   while (x !== 0) {
     const expiry = m.ld(x + l.L_EXPIRY);
@@ -197,9 +212,15 @@ export function wakeAt(b: usize): usize {
       break;
     }
     let h = m.ld(x + l.L_FIRST);
+    let passed: usize = 0;
     while (h !== 0 && busy(b, h)) {
+      if (passed >= PASSED_MAX && m.ld(h + l.H_START) + m.ld(x + l.L_MS) > now) {
+        break;
+      }
+      passed++;
       h = m.ld(h + l.H_NEXT);
     }
+    most = passed > most ? passed : most;
     if (h !== 0) {
       const due = m.ld(h + l.H_START) + m.ld(x + l.L_MS);
       const at = due > expiry ? due : expiry;
@@ -209,7 +230,7 @@ export function wakeAt(b: usize): usize {
     }
     x = m.ld(x + l.L_NEXT);
   }
-  return best;
+  return best === 0 && most > PASSED_MAX ? now + SELDOM : best;
 }
 
 /**
