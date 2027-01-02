@@ -1,129 +1,41 @@
 // velt/lang/number (internal): `#powers` on WebAssembly, whose modules are sent over a network:
-// the powers that printing and reading a double multiply by, made where they are first asked for and
-// kept, instead of the tables of powers.velt, 20 KB that no compression makes smaller.
-//
-// Both tables hold powers of five: 10^-k has the digits of 5^-k. Each is one of 26 powers
-// (pow5_small.velt, 192 bits) times 5^0 to 5^26, which a word holds: its first 128 bits are those of
-// the product, for every power there is (scripts/gen-pow5-small.py checks that).
+// the powers that printing a double multiplies by, made where they are first asked for and kept
+// (powers_made.velt), instead of the table of powers.velt, 10 KB that no compression makes smaller.
 
-import { addressAtomicLoad, addressAtomicStore, inline, noInline } from "velt/lang/intrinsics";
-import { lastingRelease, lastingZeroed } from "#mem-lasting";
-import { BASES, BASES_FIRST, BASES_STEP } from "velt/lang/number/pow5_small";
+import { inline, noInline } from "velt/lang/intrinsics";
+import { block, keep, power, read } from "velt/lang/number/powers_made";
 
-declare function velt_math_umulh(a: u64, b: u64): u64;
-declare function velt_math_clz64(x: u64): u64;
-
-/** 126 or 128 bits: the high word, then the low one. */
+/** 126 bits: the high word, then the low one. */
 export struct Power {
   hi: u64;
   lo: u64;
 }
 
-/** The powers asked for: 10^-324 to 10^292 (by what it is over), and 5^-342 to 5^308. */
-const TENTH_FIRST: i64 = -324;
-const TENTH_COUNT: usize = 617;
-const FIVE_FIRST: i64 = -342;
-const FIVE_COUNT: usize = 651;
+/** The powers asked for: 10^-324 to 10^292 (by what it is over). */
+const FIRST: i64 = -324;
+const COUNT: usize = 617;
 /** Those made so far, two words each (the high one 0: not yet); 0 before the first. */
 const TENTHS = new Atomic<usize>(0);
-const FIVES = new Atomic<usize>(0);
 
 /** `10^-k` for the shortest digits (shortest.velt): 126 bits, rounded up, in words of 63. */
 @inline("always")
 export function tenth(k: i64): Power {
   const kept = TENTHS.load("acquire");
   if (kept !== 0) {
-    const p = read(kept + ((k - TENTH_FIRST) as usize) * 16);
+    const p = read(kept + ((k - FIRST) as usize) * 16);
     if (p.hi !== 0) {
-      return p;
+      return { hi: p.hi, lo: p.lo };
     }
   }
   return makeTenth(k);
-}
-
-/** `5^q` for reading a double (eisel_lemire.velt), 128 bits. */
-@inline("always")
-export function five(q: i64): Power {
-  const kept = FIVES.load("acquire");
-  if (kept !== 0) {
-    const p = read(kept + ((q - FIVE_FIRST) as usize) * 16);
-    if (p.hi !== 0) {
-      return p;
-    }
-  }
-  return makeFive(q);
-}
-
-/** The two words at `at`, in a block of powers; the low one is there once the high one is. */
-@inline("always")
-function read(at: usize): Power {
-  // SAFETY: `at` is a power's place in the block.
-  const hi = unsafe { addressAtomicLoad<u64>(at, "acquire") };
-  // SAFETY: as above.
-  const lo = unsafe { addressAtomicLoad<u64>(at + 8, "relaxed") };
-  return { hi, lo };
 }
 
 @noInline
 function makeTenth(k: i64): Power {
   const p = power(-k);
   // The first 126 of the 128 bits, and one more: never a carry out of the low 63.
-  const t: Power = { hi: p.hi >> 1, lo: (((p.hi & 1) << 62) | (p.lo >> 2)) + 1 };
-  keep(block(TENTHS, TENTH_COUNT) + ((k - TENTH_FIRST) as usize) * 16, t);
-  return t;
-}
-
-@noInline
-function makeFive(q: i64): Power {
-  const p = power(q);
-  // The exact reciprocals of what a word holds are rounded up there.
-  const t: Power = { hi: p.hi, lo: q < 0 && q >= -27 ? p.lo + 1 : p.lo };
-  keep(block(FIVES, FIVE_COUNT) + ((q - FIVE_FIRST) as usize) * 16, t);
-  return t;
-}
-
-/** The first 128 bits of `5^q`. */
-function power(q: i64): Power {
-  const from = q - BASES_FIRST;
-  const at = ((from / BASES_STEP) * 3) as usize;
-  let times: u64 = 1;
-  for (let j = from % BASES_STEP; j > 0; j--) {
-    times *= 5;
-  }
-  // The product's upper three words (the lowest settles nothing).
-  const low = BASES[at + 1] * times;
-  const r1 = low + velt_math_umulh(BASES[at + 2], times);
-  const mid = BASES[at] * times;
-  const r2 = mid + velt_math_umulh(BASES[at + 1], times) + (r1 < low ? 1 : 0);
-  const r3 = velt_math_umulh(BASES[at], times) + (r2 < mid ? 1 : 0);
-  if (r3 === 0) {
-    return { hi: r2, lo: r1 };
-  }
-  const up = velt_math_clz64(r3);
-  return { hi: (r3 << up) | (r2 >> (64 - up)), lo: (r2 << up) | (r1 >> (64 - up)) };
-}
-
-/** The block of `count` powers that `of` holds, made now if none was. */
-function block(of: Atomic<usize>, count: usize): usize {
-  const kept = of.load("acquire");
-  if (kept !== 0) {
-    return kept;
-  }
-  const made = lastingZeroed(count * 16);
-  const was = of.compareExchange(0, made, "acqrel", "acquire");
-  if (was === 0) {
-    return made;
-  }
-  // Another thread's came first.
-  lastingRelease(made);
-  return was;
-}
-
-/** Puts `p` at `at`. Two threads may make one power at once: they write the same. */
-function keep(at: usize, p: Power): void {
-  // SAFETY: `at` is a power's place in the block.
-  unsafe {
-    addressAtomicStore<u64>(at + 8, p.lo, "relaxed");
-    addressAtomicStore<u64>(at, p.hi, "release");
-  }
+  const hi = p.hi >> 1;
+  const lo = (((p.hi & 1) << 62) | (p.lo >> 2)) + 1;
+  keep(block(TENTHS, COUNT) + ((k - FIRST) as usize) * 16, { hi, lo });
+  return { hi, lo };
 }

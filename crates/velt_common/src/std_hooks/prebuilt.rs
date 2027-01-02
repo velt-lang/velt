@@ -517,7 +517,8 @@ const COPIED: &[(&str, &[&str])] = &[
 ];
 
 /// [`COPIED`] for every object: the powers WebAssembly works out instead of carrying them.
-pub const COPIED_BY_ALL: &[&str] = &["std/lang/number/powers_small"];
+pub const COPIED_BY_ALL: &[&str] = &[POWERS, "std/lang/number/fives_small"];
+const POWERS: &str = "std/lang/number/powers_small";
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
 pub fn copied(object: &str) -> &'static [&'static str] {
     let of = COPIED.iter().find(|(m, _)| *m == object);
@@ -551,8 +552,7 @@ pub const TESTS_ONLY: &[&str] = &[
     "orderTakePause",
 ];
 
-/// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
-/// program's (module docs, "State"): none for most.
+/// The modules whose thread-local values object `module_entry` uses as the program's ("State").
 pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
     let of = THREAD_SHARED.iter().find(|(m, _)| *m == module_entry);
     of.map_or(&[], |(_, list)| list)

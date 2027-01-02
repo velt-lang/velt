@@ -2,7 +2,7 @@
 // do not edit.
 //
 // 5^q for q = -351, -324, ... 324: the first 192 bits, top bit set, highest word first
-// (std/lang/number/powers_small.velt).
+// (std/lang/number/powers_made.velt).
 
 export const BASES_FIRST: i64 = -351;
 export const BASES_STEP: i64 = 27;
