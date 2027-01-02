@@ -1,6 +1,5 @@
-// `xs.length = n` accepts lengths up to 2^52 - 1 (JS stops at 2^32 - 1); past that it is a
-// `RangeError` naming Velt's limit, and the array is unchanged. Node throws its
-// `RangeError: Invalid array length` here too.
+// `xs.length = n` past JavaScript's 2^32 - 1 is Node's `RangeError: Invalid array length`, and the
+// array is unchanged.
 function main() {
   const xs = [1, 2, 3];
   console.log(xs.length);

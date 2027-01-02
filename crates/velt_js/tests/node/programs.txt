@@ -166,10 +166,10 @@ const A = class<T> { x: number = 1; private y?: T; m<U>(a: U): U { return a; } }
 class B<T> { t!: T } const A = class Q<T> extends B<T> implements Iterable<T> { *[Symbol.iterator](): Iterator<T> {} }; console.log([...new A<number>()]);
 --- prints
 []
-=== ts
+=== ts from 24
 class A implements Disposable { [Symbol.dispose](): void { console.log('d'); } } { using a: A = new A(); }
 --- prints
-!SyntaxError: Unexpected identifier 'a'
+d
 === ts
 class A { static async *g<T>(this: any, x: T): AsyncGenerator<T> { yield x; } } for await (const x of A.g(1)) console.log(x);
 --- prints

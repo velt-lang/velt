@@ -13,17 +13,34 @@ export function arrayWithOrThrow<T>(xs: T[], index: i64, value: T): T[] {
   return xs.with(index, value);
 }
 
-/** `xs.length = n`, throwing for an `n` that is no length. */
+/** The most elements an array of JavaScript has. Velt's may have more (std/lang/hooks/array.velt `arrayLength`). */
+const MOST = 4294967295;
+
+/** `xs.length = n`, throwing for an `n` that is no length. An array longer than `MOST` is still cut. */
 export function arrayLengthOrThrow<T>(xs: T[], n: number) {
-  if (!(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
+  if (!(n >= 0 && Math.trunc(n) === n && (n <= MOST || n <= (xs.length as number)))) {
     throw new RangeError("Invalid array length");
   }
   xs.length = n;
 }
 
-/** `new Array<T>(n).fill(v)`, throwing for an `n` that is no length. */
+/**
+ * `new Array<T>(n).fill(v)` where a `catch` of the function takes the error: thrown for an `n` that is no
+ * length, and for one past `MOST`, as in Node.
+ */
 export function arrayFilledOrThrow<T>(n: number, v: T): T[] {
-  if (!(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
+  if (n > MOST) {
+    throw new RangeError("Invalid array length");
+  }
+  return arrayFilledLeaving(n, v);
+}
+
+/**
+ * `arrayFilledOrThrow` where the error leaves the function that makes the call: a program may make a list
+ * longer than `MOST`, so only what is no length of Velt's throws.
+ */
+export function arrayFilledLeaving<T>(n: number, v: T): T[] {
+  if (!(n >= 0 && Math.trunc(n) === n && n <= 4503599627370495)) {
     throw new RangeError("Invalid array length");
   }
   return arrayFilled(n, v);

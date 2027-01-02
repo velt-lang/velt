@@ -333,6 +333,22 @@ impl Cx<'_> {
         parts.into_iter().any(|q| self.holds_type(q, t, seen))
     }
 
+    /// The types of `t`'s parts that a value of it can hold something in: all
+    /// ([`part_types`](Self::part_types)), but for a `Record`'s accessors in a program that defines
+    /// none (`Object.defineProperty`; std/lang/record/symbols.velt `[RECORD_PUT_ACCESSOR]`, the one place
+    /// that makes them). That field is `null` in each of its records, and the function types in it
+    /// say nothing of a `Record<string, string>`.
+    pub(super) fn held_part_types(&mut self, t: TyId) -> Vec<TyId> {
+        let mut parts = self.part_types(t);
+        if self.is_record(t) && !self.std_used("recordAccessors") {
+            let Some(at) = self.field_index(t, "accessors") else {
+                super::ice("a `Record` without `accessors`");
+            };
+            parts.remove(at as usize);
+        }
+        parts
+    }
+
     /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
     /// own fields, and each class of the program that extends it, as a type, so that what is asked
     /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
@@ -343,7 +359,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return Some(self.part_types(t));
         };
-        let mut parts = self.part_types(t);
+        let mut parts = self.held_part_types(t);
         for s in self.subclasses(d) {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;

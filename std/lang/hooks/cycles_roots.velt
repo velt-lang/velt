@@ -88,7 +88,9 @@ export const TS_LOCK: usize = 88;
 export const TS_LEAST: usize = 96;
 /** 1 where the last collection left garbage whose end may run code (cycles_due.velt `KEPT`). */
 export const TS_KEPT: usize = 104;
-const TS: usize = 112;
+/** 1 for the program's set of captured variables that outlived their task (cycles_kept.velt). */
+export const TS_CELLS: usize = 112;
+const TS: usize = 120;
 
 /** The bound of a search that follows whatever it meets (cycles_collect.velt). */
 export const NO_BOUND: usize = 0xffff_ffff_ffff_ffff;
@@ -127,6 +129,7 @@ export function newSet(): usize {
   st(ts + TS_LOCK, 0);
   st(ts + TS_LEAST, FIRST_THRESHOLD);
   st(ts + TS_KEPT, 0);
+  st(ts + TS_CELLS, 0);
   return ts;
 }
 

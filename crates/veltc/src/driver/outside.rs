@@ -263,7 +263,7 @@ fn is_cpu_start(symbol: &str) -> bool {
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 19] = [
+    const FILES: [&str; 22] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
@@ -272,6 +272,9 @@ fn is_output_writer(symbol: &str) -> bool {
         "10out__posixN",
         "11out__darwinN",
         "10out__linuxN",
+        "10log__linesN",
+        "12log__androidN",
+        "8log__iosN",
         "10out__win32N",
         "16out__exit__win32N",
         "9out__wasiN",
@@ -377,10 +380,6 @@ fn reason(symbol: &str) -> Option<String> {
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
     }
-    // The CPU's own vector and bit instructions (velt_vir::arch): each computes from its operands.
-    if velt_vir::arch::ArchOp::of_symbol(symbol).is_some() {
-        return None;
-    }
     if rest.contains("__") {
         return Some(format!("a C function `{symbol}`"));
     }
@@ -409,5 +408,4 @@ pub fn check_generator_host(sess: &mut Session, program: &Program) -> Result<(),
 }
 
 #[cfg(test)]
-#[path = "outside_tests.rs"]
 mod tests;
