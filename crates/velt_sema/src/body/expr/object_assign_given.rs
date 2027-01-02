@@ -8,11 +8,24 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::consume::Synth;
-use crate::body::FnCx;
-use crate::hir::{self, TyId};
+use crate::body::{FnCx, Want};
+use crate::hir::{self, ExprKind as H, Intrinsic, TyId};
 
 impl FnCx<'_, '_> {
-    /// `for (const k of Object.keys(source as any)) if (k !== "<name>" && …) (target as any)[k] =
+    /// Can an object of type `t` keep a key its type lacks?
+    fn may_keep_given(&self, t: TyId) -> bool {
+        self.keeps_more(t)
+            || (self.cx.class_of(t)).is_some_and(|(d, _)| {
+                crate::extra_keys::class_keeps(self.cx, d) && !self.cx.declared_by_std(t)
+            })
+    }
+
+    /// May one of type `t`, a source, have such a key?
+    fn may_have_given(&mut self, t: TyId) -> bool {
+        self.may_keep_given(t) && self.cx.assigns_given(t)
+    }
+
+    /// `if (KeepsKeys(source)) for (const k of Object.keys(source as any)) if (k !== "<name>" && …) (target as any)[k] =
     /// (source as any)[k];` into `lets`, with the `names` the source's type has, which are copied
     /// already. Nothing where the source has no other keys, or the target keeps none.
     pub(super) fn copy_given(
@@ -24,13 +37,7 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) {
         let record = self.record_args(to).is_some();
-        let keeps = |s: &Self, t: TyId| {
-            s.keeps_more(t)
-                || (s.cx.class_of(t)).is_some_and(|(d, _)| {
-                    crate::extra_keys::class_keeps(s.cx, d) && !s.cx.declared_by_std(t)
-                })
-        };
-        if !keeps(self, from) || !record && !keeps(self, to) || !self.cx.assigns_given(from) {
+        if !record && !self.may_keep_given(to) || !self.may_have_given(from) {
             return;
         }
         let syn = Synth::new(span, span.lo as usize);
@@ -80,6 +87,25 @@ impl FnCx<'_, '_> {
             body: syn.block(vec![body]),
             is_await: false,
         });
-        self.stmt(&each, lets);
+        // Asked of the object first: most of such a type have no such key.
+        let (bool_, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+        let object = self.expr(&syn.name(source), None, Want::Borrow);
+        let cond = self.intrinsic(Intrinsic::KeepsKeys, vec![object], bool_, span);
+        let mut stmts = vec![];
+        self.push_scope();
+        self.stmt(&each, &mut stmts);
+        self.pop_scope();
+        let nothing = self.mk(H::Lit(hir::Lit::Unit), unit, span);
+        let then = self.with_lets(stmts, nothing);
+        let els = self.mk(H::Lit(hir::Lit::Unit), unit, span);
+        let kind = H::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(els),
+        };
+        lets.push(hir::Stmt {
+            kind: hir::StmtKind::Expr(self.mk(kind, unit, span)),
+            span,
+        });
     }
 }
