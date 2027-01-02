@@ -9,6 +9,7 @@
 //! for all versions of its program:
 //! - Where the library isn't there yet it is linked in the background, and this process has the modules
 //!   compiled in to its end. The next one takes it.
+//! - A module found later, whose object came into the cache since, is for the next start ([`super::has`]).
 //! - A std file of its modules that is edited makes it another library. The version with the edit has the modules
 //!   compiled in ([`refused`]), and restarts the program. The process it runs in has them so too.
 //! - A process that runs another one's version takes that version's library ([`pin`]).
@@ -67,6 +68,14 @@ pub(crate) fn library() -> Option<HookLibrary> {
     match &state.process {
         Process::With(library) if !state.checked.is_empty() => Some(library.clone()),
         _ => None,
+    }
+}
+
+/// The lasting library this process has.
+pub(super) fn process_has() -> Option<HookLibrary> {
+    match &state().process {
+        Process::With(library) => Some(library.clone()),
+        Process::Open | Process::Without => None,
     }
 }
 
@@ -149,7 +158,7 @@ impl Finder {
                 state.missed = Some(key);
                 return Err("this process began without their library".into());
             }
-            Process::With(library) if library.key != key.hex() => {
+            Process::With(library) if library.still_has(&found).is_none() => {
                 state.refused = true;
                 return Err("their library is of other std files".into());
             }

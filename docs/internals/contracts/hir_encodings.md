@@ -234,6 +234,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
   match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
   it adds (`param_present.rs`, #5862).
+- `Intrinsic::IsObject` (`isObject(value)`, std only): is `value` an object or a function and not `null`,
+  as `typeof` tells, in generic code that makes no `any` of it? A constant where the type tells.
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
@@ -609,6 +611,9 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
   defaulted one's default applied to a missing argument); a wrapper's calls the function with the
   arguments passed (`args.at(k) as any`), leaving out the trailing ones not passed (velt_sema
   `hidden_entry.rs`). A call through `closure`'s own type stays a call of `closure`.
+  An `any` converted to a function type in a body (`o.f as () => void`) has an entry made with its
+  wrapper; the wrapper is a `HiddenLocal` with it only where the program widens a value of its type
+  (velt_sema `fn_hiding/entries.rs`), else a `Local`, and nothing reaches the entry.
 
 A conversion of a function type to one taking more parameters (none of the parameters optional
 or `void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…)
@@ -989,7 +994,8 @@ functions with a written clause.
   `==` / `!=` (negated) on such operands.
   `Intrinsic::FnCapturesNothing(f)` (std only, `f` a function value, borrowed): a `bool`, lowered
   to `f.env == null`. Only closures without captures and named functions have a null env (a
-  program that compares function values gives every closure one), so true means `f` reaches no
+  program that compares function values gives every closure one but those a module's initializers make
+  once, velt_vir `module_state/fixed.rs`), so true means `f` reaches no
   variable of its caller. velt_opt folds it where the function value is known (const_fields
   propagates the env constant into specialized callees); elsewhere it is tested at run time.
   The stable sort sorts a short array of elements that need no drop in place when its
