@@ -6,12 +6,21 @@
 use velt_sema::hir;
 
 use super::super::whole::Whole;
-use super::super::{Cx, FuncId, Work};
+use super::super::{cint, Cx, FnLower, FuncId, Work};
 use super::unread::of_all_slots;
-use super::Slots;
-use crate::vir::Ty;
+use super::{Access, Slots};
+use crate::vir::{self, Const, Operand, Place, Rvalue, StaticId, Ty};
 
 impl Cx<'_> {
+    /// How large a block for slots of `size` bytes is: for `velt dev` with room for those of later versions, which
+    /// take the block over.
+    pub(super) fn with_room(&self, size: u64) -> u64 {
+        match self.jit {
+            true => (size + 1024).next_multiple_of(4096),
+            false => size,
+        }
+    }
+
     /// The number of the slot at place `i` by which the running program knows it (`hir::ModuleState::key`).
     pub(in crate::lower) fn state_key(&self, i: u32) -> u32 {
         (self.hir.module_state()).map_or(i, |m| m.key(i, self.jit))
@@ -85,6 +94,21 @@ impl Cx<'_> {
             return false;
         };
         (self.hir.module_state()).is_none_or(|m| m.is_gone(*first) || m.is_gone(*last))
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The slots with a key below `n` of the block at `state` may be read from now on, and no other.
+    pub(in crate::lower) fn slots_ready(&mut self, state: vir::Local, n: i128) {
+        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
+        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
+        self.call(vir::Callee::Func(ready), args, None, false);
+    }
+
+    /// The address of module descriptor `desc`, as a hook's `usize` argument.
+    pub(in crate::lower) fn desc_arg(&mut self, desc: StaticId) -> Operand {
+        let p = Operand::Const(Const::Static(desc), Ty::Ptr);
+        self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
 }
 

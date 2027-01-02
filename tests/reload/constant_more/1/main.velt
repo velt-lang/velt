@@ -1,9 +1,9 @@
-// A module constant more, or one fewer: the block of module state has another layout, so the program restarts,
-// and starts over with values of its own, though nothing else of its code is another.
+// A module constant more, one fewer and one renamed: the block of module state has room for a new one, so the
+// program goes on with the values it has (`n`).
 import { serve } from "velt/net/http/server";
 
 let n = 0;
-const doubled = [1, 2].map((x) => x * 2);
+const doubled = [1, 2].slice();
 
 function next(): string {
   n += 1;
