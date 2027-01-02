@@ -236,6 +236,7 @@ fn sema_once(
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
+        whole_panics: sess.whole_panics,
         ends: sess.ends,
         library: opts.emit.library(),
     };

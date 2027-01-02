@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use velt_common::{Diagnostics, FileId, SourceMap};
 use velt_sema::hir;
 
-use super::{check_library, decl_of, zig_target, LibraryHeaders};
+use super::{check_library, decl_of, header_target, LibraryHeaders};
 
 /// The C library headers std's `declare c("c")` functions are checked against (std has no
 /// package.velt to list them in), per target: `velt native headers --std` reads them. Windows
@@ -412,10 +412,7 @@ pub fn check_std(
             _ => {}
         }
     }
-    let Some(zig_target) = zig_target(target) else {
-        return;
-    };
-    if decls.is_empty() {
+    if header_target(target).is_none() || decls.is_empty() {
         return;
     }
     let headers: Vec<String> = std_headers(target).iter().map(|h| h.to_string()).collect();
@@ -424,15 +421,7 @@ pub fn check_std(
         defines: &std_defines(target),
         includes: &[],
     };
-    check_library(
-        root,
-        "c",
-        read,
-        &decls,
-        (zig_target, target),
-        &mut vec![],
-        diags,
-    );
+    check_library(root, "c", read, &decls, target, &mut vec![], diags);
 }
 
 #[cfg(test)]

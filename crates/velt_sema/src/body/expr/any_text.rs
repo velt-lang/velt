@@ -28,6 +28,9 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{self, AdtKind, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, Arg, Call, Form, HookTy};
 
+#[path = "any_join.rs"]
+mod join;
+
 /// `at`: a text helper's own parameter, the user's call site its stops report.
 fn site_param(span: Span) -> ast::Expr {
     let at = ast::Ident {

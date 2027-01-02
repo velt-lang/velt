@@ -1,7 +1,7 @@
 // velt/text (internal): the characters that match each other under the `i` flag, read from
 // the generated tables (unicode_tables.velt).
 
-import { strByteLen } from "velt/lang/intrinsics";
+import { stdUsed, strByteLen } from "velt/lang/intrinsics";
 import { CharSet } from "velt/text/regex/char_set";
 import { POINT_CASE, UNIT_CASE } from "velt/text/regex/unicode_tables";
 import { readNumber } from "velt/text/regex/unicode_props";
@@ -24,6 +24,18 @@ function addAscii(s: CharSet, lo: u32, hi: u32, unicode: bool): void {
   }
 }
 
+/** Is `lo..=hi` of ASCII, white space past it (classes.velt `spaceSet`), or what `addAscii` gave a class in
+ * this one, its letters with it? */
+function hasOneCase(lo: u32, hi: u32): bool {
+  return (
+    hi < 0x80 ||
+    (lo == hi && (lo == 0xa0 || lo == 0x1680 || lo == 0x202f || lo == 0x205f || lo == 0x3000)) ||
+    (lo == hi && (lo == 0xfeff || lo == 0x17f || lo == 0x212a)) ||
+    (lo >= 0x2000 && hi <= 0x200a) ||
+    (lo >= 0x2028 && hi <= 0x2029)
+  );
+}
+
 /** Adds to the normalized `s` every character that matches one of its members whatever the
  * case: JavaScript's `Canonicalize`, simple case folding with the `u` flag (`unicode`) and
  * `toUpperCase` of one code unit without. `s` is then no longer normalized. */
@@ -36,6 +48,18 @@ export function closeOverCase(s: CharSet, unicode: bool): void {
     addAscii(s, s.ranges[i], s.ranges[i + 1], unicode);
   }
   if (s.ranges[n - 1] < 0x80) {
+    return;
+  }
+  // White space alone in a program without the tables: no character of it has another case
+  // (velt_sema `regex_tables.rs`).
+  if (!stdUsed("regexTables")) {
+    for (let i: usize = 0; i < n; i += 2) {
+      if (!hasOneCase(s.ranges[i], s.ranges[i + 1])) {
+        panic(
+          "ICE: a pattern has letters past ASCII under `i`, and the compiler saw none that may",
+        );
+      }
+    }
     return;
   }
   // The table's runs are in order, and so are the set's ranges: one pass over both.

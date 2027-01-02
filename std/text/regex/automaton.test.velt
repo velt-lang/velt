@@ -1,7 +1,7 @@
 // velt/text (tests): white-box tests of the automaton, the hints and the reader of groups
 // that needs no stack, run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { strByteLen } from "velt/lang/intrinsics";
+import { noteStdUse, strByteLen } from "velt/lang/intrinsics";
 import { assemble } from "velt/text/regex/assemble";
 import { backward } from "velt/text/regex/dfa_backward";
 import { Dfa, GAVE_UP } from "velt/text/regex/dfa";
@@ -12,6 +12,8 @@ import { listsOf, Search } from "velt/text/regex/search";
 import { straight } from "velt/text/regex/straight";
 
 function program(source: string, flags: string = ""): Program {
+  // These patterns never pass the check, which says what programs have the tables.
+  noteStdUse("regexTables");
   const names: string[] = [];
   return assemble(source, flags, names);
 }

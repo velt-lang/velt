@@ -1,0 +1,117 @@
+// velt/text (internal): the grams' scan of wide.velt (`#regex-wide`) for WebAssembly, where its loops, one
+// for each size and number of tuples with letters folded or not, were 34 KB of a program. Here are
+// three: for one tuple with letters folded and not, and for up to four. They compare the first byte of each tuple and its last, and the
+// few places that have both are looked at once more where the tuples are longer. (Built without SIMD, LLVM makes each compare of
+// sixteen bytes two of a word.)
+
+import { ctz64 } from "velt/lang/intrinsics/bits";
+import { inline, strLoadU8x16 } from "velt/lang/intrinsics";
+import { Program } from "velt/text/regex/program";
+import { ANY, gramHere, hit, hitIn } from "velt/text/regex/scan_hit";
+import { Search } from "velt/text/regex/search";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_mask8x16_and(a: mask8x16, b: mask8x16): mask8x16;
+declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
+/** wide.velt's `wide`, for one tuple or for `several`, with letters folded or not. */
+@inline("always")
+function wide(
+  prog: Program,
+  m: Search | null,
+  s: string,
+  from: usize,
+  len: usize,
+  several: bool,
+  folded: bool,
+  mode: u32,
+): i64 {
+  const g = prog.grams;
+  const size = prog.gramSize;
+  const end = size - 1;
+  const count = g.length / size;
+  const at = prog.gramAt[0];
+  const to = prog.gramAt[end];
+  const foldAt = velt_simd_u8x16_splat(prog.gramFold[0]);
+  const foldTo = velt_simd_u8x16_splat(prog.gramFold[end]);
+  // Two tuples are looked for as four of which two are there twice.
+  const b = several ? size : 0;
+  const c = several && count > 2 ? 2 * size : 0;
+  const d = several && count > 2 ? 3 * size : b;
+  const a0 = velt_simd_u8x16_splat(g[0]);
+  const a1 = velt_simd_u8x16_splat(g[end]);
+  const b0 = velt_simd_u8x16_splat(g[b]);
+  const b1 = velt_simd_u8x16_splat(g[b + end]);
+  const c0 = velt_simd_u8x16_splat(g[c]);
+  const c1 = velt_simd_u8x16_splat(g[c + end]);
+  const d0 = velt_simd_u8x16_splat(g[d]);
+  const d1 = velt_simd_u8x16_splat(g[d + end]);
+  const steps = len >= to + 16;
+  const stop = steps ? len - to - 16 : 0;
+  let i = from;
+  while (true) {
+    // The steps call nothing, so what they read of `s` and of the program stays in registers.
+    let bits: u64 = 0;
+    while (steps && i <= stop) {
+      let v0 = strLoadU8x16(s, (i + at) as u64);
+      let v1 = strLoadU8x16(s, (i + to) as u64);
+      if (folded) {
+        v0 = velt_simd_u8x16_or(v0, foldAt);
+        v1 = velt_simd_u8x16_or(v1, foldTo);
+      }
+      let found = velt_simd_mask8x16_and(velt_simd_u8x16_eq(v0, a0), velt_simd_u8x16_eq(v1, a1));
+      if (several) {
+        const mb = velt_simd_mask8x16_and(velt_simd_u8x16_eq(v0, b0), velt_simd_u8x16_eq(v1, b1));
+        const mc = velt_simd_mask8x16_and(velt_simd_u8x16_eq(v0, c0), velt_simd_u8x16_eq(v1, c1));
+        const md = velt_simd_mask8x16_and(velt_simd_u8x16_eq(v0, d0), velt_simd_u8x16_eq(v1, d1));
+        found = velt_simd_mask8x16_or(
+          velt_simd_mask8x16_or(found, mb),
+          velt_simd_mask8x16_or(mc, md),
+        );
+      }
+      bits = velt_simd_mask8x16_bitmask(found);
+      if (bits != 0) {
+        break;
+      }
+      i += 16;
+    }
+    if (bits == 0) {
+      return -2 - (i as i64);
+    }
+    while (bits != 0) {
+      const p = i + (ctz64(bits) as usize);
+      bits &= bits - 1;
+      // (A literal is compared as a whole by `hit`.)
+      if (mode == ANY && size > 2 && !gramHere(prog, s, p)) {
+        continue;
+      }
+      const floor = m != null ? m.floor : 0;
+      const into = m != null ? m.found : null;
+      const here = hitIn(m, hit(prog, into, floor, s, p, len, mode));
+      if (here >= 0) {
+        return here;
+      }
+    }
+    i += 16;
+  }
+}
+
+/** wide.velt's. */
+export function wideScan(
+  prog: Program,
+  m: Search | null,
+  s: string,
+  from: usize,
+  len: usize,
+  mode: u32,
+): i64 {
+  if (prog.grams.length > prog.gramSize) {
+    return wide(prog, m, s, from, len, true, true, mode);
+  }
+  return prog.gramFolded
+    ? wide(prog, m, s, from, len, false, true, mode)
+    : wide(prog, m, s, from, len, false, false, mode);
+}
