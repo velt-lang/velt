@@ -1,6 +1,8 @@
 //! Build-time constants and ambient declarations.
 //!
-//! - **`define`** (the root package's, as Vite's `define`): while a module parses, every
+//! - **`define`** (as Vite's `define`; a module is read with its own package's, and the root
+//!   package's laid over it, so a dependency brings the values its code needs and the program
+//!   decides where both name one): while a module parses, every
 //!   reference to a defined name that nothing in its scope declares is the literal
 //!   (`velt_syntax::ParseOptions::defines`), so `if (__DEV__)` with `__DEV__: "false"` is
 //!   `if (false)` and its branch folds, while a parameter, local or import named `__DEV__` keeps
@@ -24,10 +26,13 @@
 //! Velt has no global variables, so an ambient constant needs a `define`. One that a module
 //! refers to without a `define` (and without declaring the name in scope,
 //! `velt_syntax::scope::free_values`) is an error at its declaration ([`Ambients::check`]), and
-//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`).
+//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`). Each
+//! package declares the names of its own modules, so two may give one name different types; a
+//! value of another type that does no harm to a dependency is a warning ([`Ambients::check`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use velt_common::{Diagnostic, FileId, SourceMap};
 use velt_syntax::ast::{self, Lit};
@@ -38,41 +43,94 @@ use super::locate::PackageResolver;
 /// Directories below a package that hold no declaration files of its own.
 const SKIPPED: &[&str] = &["node_modules", "target", "dist"];
 
-pub(super) struct Ambients {
+/// The constants one package's modules are read with.
+struct Defined {
     /// `define` name → its literal (values that are not literals were reported by the
     /// manifest reader and are left out).
-    defines: HashMap<String, Lit>,
+    literals: HashMap<String, Lit>,
     /// The `define` entries as written, for messages.
     written: BTreeMap<String, String>,
-    /// Every ambient variable declared so far, with the module it belongs to (`None`: a
-    /// global one).
-    declared: Vec<(Ambient, Option<FileId>)>,
+}
+
+/// An ambient variable, with where it was declared.
+struct Declared {
+    decl: Ambient,
+    /// The module it belongs to (`None`: a global one).
+    owner: Option<FileId>,
+    /// The package it was declared in, if any.
+    package: Package,
+}
+
+/// A package's directory ([`package_dir`]).
+type Package = Option<Rc<Path>>;
+
+/// What [`Ambients::check`] asks of the loaded modules.
+pub(super) struct Modules<'a> {
+    /// The modules that refer to a name without declaring it, among all or the one given.
+    pub mentioned: &'a dyn Fn(&str, Option<FileId>) -> Vec<FileId>,
+    /// Does one of these modules, read with a value for the name, refer to it in its source?
+    pub reads: &'a dyn Fn(&str, &[FileId]) -> bool,
+    /// The name of the dependency a module is of.
+    pub package: &'a dyn Fn(FileId) -> Option<String>,
+}
+
+pub(super) struct Ambients {
+    /// The sets of constants modules are read with: the program's own first, then one for each
+    /// package whose `define` adds to it.
+    defined: Vec<Defined>,
+    /// Which of them each loaded module was read with.
+    of_file: HashMap<FileId, usize>,
+    /// The package of each loaded module.
+    package_of: HashMap<FileId, Package>,
+    /// Every ambient variable declared so far.
+    declared: Vec<Declared>,
     /// Package directories whose declaration files have been read.
-    read: HashSet<PathBuf>,
+    read: HashSet<Rc<Path>>,
     /// The package directory of each directory a module was loaded from ([`package_dir`]): a
     /// program's modules share a few, and finding one looks at every directory above.
-    package_dirs: HashMap<PathBuf, Option<PathBuf>>,
+    package_dirs: HashMap<PathBuf, Package>,
+}
+
+impl Defined {
+    fn of(written: BTreeMap<String, String>) -> Defined {
+        let literals = written
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), vpm::manifest::define_literal(v).ok()?)))
+            .collect();
+        Defined { literals, written }
+    }
 }
 
 impl Ambients {
     pub(super) fn new(packages: Option<&dyn PackageResolver>) -> Ambients {
         let written = packages.map(|p| p.defines()).unwrap_or_default();
-        let defines = written
-            .iter()
-            .filter_map(|(k, v)| Some((k.clone(), vpm::manifest::define_literal(v).ok()?)))
-            .collect();
         Ambients {
-            defines,
-            written,
+            defined: vec![Defined::of(written)],
+            of_file: HashMap::new(),
+            package_of: HashMap::new(),
             declared: vec![],
             read: HashSet::new(),
             package_dirs: HashMap::new(),
         }
     }
 
-    /// The defines to parse a module with (`None` when there are none).
-    pub(super) fn defines(&self) -> Option<&HashMap<String, Lit>> {
-        (!self.defines.is_empty()).then_some(&self.defines)
+    /// The defines to parse module `file` at `path` with (`None` when there are none): its own
+    /// package's, with the program's laid over them (`PackageResolver::defines_of`).
+    pub(super) fn defines(
+        &mut self,
+        packages: Option<&dyn PackageResolver>,
+        path: &Path,
+        file: FileId,
+    ) -> Option<&HashMap<String, Lit>> {
+        let written = packages.map(|p| p.defines_of(path)).unwrap_or_default();
+        let known = self.defined.iter().position(|d| d.written == written);
+        let at = known.unwrap_or_else(|| {
+            self.defined.push(Defined::of(written));
+            self.defined.len() - 1
+        });
+        self.of_file.insert(file, at);
+        let literals = &self.defined[at].literals;
+        (!literals.is_empty()).then_some(literals)
     }
 
     /// Record the ambient declarations of loaded module `file`: global when in
@@ -80,22 +138,31 @@ impl Ambients {
     /// the module's own.
     pub(super) fn declared(&mut self, ambient: Vec<Ambient>, file: FileId, is_module: bool) {
         for a in ambient {
-            let owner = (!a.global && is_module).then_some(file);
-            self.declared.push((a, owner));
+            self.declared.push(Declared {
+                owner: (!a.global && is_module).then_some(file),
+                package: self.package(file),
+                decl: a,
+            });
         }
     }
 
-    /// Read the declaration files of the package containing module `path`, once per package.
-    pub(super) fn read_declarations(&mut self, sm: &mut SourceMap, path: &Path) {
+    fn package(&self, file: FileId) -> Package {
+        self.package_of.get(&file).cloned().flatten()
+    }
+
+    /// Read the declaration files of the package containing module `file` at `path`, once per
+    /// package.
+    pub(super) fn read_declarations(&mut self, sm: &mut SourceMap, path: &Path, file: FileId) {
         let dir = path.parent().unwrap_or(Path::new(""));
         let root = match self.package_dirs.get(dir) {
             Some(root) => root.clone(),
             None => {
-                let root = package_dir(path);
+                let root: Package = package_dir(path).map(Rc::from);
                 self.package_dirs.insert(dir.to_path_buf(), root.clone());
                 root
             }
         };
+        self.package_of.insert(file, root.clone());
         let Some(root) = root else {
             return;
         };
@@ -124,57 +191,111 @@ impl Ambients {
                 .ambient
                 .into_iter()
                 .filter(|a| a.global || !is_module);
-            self.declared.extend(global.map(|a| (a, None)));
+            self.declared.extend(global.map(|decl| Declared {
+                decl,
+                owner: None,
+                package: Some(root.clone()),
+            }));
         }
     }
 
-    /// The errors about ambient constants: used without a `define` (`mentioned(name, in)`:
-    /// whether a module refers to `name` without declaring it, any module when `in` is
-    /// `None`), or with a `define` of another type than declared. One per name and module it
-    /// belongs to, at its first declaration.
-    pub(super) fn check(
-        &self,
-        mentioned: &dyn Fn(&str, Option<FileId>) -> bool,
-    ) -> Vec<Diagnostic> {
+    /// The errors about ambient constants: used by a module that is read without a `define` of
+    /// the name, or with a `define` of another type than declared. One per name, and module or
+    /// package it belongs to, at its first declaration there.
+    ///
+    /// A value of another type is a warning where it need do no harm: a dependency's own that none of its
+    /// modules reads, and the program's for a name that it gives to several packages, at the
+    /// declarations after the first.
+    pub(super) fn check(&self, modules: &Modules) -> Vec<Diagnostic> {
         let mut out = vec![];
         let mut seen = HashSet::new();
-        for (decl, owner) in &self.declared {
+        // Of each name, the packages with a module that lacks a value: it is said at that
+        // package's own declaration, or else at the first one.
+        let mut lacking: HashMap<(&str, Option<FileId>), HashSet<Package>> = HashMap::new();
+        for d in &self.declared {
+            let (decl, owner) = (&d.decl, d.owner);
             let name = decl.name.name.as_str();
-            if !seen.insert((name, *owner)) {
+            if !seen.insert((name, owner, &d.package)) {
                 continue;
             }
-            match self.defines.get(name) {
-                Some(lit) => {
-                    if let Some(declared) = decl.ty.as_ref().and_then(primitive) {
-                        let actual = lit_type(lit);
-                        if actual != declared && !matches!(actual, "null" | "undefined") {
-                            let written = self.written.get(name).map_or("", String::as_str);
-                            out.push(Diagnostic::error(
-                                format!(
-                                    "`{name}` is declared `{declared}`, but its `define` in package.velt is `{written}`, a {actual}"
-                                ),
-                                decl.span,
-                            ));
-                        }
-                    }
+            let first = !lacking.contains_key(&(name, owner));
+            let lacking = lacking.entry((name, owner)).or_insert_with(|| {
+                // A module that uses the name was read without a value for it: with one, the
+                // name is its literal there.
+                let lacks = |f: &FileId| {
+                    let set = self.of_file.get(f).copied().unwrap_or(0);
+                    !self.defined[set].literals.contains_key(name)
+                };
+                let same = |o: &&Declared| o.decl.name.name == name && o.owner == owner;
+                let declares =
+                    |p: &Package| self.declared.iter().filter(same).any(|o| o.package == *p);
+                ((modules.mentioned)(name, owner).iter().filter(|f| lacks(f)))
+                    .map(|f| self.package(*f))
+                    .map(|p| if declares(&p) { p } else { d.package.clone() })
+                    .collect()
+            });
+            let lacks = lacking.contains(&d.package);
+            // The sets its own modules were read with give it a value, which is of its type.
+            let own = |f: &FileId| match owner {
+                Some(owner) => *f == owner,
+                None => self.package(*f) == d.package,
+            };
+            let of: Vec<FileId> = self.of_file.keys().copied().filter(own).collect();
+            let mut sets: Vec<usize> = of.iter().map(|f| self.of_file[f]).collect();
+            sets.sort_unstable();
+            sets.dedup();
+            let mut said: HashSet<&str> = HashSet::new();
+            for set in sets.iter().map(|&s| &self.defined[s]) {
+                let (Some(lit), Some(declared)) =
+                    (set.literals.get(name), decl.ty.as_ref().and_then(primitive))
+                else {
+                    continue;
+                };
+                let actual = lit_type(lit);
+                let written = set.written.get(name).map_or("", String::as_str);
+                let other = actual != declared && !matches!(actual, "null" | "undefined");
+                if !other || !said.insert(written) {
+                    continue;
                 }
-                None if mentioned(name, *owner) => {
-                    let example = match decl.ty.as_ref().and_then(primitive) {
-                        Some("string") => "\"\\\"…\\\"\"",
-                        Some("number") => "\"0\"",
-                        _ => "\"false\"",
-                    };
-                    out.push(
-                        Diagnostic::error(
-                            format!("`{name}` is declared here but has no value"),
-                            decl.span,
-                        )
-                        .with_note(format!(
-                            "Velt has no global variables: give it one at build time with `define: {{ {name}: {example} }}` in package.velt (as Vite's `define`)"
-                        )),
-                    );
-                }
-                None => {}
+                let programs = self.defined[0].written.contains_key(name);
+                let harmless = match programs {
+                    true => !first,
+                    false => !(modules.reads)(name, &of),
+                };
+                out.push(if harmless {
+                    let package = of.iter().find_map(|f| (modules.package)(*f));
+                    let place = package.map_or("the program".into(), |p| format!("the package `{p}`"));
+                    let whose = if programs { "the program's" } else { "its own" };
+                    Diagnostic::warning(
+                        format!(
+                            "`{name}` is declared `{declared}` in {place}, but {whose} `define` is `{written}`, a {actual}"
+                        ),
+                        decl.span,
+                    )
+                } else {
+                    Diagnostic::error(
+                        format!(
+                            "`{name}` is declared `{declared}`, but its `define` in package.velt is `{written}`, a {actual}"
+                        ),
+                        decl.span,
+                    )
+                });
+            }
+            if lacks {
+                let example = match decl.ty.as_ref().and_then(primitive) {
+                    Some("string") => "\"\\\"…\\\"\"",
+                    Some("number") => "\"0\"",
+                    _ => "\"false\"",
+                };
+                out.push(
+                    Diagnostic::error(
+                        format!("`{name}` is declared here but has no value"),
+                        decl.span,
+                    )
+                    .with_note(format!(
+                        "Velt has no global variables: give it one at build time with `define: {{ {name}: {example} }}` in package.velt (as Vite's `define`); a package's own `define` is for its own modules, and the program's counts everywhere"
+                    )),
+                );
             }
         }
         out
@@ -296,5 +417,45 @@ mod tests {
         let mut got = vec![];
         declaration_files(dir, true, &mut got);
         assert_eq!(got, want);
+    }
+    /// Every module is read with these values.
+    struct Values(BTreeMap<String, String>);
+
+    impl PackageResolver for Values {
+        fn dependency_root(&self, _importer: &Path, name: &str) -> Result<PathBuf, String> {
+            Err(vpm::graph::not_provided(name))
+        }
+
+        fn defines(&self) -> BTreeMap<String, String> {
+            self.0.clone()
+        }
+    }
+
+    /// A program that is loaded again takes the syntax of the load before ([`crate::ParsedFiles`]), and still
+    /// says that a value isn't of the declared type.
+    #[test]
+    fn a_second_load_holds_the_values_against_their_types_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("package.velt"), "").unwrap();
+        std::fs::write(tmp.path().join("env.d.ts"), "declare const N: number;\n").unwrap();
+        let root = tmp.path().join("main.velt");
+        std::fs::write(&root, "function main() { const n = N; }\n").unwrap();
+        let values = Values([("N".to_string(), "\"one\"".to_string())].into());
+        let mut parsed = crate::ParsedFiles::default();
+        for load in ["the first", "the second"] {
+            let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+            let opts = crate::LoadOptions {
+                packages: Some(&values),
+                parsed: std::mem::take(&mut parsed).into(),
+                ..Default::default()
+            };
+            let mut loaded = crate::load_program(&mut sm, &root, opts, &mut diags).unwrap();
+            let said: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(said.len(), 1, "{load}: {said:?}");
+            assert!(said[0].contains("declared `number`"), "{load}: {said:?}");
+            // (A file it took is one it didn't parse.)
+            assert_eq!(loaded.state.parses, usize::from(load == "the first"));
+            parsed = loaded.parsed(&sm);
+        }
     }
 }

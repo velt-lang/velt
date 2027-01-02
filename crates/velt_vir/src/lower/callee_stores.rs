@@ -36,6 +36,14 @@ const STRING_WRITERS: [&str; 14] = [
     "std/lang/string/append::appendBytes",
 ];
 
+/// std's functions that keep the objects a deep comparison is in (std/lang/hooks/deep_eq.velt), by
+/// qualified name: they are given addresses, and write words of blocks of their own alone. So a
+/// comparison that runs no code of the program is lent the objects it compares.
+const PAIR_KEEPERS: [&str; 2] = [
+    velt_common::std_hook!(deep_eq_enter),
+    velt_common::std_hook!(deep_eq_leave),
+];
+
 /// The modules of std's string core.
 const STRING_CORE: &str = "std/lang/string/";
 
@@ -330,7 +338,10 @@ impl Cx<'_> {
             // std's string core and builder: they write string buffers only, through the
             // builder they are handed, and run none of the program's code (as the runtime's
             // builder externs they replace).
-            hir::Def::Fn(f) if STRING_WRITERS.contains(&f.name.as_str()) => {
+            hir::Def::Fn(f)
+                if STRING_WRITERS.contains(&f.name.as_str())
+                    || PAIR_KEEPERS.contains(&f.name.as_str()) =>
+            {
                 return Some(nothing());
             }
             // Nor can any other function of it that is given only texts and numbers.

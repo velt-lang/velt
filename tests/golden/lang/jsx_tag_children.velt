@@ -1,0 +1,29 @@
+/** @jsxImportSource ./errors/_jsx_tag_children */
+// A tag whose props declare `children` takes what fits them, one that declares none or every child takes
+// them all (#8422).
+import type { Element } from "./errors/_jsx_tag_children/jsx-runtime";
+
+function rows(names: string[], on: boolean): Element {
+  return (
+    <ul>
+      {...names.map((n) => <li>{n}</li>)}
+      <li>last</li>
+      <li>{names.length}</li>
+      {on ? <li>on</li> : <li>off</li>}
+    </ul>
+  );
+}
+console.log(rows(["a", "b"], true).html);
+const sheet: "a{}" | "b{}" = "b{}";
+console.log((<style media="print">{"a{}"}</style>).html, (<style>{sheet}</style>).html, (<style />).html);
+console.log((<p>text {1} {null}<b-x>{[1, "two", <p>{false}</p>]}</b-x></p>).html);
+console.log((<div>{1}{"2"}<slot><div id="d">in</div></slot></div>).html);
+let made = 0;
+const count = (): Element => {
+  made++;
+  return <li>{made}</li>;
+};
+console.log((<slot>{count()}</slot>).html, made);
+console.log((<two><p>1</p><p>2</p></two>).html, (<two>{count()}{count()}</two>).html);
+console.log((<named>n<p>1</p></named>).html, (<named>{5}<p>1</p></named>).html);
+console.log((<some><p>1</p><p>2</p><p>3</p></some>).html, (<some>text</some>).html);

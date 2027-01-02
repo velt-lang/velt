@@ -19,6 +19,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import { modeSeen } from "./sched_mode";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
 
@@ -134,7 +135,7 @@ function spawnedInPoll(e: usize): void {
   if (m.ld(e + t.E_IHEAD) === 0) {
     return;
   }
-  const mode = m.load32Relaxed(e + t.E_MODE);
+  const mode = modeSeen(e);
   q.lock(e, mode);
   spawnsFirst(e);
   q.unlock(e, mode);

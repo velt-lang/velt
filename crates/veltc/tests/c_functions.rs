@@ -443,7 +443,7 @@ fn c_libraries_need_an_entry_for_the_target() {
     let native = ", native: { c: { m: { system: { default: \"framework:Accelerate\" } } } }";
     project_with(dir.path(), LIBM, main, native, "allowNative: [\"cmath\"], ");
     let out = check(dir.path());
-    assert!(out.contains("a framework is macOS-only"), "{out}");
+    assert!(out.contains("only macOS and iOS have frameworks"), "{out}");
 }
 
 /// A package can't call C on WebAssembly: on wasm32-wasip1 only std calls wasi-libc (a

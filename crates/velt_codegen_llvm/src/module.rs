@@ -166,10 +166,10 @@ pub(crate) fn emit_unit_capped(
         )?);
     }
     out.push('\n');
-    // WebAssembly programs are one unit.
+    let defines_main = unit_defines_main(program, unit);
     out.push_str(&match target.threads {
-        true => crate::function::thread_blocks(program),
-        false => crate::function::tls_globals(program, unit_defines_main(program, unit)),
+        true => crate::function::thread_blocks(program, defines_main),
+        false => crate::function::tls_globals(program, defines_main, target.library),
     });
     let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
@@ -640,6 +640,17 @@ fn import_attrs(e: &vir::ExternFn) -> String {
         escape_bytes(h.module.as_bytes()),
         escape_bytes(h.name.as_bytes())
     )
+}
+
+/// The attribute that makes the program's own `@export` function an export of a module for a JS host,
+/// which keeps it in the link; none for any other function.
+pub(crate) fn module_export(func: &vir::Function, target: &Target) -> String {
+    let exported =
+        target.os == crate::target::Os::WasmBrowser && velt_vir::wasm::is_program_export(func);
+    match exported {
+        true => format!(" \"wasm-export-name\"=\"{}\"", func.symbol),
+        false => String::new(),
+    }
 }
 
 /// The metadata id of the custom section listing the host functions: far above the ids debug
