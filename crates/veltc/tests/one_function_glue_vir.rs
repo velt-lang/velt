@@ -14,6 +14,7 @@ const fs: any[] = [
 ];
 fs[0].label = \"first\";
 console.log(\"label\" in fs[0], Object.keys(fs[1]).length, fs[1](\"ab\", 2), fs[3](new A(4)).n);
+console.log(fs[1].call(undefined, \"cd\", 1));
 console.log(fs, fs[0] === fs[1], fs[2].name);
 ";
 

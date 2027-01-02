@@ -1,0 +1,1 @@
+static_const_uses_itself_unsaid.velt:3:10: error: type annotation needed for `S.box`: a closure in its initializer uses it

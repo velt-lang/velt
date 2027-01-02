@@ -555,14 +555,18 @@ fn a_package_that_cannot_be_in_the_unit_is_tried_once() {
     with_package(dir, "0.1.0", &open);
     assert!(check_app(dir).contains(STARTED));
     until(&units, "nothing says that it can't be made", || {
-        let refused =
-            |m: &PathBuf| std::fs::read_to_string(m).is_ok_and(|t| t.starts_with("refused"));
-        files(&units, "mark").iter().any(refused) && !working(&units)
+        let never = |m: &PathBuf| std::fs::read_to_string(m).is_ok_and(|t| t.starts_with("never"));
+        files(&units, "mark").iter().any(never) && !working(&units)
     });
+    // It stands while the package is this one, however long, and names the reason.
+    let month = Duration::from_secs(40 * 24 * 60 * 60);
+    let mark = files(&units, "mark").remove(0);
+    let file = std::fs::File::options().write(true).open(&mark).unwrap();
+    file.set_modified(SystemTime::now() - month).unwrap();
     let next = check_app(dir);
-    assert!(next.contains("could not be made"), "{next}");
-    // What is said names the reason.
-    let (_, why) = next.split_once("within the last day: ").expect(&next);
+    let (_, why) = next
+        .split_once("it can't be made of these packages: ")
+        .expect(&next);
     assert!(why.starts_with("one of them "), "{next}");
     // A maker that finds nothing against the packages refuses none (`VELT_UNITS_PACKAGES` is not
     // what the command had): the first says that it failed, for the next command to start one more, and
@@ -680,6 +684,50 @@ fn a_package_edited_while_its_unit_is_made_has_its_own() {
     assert!(say.contains(STARTED), "{say}");
     until(&units, "the first one isn't made again", || {
         before.exists() && !working(&units)
+    });
+}
+
+/// The program is saved between the command that lacked the unit and the maker, which reads it with a module that
+/// has errors: that says nothing of the packages as the command saw them.
+#[test]
+fn what_a_maker_finds_of_other_packages_is_not_noted_of_these() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    with_package(dir, "0.1.0", LIB);
+    assert!(check_app(dir).contains(STARTED));
+    until(&units, "no unit with the package", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+    let unit = with_packages(&units).remove(0);
+    std::fs::remove_file(&unit).unwrap();
+    let mark = unit.with_extension("mark");
+    let broken = "export function broken(): number {\n  return \"text\";\n}\n";
+    std::fs::write(dir.join("lib/src/broken.velt"), broken).unwrap();
+    let main = dir.join("app/main.velt");
+    let good = std::fs::read_to_string(&main).unwrap();
+    for first in ["started\n", "started again\n", "started after a slow one\n"] {
+        std::fs::write(&mark, first).unwrap();
+        let with =
+            format!("import {{ broken }} from \"lib/broken\";\n{good}console.log(broken());\n");
+        std::fs::write(&main, with).unwrap();
+        let maker = packages_maker(dir, &units, &mark).output().unwrap();
+        let found = String::from_utf8_lossy(&maker.stderr);
+        assert!(
+            found.contains("the packages are checked with the program: it has errors"),
+            "{found}"
+        );
+        let left = std::fs::read_to_string(&mark).unwrap_or_default();
+        assert_eq!(left, "", "noted of the unit that was asked for");
+    }
+    // Put back, the next command has it made (it may be there: the maker goes on with each package alone).
+    std::fs::write(&main, &good).unwrap();
+    let _ = std::fs::remove_file(&unit);
+    assert!(check_app(dir).contains(STARTED));
+    until(&units, "no unit again", || {
+        unit.is_file() && !working(&units)
     });
 }
 

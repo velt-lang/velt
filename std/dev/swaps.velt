@@ -5,25 +5,12 @@
 
 import { CFunction } from "velt/ffi/c_function";
 import { Ptr } from "velt/ffi/ptr";
+import { addWake, callWakes } from "velt/dev/wakes";
 
 /** How many swaps there were. */
 const SWAPS = new Atomic<u64>(0);
 /** The address of the C function to call after a swap, or 0. */
 const ON_SWAP = new Atomic<u64>(0);
-/** What the last `onSwap` that added a function has for its number. */
-const LAST = new Atomic<u64>(0);
-/** The functions to call. A list is never changed: adding or taking off one puts a new list here. */
-const WAKES = new Atomic<shared<Wakes> | null>(null);
-
-/** A function to call after each swap, and the number `onSwap` gave it. */
-class Wake {
-  constructor(readonly id: u64, readonly call: CFunction<() => void>) {}
-}
-
-/** The functions in the order they were added. */
-class Wakes {
-  constructor(readonly list: Wake[]) {}
-}
 
 /**
  * How many times `velt dev` swapped functions of this program since it started: 0 without
@@ -50,35 +37,13 @@ export function swaps(): number {
  * off while they are called counts from the next swap on. Without `velt dev` none is ever called.
  */
 export function onSwap(wake: CFunction<() => void>): () => void {
-  const id = LAST.add(1, "relaxed") + 1;
-  change((list) => [...list, new Wake(id, wake)]);
+  const off = addWake("swap", wake);
   const all: CFunction<() => void> = callAll;
   ON_SWAP.store(Ptr.addressOf(all) as u64, "release");
-  return () => change((list) => list.filter((w) => w.id !== id));
-}
-
-/** Puts what `next` makes of the list in its place. */
-function change(next: (list: readonly Wake[]) => Wake[]): void {
-  while (true) {
-    const was = WAKES.load("acquire");
-    const now = shared(new Wakes(next(was?.list ?? [])));
-    if (WAKES.compareExchange(was, now, "acqrel")) {
-      return;
-    }
-  }
+  return off;
 }
 
 /** Calls the functions there are as it starts. */
 function callAll(): void {
-  const wakes = WAKES.load("acquire");
-  if (wakes == null) {
-    return;
-  }
-  for (const w of wakes.list) {
-    // SAFETY: a function `onSwap` was given, which any thread may call; its address stays for the
-    // program's life.
-    unsafe {
-      w.call();
-    }
-  }
+  callWakes("swap");
 }

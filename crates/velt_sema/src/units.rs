@@ -22,6 +22,7 @@ pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
+pub(crate) mod declared;
 pub(crate) mod disk;
 pub(crate) mod fit;
 pub(crate) mod glue;
@@ -193,6 +194,8 @@ pub struct Summaries {
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
+    /// What its packages declare without code ([`declared`]).
+    pub(crate) declared: Vec<crate::hir::DefId>,
     /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
     /// every definition).
     pub(crate) closures: Vec<crate::hir::DefId>,
@@ -314,7 +317,7 @@ codec::structs! {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots, named,
-        generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, demand, host_fns, declared, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -519,6 +522,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
+    cx.unit_sums.declared = declared::of_unit(cx);
     cx.unit_sums.closures = (0..cx.info.len())
         .filter(|&i| {
             matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)

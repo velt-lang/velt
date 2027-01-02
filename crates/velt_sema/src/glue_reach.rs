@@ -4,7 +4,7 @@
 //! (`hir::AdtDef::dispose`, `crate::hooks`), and, for a value converted to a dynamic type while
 //! the program reads members of one, every method of its class, which its `any` table holds by
 //! name (`Program::dyn_members`). `struct_tuples` carries what these methods store as it carries
-//! a dispatched method's.
+//! a dispatched method's, and `type_level::by_name` reduces the deferred types of the last ones.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -69,6 +69,13 @@ impl Reach {
             }
         }
         self.hooks.insert(t, out.list.clone());
+        out.list
+    }
+
+    /// Every method of struct or class `d<args>` and its base classes, with their owners' arguments.
+    pub(crate) fn every(&mut self, cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<Target> {
+        let mut out = Targets::default();
+        self.methods(cx, d, args, true, &mut out);
         out.list
     }
 

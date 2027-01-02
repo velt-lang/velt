@@ -56,7 +56,7 @@ pub struct Options<'a> {
     pub lld: &'a Path,
     /// The C compiler of the startup objects (Windows and glibc kits).
     pub cc: CCompiler,
-    /// musl kits: the runtime built for the target (`libvelt_support.a`), copied into the kit, where
+    /// musl and iOS kits: the runtime built for the target (`libvelt_support.a`), copied into the kit, where
     /// `velt` looks for the runtime of a non-host target.
     pub runtime: Option<&'a Path>,
 }
@@ -75,6 +75,7 @@ pub fn build(opts: &Options) -> Result<(), String> {
         KitKind::LinuxGnu => linux_gnu(opts, arch)?,
         KitKind::LinuxMusl => linux_musl(opts, arch)?,
         KitKind::MacOs => macos(opts)?,
+        KitKind::Ios => runtime(opts)?,
     }
     write(&opts.out.join(STAMP), stamp_text(opts.target).as_bytes())
 }
@@ -158,6 +159,17 @@ fn linux_musl(opts: &Options, arch: Arch) -> Result<(), String> {
         copy(runtime, &opts.out.join(crate::runtime_lib_name(&triple)))?;
     }
     Ok(())
+}
+
+/// An iOS kit: the runtime, which is all of it.
+fn runtime(opts: &Options) -> Result<(), String> {
+    let runtime = opts
+        .runtime
+        .ok_or_else(|| format!("`{}` needs its runtime: pass --runtime", opts.target))?;
+    copy(
+        runtime,
+        &opts.out.join(crate::runtime_lib_name(opts.target)),
+    )
 }
 
 fn macos(opts: &Options) -> Result<(), String> {

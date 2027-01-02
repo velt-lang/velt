@@ -45,11 +45,7 @@ pub(super) fn asked(p: &Program, types: &TyTable, t: TyId) -> Option<Asked> {
 /// (`None`: not known). Of a type parameter's values each instance says.
 pub(super) fn source(p: &Program, views: Option<&Viewed>, i: Intrinsic, t: TyId) -> Option<Source> {
     let reads = matches!(i, Intrinsic::RecordViewGet | Intrinsic::RecordViewSync);
-    let throws = if reads {
-        Source::Getter
-    } else {
-        Source::Always
-    };
+    let throws = if reads { Source::View } else { Source::Always };
     let Some(views) = views else {
         return Some(throws);
     };

@@ -63,7 +63,7 @@ describe("publishing", () => {
     );
     // An extra segment matches no route, as on the Rust server.
     expect((await r.upload("../x", "1.0.0", body, sum)).status).toBe(404);
-    expect((await r.upload("..", "1.0.0", body, sum)).status).toBe(400);
+    expect((await r.upload("..", "1.0.0", body, sum)).status).toBe(404);
     expect(r.blobs.size).toBe(0);
   });
 

@@ -498,6 +498,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(!alone), Ty::Bool)
             }
             (I::IsExactClass, [a]) => self.exact_class_test(a),
+            (I::IsObject, [a]) => self.object_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)
@@ -544,6 +545,11 @@ impl FnLower<'_, '_> {
             (I::HoldsDynamic, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.cx.holds_dynamic(t)), Ty::Bool)
+            }
+            (I::OwnHashBySecret, [a]) => {
+                let t = self.sub(a.ty);
+                let b = self.own_hash_by_secret(t);
+                Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::HoldsString, [a]) => {
                 let t = self.sub(a.ty);
