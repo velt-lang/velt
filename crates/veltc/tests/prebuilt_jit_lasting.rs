@@ -66,7 +66,8 @@ impl Place {
             std,
         };
         // (A program that uses all it can: the build stores every object it misses.)
-        place.save(TASKS);
+        let texts = "ticks += 1;\n    console.log(\"ab\".repeat(Number(ticks)).charCodeAt(0));";
+        place.save(&TASKS.replace("ticks += 1;", texts));
         let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
             .args(["build", "main.velt", "-o", "filled"])
             .current_dir(&place.app)

@@ -11,6 +11,7 @@ import { u8x16 } from "velt/simd";
 import { BadRequest } from "./bad_request";
 import { Head } from "./head";
 import { HeadParser } from "./head_parser";
+import { Buffers, INPUT_SIZE } from "./buffers";
 import { setBytes } from "../bytes";
 
 const CR: u8 = 13;
@@ -20,7 +21,7 @@ const SLACK: i64 = 16;
 /// The buffer a connection starts with (most heads fit): it grows for a request that does not
 /// fit, and for input that fills it (`filled`), and goes back to this size when the connection
 /// is idle again after growing past `SHRINK_ABOVE`. A connection held open costs little memory.
-const INITIAL: i64 = 2048;
+const INITIAL: i64 = INPUT_SIZE - SLACK;
 /// Read at least this much at a time.
 const MIN_READ: i64 = 1024;
 /// A read that filled its room asks for twice the buffer next time, up to this much.
@@ -29,11 +30,15 @@ const MAX_READ: i64 = 65536;
 const SHRINK_ABOVE: i64 = 16384;
 
 /// A connection's read buffer and the requests in it. A connection waiting for its next request
-/// with nothing left to parse holds no buffer (`idle`): its next read gets one. Its bytes are
+/// with nothing left to parse holds no buffer (`idle`): it gets one for its next read. Its bytes are
 /// not cleared: only `buf[0..end)`, read from this connection, is ever parsed (`headEnd` leaves
 /// out the lanes past `end`).
 export class Parser {
   buf: u8[] = [];
+  /// What `buf`, the head's and the response's are while the connection has no buffers: empty.
+  none: u8[] = [];
+  /// What the connection's buffers came in, and go back in: null while it waits.
+  lent: Buffers | null = null;
   /// The first byte of the next request, and the bytes read.
   pos: i64 = 0;
   end: i64 = 0;
@@ -48,7 +53,6 @@ export class Parser {
   /// The largest head and body accepted (431 and 413 past them).
   private maxHead: i64;
   private maxBody: i64;
-  private lf: u8x16 = u8x16.splat(LF);
   private heads: HeadParser;
 
   constructor(maxHead: i64, maxBody: i64, maxHeaders: i64, classes: shared<u8[]>) {
@@ -102,24 +106,20 @@ export class Parser {
     this.held = false;
   }
 
-  /// The buffer could go back to the allocator now (`idle`): it holds nothing left to parse and
-  /// no request holds it.
-  canIdle(): bool {
-    return this.pos == this.end && !this.held && this.buf.length > 0;
-  }
-
-  /// The connection has waited a while for its next request: with nothing left to parse and no
-  /// request holding the buffer, the buffer goes back to the allocator (`head`, the last
-  /// request's head, lets go of it too) and the next read takes one. A connection that stays
-  /// idle holds no buffer, and the allocator's own free list for this thread is the pool.
-  idle(head: Head) {
-    if (this.canIdle()) {
-      this.buf = [];
+  /// The connection waits for input: with nothing left to parse and no request holding its buffer, it
+  /// goes into `b`, for another connection (`head`, the last request's head, lets go of it too).
+  idle(head: Head, b: Buffers) {
+    if (this.pos == this.end && !this.held && this.buf.length > 0) {
+      b.input = this.buf;
+      this.buf = this.none;
       this.pos = 0;
       this.end = 0;
       this.scanned = 0;
       this.filled = false;
-      head.detach();
+      head.detach(this.none);
+    } else {
+      // Part of a request is in it: `b` goes on without.
+      b.input = [];
     }
   }
 
@@ -179,7 +179,7 @@ export class Parser {
       // slack after it holds older bytes). Only the bytes before each LF are looked at.
       let lfs = u8x16
         .load(b, at as usize)
-        .eq(this.lf)
+        .eq(u8x16.splat(LF))
         .bitmask();
       if (this.end - at < 16) {
         lfs &= ((1 as u64) << ((this.end - at) as u64)) - 1;
