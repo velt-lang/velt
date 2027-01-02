@@ -3,7 +3,6 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Diagnostic;
-
 use velt_sema::hir::{self, DefId};
 
 use super::kept::grown::Grown;

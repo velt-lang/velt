@@ -1,7 +1,6 @@
 //! Module state (module-level `let`s, hir_encodings.md "Module state"): every slot lives in the
 //! process-wide block that `velt_module_state(&DESC)` returns, allocated and initialized by
-//! `init` on the first access (rt_abi.md "Module state"). A program without module
-//! state gets none of this.
+//! `init` on the first access (rt_abi.md "Module state"). A program without module state gets none of this.
 //!
 //! A program running on the executor in Velt reaches the block through its hooks
 //! (`sched_module_*`, which keep the module lock among its workers); one that runs nothing on it
