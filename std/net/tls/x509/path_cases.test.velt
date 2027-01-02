@@ -345,7 +345,8 @@ export function chainCases(): string[] {
     "duplicates 1797781060 leaf int,int,int root VALID:1 Ok:1",
     "expired_intermediate 1797781060 leaf_long int_short root CERT_EXPIRED CertExpired",
     "expired_leaf_only 1797781060 leaf_short int root CERT_EXPIRED CertExpired",
-    "ca_as_leaf 1797781060 int - root CA_USED_AS_END_ENTITY CaUsedAsEndEntity",
+    // OpenSSL's answer, and so Node's (path.velt): webpki refuses it.
+    "ca_as_leaf 1797781060 int - root VALID:0 CaUsedAsEndEntity",
     "issuer_not_ca 1797781060 under_notca notca root END_ENTITY_USED_AS_CA EndEntityUsedAsCa",
     "issuer_without_basic_constraints 1797781060 under_nobc nobc root UNSUPPORTED_VERSION UnsupportedCertVersion",
     "leaf_without_basic_constraints 1797781060 leaf_nobc int root VALID:1 Ok:1",
