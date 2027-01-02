@@ -15,6 +15,12 @@
 //! value converts to it like an arrow would), else from the method's signature. Where a
 //! function returning nothing is expected, the method's result is dropped.
 
+#[path = "method_value_syntax.rs"]
+mod syntax;
+pub(crate) use syntax::passing_arrow;
+use syntax::{bound_arrow, literal_defaults, method_value_read, same_path};
+pub(super) use syntax::{is_path, path_text, strip_parens};
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -288,8 +294,11 @@ impl FnCx<'_, '_> {
         let recv = strip_parens(object).clone();
         let parts = self.bound_parts(t, recv, prop, Some(exp), arg.span);
         // Passed to a call: the callee calls it with the arguments its parameter's type lists.
-        if let Some((e, at, _, _)) = self.method_hide.take() {
+        if let Some((e, at, _, _, mild)) = self.method_hide.take() {
             self.cx.note_hide(e, at, true);
+            if mild {
+                self.cx.hide_is_mild();
+            }
         }
         parts
     }
@@ -298,7 +307,7 @@ impl FnCx<'_, '_> {
     /// (`method_hide`) with a rest entry calling the method with every argument
     /// (`hidden_entry.rs`), or noted as a plain hide when it gets none.
     fn method_entry(&mut self, mut h: hir::Expr) -> hir::Expr {
-        let Some((ty, at, takes, callee)) = self.method_hide.take() else {
+        let Some((ty, at, takes, callee, mild)) = self.method_hide.take() else {
             return h;
         };
         let listed = match self.cx.ty.kind(ty) {
@@ -313,6 +322,9 @@ impl FnCx<'_, '_> {
                 self.cx.note_hidden_entry(ty, at, Some(c));
             }
             _ => self.cx.note_hide(ty, at, true),
+        }
+        if mild {
+            self.cx.hide_is_mild();
         }
         h
     }
@@ -395,6 +407,7 @@ impl FnCx<'_, '_> {
         let unit = self.cx.ty.unit;
         // Parameters: those of the expected function type (the value is called with these),
         // up to the method's; else the method's own, with their literal defaults.
+        let mut cut = false;
         let (params, n, defaults, ret) = match expected {
             Some((ps, r)) if !ps.iter().any(|p| self.cx.ty.has_error(*p)) => {
                 let n = ps.len().min(sig.params.len());
@@ -409,13 +422,14 @@ impl FnCx<'_, '_> {
                         },
                         span,
                     );
-                    self.method_hide = Some((e, span, sig.params.len(), callee));
+                    self.method_hide = Some((e, span, sig.params.len(), callee, false));
                 }
                 let ret = if r == unit { unit } else { sig.ret };
                 (ps, n, vec![], ret)
             }
             other => {
                 let n = sig.defaults.len();
+                cut = n < sig.params.len();
                 let ret = match &other {
                     Some((_, r)) if *r == unit => unit,
                     _ => sig.ret,
@@ -441,6 +455,20 @@ impl FnCx<'_, '_> {
             throws: error,
             rest: false,
         });
+        // A parameter whose default is no literal (`b = a`) is none the value's type lists
+        // (`literal_defaults`): a caller that passes it (`xs.map(o.m)`, the index) reaches it as
+        // it does one that an expected type leaves out.
+        if cut {
+            let callee = synth(
+                ast::ExprKind::Member {
+                    object: Box::new(recv.clone()),
+                    prop: prop.clone(),
+                    optional: false,
+                },
+                span,
+            );
+            self.method_hide = Some((fn_ty, span, sig.params.len(), callee, true));
+        }
         let arrow = bound_arrow(recv, prop, n, &defaults, discard, span);
         Some((arrow, fn_ty))
     }
@@ -579,218 +607,5 @@ impl FnCx<'_, '_> {
             }
             _ => vec!["x".into()],
         }
-    }
-}
-
-/// Per parameter, its default when that is a literal; the list ends before the first
-/// parameter with another default (which the function value does not take).
-fn literal_defaults(params: &[ast::Param]) -> Vec<Option<ast::Expr>> {
-    let mut out = vec![];
-    for p in params {
-        match &p.default {
-            None => out.push(None),
-            Some(e) if is_literal(e) => out.push(Some((**e).clone())),
-            Some(_) => break,
-        }
-    }
-    out
-}
-
-fn is_literal(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Lit(_) => true,
-        ast::ExprKind::Paren(x) => is_literal(x),
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Neg,
-            expr,
-        } => matches!(expr.kind, ast::ExprKind::Lit(_)),
-        _ => false,
-    }
-}
-
-/// `(#m0, …) => recv.prop(#m0, …)`, its parameters taking `defaults`; with `discard`, a block
-/// body that drops the result.
-fn bound_arrow(
-    recv: ast::Expr,
-    prop: &ast::Ident,
-    n: usize,
-    defaults: &[Option<ast::Expr>],
-    discard: bool,
-    span: Span,
-) -> ast::Expr {
-    let name = |k: usize| ast::Ident {
-        name: format!("#m{k}"),
-        span,
-    };
-    let params = (0..n)
-        .map(|k| ast::ArrowParam {
-            name: name(k),
-            pattern: None,
-            ty: None,
-            default: defaults.get(k).cloned().flatten().map(Box::new),
-            optional: false,
-            rest: false,
-        })
-        .collect();
-    let callee = synth(
-        ast::ExprKind::Member {
-            object: Box::new(recv),
-            prop: prop.clone(),
-            optional: false,
-        },
-        span,
-    );
-    let call = synth(
-        ast::ExprKind::Call {
-            callee: Box::new(callee),
-            type_args: vec![],
-            args: (0..n)
-                .map(|k| synth(ast::ExprKind::Ident(name(k)), span))
-                .collect(),
-            optional: false,
-        },
-        span,
-    );
-    let body = if discard {
-        ast::ArrowBody::Block(Box::new(ast::Block {
-            stmts: vec![ast::Stmt {
-                kind: ast::StmtKind::Expr(call),
-                span,
-            }],
-            span,
-        }))
-    } else {
-        ast::ArrowBody::Expr(Box::new(call))
-    };
-    synth(
-        ast::ExprKind::Arrow {
-            type_params: vec![].into(),
-            params,
-            ret: None,
-            throws: None,
-            body,
-            is_async: false,
-        },
-        span,
-    )
-}
-
-/// `(#m0, …, #mn) => recv.prop(#m0, …, #mn)` of `n` parameters, the last one a rest parameter
-/// with `rest`.
-pub(crate) fn passing_arrow(
-    recv: ast::Expr,
-    prop: &ast::Ident,
-    (n, rest): (usize, bool),
-    span: Span,
-) -> ast::Expr {
-    let mut arrow = bound_arrow(recv, prop, n, &[], false, span);
-    if let (true, ast::ExprKind::Arrow { params, body, .. }) = (rest, &mut arrow.kind) {
-        if let Some(p) = params.last_mut() {
-            p.rest = true;
-        }
-        if let ast::ArrowBody::Expr(call) = body {
-            if let ast::ExprKind::Call { args, .. } = &mut call.kind {
-                if let Some(last) = args.pop() {
-                    args.push(synth(ast::ExprKind::Spread(Box::new(last)), span));
-                }
-            }
-        }
-    }
-    arrow
-}
-
-pub(super) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
-    match &e.kind {
-        ast::ExprKind::Paren(x) => strip_parens(x),
-        _ => e,
-    }
-}
-
-/// `o.m` or `o.m.bind(o)`: the object and the method.
-fn method_value_read(e: &ast::Expr) -> Option<(&ast::Expr, &ast::Ident)> {
-    match &strip_parens(e).kind {
-        ast::ExprKind::Member {
-            object,
-            prop,
-            optional: false,
-        } => Some((object, prop)),
-        ast::ExprKind::Call {
-            callee,
-            type_args,
-            args,
-            optional: false,
-        } if type_args.is_empty() => {
-            let ast::ExprKind::Member {
-                object: inner,
-                prop: bind,
-                optional: false,
-            } = &callee.kind
-            else {
-                return None;
-            };
-            let ast::ExprKind::Member {
-                object,
-                prop,
-                optional: false,
-            } = &strip_parens(inner).kind
-            else {
-                return None;
-            };
-            match args.as_slice() {
-                [this_arg] if bind.name == "bind" && same_path(object, this_arg) => {
-                    Some((object, prop))
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// A variable, `this`, or a path of fields of one.
-pub(super) fn is_path(e: &ast::Expr) -> bool {
-    match &strip_parens(e).kind {
-        ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
-        ast::ExprKind::Member {
-            object,
-            optional: false,
-            ..
-        } => is_path(object),
-        _ => false,
-    }
-}
-
-/// `a.b.c` for a path (`None` for other expressions).
-pub(super) fn path_text(e: &ast::Expr) -> Option<String> {
-    match &strip_parens(e).kind {
-        ast::ExprKind::Ident(x) => Some(x.name.clone()),
-        ast::ExprKind::This => Some("this".into()),
-        ast::ExprKind::Member {
-            object,
-            prop,
-            optional: false,
-        } => Some(format!("{}.{}", path_text(object)?, prop.name)),
-        _ => None,
-    }
-}
-
-/// Do `a` and `b` name the same variable, `this` or path of fields?
-fn same_path(a: &ast::Expr, b: &ast::Expr) -> bool {
-    match (&strip_parens(a).kind, &strip_parens(b).kind) {
-        (ast::ExprKind::Ident(x), ast::ExprKind::Ident(y)) => x.name == y.name,
-        (ast::ExprKind::This, ast::ExprKind::This) => true,
-        (
-            ast::ExprKind::Member {
-                object: x,
-                prop: p,
-                optional: false,
-            },
-            ast::ExprKind::Member {
-                object: y,
-                prop: q,
-                optional: false,
-            },
-        ) => p.name == q.name && same_path(x, y),
-        _ => false,
     }
 }
