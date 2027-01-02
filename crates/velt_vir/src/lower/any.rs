@@ -16,11 +16,13 @@
 //! | 13 | `AnyKeys` (any_keys.rs), when the program lists the keys of an `any` |
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
-//! | 21 | `AnyGetNamed` (any_named_get.rs), of records alone |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
 //! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
+//! | 23 | `AnyGetNamed` (any_named_get.rs), of records alone |
+//!
+//! A slot has one meaning and one signature in the tables of all types.
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -278,7 +280,11 @@ impl FnLower<'_, '_> {
             );
             self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y))
         } else {
-            let f = self.cx.func(Work::Glue(Glue::Same, ty));
+            // A tuple is an array in JavaScript, and so itself with a `NaN` in it too. Each holder may
+            // have a box of its own, so it is found by its parts, `NaN`s being equal.
+            let tuple = matches!(self.cx.kind(ty), TyKind::Tuple(_)) && self.cx.may_hold_nan(ty);
+            let glue = if tuple { Glue::KeySame } else { Glue::Same };
+            let f = self.cx.func(Work::Glue(glue, ty));
             let out = Place::local(self.temp(Ty::Bool));
             let args = vec![
                 Operand::Copy(Place::local(a)),
