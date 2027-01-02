@@ -2,10 +2,11 @@
 
 import { ArchiveEntry } from "registry-core";
 import { mkdirSync } from "velt/fs";
-import { dirname, join } from "velt/path";
+import { basename, dirname, join } from "velt/path";
 import { makeStaging, removeTree } from "../extract/staging";
-import { moveInto, writeNew } from "../extract/write";
+import { isThere, move, moveInto, writeNew } from "../extract/write";
 import { VpmError } from "../vpm_error";
+import { FileLock } from "./file_lock";
 
 /**
  * Writes `entries`, whose paths are checked, as the directory `dest`, which is replaced when it is
@@ -13,6 +14,75 @@ import { VpmError } from "../vpm_error";
  * file is made new: two paths that are one file here (`A` and `a` on macOS) are an error.
  */
 export function placeFiles(entries: ArchiveEntry[], dest: string): void throws VpmError {
+  const staging = stage(entries, dest);
+  try {
+    moveInto(staging, dest);
+  } catch (e) {
+    removeTree(staging);
+    throw cannotWrite(dest, e as Error);
+  }
+}
+
+/**
+ * `placeFiles` for a directory that other processes may be writing too, each with the same files:
+ * the first one's is kept. `isRight` says whether `dest` holds them. One that does is never moved
+ * away, as another process may be reading it; one that doesn't is replaced by one process at a time.
+ */
+export async function placeShared(
+  entries: ArchiveEntry[],
+  dest: string,
+  isRight: () => bool,
+): Promise<void> throws VpmError {
+  const staging = stage(entries, dest);
+  try {
+    // A rename onto a directory that isn't empty fails, so only one process can be first.
+    if (isThere(dest) || !done(() => move(staging, dest), dest, isRight)) {
+      await replaceWrong(staging, dest, isRight);
+    }
+  } finally {
+    // Gone when it was renamed.
+    removeTree(staging);
+  }
+}
+
+/** Whether `dest` is right after `rename`, or after another process's; false when it is there and isn't. */
+function done(
+  rename: () => void throws Error,
+  dest: string,
+  isRight: () => bool,
+): bool throws VpmError {
+  try {
+    rename();
+    return true;
+  } catch (e) {
+    if (isRight()) {
+      return true;
+    }
+    if (isThere(dest)) {
+      return false;
+    }
+    throw cannotWrite(dest, e as Error);
+  }
+}
+
+/** Replaces `dest`, unless another process did while this one waited for its turn. */
+async function replaceWrong(
+  staging: string,
+  dest: string,
+  isRight: () => bool,
+): Promise<void> throws VpmError {
+  const lock = await FileLock.take(join(dirname(dest), `.${basename(dest)}.lock`));
+  try {
+    if (!isRight() && !done(() => moveInto(staging, dest), dest, isRight)) {
+      throw new VpmError(`cannot write \`${dest}\`: another program changes it`);
+    }
+  } finally {
+    lock.release();
+  }
+}
+
+/** A new directory beside `dest` with `entries` in it. */
+function stage(entries: ArchiveEntry[], dest: string): string throws VpmError {
   let staging = "";
   try {
     staging = makeStaging(dest);
@@ -21,11 +91,15 @@ export function placeFiles(entries: ArchiveEntry[], dest: string): void throws V
       mkdirSync(dirname(path), { recursive: true });
       writeNew(path, entry.bytes);
     }
-    moveInto(staging, dest);
+    return staging;
   } catch (e) {
     if (staging != "") {
       removeTree(staging);
     }
-    throw new VpmError(`cannot write \`${dest}\`: ${(e as Error).message}`);
+    throw cannotWrite(dest, e as Error);
   }
+}
+
+function cannotWrite(dest: string, why: Error): VpmError {
+  return new VpmError(`cannot write \`${dest}\`: ${why.message}`);
 }
