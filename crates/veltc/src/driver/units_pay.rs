@@ -224,11 +224,13 @@ fn root_text(opts: &BuildOptions) -> String {
 /// Does the text of the program's root file have what brings much of std ([`bodies::names_much`]), or
 /// the word `async` or `await` and something that brings more of std than every program has: an
 /// import or a request, and for a build, which wants less of it, JSON or a `catch`? A server's root
-/// file starts it, so it has them.
+/// file starts it, so it has them. For a check also what prints a dynamic value
+/// ([`bodies::prints_dynamic`]).
 fn names_much(scope: &CheckScope, text: &str) -> bool {
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     let much = has(&["import", "fetch("]) || !scope.check_only && has(&["JSON", "catch"]);
-    (has(&["async", "await"]) && much || bodies::names_much(scope.check_only, text))
+    let prints = || scope.check_only && bodies::prints_dynamic(text);
+    (has(&["async", "await"]) && much || bodies::names_much(scope.check_only, text) || prints())
         && !has(&["get message("])
 }
 

@@ -584,3 +584,20 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     assert_eq!(loads.take(), [1; 3], "it is loaded for the unit at once");
     assert_eq!(ways("second", "check", 1), [false]);
 }
+
+/// The first check of a program that asks an object of any type what it has, or that prints a dynamic
+/// value before another, goes by the unit: whole it takes three times as long, as it looks at most of
+/// what std has for an `any`, and starts over where it finds that it needs JSON.
+#[test]
+fn a_first_check_with_reflect_or_a_dynamic_print_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let has = "const a: any = { x: 1 };\nconsole.log(Reflect.has(a, \"x\"));\n";
+    assert_eq!(ways(dir, "has.velt", "check", &[has; 3]), [true; 3]);
+    let prints = "const m: any = new Map<string, number>([[\"a\", 1]]);\n\
+                  m.forEach((v: any, k: any) => console.log(k, v));\n";
+    assert!(ways(dir, "prints.velt", "check", &[prints; 3])[0]);
+    // Another value first: nothing starts over, and whole costs less.
+    let typed = "const a: any = 1;\nconst name = \"n\";\nconsole.log(name, 2);\nconsole.log(a);\n";
+    assert_eq!(ways(dir, "typed.velt", "check", &[typed; 3]), [false; 3]);
+}
