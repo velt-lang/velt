@@ -1,0 +1,92 @@
+// Two checks that ended the program inside a `try` (#8651): an optional field written through an
+// interface whose object has no room for it, and a class's method read as a value from an `any`. Node
+// allows both (#924); here each is a `TypeError` that the `catch` takes, in the same function, in one
+// that calls it, and around an `await`.
+
+interface Ctx {
+  n: number;
+  label?: string;
+  update(): void;
+}
+
+class Counter {
+  n = 1;
+  step(): number {
+    return this.n + 1;
+  }
+}
+
+function shown(e: unknown): string {
+  return e instanceof TypeError ? e.name : "another error";
+}
+
+function label(c: Ctx): string {
+  c.label = "x" + c.n;
+  return "label " + c.label;
+}
+
+function method(c: any): string {
+  const m = c.step;
+  return "method " + typeof m;
+}
+
+async function labelLater(c: Ctx): Promise<string> {
+  await Promise.resolve();
+  return label(c);
+}
+
+async function methodLater(c: any): Promise<string> {
+  await Promise.resolve();
+  const m = c.step;
+  return "method " + typeof m;
+}
+
+/** The `catch` is in the function of the check. */
+function here(c: Ctx, k: any) {
+  try {
+    c.label = "x" + c.n;
+    console.log("label", c.label);
+  } catch (e) {
+    console.log("here label:", shown(e));
+  }
+  try {
+    const m = k.step;
+    console.log("method", typeof m);
+  } catch (e) {
+    console.log("here method:", shown(e));
+  }
+}
+
+function tried(what: string, f: () => string) {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log(what, shown(e));
+  }
+}
+
+async function awaited(c: Ctx, k: any) {
+  try {
+    console.log(await labelLater(c));
+  } catch (e) {
+    console.log("await label:", shown(e));
+  }
+  try {
+    console.log(await methodLater(k));
+  } catch (e) {
+    console.log("await method:", shown(e));
+  }
+}
+
+async function main() {
+  const made = { n: 1, update: () => console.log("updated") };
+  const c = made as unknown as Ctx;
+  const k: any = new Counter();
+  here(c, k);
+  tried("caller label:", () => label(c));
+  tried("caller method:", () => method(k));
+  await awaited(c, k);
+  c.update();
+  console.log(k.step(), made.n);
+}
+main();

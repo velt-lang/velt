@@ -2,7 +2,7 @@
 // `BigInt`, #1088), as JavaScript runs them. `+` of two bigints is their sum, with a string their
 // text; the comparisons and `==` compare by value, also with a number. A bigint can't take part
 // in an operator TypeScript types `number` (`-`, `*`, ..., where Node gives a bigint), and a
-// bigint mixed with a number in arithmetic is Node's TypeError: both stop, as a symbol does.
+// bigint mixed with a number in arithmetic is Node's TypeError: both throw, as a symbol does.
 // Velt calls the class's own methods through the `any` (`v.add(w)`), so this module names no
 // math type. The operators call in here behind `stdUsed("anyBigint")` (velt_vir bigint_eq.rs
 // `ANY_BIGINT`): only a program that can hold a bigint as `any` compiles any of it (#4233).
@@ -10,32 +10,32 @@
 import { strByteAt, strByteLen } from "velt/lang/intrinsics";
 
 /** Node's TypeError for a bigint mixed with another type in arithmetic. */
-const MIXED = "TypeError: Cannot mix BigInt and other types, use explicit conversions";
+const MIXED = "Cannot mix BigInt and other types, use explicit conversions";
 
-/** Between bigints held as `any`, where Node's result is a bigint (the decided stop, #1088). */
+/** Between bigints held as `any`, where Node's result is a bigint (the decided error, #1088). */
 const BIG_RESULT =
-  "TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`";
+  "the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`";
 
 /** Node's TypeError for `ToNumber` of a bigint (`+b`, `Math.floor(b)`). */
-export const TO_NUMBER = "TypeError: Cannot convert a BigInt value to a number";
+export const TO_NUMBER = "Cannot convert a BigInt value to a number";
 
 /**
  * A bigint as an operand of an operator TypeScript types `number` (`-`, `*`, `/`, `%`, `**`,
  * the bitwise ones, unary `-`, `~`, `+`) beside `other` (the bigint itself for a unary one)
- * stops. Beside a value that is no bigint this is Node's TypeError; between bigints Node
- * computes a bigint, which the `number` the operator gives can't hold.
+ * is an error that a `catch` takes. Beside a value that is no bigint this is Node's TypeError;
+ * between bigints Node computes a bigint, which the `number` the operator gives can't hold.
  */
 export function anyBigNumber(other: any): never {
   if (typeof other !== "bigint") {
-    panic(MIXED);
+    throw new TypeError(MIXED);
   }
-  panic(BIG_RESULT);
+  throw new TypeError(BIG_RESULT);
 }
 
 /** `a + b` where either holds a bigint and neither a string (`anyAdd`). */
 export function anyBigAdd(a: any, b: any): any {
   if (typeof a !== "bigint" || typeof b !== "bigint") {
-    panic(MIXED);
+    throw new TypeError(MIXED);
   }
   return a.add(b);
 }

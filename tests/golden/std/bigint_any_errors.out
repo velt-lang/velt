@@ -1,20 +1,20 @@
-a - b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-a * 2 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-3 - a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-n % a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-a ** b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-a & b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-a << n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
--a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-~a (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-+a (panic) TypeError: Cannot convert a BigInt value to a number
-a + 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-n + a (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+a - b TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a * 2 TypeError: Cannot mix BigInt and other types, use explicit conversions
+3 - a TypeError: Cannot mix BigInt and other types, use explicit conversions
+n % a TypeError: Cannot mix BigInt and other types, use explicit conversions
+a ** b TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a & b TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+a << n TypeError: Cannot mix BigInt and other types, use explicit conversions
+-a TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+~a TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
++a TypeError: Cannot convert a BigInt value to a number
+a + 1 TypeError: Cannot mix BigInt and other types, use explicit conversions
+n + a TypeError: Cannot mix BigInt and other types, use explicit conversions
 JSON a caught TypeError: Do not know how to serialize a BigInt
 JSON object caught TypeError: Do not know how to serialize a BigInt
 JSON array caught TypeError: Do not know how to serialize a BigInt
-n - 1n (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
-x *= b (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-x++ (panic) TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
-x -= 1 (panic) TypeError: Cannot mix BigInt and other types, use explicit conversions
+n - 1n TypeError: Cannot mix BigInt and other types, use explicit conversions
+x *= b TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+x++ TypeError: the result of this operator on a bigint held as `any` is a bigint, which its type `number` can't hold: type the operands as `bigint`
+x -= 1 TypeError: Cannot mix BigInt and other types, use explicit conversions
 numbers 2 8 0.75 -4 -4 9

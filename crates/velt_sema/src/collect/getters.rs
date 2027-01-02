@@ -516,7 +516,8 @@ pub(crate) fn some_setter(
 
 /// The setter slot of optional interface field `fname` (type `ty`) for an object type `d` that
 /// lacks it (`crate::object_ifaces`): an object of a fixed shape gets no new properties, so a
-/// write stops with a `TypeError`, as one through `any` does (#924).
+/// write is a `TypeError`, as one through `any` is (#924), which a `catch` takes
+/// (`hir::failed_presence`).
 pub(crate) fn fixed_shape_setter(
     cx: &mut Ctx,
     d: DefId,

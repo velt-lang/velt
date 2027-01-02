@@ -262,6 +262,10 @@ impl FnCx<'_, '_> {
             args: f.args.clone(),
             span,
         });
+        if matches!(self.cx.ty.kind(f.ty), TyKind::Option(..)) {
+            // The object may have no room for it: a `TypeError` (`fixed_shape_setter`).
+            self.note_cast_fault();
+        }
         if f.on_param && !f.method {
             // A generic value may be a typed proxy (`T extends { count: number }`, #4747): the
             // write runs its `set` trap, as a read runs its `get` trap (`iface_field.rs`).

@@ -1,0 +1,65 @@
+// An operator on a bigint and a number held as `any` is Node's `TypeError`, which a `catch` takes
+// (#8651): in the same function, in one that calls it, and around an `await`.
+
+function sum(a: any, b: any): string {
+  return "sum " + (a + b);
+}
+
+async function sumLater(a: any, b: any): Promise<string> {
+  await Promise.resolve();
+  return "sum " + (a + b);
+}
+
+function tried(what: string, f: () => string) {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, (e as Error).name, e instanceof TypeError);
+  }
+}
+
+async function main() {
+  const big: any = BigInt(2);
+  const one: any = 1;
+  try {
+    console.log(big + one);
+  } catch (e) {
+    console.log("here:", String(e));
+  }
+  try {
+    console.log(sum(one, big));
+  } catch (e) {
+    console.log("caller:", String(e));
+  }
+  try {
+    console.log(await sumLater(big, one));
+  } catch (e) {
+    console.log("await:", String(e));
+  }
+  const ops: [string, (a: any, b: any) => unknown][] = [
+    ["+", (a, b) => a + b],
+    ["-", (a, b) => a - b],
+    ["*", (a, b) => a * b],
+    ["/", (a, b) => a / b],
+    ["%", (a, b) => a % b],
+    ["**", (a, b) => a ** b],
+  ];
+  for (const [name, op] of ops) {
+    tried(`big ${name} 1`, () => String(op(big, one)));
+    tried(`1 ${name} big`, () => String(op(one, big)));
+    tried(`big ${name} null`, () => String(op(big, null)));
+  }
+  tried("+big", () => String(+big));
+  tried("big + text", () => big + "n");
+  const typed = BigInt(7);
+  tried("bigint - any", () => String(typed - one));
+  tried("bigint - any, a bigint", () => String(typed - big));
+  let total: any = 5;
+  try {
+    total += big;
+  } catch (e) {
+    console.log("total stays", total);
+  }
+  console.log(String(big + big), big < 3);
+}
+main();

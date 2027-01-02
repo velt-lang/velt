@@ -186,7 +186,7 @@ export function anyObjectNumber(v: any, at: string): number {
     throw new TypeError(SYMBOL_NUMBER);
   }
   if (stdUsed("anyBigint") && typeof v === "bigint") {
-    panic(TO_NUMBER);
+    throw new TypeError(TO_NUMBER);
   }
   return +anyPrimitive(v, "number", at);
 }
@@ -215,7 +215,7 @@ function anyNumberOfBig(v: any, at: string): number {
 
 /**
  * `anyObjectNumber(v)` of an operand of a binary arithmetic operator whose other operand is
- * `other`: a bigint stops, with Node's TypeError beside a value that is no bigint
+ * `other`: a bigint throws, Node's TypeError beside a value that is no bigint
  * (`anyBigNumber`).
  */
 export function anyOperandNumber(v: any, other: any, at: string): number {
@@ -230,8 +230,8 @@ export function anyOperandNumber(v: any, other: any, at: string): number {
 
 /**
  * The `any` operand `v` of an arithmetic operator whose other operand is a bigint (`b - v`,
- * which TypeScript types `bigint`): `v`, when it holds a bigint too; else Node's TypeError, which
- * stops (`anyBigAdd`'s).
+ * which TypeScript types `bigint`): `v`, when it holds a bigint too; else it throws Node's TypeError
+ * (`anyBigAdd`'s).
  */
 export function anyBigOperand(v: any): any {
   if (typeof v !== "bigint") {

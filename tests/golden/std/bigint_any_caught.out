@@ -1,0 +1,27 @@
+here: TypeError: Cannot mix BigInt and other types, use explicit conversions
+caller: TypeError: Cannot mix BigInt and other types, use explicit conversions
+await: TypeError: Cannot mix BigInt and other types, use explicit conversions
+big + 1 TypeError true
+1 + big TypeError true
+big + null TypeError true
+big - 1 TypeError true
+1 - big TypeError true
+big - null TypeError true
+big * 1 TypeError true
+1 * big TypeError true
+big * null TypeError true
+big / 1 TypeError true
+1 / big TypeError true
+big / null TypeError true
+big % 1 TypeError true
+1 % big TypeError true
+big % null TypeError true
+big ** 1 TypeError true
+1 ** big TypeError true
+big ** null TypeError true
++big TypeError true
+big + text 2n
+bigint - any TypeError true
+bigint - any, a bigint 5
+total stays 5
+4 true

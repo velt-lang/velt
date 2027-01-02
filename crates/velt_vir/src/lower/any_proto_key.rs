@@ -56,12 +56,9 @@ impl FnLower<'_, '_> {
     }
 
     /// What isn't supported of the member `key` is a `TypeError` for the `catch` that takes one, as
-    /// `o[k]` may meet any key at run time: `__proto__` (#6516), `constructor`, a method's name. Where
-    /// none does, nothing is emitted, and what comes next stops the program.
+    /// `o[k]` may meet any key at run time: `__proto__` (#6516), `constructor`, a method's name, and
+    /// `o.m` a method's too. Where none does, nothing is emitted, and what comes next stops the program.
     pub(super) fn throw_refused_key(&mut self, before: &str, key: &Operand, after: &str) {
-        if self.other_key {
-            return;
-        }
         let head = before.trim_start_matches("TypeError: ");
         self.refusing_an_any(|lw| {
             if lw.type_error_routed().is_some() {
