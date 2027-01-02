@@ -13,7 +13,7 @@ Commands:
   install --from <file> [--unverified] [--default]
                                install a downloaded velt-<version>-<triple>.tar.gz, checked
                                against the SHA256SUMS and SHA256SUMS.sig beside it
-  remove <toolchain> [--force] remove a version (debug executables it built stop running) or a
+  remove <toolchain> [--force] remove a version (the executables it built keep running) or a
                                link; --force removes the default too
   self-update                  replace this launcher with the newest release's
   prune [--dry-run]            remove every version but the default and the newest of each

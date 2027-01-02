@@ -1,0 +1,1 @@
+declare system function close(fd: i32): i32;

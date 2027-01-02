@@ -325,10 +325,9 @@ fn finding(
     }
     let mut notes = vec![
         format!("the cycle: {}", cycle.join(" -> ")),
-        "counting alone cannot free a cycle: until the cycle collector (#3119) lands, the \
-         objects of a cycle the program lets go of stay allocated (Node frees them); with it, \
-         every object of these types is traced at its collections, which a `weak` back \
-         reference avoids"
+        "counting alone cannot free a cycle: the cycle collector frees the objects of one the \
+         program lets go of, and traces every object of these types at its collections, which a \
+         `weak` back reference avoids"
             .to_string(),
     ];
     let mut fixes = vec![];
