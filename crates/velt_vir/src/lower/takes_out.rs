@@ -8,7 +8,9 @@
 //! One that keeps a closure in a container it captured (`fs.push(() => take())`) runs as the
 //! callback's own code too: read mode hands that closure's env, and the caller's objects in it,
 //! over once, however many closures share it. So does one that changes a variable of the
-//! caller's (captured_stores.rs).
+//! caller's (takes_out/captured_stores.rs).
+
+mod captured_stores;
 
 use super::whole::Whole;
 use rustc_hash::{FxHashMap, FxHashSet};

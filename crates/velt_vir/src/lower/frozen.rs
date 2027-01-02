@@ -243,7 +243,7 @@ impl FnLower<'_, '_> {
     /// Is `l` a variable counted by the mode this code runs in: its own one that lives in a
     /// cell, or one it captured of a reader or of code of the same mode? Not one of the code outside read mode
     /// (`captured_root`): a closure that gives such a variable another value in read mode is
-    /// `Work::ReadOwn` code (captured_stores.rs).
+    /// `Work::ReadOwn` code (takes_out/captured_stores.rs).
     pub(super) fn readers_variable(&mut self, l: LocalId) -> bool {
         let captured = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
             Some(hir::Def::Fn(f)) => f.captures.iter().any(|c| c.inner == l),

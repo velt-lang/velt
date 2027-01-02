@@ -15,21 +15,21 @@ use velt_sema::hir::{
     self, Callee, DefId, Expr, ExprKind as E, LocalId, StmtKind as S, TyId, UseMode,
 };
 
-use super::takes_out::strip;
-use super::whole::Whole;
-use super::{cfunc, LkMode, Work};
+use super::strip;
+use crate::lower::whole::Whole;
+use crate::lower::{cfunc, FnLower, LkMode, Work};
 use crate::vir::{FuncId, Operand};
 
-impl super::FnLower<'_, '_> {
+impl FnLower<'_, '_> {
     /// Does closure `def` change a variable it captured, where the value may reach a lock-set
     /// object?
-    pub(super) fn changes_captured(&mut self, def: DefId) -> bool {
+    pub(in crate::lower) fn changes_captured(&mut self, def: DefId) -> bool {
         !self.variables_changed(def).is_empty()
     }
 
     /// Does closure `def`, made in `Work::ReadOwn` code, change a variable of the code outside
     /// every read so?
-    pub(super) fn changes_callers(&mut self, def: DefId) -> bool {
+    pub(in crate::lower) fn changes_callers(&mut self, def: DefId) -> bool {
         let found = self.variables_changed(def);
         found.into_iter().any(|l| self.caller_capture(l))
     }
@@ -37,7 +37,7 @@ impl super::FnLower<'_, '_> {
     /// The code of `def`, a closure of this one's recursive group (itself, often) called here:
     /// in `Work::ReadOwn` code it is the callback's own code as this one is, which tells the
     /// caller's variables it changes.
-    pub(super) fn sibling_code(&mut self, def: DefId) -> FuncId {
+    pub(in crate::lower) fn sibling_code(&mut self, def: DefId) -> FuncId {
         let work = Work::Fn(def, self.targs.clone());
         let own = self.own_captures
             && self.mode == LkMode::Read
@@ -50,7 +50,7 @@ impl super::FnLower<'_, '_> {
     }
 
     /// The same for its value, which may be called anywhere, as `closure_value` picks it.
-    pub(super) fn sibling_value_code(&mut self, def: DefId) -> Operand {
+    pub(in crate::lower) fn sibling_value_code(&mut self, def: DefId) -> Operand {
         let work = Work::Fn(def, self.targs.clone());
         let f = self.cx.fn_def(def);
         let asks = self.mode == LkMode::Checked || self.own_captures;
@@ -281,7 +281,7 @@ impl Scan<'_> {
                 self.expr(value);
                 // A variable itself is no use of one.
                 if !matches!(place.kind, E::Local(..)) {
-                    super::frame_envs::children(place, &mut |x| self.expr(x));
+                    crate::lower::frame_envs::children(place, &mut |x| self.expr(x));
                 }
                 return;
             }
@@ -291,7 +291,7 @@ impl Scan<'_> {
             }
             _ => {}
         }
-        super::frame_envs::children(e, &mut |x| self.expr(x));
+        crate::lower::frame_envs::children(e, &mut |x| self.expr(x));
     }
 
     /// Note that the variables of `p` are bound to parts of `e`.
