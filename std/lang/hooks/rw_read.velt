@@ -60,9 +60,9 @@ const NESTED: usize = 2;
 const FAST: usize = 0;
 const TOOK: usize = 1;
 export const INSIDE: usize = 2;
-export const HOW: usize = 7;
+const HOW: usize = 7;
 
-/** With the record `rwWrite` is given, and in `W_OWNER`: a `read` that takes `lock` as a writer does. */
+/** In `W_OWNER`: a `read` that takes `lock` as a writer does (rw_write.velt `rwReadAlone`). */
 export const READS: usize = 1;
 
 /** How often an outermost read holding `lock` looks at the bias when it did not wait. */

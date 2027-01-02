@@ -29,7 +29,6 @@ import { refuseInRead } from "./read_mode";
 import {
   cas64Sc,
   EXCLUSIVE,
-  HOW,
   INSIDE,
   ld64,
   ld64Acq,
@@ -52,41 +51,100 @@ const NEVER: u64 = 18446744073709551615;
  * `rw.write(f)` on the `RwLock` at `p`: the lock alone; this thread's record, for the unlock.
  * Inside a `read` callback it stops the program, before taking anything: of the same lock it
  * would wait for itself, and of another the callback could not tell the reader's uncounted
- * objects from what it changes (read_mode.velt). Inside a `write` of the same lock it stops too.
- * With `READS` in `reader` it is a `read` whose value readers can't share: nested in another such read of
- * the lock it goes in, holding nothing of its own (`INSIDE`), as a shared read does.
+ * objects from what it changes (read_mode.velt). Inside a callback that holds the same lock alone it
+ * stops too.
  */
 export function rwWrite(p: usize, reader: usize): usize {
-  const known = reader & ~HOW;
-  const r = known !== 0 ? known : h.reader();
+  const r = reader !== 0 ? reader : h.reader();
   if (m.ld32(r + h.R_DEPTH) !== 0) {
     writeInRead(r, p);
   }
-  const owner = r | (reader & READS);
-  // Fast: `lock` is free, and the bias is revoked once this holds it (no reader biases it again
-  // then). Acquire: the revoker's `MUTEX` follows the slots it saw cleared.
-  if (l.tryLockExclusive(p)) {
-    if ((ld64Acq(p + W_STATE) & MUTEX) !== 0) {
-      own(p, owner as u64);
-      return r;
-    }
-    // Biased, or another writer waits for its readers: let `lock` go.
-    l.unlockExclusive(p);
+  if (!tryAlone(p)) {
+    writeBusy(p, r);
   }
-  return writeBusy(p, owner);
+  own(p, r as u64);
+  return r;
 }
 
-/** `rwWrite` past its fast path: this thread's record. */
+/** `rwWrite` past its fast path, up to holding the lock. */
 @noInline
-function writeBusy(p: usize, owner: usize): usize {
-  const r = owner & ~HOW;
+function writeBusy(p: usize, r: usize): void {
   const outer = ownedHere(p, r);
   if (outer !== 0) {
-    return again(outer, owner);
+    h.stop(
+      (outer & READS) !== 0
+        ? "deadlock: `write` on an `RwLock` inside its own `read` callback"
+        : "deadlock: `write` on an `RwLock` inside its own `write` callback",
+    );
   }
   writeSlow(p);
-  own(p, owner as u64);
+}
+
+/** Ends the write that `rwWrite` returned `reader` for. */
+export function rwWriteUnlock(p: usize, reader: usize): void {
+  own(p, 0);
+  l.unlockExclusive(p);
+}
+
+/**
+ * `rw.read(f)` where readers can't share the value of the `RwLock` at `p` (velt_vir `boxing/locks.rs`): they
+ * take turns, each holding the lock alone, as a writer does. Nested in another such read of the lock it goes
+ * in, holding nothing of its own (`INSIDE`), as a shared read does. This thread's record and how.
+ */
+export function rwReadAlone(p: usize, reader: usize): usize {
+  const r = reader !== 0 ? reader : h.reader();
+  if (m.ld32(r + h.R_DEPTH) !== 0) {
+    h.stop(
+      "`read` of an `RwLock` whose readers take turns (its value holds a function, an `any` or an object of a class with subclasses) cannot run inside the `read` callback of one whose readers share the value: the callback shares its value without counting it, which the inner one could not tell from its own (do the inner `read` before or after)",
+    );
+  }
+  if (!tryAlone(p)) {
+    const outer = ownedHere(p, r);
+    if (outer !== 0) {
+      return aloneAgain(r, outer);
+    }
+    readAloneBusy(p);
+  }
+  own(p, (r | READS) as u64);
   return r;
+}
+
+@noInline
+function readAloneBusy(p: usize): void {
+  writeSlow(p);
+}
+
+/** `rwReadAlone` on a thread that holds the lock alone already, for `outer`. */
+@noInline
+function aloneAgain(r: usize, outer: usize): usize {
+  if ((outer & READS) === 0) {
+    h.stop("deadlock: `read` on an `RwLock` inside its own `write` callback");
+  }
+  return r | INSIDE;
+}
+
+/** Ends the read that `rwReadAlone` returned `how` for. */
+export function rwReadAloneUnlock(p: usize, how: usize): void {
+  if ((how & INSIDE) === 0) {
+    own(p, 0);
+    l.unlockExclusive(p);
+  }
+}
+
+/** Takes `lock` of the `RwLock` at `p` to write, where it is free and the bias revoked. */
+@inline("always")
+function tryAlone(p: usize): bool {
+  // The bias is revoked once this holds `lock` (no reader biases it again then). Acquire: the
+  // revoker's `MUTEX` follows the slots it saw cleared.
+  if (!l.tryLockExclusive(p)) {
+    return false;
+  }
+  if ((ld64Acq(p + W_STATE) & MUTEX) !== 0) {
+    return true;
+  }
+  // Biased, or another writer waits for its readers: let `lock` go.
+  l.unlockExclusive(p);
+  return false;
 }
 
 /** This thread, which holds `lock` of the `RwLock` at `p` to write, says so (or no longer: 0). */
@@ -96,21 +154,6 @@ function own(p: usize, owner: u64): void {
   unsafe {
     addressAtomicStore<u64>(p + W_OWNER, owner, "relaxed");
   }
-}
-
-/** `rwWrite` for `owner` on a thread that holds the lock to write already, for `outer`. */
-function again(outer: usize, owner: usize): usize {
-  if ((owner & READS) === 0) {
-    h.stop(
-      (outer & READS) !== 0
-        ? "deadlock: `write` on an `RwLock` inside its own `read` callback"
-        : "deadlock: `write` on an `RwLock` inside its own `write` callback",
-    );
-  }
-  if ((outer & READS) === 0) {
-    h.stop("deadlock: `read` on an `RwLock` inside its own `write` callback");
-  }
-  return (owner & ~HOW) | INSIDE;
 }
 
 /** Takes `lock` with the bias revoked; not holding it yet. */
@@ -206,13 +249,4 @@ function revoke(p: usize): u64 {
     addressAtomicStore<u64>(p + W_STATE, MUTEX, "release");
   }
   return t1 + inhibit;
-}
-
-/** Ends the write that `rwWrite` returned `reader` for. */
-export function rwWriteUnlock(p: usize, reader: usize): void {
-  if ((reader & INSIDE) !== 0) {
-    return;
-  }
-  own(p, 0);
-  l.unlockExclusive(p);
 }
