@@ -83,6 +83,8 @@ pub struct BuildArgs {
     pub tool: bool,
     /// `-o`.
     pub output: Option<PathBuf>,
+    /// Nothing but the program beside what `-o` names (`BuildOptions::objects_away`).
+    pub objects_away: bool,
     /// `--release`.
     pub release: bool,
     /// `-g`: debug info even with `--release`.

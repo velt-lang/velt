@@ -18,6 +18,9 @@ pub struct BuildOptions {
     pub packages: Option<vpm::PackageGraph>,
     /// `-o`; `None` → `./target/velt/<stem>[.exe]`.
     pub output: Option<PathBuf>,
+    /// What only builds read of a program named by `-o`, its objects and stamps, goes to
+    /// `target/velt/objects` and not beside it (`OutputPaths::of`): `velt build`'s.
+    pub objects_away: bool,
     /// Optimize and link without debug info.
     pub release: bool,
     /// `-g`: keep source locations for debug info in a release build (debug builds always do).

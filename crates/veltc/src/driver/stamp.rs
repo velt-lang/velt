@@ -98,6 +98,7 @@ pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) ->
         test_harness,
         packages, // From the manifest and lockfile, recorded with their directory, but for:
         output,
+        objects_away: _, // where the stamp is
         release,
         debug_info,
         target: _,
