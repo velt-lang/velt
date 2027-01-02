@@ -1,0 +1,11 @@
+filter [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+each [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+chain [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+turns [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+mapped [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+here [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+none []
+found 2
+first 2
+at 2
+some [{"v":1,"list":[1]},{"v":2,"list":[1]}]

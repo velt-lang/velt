@@ -1,0 +1,5 @@
+crossing_changes_stored_in_new.velt:66:19: warning: `byFunction(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
+crossing_changes_stored_in_new.velt:67:19: warning: `byMethod(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
+crossing_changes_stored_in_new.velt:68:19: warning: `byName(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
+crossing_changes_stored_in_new.velt:69:19: warning: `byClosure(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
+crossing_changes_stored_in_new.velt:70:19: warning: `byPush(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it

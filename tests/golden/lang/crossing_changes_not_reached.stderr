@@ -17,6 +17,7 @@ crossing_changes_not_reached.velt:484:24: warning: `f19(…)` may change `l` in 
 crossing_changes_not_reached.velt:494:24: warning: `f20(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
 crossing_changes_not_reached.velt:504:24: warning: `f21(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
 crossing_changes_not_reached.velt:514:24: warning: `f22(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
+crossing_changes_not_reached.velt:524:24: warning: `f23(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
 crossing_changes_not_reached.velt:534:24: warning: `f24(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
 crossing_changes_not_reached.velt:544:24: warning: `f25(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it
 crossing_changes_not_reached.velt:554:24: warning: `f26(…)` may change `l` in a closure that runs on another task: the change would be made to a copy of it

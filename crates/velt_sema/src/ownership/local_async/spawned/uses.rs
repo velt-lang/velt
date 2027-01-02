@@ -18,7 +18,7 @@ use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
 use super::body::{declared, locals_of, Used};
 use super::flow::{meet, touch, Ask, Flow, Place, Read, Spawned};
-use super::touched::{element, Changed, Into, Touched, ELEMENT};
+use super::touched::{element, is_element, Changed, Into, Touched};
 use super::{unshared, Lost, Whose};
 
 /// Of so many values changed in one body it is asked whether they are read out of what holds them:
@@ -96,7 +96,7 @@ impl Uses {
 
     /// The part `p` of what the task of `x` is given, by a `const` that is the value `x.root` is, or a
     /// part of it, under another type (`const s: Sink = k;`), as one of `x.root`, of type `ty`; and
-    /// [`super::part_of`]'s other answer.
+    /// [`part_of`]'s other answer.
     pub fn named_part(
         &self,
         cx: &mut Ctx,
@@ -119,7 +119,7 @@ impl Uses {
         let fields = self.flow.named_by(*name, x.root, &on)?;
         let whole = !fields[..fields.len() - p.len()]
             .iter()
-            .any(|f| f == ELEMENT);
+            .any(|f| is_element(f));
         Some((Changed::new(cx, ty, fields), whole))
     }
 
@@ -386,4 +386,19 @@ fn empty(cx: &Ctx, e: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// The part `p` of what the task of `x` is given, as one of the value it is, or is a part of, of type
+/// `ty`; and whether that is the same value in the next turn of a loop.
+pub(super) fn part_of(cx: &mut Ctx, x: &Lost, ty: TyId, p: &[String]) -> Option<(Changed, bool)> {
+    if let Some((root, before)) = &x.given {
+        if *root == x.root {
+            let fields = before.iter().chain(p).cloned().collect();
+            let whole = !before.iter().any(|f| is_element(f));
+            return Some((Changed::new(cx, ty, fields), whole));
+        }
+    }
+    let given = Changed::new(cx, x.ty, p.to_vec());
+    let whole = element(cx, ty) != Some(x.ty);
+    Some((given.of(cx, ty)?, whole))
 }
