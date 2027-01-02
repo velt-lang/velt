@@ -104,12 +104,7 @@ pub(super) fn units_std_key(
         true => installed.0,
         false => crate::build_cache::compiler_identity().0,
     };
-    // Std's files are the same with and without it, and so is its unit.
-    let conditions: Vec<String> = (loaded.state.conditions().iter())
-        .filter(|c| *c != vpm::imports::DEVELOPMENT)
-        .cloned()
-        .collect();
-    let conditions = &conditions[..];
+    let conditions = loaded.state.conditions();
     let imports = std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?;
     let keys = (listed.print.as_ref().zip(memos.as_ref()))
         .map(|(print, dir)| KeyMemo::of(dir, print, [&own, &installed.0], conditions, &imports));

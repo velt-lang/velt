@@ -67,7 +67,6 @@ import {
  * (rt_abi.md "Strings"): inline, its length and units in its tag and its text in its own bytes;
  * static or heap (a slice too), its address, length and units in `w0` and `w1`.
  */
-@noInline
 export function append(s: Mut<string>, t: string): void {
   const tw2 = strWord2(t);
   const tw1 = strWord1(t);
@@ -82,10 +81,9 @@ export function append(s: Mut<string>, t: string): void {
     const len = (w1 & 0xffffffff) as usize;
     const data = strWord0(s) as usize;
     if (len + n <= (w2 as usize) && isOnly(data)) {
-      // An ASCII piece goes into a buffer of either kind: `appendLean` wrote it, so this is not
-      // reached from the hook, and is the out-of-line write.
+      // An ASCII piece goes into a buffer of either kind.
       if (units == n) {
-        appendUnique(s, data, len, inl ? strDataAddress(t) : strWord0(t) as usize, n, n, 0);
+        writeUnique(s, data, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, n);
         return;
       }
       // Other text into a buffer with a header (an ASCII one moves first, `appendSlow`): a static
@@ -139,7 +137,7 @@ export function append(s: Mut<string>, t: string): void {
  * and the join tested with nothing else called, then counted and copied in place, or joined.
  */
 @noInline
-export function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
+function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
   const data = strWord0(s) as usize;
   const len = (strWord1(s) & 0xffffffff) as usize;
   const at = strWord0(t) as usize;
@@ -182,7 +180,7 @@ function appendMoved(
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
 @noInline
-export function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
+function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
   if (n == 0) {
     return;
   }

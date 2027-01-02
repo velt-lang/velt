@@ -313,9 +313,7 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
     )?
     .map(|list| list.split_whitespace().map(str::to_string).collect());
     let component_attrs = component_attrs(cx, t, &source, at)?;
-    let mut writer = super::write::writer(cx, t, &source, at)?;
-    let raw = super::write_raw::raw_children(cx, t, &source, at, writer.as_ref())?;
-    writer.iter_mut().for_each(|w| w.raw = raw);
+    let writer = super::write::writer(cx, t, &source, at)?;
     Some(Provider {
         component_attrs,
         async_component: function(cx, t, "jsxAsyncComponent"),

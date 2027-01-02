@@ -15,7 +15,7 @@
 //!   across reloads. `listen#<n> <addr>\n` asks for a further one (`n` from 1), for a program with more
 //!   than one listener open on the address (std/net/fd_handed.velt).
 //! - **Build report** (JIT host): the host compiles while the previous version still runs, then
-//!   sends `built ok\n` or `built failed\n`, one line per source file it read (the hash of what
+//!   sends `built ok\n` or `built failed <its process id>\n`, one line per source file it read (the hash of what
 //!   it read, or `-`, a tab, the path), and an empty line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
 //!   has stopped. After the empty line of `failed` comes one line more, its diagnostics as JSON.
 //! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
@@ -114,6 +114,9 @@ pub enum Request {
         files: Vec<ReadFile>,
         /// The diagnostics of a build that failed (`check --json`'s list), if it could say them.
         diagnostics: Option<String>,
+        /// The process that says so, by its own word, of a build that failed: it ends right after, and
+        /// macOS doesn't tell who was at the other end of a connection that is closed.
+        host: Option<u32>,
     },
     /// `read`: every file of the build is read.
     Read,
@@ -155,9 +158,10 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
             program: reload::read_program(&mut reader).unwrap_or(None),
         }));
     }
+    let failed = first.strip_prefix("built failed ");
     let ok = match first {
         "built ok" => true,
-        "built failed" => false,
+        _ if failed.is_some() => false,
         "read" => return Ok(Request::Read),
         "program" => return Ok(Request::Program),
         "changed" => return Ok(Request::Told(Told::Changed)),
@@ -175,6 +179,7 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
         ok,
         files,
         diagnostics,
+        host: failed.and_then(|pid| pid.parse().ok()),
     })
 }
 
@@ -262,7 +267,10 @@ pub fn report_build(
 ) -> io::Result<Option<Stream>> {
     let stream = connect(socket)?;
     let ok = failed.is_none();
-    let mut report = format!("built {}\n", if ok { "ok" } else { "failed" });
+    let mut report = match ok {
+        true => "built ok\n".into(),
+        false => format!("built failed {}\n", std::process::id()),
+    };
     push_files(&mut report, files);
     if let Some(diagnostics) = failed {
         report.push_str(diagnostics);
@@ -369,6 +377,7 @@ mod tests {
             ok: false,
             files: files[..1].to_vec(),
             diagnostics: Some("[1]".into()),
+            host: Some(std::process::id()),
         };
         assert_eq!(read_request(&s).unwrap(), failed);
         let s = server.accept().unwrap();
@@ -379,7 +388,8 @@ mod tests {
             Request::Built {
                 ok: true,
                 files,
-                diagnostics: None
+                diagnostics: None,
+                host: None,
             }
         );
         reply_go(&s).unwrap();
@@ -411,6 +421,7 @@ mod tests {
             ok: false,
             files,
             diagnostics: None,
+            host: Some(std::process::id()),
         };
         assert_eq!(read_request(&s).unwrap(), failed);
     }
