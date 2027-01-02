@@ -83,8 +83,9 @@ fn leading(
         for d in u.reads() {
             readers.entry(d).or_default().push(*f);
         }
+        let mut walked = FxHashSet::default();
         for (t, _) in u.types() {
-            each_class(cx, *t, &mut |_, d| {
+            each_class(cx, *t, &mut walked, &mut |_, d| {
                 classes.insert(d);
                 readers.entry(d).or_default().push(*f);
             });
@@ -129,8 +130,9 @@ fn carry(
         velt_common::give_up::point();
         let (f, u) = units[i];
         let mut found: Vec<TyId> = vec![];
+        let mut walked = FxHashSet::default();
         for (t, _) in u.types() {
-            each_class(cx, *t, &mut |t, d| {
+            each_class(cx, *t, &mut walked, &mut |t, d| {
                 found.extend(leads.contains(&d).then_some(t))
             });
         }
@@ -170,8 +172,13 @@ fn carry(
     named
 }
 
-/// Calls `f` with each generic class or struct type `t` names, and its definition.
-fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
+/// Calls `f` with each generic class or struct type `t` names, and its definition. Not with what a type of
+/// `walked` names: each type is looked at once, not once per way to it (a tuple of two of a tuple of two
+/// of…).
+fn each_class(cx: &Ctx, t: TyId, walked: &mut FxHashSet<TyId>, f: &mut dyn FnMut(TyId, DefId)) {
+    if !walked.insert(t) {
+        return;
+    }
     let kind = cx.ty.kind(t);
     if let TyKind::Adt(d, args) = kind {
         if !args.is_empty() {
@@ -179,7 +186,7 @@ fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
         }
     }
     for c in contents(kind) {
-        each_class(cx, c, f);
+        each_class(cx, c, walked, f);
     }
 }
 
@@ -187,26 +194,34 @@ fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
 #[derive(Default)]
 struct Types {
     found: Vec<TyId>,
-    seen: FxHashSet<TyId>,
+    /// The types looked at.
+    walked: FxHashSet<TyId>,
+    /// How deep types nest ([`nesting`]).
+    depths: FxHashMap<TyId, u32>,
 }
 
 impl Types {
     /// Adds the classes of `leads` that `t` names.
     fn add(&mut self, cx: &Ctx, t: TyId, leads: &FxHashSet<DefId>) {
-        if self.seen.contains(&t) || nests(cx, t, MAX_DEPTH) {
+        if self.walked.contains(&t) || nesting(cx, t, &mut self.depths) >= MAX_DEPTH {
             return;
         }
-        each_class(cx, t, &mut |t, d| {
-            if self.seen.insert(t) && leads.contains(&d) {
-                self.found.push(t);
-            }
+        let found = &mut self.found;
+        each_class(cx, t, &mut self.walked, &mut |t, d| {
+            found.extend(leads.contains(&d).then_some(t))
         });
     }
 }
 
-/// Does `t` nest deeper than `limit`?
-fn nests(cx: &Ctx, t: TyId, limit: u32) -> bool {
-    limit == 0 || (contents(cx.ty.kind(t)).into_iter()).any(|c| nests(cx, c, limit - 1))
+/// How many types `t` nests in each other (0: it names none). `known`: those asked about before.
+fn nesting(cx: &Ctx, t: TyId, known: &mut FxHashMap<TyId, u32>) -> u32 {
+    if let Some(&n) = known.get(&t) {
+        return n;
+    }
+    let within = contents(cx.ty.kind(t)).into_iter();
+    let n = within.map(|c| nesting(cx, c, known) + 1).max().unwrap_or(0);
+    known.insert(t, n);
+    n
 }
 
 /// The methods looked at, and what they asked for.

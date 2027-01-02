@@ -52,7 +52,7 @@ impl Finder {
     /// library it has keeps its modules while they are what it was linked from. What is found besides is for the next
     /// start: with the lasting modules the program would restart for it, and the other library, which has yet to be
     /// linked, would have all its modules compiled in meanwhile, for which it may restart too. One that is there
-    /// already is taken.
+    /// already is taken, but by a process that was handed its version.
     pub(super) fn as_it_runs(
         &self,
         (mut found, mut lasting): (Modules, Modules),
@@ -64,6 +64,11 @@ impl Finder {
             others(&mut all);
             others(&mut found);
             lasting = has;
+        }
+        // A process that runs another one's version keeps to that version's library ([`pin`]), also where one of more
+        // modules is there: the check behind its program is of that version.
+        if let Some(has) = locked(&PINNED).clone().and_then(|l| l.still_has(&all)) {
+            return (has, lasting);
         }
         let there = || {
             let key = self.key_of(LIB_HEADER, &found).ok()?;

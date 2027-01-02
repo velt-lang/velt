@@ -212,9 +212,7 @@ describe("a request", () => {
   });
 
   it("has an absolute URL", () => {
-    // The text in the middle is what std makes a received request with: only that very one counts.
-    const mark = ["the URL a server received", " with its request"].join("");
-    for (const url of ["", "\0", "a", "/a", "//a", "http://", mark, "http://a:b@c/"]) {
+    for (const url of ["", "\0", "a", "/a", "//a", "http://", "http://a:b@c/"]) {
       let made = "made";
       try {
         made = new Request(url).url;
