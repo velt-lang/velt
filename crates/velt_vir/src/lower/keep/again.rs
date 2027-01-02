@@ -198,6 +198,7 @@ impl<'h> Cx<'h> {
             all_state: |t| TyId => cx.all_state_agg(t);
             body_throws: |d| DefId => cx.body_throws(d);
             asks_of_lists: |()| () => cx.asks_of_lists();
+            bared_names: |()| () => cx.bared_names();
             calls_members: |()| () => cx.calls_members();
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
