@@ -163,6 +163,10 @@ const A = class<T> { x: number = 1; private y?: T; m<U>(a: U): U { return a; } }
 --- prints
 1
 === ts
+class B<T> { t!: T } const A = class Q<T> extends B<T> implements Iterable<T> { *[Symbol.iterator](): Iterator<T> {} }; console.log([...new A<number>()]);
+--- prints
+[]
+=== ts
 class A implements Disposable { [Symbol.dispose](): void { console.log('d'); } } { using a: A = new A(); }
 --- prints
 !SyntaxError: Unexpected identifier 'a'
@@ -454,6 +458,10 @@ import {} from 'node:path'; console.log(1);
 --- prints
 1
 === ts
+const m = await import('node:path') as any; console.log(typeof m.join);
+--- prints
+function
+=== ts
 let t: import('node:fs').Stats; console.log(typeof t);
 --- prints
 undefined
@@ -581,6 +589,11 @@ console.log(z);
 --- prints
 true 1
 2
+=== ts
+#!/usr/bin/env node
+const a: number = 1; console.log(a);
+--- prints
+1
 === ts
 'use strict';
 const a: number = 1; console.log(a);
@@ -845,6 +858,10 @@ const A = class { x: number = 1 }; console.log(new A().x);
 --- prints
 1
 === ts
+const f = () => class<T> { x?: T }; console.log(typeof f());
+--- prints
+function
+=== ts
 enum E { A = 'a' as any, B = (`b`), C = 'x'.toUpperCase() as any } console.log(JSON.stringify(E));
 --- prints
 {"A":"a","a":"A","B":"b","C":"X","X":"C"}
@@ -927,3 +944,15 @@ const e = [<a/>, <b/>] as any[]; console.log(e);
 const e = cond() ? <a/> : <b/>; function cond(): boolean { return 1 < 2 } console.log(e);
 --- prints
 ["a",{},null]
+=== ts
+import type { Stats } from "node:fs"; const m = await import("node:path"); type P = typeof import("node:path"); const big: bigint = 10n ** 30n + 0xffn; console.log(m.posix.join("a", "b"), big, typeof (null as unknown as Stats));
+--- prints
+a/b 1000000000000000000000000000255n object
+=== ts
+const f = <T,>(v: T) => class<U> { v: T = v; u?: U; static of(): string { return "of"; } }; const C = class Named { me(): string { return Named.name; } }; class B<T> { v?: T; } const D = class extends B<number> { private w: number = 2; }; console.log(f("x").of(), new C().me(), C.name, JSON.stringify(new D()));
+--- prints
+of Named Named {"w":2}
+=== ts
+class A { static #n = 0; now!: number; readonly at!: Map<string, number>; set() { this.now = 1; A.#n++; return A.#n; } } const a = new A(); console.log(Object.keys(a), a.set(), a.now);
+--- prints
+[ 'now', 'at' ] 1 1

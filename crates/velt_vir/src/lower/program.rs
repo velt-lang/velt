@@ -2,6 +2,7 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Diagnostic;
 
 use velt_sema::hir::{self, DefId};
 
@@ -27,6 +28,7 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            throws_solved: 0,
             calm: None,
             calm_checked: None,
             solved_for: None,
@@ -70,6 +72,8 @@ impl<'h> Cx<'h> {
             c_symbols: Default::default(),
             c_globals: Default::default(),
             jit: false,
+            lent_params: FxHashMap::default(),
+            lent_args: 0,
             c_clashes_reported: Default::default(),
             ffi_hooks: Default::default(),
             std_calls: FxHashMap::default(),
@@ -249,11 +253,12 @@ impl<'h> Cx<'h> {
         }
     }
 
-    pub(super) fn finish(mut self) -> vir::Program {
+    /// The program, and the error of a function called by another form than it has.
+    pub(super) fn finish(mut self) -> (vir::Program, Option<Diagnostic>) {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        self.check_forms();
+        let wrong = self.wrong_form(None);
         for (id, noted) in std::mem::take(&mut self.noted) {
             if let Some(f) = &mut self.funcs[id.0 as usize] {
                 f.note_refers(noted.refers);
@@ -262,7 +267,7 @@ impl<'h> Cx<'h> {
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());
-        vir::Program {
+        let program = vir::Program {
             aggs: self.aggs.into_all(),
             funcs,
             externs: self.externs,
@@ -271,18 +276,19 @@ impl<'h> Cx<'h> {
                 std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
             }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
-        }
+        };
+        (program, wrong)
     }
 
     /// [`Self::finish`], keeping the context. A reload gives the program the bodies.
-    pub(super) fn finish_kept(&mut self, hand_over: bool) -> vir::Program {
+    pub(super) fn finish_kept(&mut self, hand_over: bool) -> (vir::Program, Option<Diagnostic>) {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        self.check_forms();
+        let wrong = self.wrong_form(None);
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
-        vir::Program {
+        let program = vir::Program {
             aggs: self.aggs.tell_all(),
             funcs,
             externs: self.externs.clone(),
@@ -293,7 +299,8 @@ impl<'h> Cx<'h> {
                 .as_ref()
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
-        }
+        };
+        (program, wrong)
     }
 
     /// Every function asked for is built: one asked for after the queue was empty for good is an

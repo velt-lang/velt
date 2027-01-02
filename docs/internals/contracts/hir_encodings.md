@@ -611,6 +611,9 @@ converted to a function type) to a `FnWrapped` (`hir/fresh.rs`), the function it
   defaulted one's default applied to a missing argument); a wrapper's calls the function with the
   arguments passed (`args.at(k) as any`), leaving out the trailing ones not passed (velt_sema
   `hidden_entry.rs`). A call through `closure`'s own type stays a call of `closure`.
+  An `any` converted to a function type in a body (`o.f as () => void`) has an entry made with its
+  wrapper; the wrapper is a `HiddenLocal` with it only where the program widens a value of its type
+  (velt_sema `fn_hiding/entries.rs`), else a `Local`, and nothing reaches the entry.
 
 A conversion of a function type to one taking more parameters (none of the parameters optional
 or `void`) tests the value: `{ const g = value; if IsRestWrapper(g) { const o = RestOf(g); (p…)
