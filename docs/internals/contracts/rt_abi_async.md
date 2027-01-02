@@ -722,7 +722,8 @@ as a `Mutex`'s (std `prelude/rw_lock.velt`; §9.2); zero is unlocked and biased,
 | `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |
 | `rwWrite` (rw_write.velt) | `(u64* lock, u64 reader) -> u64` | `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls |
 | `rwWriteUnlock` (rw_write.velt) | `(u64* lock, u64 reader)` | the end of the `write` that returned `reader` |
-| `lkMode` (read_mode.velt) | `() -> u8` | 1 when this thread is in read mode (a thread-local read, §9.1) |
+| `lkMode` (read_mode.velt) | `() -> u8` | 1 when this thread is in read mode (a thread-local read, §9.1), 2 when it is but runs code for the caller (`lkAsCaller`) |
+| `lkAsCaller` (read_mode.velt) | `(u64 to) -> u64` | a `read` callback calls code the compiler can't see (an interface's method) that is given only what the code outside every read holds: until the depth it returns is put back, `lkMode` is 2 at this read depth (`to` `u64::MAX`) or at depth `to`: such code counts as outside a read, and frees what goes last once the reads end (§9.1) |
 | `lkLeave` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot), u8 keeps)` | the reader's own lock-set object `obj`, whose count word is at `count`, is transferred out of a `read` callback: clears `LOCAL` unless the frame it goes to still runs in read mode, that frame being `lkLeaveTo`'s number of callbacks out (1 by default: a nested `read`'s result stays the outer reader's). `keeps` is std's `xferKeeps` for the transfer under way (§2.6), which the caller asks. One the readers still reference (its count above 1) that a nested `read` stores into code outside every read, or that a `read` stores into the caller's containers (`keeps` 1: a transfer std's `xferKeepBegin` started), keeps `LOCAL` until the thread's outermost read ends (the callbacks may still change it), with one more reference meanwhile, which `drop` (its drop glue) releases once the bit is cleared; transferred again before then, at any depth, it stays so (its count never drops to 1, so a transfer to another thread copies it) (§9.1) |
 | `lkKeepMade` (read_mode.velt) | `(u64* count)` | a transfer started by std's `xferKeepBegin` moves the reader's own object whose count word is at `count`, which the reader may still reference: going to a frame more `read` callbacks out than `lkLeaveTo` says, its count becomes 1 (the caller's reference) without `LOCAL`; otherwise, and for an object `lkLeave` already left the readers' own, the count stays, and `lkLeave` decides (§9.1) |
 | `lkShareMade` (read_mode.velt) | `(u64* count, void* obj, void (*drop)(void** slot))` | a transfer started by std's `xferShareBegin` keeps the reader's own object `obj`, whose count word is at `count`, which the reader still references: going to a frame still in read mode (`lkLeaveTo`) it stays that reader's own, counted; going to code outside every read it gets `STORED` next to `LOCAL`, so a change through the readers' references stops the program (`lkWrite`), and holds one more reference until this thread's outermost read ends, when both bits go and `drop` (its drop glue) releases that reference; one a store already left the readers' own (`lkLeave`) stays so (§9.1) |
@@ -783,6 +784,14 @@ counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
   outermost read ends (at once outside read mode; the glue releases a reference, so one stored again
   meanwhile lives on). A result the reader keeps is borrowed uncounted from then on, as the store's
   objects are, unless the reader made it (`LOCAL`).
+
+- code a reader calls without seeing it (a subclass's or an interface's method, a function value, a
+  member of an `any`, a generator made outside) is built once and asks its mode. Given what the
+  caller holds, it runs for the caller: the callback sets `lkAsCaller` around the call, `lkMode`
+  is 2 there, and the code counts as outside read mode, its last references handed to
+  `freeAfterReads` (velt_vir `rw_calls/as_caller.rs`). It may meet no object of the store: in a
+  program where such a call is given one too, or returns what can't be handed to the reader, every
+  `read` is exclusive (`Boxing::reads_mixed`).
 
 Code whose mode is fixed counts without asking: functions only called directly from outside read
 mode (and `with` / `write` callbacks, which never run in read mode) count by the counts outside read

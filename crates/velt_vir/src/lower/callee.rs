@@ -315,15 +315,26 @@ impl FnLower<'_, '_> {
         // The call that a function made to call another one passes a `spawn`'s question on to.
         let asks = std::mem::take(&mut self.ask.next);
         let spread = self.spread_last;
+        let caller = std::mem::take(&mut self.read_info.as_caller) && given.is_none();
+        let kept = std::mem::take(&mut self.kept_drops);
+        let outer = std::mem::replace(&mut self.read_info.args_for_caller, caller);
         let (argv, params) = self.borrow_args(args, arg_modes, receiver_mut, given.as_mut());
+        self.read_info.args_for_caller = outer;
         if asks && !self.dead() {
             self.pass_to(target.clone());
         }
         let call = (target, params, ret, throws.into());
-        match on.zip(given) {
+        let v = match on.zip(given) {
             Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
+            None if caller => {
+                let v = self.run_as_caller(ret, |lw| lw.call_entry_at(call, first, argv));
+                self.drop_made_for_caller(kept);
+                return v;
+            }
             None => self.call_entry_at(call, first, argv),
-        }
+        };
+        self.kept_drops = kept;
+        v
     }
 
     /// The call of a dynamic callee's code: (`target`, the types of its parameters after the
@@ -479,6 +490,8 @@ impl FnLower<'_, '_> {
         self.never_fn_stop(&code, fty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
         self.spread_last = spread;
+        // (A function of the caller's counts by the counts of its own variables, closure.rs.)
+        self.read_info.as_caller = self.fn_as_caller(f, args, ty);
         self.call_ptr(code, env, args, None, (ret, throws, on))
     }
 

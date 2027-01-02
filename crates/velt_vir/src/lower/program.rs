@@ -185,6 +185,7 @@ impl<'h> Cx<'h> {
             callee_stores: FxHashMap::default(),
             readers: FxHashMap::default(),
             plain_returns: Default::default(),
+            changed_args: Default::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
@@ -229,6 +230,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            as_caller: Default::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -336,14 +338,12 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the
-    /// same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }
 
-    /// The function for `read` callback literal `work` that code outside read mode calls
-    /// (`Work::ReadOwn`). With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
+    /// `Work::ReadOwn` of closure `work`; `deep`: made in a `Work::Deferred` instance (`FnLower::own_deep`).
     pub(super) fn func_read_own(&mut self, work: Work, deep: bool) -> FuncId {
         let work = match deep {
             true => Work::Deferred(Box::new(work)),

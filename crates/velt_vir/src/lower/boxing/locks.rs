@@ -31,6 +31,9 @@ impl Cx<'_> {
         // barrier, `LOCAL`), and the function value may write any of them, which sema cannot
         // see. Elsewhere sema rejects the writes, and only what is shared is counted.
         next.read_indirect |= self.facts.read_indirect.get();
+        next.as_caller |= self.facts.as_caller.get();
+        // Code that counts neither as a reader nor as the caller (rw_calls/as_caller.rs).
+        next.reads_mixed |= self.facts.reads_mixed.get();
         if next.read_indirect.get() {
             for &v in &values {
                 self.count_reached(next, v);
@@ -39,7 +42,7 @@ impl Cx<'_> {
         for v in values {
             let mut roots = FxHashSet::default();
             let mut boxes = FxHashSet::default();
-            if self.lock_reach(next, v, &mut roots, &mut boxes) {
+            if !next.reads_mixed.get() && self.lock_reach(next, v, &mut roots, &mut boxes) {
                 next.lock_roots.extend(roots);
                 next.lock_boxes.extend(boxes);
             } else {

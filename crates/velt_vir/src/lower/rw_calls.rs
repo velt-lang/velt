@@ -6,6 +6,9 @@
 //! site names the call it lowers ([`LockCall`]), and this picks the hook: their arguments are the
 //! old runtime functions', an address passed as a `usize`.
 
+mod as_caller;
+pub(super) use as_caller::AsCaller;
+
 use crate::lower::hook_calls::{self as hooks, ty, Call, Construct, HookTy};
 use crate::lower::{cint, ice, FnLower};
 use crate::vir::{Operand, Place, Rvalue, Ty};
@@ -32,6 +35,7 @@ pub(super) enum LockCall {
     LkWrite,
     LkLeave,
     LkLeaveTo,
+    LkAsCaller,
     LkKeepMade,
     LkShareMade,
     LkKeptAgain,
@@ -96,6 +100,13 @@ impl FnLower<'_, '_> {
                 let call = hooks::lk_leave_to(self, c, ty::U64::arg(levels));
                 put(self, call, dest);
             }
+            LockCall::LkAsCaller => {
+                let to = a
+                    .next()
+                    .unwrap_or_else(|| ice("lkAsCaller without its depth"));
+                let call = hooks::lk_as_caller(self, c, ty::U64::arg(to));
+                put(self, call, dest);
+            }
             LockCall::LkMode => {
                 let call = hooks::lk_mode(self, c);
                 put(self, call, dest);
@@ -143,7 +154,7 @@ impl FnLower<'_, '_> {
                 ice("an RwLock read or write in a program sema demanded no RwLock hooks for")
             }
             LockCall::LkMode | LockCall::LkKeptAgain | LockCall::LkKeptBefore => cint(0, Ty::U8),
-            LockCall::LkLeaveTo => {
+            LockCall::LkLeaveTo | LockCall::LkAsCaller => {
                 (args.into_iter().next()).unwrap_or_else(|| ice("lkLeaveTo without its levels"))
             }
             _ => return,

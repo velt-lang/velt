@@ -12,12 +12,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{
-    self, Callee, DefId, Expr, ExprKind as E, LocalId, StmtKind as S, TyId, UseMode,
+    self, Callee, DefId, Expr, ExprKind as E, Intrinsic as I, LocalId, StmtKind as S, TyId, UseMode,
 };
 
 use super::strip;
 use crate::lower::whole::Whole;
-use crate::lower::{cfunc, FnLower, LkMode, Work};
+use crate::lower::{cfunc, record, Cx, FnLower, LkMode, Work};
 use crate::vir::{FuncId, Operand};
 
 impl FnLower<'_, '_> {
@@ -32,6 +32,16 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn changes_callers(&mut self, def: DefId) -> bool {
         let found = self.variables_changed(def);
         found.into_iter().any(|l| self.caller_capture(l))
+    }
+
+    /// Does closure `def`, given only what the code outside every read holds (`callers_params`),
+    /// change one of its parameters so?
+    pub(in crate::lower) fn changes_params(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        let roots = (self.outside_params(f).into_iter())
+            .map(|l| (l, l))
+            .collect();
+        !self.variables_changed_in(f, roots).is_empty()
     }
 
     /// The code of `def`, a closure of this one's recursive group (itself, often) called here:
@@ -75,6 +85,15 @@ impl FnLower<'_, '_> {
             return vec![];
         };
         let roots = f.captures.iter().map(|c| (c.inner, c.outer)).collect();
+        self.variables_changed_in(f, roots)
+    }
+
+    fn variables_changed_in(
+        &mut self,
+        f: &hir::FnDef,
+        roots: FxHashMap<LocalId, LocalId>,
+    ) -> Vec<LocalId> {
+        let hir = self.cx.hir;
         let found = scan(hir, &f.body.block, roots);
         let mut out = vec![];
         for (l, t, how) in found {
@@ -83,12 +102,15 @@ impl FnLower<'_, '_> {
             }
             let t = self.sub(t);
             let counts = match how {
-                How::Assigned => self.cx.reaches_lock_set(t),
+                How::Assigned => self.cx.reaches_lock_set(t) || self.cx.is_dynamic(t),
                 How::Passed(d, i) => {
-                    self.cx.reaches_lock_set(t)
-                        && changes_param(hir, d, i, &mut FxHashSet::default())
+                    self.cx.reaches_lock_set(t) && self.cx.changes_arg(d, i as u32)
                 }
                 How::Given(ts) => self.array_counts(t, &ts),
+                How::Slot(r, slot, i) => {
+                    let r = self.sub(r);
+                    self.cx.reaches_lock_set(t) && self.slot_changes(r, slot, i)
+                }
             };
             if counts {
                 out.push(l);
@@ -121,6 +143,9 @@ enum How {
     /// An array changed by a call given values of these types, without what was taken out of
     /// one before.
     Given(Vec<TyId>),
+    /// Passed as an argument of a method slot of a receiver of this type, whose code may change
+    /// it.
+    Slot(TyId, u32, usize),
 }
 
 /// What `body` changes of the variables `roots` names (a local of `body` → the variable).
@@ -167,7 +192,22 @@ fn bindings(p: &hir::Pat, out: &mut Vec<LocalId>) {
     }
 }
 
-/// Does function `def` change what its parameter `i` names, a part of it?
+impl Cx<'_> {
+    /// Does function `def` change what its parameter `i` names, a part of it? By its body and those
+    /// it gives the parameter to.
+    pub(in crate::lower) fn changes_arg(&mut self, def: DefId, i: u32) -> bool {
+        record::answer("changes_arg", (def, i), |_| {
+            if let Some(&known) = self.changed_args.get(&(def, i)) {
+                return known;
+            }
+            let changes = changes_param(self.hir, def, i as usize, &mut FxHashSet::default());
+            self.changed_args.insert((def, i), changes);
+            changes
+        })
+    }
+}
+
+/// [`Cx::changes_arg`], with what was asked on the way.
 fn changes_param(
     hir: Whole<'_>,
     def: DefId,
@@ -190,7 +230,7 @@ fn changes_param(
     );
     (found.into_iter()).any(|(_, _, how)| match how {
         How::Passed(d, i) => changes_param(hir, d, i, seen),
-        How::Assigned | How::Given(_) => true,
+        How::Assigned | How::Given(_) | How::Slot(..) => true,
     })
 }
 
@@ -325,7 +365,22 @@ impl Scan<'_> {
                 }
                 // An object is passed as it is, whoever changes it.
                 (Callee::Def(d, _), _) => How::Passed(*d, i),
-                _ => continue,
+                (
+                    Callee::Intrinsic(
+                        I::AnySet
+                        | I::AnySetIndex
+                        | I::AnyCall
+                        | I::GeneratorResume
+                        | I::GeneratorResumeWith,
+                    ),
+                    _,
+                ) => How::Assigned,
+                (Callee::Intrinsic(_), _) => continue,
+                (Callee::Virtual { slot } | Callee::Dyn { slot, .. }, _) => {
+                    How::Slot(args[0].ty, *slot, i)
+                }
+                // Code not known here may change what it is given (rw_calls/as_caller.rs).
+                _ => How::Assigned,
             };
             self.found.push((root, a.ty, how));
         }
@@ -372,6 +427,8 @@ impl Scan<'_> {
                 | E::UnwrapVariant { expr: base, .. }
                 | E::Downcast(base)
                 | E::Upcast(base) => base,
+                // What a method reads from it (`m.get(k)!.n = v`).
+                E::Call { args, .. } => args.first()?,
                 _ => return None,
             });
         }

@@ -183,6 +183,15 @@ impl FnLower<'_, '_> {
         mv
     }
 
+    /// Is the mode `m` a reader's: not outside a read, nor in one for the caller (as_caller.rs)?
+    pub(super) fn reads_as(&mut self, m: Operand) -> Operand {
+        let (op, n) = match self.cx.boxing.as_caller.get() {
+            true => (BinOp::Eq, 1),
+            false => (BinOp::Ne, 0),
+        };
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, m, cint(n, Ty::U8)))
+    }
+
     /// `fast` when this function is not in read mode (the usual case), `slow` when it is: both
     /// inline code.
     pub(super) fn lk_split(&mut self, fast: impl FnOnce(&mut Self), slow: impl FnOnce(&mut Self)) {
@@ -195,7 +204,7 @@ impl FnLower<'_, '_> {
             LkMode::Checked => {}
         }
         let m = self.lk_mode();
-        let reading = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, m, cint(0, Ty::U8)));
+        let reading = self.reads_as(m);
         let (s, f, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(reading, s, f);
         self.switch_to(f);
@@ -311,6 +320,22 @@ impl FnLower<'_, '_> {
             true => {
                 let glue = self.cx.func(Work::Glue(Glue::Drop, ty));
                 self.rw_call(LockCall::FreeAfterReads, vec![freed, cfunc(glue)], None);
+            }
+            // Code whose mode is asked may run for the caller in a read (`lkAsCaller`): as above.
+            false if self.mode == LkMode::Checked && !weak && self.cx.boxing.as_caller.get() => {
+                let m = self.lk_mode();
+                let caller =
+                    self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, m, cint(2, Ty::U8)));
+                let (later, now, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(caller, later, now);
+                self.switch_to(later);
+                let glue = self.cx.func(Work::Glue(Glue::Drop, ty));
+                self.rw_call(LockCall::FreeAfterReads, vec![freed, cfunc(glue)], None);
+                self.goto(done);
+                self.switch_to(now);
+                last(self);
+                self.goto(done);
+                self.switch_to(done);
             }
             false => last(self),
         }

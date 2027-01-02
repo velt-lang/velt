@@ -197,6 +197,10 @@ export function lkLeaveTo(levels: u64): u64 {
   return rm.lkLeaveTo(levels);
 }
 
+export function lkAsCaller(to: u64): u64 {
+  return rm.lkAsCaller(to);
+}
+
 export function lkKeepMade(p: usize): void {
   rm.lkKeepMade(p);
 }

@@ -15,6 +15,9 @@
 // twice the last when the bias it ended lasted less than that, else half (at least nine times
 // what waiting for the readers took, as in BRAVO), at most `MAX_INHIBIT`.
 //
+// While a writer holds `lock`, the word after it (`W_OWNER`) is its thread's record, so a thread that
+// would wait for itself is told, not left waiting (`ownedHere`).
+//
 // A read returns how it went in, in the low 3 bits beside this thread's record (`how`), so its
 // unlock needs no thread-local lookup: a read callback never awaits, so it ends on its thread.
 
@@ -38,6 +41,8 @@ export const WORDS: usize = 19;
 export const W_STATE: usize = 128;
 export const W_UNTIL: usize = 136;
 export const W_INHIBIT: usize = 144;
+/** The record of the thread that holds `lock` to write, with `READS` for an exclusive `read`; else 0. */
+export const W_OWNER: usize = 8;
 
 /** `state`: a writer revokes the bias (waits for the readers' slots); readers take `lock`. */
 export const REVOKING: u64 = 1;
@@ -54,8 +59,11 @@ const NESTED: usize = 2;
 /** How a read went in (`how`'s low bits): named in its slot; holding `lock`; nested in a read of the lock. */
 const FAST: usize = 0;
 const TOOK: usize = 1;
-const INSIDE: usize = 2;
-const HOW: usize = 7;
+export const INSIDE: usize = 2;
+export const HOW: usize = 7;
+
+/** With the record `rwWrite` is given, and in `W_OWNER`: a `read` that takes `lock` as a writer does. */
+export const READS: usize = 1;
 
 /** How often an outermost read holding `lock` looks at the bias when it did not wait. */
 const LOOK_EVERY: u32 = 1024;
@@ -158,6 +166,7 @@ export function nameBiased(s: usize, p: usize): bool {
 /** An outermost read whose `lock` a writer holds: one that waited looks at the bias at once. */
 @noInline
 function readWaiting(r: usize, p: usize): usize {
+  refuseOwned(p, r);
   lockSlow(p, SHARED);
   m.st32(r + h.R_DEPTH, 1);
   m.st(r + h.R_HOLDS, p);
@@ -208,6 +217,7 @@ function readNested(r: usize, p: usize): usize {
   // Past a waiting writer, as a recursive read is: a writer waiting for it would wait for this
   // thread's outer read, which another writer may hold new readers back on.
   if (!l.tryLockSharedNested(p)) {
+    refuseOwned(p, r);
     lockSlow(p, NESTED_SHARED);
   }
   if (h.depth(r) === 0) {
@@ -221,6 +231,22 @@ function readNested(r: usize, p: usize): usize {
     h.name(s, p | HELD);
   }
   return TOOK;
+}
+
+/**
+ * The word at `W_OWNER` of the busy `RwLock` at `p` if the thread of record `r` holds it to write, else 0.
+ * Only that thread stores its record there, and it clears it before it lets `lock` go.
+ */
+export function ownedHere(p: usize, r: usize): usize {
+  const o = ld64(p + W_OWNER) as usize;
+  return (o & ~HOW) === r ? o : 0;
+}
+
+/** Stops the program where a shared read of the `RwLock` at `p` would wait for its own thread's `write`. */
+function refuseOwned(p: usize, r: usize): void {
+  if (ownedHere(p, r) !== 0) {
+    h.stop("deadlock: `read` on an `RwLock` inside its own `write` callback");
+  }
 }
 
 @noInline

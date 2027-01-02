@@ -13,6 +13,8 @@ import * as m from "./mem_raw";
 export const R_BLOCK: usize = 0;
 /** The read callbacks the thread is in, with `FREES_WAIT` (rw_reader.velt `push`). */
 export const R_DEPTH: usize = 8;
+/** The read depth at which this thread runs code for the caller (read_mode.velt `lkAsCaller`), or 0. */
+export const R_AS_CALLER: usize = 12;
 /** In `R_DEPTH`: objects wait for this thread's reads to end; its outermost unlock frees them. */
 export const FREES_WAIT: u32 = 2147483648;
 /** A block's word that says a thread owns it. */
@@ -111,6 +113,7 @@ export function abandonReads(): void {
     }
   }
   m.st32(r + R_DEPTH, 0);
+  m.st32(r + R_AS_CALLER, 0);
   m.st(r + R_HOLDS, 0);
   m.st(r + R_DROPS, 0);
   m.st(r + M_WAITING + 8, 0);

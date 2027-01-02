@@ -109,7 +109,7 @@ impl Cx<'_> {
     }
 
     /// `[T, E]` of a `Generator<T, E, N>` value type.
-    pub(super) fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
+    pub(in crate::lower) fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
         match self.kind(t) {
             TyKind::Adt(_, a) if a.len() >= 2 => (a[0], a[1]),
             _ => crate::lower::ice("generator operand is not a `Generator<T, E>`"),
@@ -347,8 +347,8 @@ impl FnLower<'_, '_> {
     /// `GeneratorResume(g)`: true when a value was yielded; an error thrown by the body is
     /// rethrown here (to the enclosing handler, or out of this function).
     pub(in crate::lower) fn gen_resume(&mut self, g: &hir::Expr) -> Operand {
-        let gr = self.gen_ref(g);
-        let r = self.gen_step(&gr, cint(0, Ty::Ptr));
+        let (caller, gr) = (self.steps_as_caller(g), self.gen_ref(g));
+        let r = self.step_as_caller(caller, |lw| lw.gen_step(&gr, cint(0, Ty::Ptr)));
         self.gen_result(g, &gr, r, 0)
     }
 

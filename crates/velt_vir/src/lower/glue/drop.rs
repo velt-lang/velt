@@ -193,7 +193,7 @@ impl FnLower<'_, '_> {
                 self.when(nn, done);
                 let f = self.dispatch(vt, SLOT_DROP);
                 let data = Operand::Copy(proj(place, Proj::Field(0)));
-                self.call_entry(f, vec![data], vec![Ty::Ptr], Ty::Unit);
+                self.drop_through(f, data, ty);
                 self.goto(done);
                 self.switch_to(done);
             }
@@ -210,10 +210,21 @@ impl FnLower<'_, '_> {
         if self.cx.has_header(d) {
             let vt = self.obj_vtable(obj.clone(), ty);
             let f = self.dispatch(vt, SLOT_DROP);
-            self.call_entry(f, vec![obj], vec![Ty::Ptr], Ty::Unit);
+            self.drop_through(f, obj, ty);
         } else {
             self.call_glue(Glue::ObjDrop, ty, vec![obj]);
         }
+    }
+
+    /// Calls `drop`, a table's drop entry, for the object `obj` of type `ty`. It asks the thread's
+    /// mode: for an object that counts as the caller's (`LkMode::Deferred`) it is told so.
+    fn drop_through(&mut self, drop: Operand, obj: Operand, ty: TyId) {
+        let holds = self.cx.reaches_lock_set(ty) || self.cx.is_dynamic(ty);
+        let caller = self.mode == LkMode::Deferred && holds;
+        self.step_as_caller(caller, |lw| {
+            lw.call_entry(drop, vec![obj], vec![Ty::Ptr], Ty::Unit);
+            unit()
+        });
     }
 
     /// `dropDisposed(x)` (hir `Intrinsic::DropDisposed`) of the class object at `place` (or

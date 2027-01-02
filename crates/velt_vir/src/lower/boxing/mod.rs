@@ -300,6 +300,9 @@ pub(super) struct Boxing {
     /// Code that runs in a `read` callback calls a function value (or another function through
     /// a pointer): every type a shared read reaches is counted (locks.rs `count_reached`).
     pub(super) read_indirect: Known<bool>,
+    /// Of a `read` callback running code it can't see for the caller (rw_calls/as_caller.rs).
+    pub(in crate::lower) as_caller: Known<bool>,
+    pub(super) reads_mixed: Known<bool>,
 }
 
 impl Boxing {
@@ -560,6 +563,8 @@ pub(super) struct Facts {
     pub(super) lock_values: Notes<TyId>,
     /// Code in read mode called a function through a pointer (`Boxing::read_indirect`).
     pub(super) read_indirect: Note,
+    pub(in crate::lower) as_caller: Note,
+    pub(in crate::lower) reads_mixed: Note,
     /// The classes code in read mode makes objects of, and those code that asks its mode does
     /// (reads_built.rs).
     pub(super) made_in_read: Notes<TyId>,

@@ -167,7 +167,7 @@ impl FnLower<'_, '_> {
         let changes_captured = pre.is_empty()
             && args.iter().zip(&modes).enumerate().any(|(i, (a, m))| {
                 (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
-                    && self.captured_root(a)
+                    && (self.captured_root(a) || self.callers_outside(a))
             });
         let rty = ret;
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
@@ -209,6 +209,8 @@ impl FnLower<'_, '_> {
         }
         let outer = std::mem::replace(&mut self.frozen_args, frozen != 0);
         let to_caller = std::mem::replace(&mut self.args_to_caller, plain);
+        let gives = self.gives_callers(args);
+        let gives = std::mem::replace(&mut self.read_info.gives_callers, gives);
         let kept = match plain {
             true => self.kept_args_of(args, &modes),
             false => 0,
@@ -231,6 +233,7 @@ impl FnLower<'_, '_> {
         let drops = std::mem::replace(&mut self.kept_drops, drops);
         self.kept_args = kept;
         self.args_to_caller = to_caller;
+        self.read_info.gives_callers = gives;
         self.frozen_args = outer;
         let whole = ret;
         let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
@@ -602,6 +605,12 @@ impl FnLower<'_, '_> {
             let table = match (mode, transfer) {
                 (Some(PassMode::Borrow), false) if self.inline_table(a) => {
                     self.table_read(a).map(Operand::Copy)
+                }
+                _ if self.read_info.args_for_caller && self.new_for_call(a) => {
+                    self.read_info.args_for_caller = false;
+                    let v = self.made_for_caller(a);
+                    self.read_info.args_for_caller = true;
+                    Some(v)
                 }
                 _ => self.passed_on(a),
             };

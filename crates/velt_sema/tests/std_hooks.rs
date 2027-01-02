@@ -603,6 +603,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "lk_write",
             "lk_leave",
             "lk_leave_to",
+            "lk_as_caller",
             "lk_keep_made",
             "lk_share_made",
             "lk_kept_again",

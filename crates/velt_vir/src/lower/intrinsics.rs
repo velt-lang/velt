@@ -577,14 +577,21 @@ impl FnLower<'_, '_> {
             (I::AnyGet, [o, k]) => self.any_get(o, k, ty),
             (I::AnyIndex, [o, i]) => self.any_index(o, i, ty),
             (I::AnyCall, [o, k, text, rest @ ..]) => {
-                self.any_call(o, Some(k), None, text, rest, ty)
+                let given: Vec<_> = std::iter::once(o).chain(rest).collect();
+                self.any_as_caller(&given, ty, |lw| {
+                    lw.any_call(o, Some(k), None, text, rest, ty)
+                })
             }
             (I::AnyApply, [f, text, rest @ ..]) => self.any_call(f, None, None, text, rest, ty),
             (I::AnyApplyThis, [f, this, text, rest @ ..]) => {
                 self.any_call(f, None, Some(this), text, rest, ty)
             }
-            (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false, ty),
-            (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
+            (I::AnySet, [o, k, v]) => {
+                self.any_as_caller(&[o, v], ty, |lw| lw.any_set(o, k, v, false, ty))
+            }
+            (I::AnySetIndex, [o, i, v]) => {
+                self.any_as_caller(&[o, v], ty, |lw| lw.any_set(o, i, v, true, ty))
+            }
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k, refuses]) => {

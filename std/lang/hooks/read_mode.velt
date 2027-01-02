@@ -50,9 +50,32 @@ function st64(p: usize, v: u64): void {
   }
 }
 
-/** 1 when this thread is in read mode, else 0. */
+/**
+ * 1 when this thread is in read mode, 2 when it is but runs code for the caller (`lkAsCaller`),
+ * which counts as outside a read but frees what goes last once the reads end, else 0.
+ */
 export function lkMode(): u8 {
-  return inRead(h.reader()) ? 1 : 0;
+  const r = h.reader();
+  if (!inRead(r)) {
+    return 0;
+  }
+  return m.ld32(r + h.R_AS_CALLER) as usize === h.depth(r) ? 2 : 1;
+}
+
+/** `lkAsCaller`'s depth for the one the thread is at. */
+const HERE: u64 = 18446744073709551615;
+
+/**
+ * A `read` callback is about to call code that changes only what the code outside every read
+ * holds, in a way the compiler can't see (an interface's method): until the depth it returns is
+ * put back (`to`), code at this depth runs for the caller. `to` `u64::MAX`: this depth. A `read`
+ * in such code is deeper, so its callback is a reader again.
+ */
+export function lkAsCaller(to: u64): u64 {
+  const r = h.reader();
+  const was = m.ld32(r + h.R_AS_CALLER) as u64;
+  m.st32(r + h.R_AS_CALLER, to === HERE ? h.depth(r) as u32 : to as u32);
+  return was;
 }
 
 function inRead(r: usize): bool {

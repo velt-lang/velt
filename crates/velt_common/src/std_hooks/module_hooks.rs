@@ -69,6 +69,8 @@ macro_rules! with_module_hooks {
                 constructs(RwLock);
             /// The frame the next transfers go to, in callbacks out; returns the one it replaces.
             lk_leave_to => lang_hooks_mutex_slow, "lkLeaveTo", sig((u64) -> u64), lowered, prebuilt, constructs(RwLock);
+            /// Code at this read depth runs for the caller, or at the depth given; returns the one it replaces.
+            lk_as_caller => lang_hooks_mutex_slow, "lkAsCaller", sig((u64) -> u64), lowered, prebuilt, constructs(RwLock);
             /// A transfer keeping what the caller holds moves the reader's own object.
             lk_keep_made => lang_hooks_mutex_slow, "lkKeepMade", sig((usize) -> void), lowered, prebuilt,
                 constructs(RwLock);

@@ -25,6 +25,15 @@ pub(super) struct ReadInfo {
     /// The array literal lowered next gives each element to the caller's container on its own
     /// (caller_stores.rs `Held::Elems`).
     pub(super) elems_to_caller: bool,
+    /// The next call through a pointer runs for the caller (rw_calls/as_caller.rs).
+    pub(super) as_caller: bool,
+    /// The arguments being lowered are such a call's.
+    pub(super) args_for_caller: bool,
+    /// The member of an `any` being lowered is the caller's.
+    pub(super) any_for_caller: bool,
+    /// The arguments being lowered are of a call that gives what it is given only what the code
+    /// outside every read holds: so are the parameters of a closure among them.
+    pub(super) gives_callers: bool,
 }
 
 /// What `caller_alias` and `call_alias` found in a `read` callback's body, once asked.
@@ -39,6 +48,8 @@ pub(super) struct Aliases {
     /// The other variables bound to a place and never given another value, with its root: one
     /// rooted in a call's variable is one too (`const k = g`).
     rest: Vec<(LocalId, LocalId)>,
+    /// The variables given another value after their `let`, or that a closure may give one.
+    assigned: FxHashSet<LocalId>,
 }
 
 impl FnLower<'_, '_> {
@@ -52,11 +63,18 @@ impl FnLower<'_, '_> {
                 Some(hir::Def::Fn(f)) => {
                     let caps: Vec<LocalId> = f.captures.iter().map(|c| c.inner).collect();
                     let captures = caps.into_iter().filter(|&c| self.caller_capture(c));
+                    let captures = captures.collect::<FxHashSet<_>>();
+                    let params = self.callers_params(f);
                     let mut b = Bindings {
-                        captures: captures.collect(),
+                        captures: captures.into_iter().chain(params).collect(),
                         ..Bindings::default()
                     };
                     b.block(&f.body.block);
+                    for d in std::mem::take(&mut b.closures) {
+                        let changed = self.cx.fn_def(d).captures.iter();
+                        let changed = changed.filter(|c| c.mode == hir::PassMode::BorrowMut);
+                        b.assigned.extend(changed.map(|c| c.outer));
+                    }
                     b.aliases()
                 }
                 _ => Aliases::default(),
@@ -67,6 +85,13 @@ impl FnLower<'_, '_> {
             .aliases
             .as_ref()
             .is_some_and(|a| a.places.contains(&l))
+    }
+
+    /// Does a variable of this `read` callback keep the value its `let` gives it?
+    pub(super) fn bound_once(&mut self, l: LocalId) -> bool {
+        self.caller_alias(l);
+        let aliases = self.read_info.aliases.as_ref();
+        aliases.is_some_and(|a| !a.assigned.contains(&l))
     }
 
     /// Is `l` a variable of this `read` callback bound to what a method or function takes out
@@ -140,6 +165,8 @@ struct Bindings {
     changed: FxHashSet<LocalId>,
     /// Variables assigned.
     assigned: FxHashSet<LocalId>,
+    /// The closures it makes, which may assign what they capture.
+    closures: Vec<hir::DefId>,
 }
 
 impl Bindings {
@@ -203,6 +230,7 @@ impl Bindings {
             rest: rest.copied().collect(),
             places: out,
             calls: None,
+            assigned: self.assigned.clone(),
         }
     }
 }
@@ -275,6 +303,9 @@ impl Bindings {
                 self.changed.insert(l);
                 self.assigned.insert(l);
             }
+        }
+        if let K::Closure(d) = &e.kind {
+            self.closures.push(*d);
         }
         // `o.a?.set(v)`: the arm's variable is the object `o.a` holds.
         if let K::Match { scrutinee, arms } = &e.kind {

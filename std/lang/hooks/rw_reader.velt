@@ -35,7 +35,7 @@ import {
 } from "./rw_self";
 import { flushForExit, writeStrCold } from "./stdout";
 
-export { FREES_WAIT, R_DEPTH } from "./rw_self";
+export { FREES_WAIT, R_AS_CALLER, R_DEPTH } from "./rw_self";
 
 /** Slots for read callbacks nested in each other, then one more. */
 export const READ_SLOTS: usize = 16;
