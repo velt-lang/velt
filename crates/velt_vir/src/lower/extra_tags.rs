@@ -19,7 +19,7 @@ use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The bits of the field saying what it points to: an object's data is at a multiple of 8.
-const TAG: i128 = 7;
+pub(super) const TAG: i128 = 7;
 
 impl Cx<'_> {
     /// The class `ExtraKeys`, when `t` is it.

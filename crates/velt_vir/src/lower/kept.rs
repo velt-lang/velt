@@ -38,6 +38,8 @@ mod places;
 use places::Places;
 pub(super) use places::{files_of, InFile};
 
+#[path = "kept_askers.rs"]
+mod askers;
 #[path = "kept_changes.rs"]
 mod changes;
 use changes::changed_closures;
@@ -135,6 +137,12 @@ impl KeptLowering {
             replaced: None,
         };
         Ok((p, seed, kept))
+    }
+
+    /// How often this lowering solved what can throw (can_throw/): a save that leaves the answers what they were
+    /// doesn't.
+    pub fn throws_solved(&self) -> usize {
+        self.cx.as_ref().map_or(0, |cx| cx.throws_solved)
     }
 
     /// What the program's next start begins with. `None` where that is nothing, or is taken.
@@ -405,11 +413,11 @@ impl Cx<'_> {
         if literals {
             // No value of one that may be another says what throws (velt_sema `kept_literals.rs`).
             self.check_can_throw();
-        } else if self.reads_as_before((old, was), again, between) {
+        } else if let Some(known) = self.answers_as_before((old, was), again, &shared, between) {
             // (A closure's answers are asked for again: one another function makes now has its number.)
-            let known = self.can_throw.clone();
-            (self.instances_throw)
-                .retain(|(d, _), _| !known.as_ref().is_some_and(|c| c.knows_closure(*d)));
+            let before = self.can_throw.replace(known.clone());
+            let closure = |d| before.iter().chain([&known]).any(|c| c.knows_closure(d));
+            (self.instances_throw).retain(|(d, _), _| !closure(*d));
             self.check_can_throw();
         } else if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
@@ -562,6 +570,10 @@ impl Cx<'_> {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
             }
+            if next != self.boxing && self.boxing.same_but_interior(&next) {
+                self.build_askers_again(&next)?;
+                next = self.close_boxing();
+            }
             if next != self.boxing {
                 let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
@@ -591,6 +603,9 @@ impl Cx<'_> {
         }
         if !self.missed.is_empty() {
             return Err("a function throws that was found not to".into());
+        }
+        if let Some(name) = self.made_otherwise() {
+            return Err(format!("the edit changes how `{name}` gives its result"));
         }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())

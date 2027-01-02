@@ -1,0 +1,410 @@
+/** @jsxImportSource ./_jsx_write/out */
+// The cases of `jsx_written_text`.
+import { view } from "./_jsx_write/out/index";
+import { type Child, type Element, fail, say, sayTrue } from "./_jsx_write/core";
+
+type User = { id: string; name: string; tags: string[] };
+
+const users: User[] = [
+  { id: "u1", name: "Ann & Bo", tags: ["x", "y"] },
+  { id: "u2", name: "'Cy'", tags: [] },
+];
+
+function Row(props: { user: User; at?: number }) {
+  const { name, tags } = props.user;
+  return (
+    <li id={props.user.id} n={props.at}>
+      {name}:{" "}
+      {tags.map((t) => (
+        <b key={t}>{t}</b>
+      ))}
+    </li>
+  );
+}
+
+function Box(props: { title: string; children: Child }) {
+  return <div title={props.title}>{props.children}</div>;
+}
+
+function Pair<T>(props: { a: T; b: T; show: (v: T) => string }) {
+  return (
+    <p>
+      {props.show(props.a)}
+      {props.show(props.b)}
+    </p>
+  );
+}
+
+function Many({ n }: { n: number }) {
+  if (n < 0) {
+    return null;
+  }
+  switch (n) {
+    case 0:
+      return <i>none</i>;
+    case 1:
+      return n > 5 ? <b>big</b> : "one";
+  }
+  for (let i = 0; i < 10; i++) {
+    if (i === n) {
+      return <b>{i} of them</b>;
+    }
+  }
+  const last = <i>many</i>;
+  return last;
+}
+
+function Nested(props: { names: string[] }) {
+  function item(name: string): Element {
+    return <li>{name}</li>;
+  }
+  const shout = (s: string) => s.toUpperCase();
+  return (
+    <ul>
+      {props.names.map((n) => item(shout(n)))}
+      {props.names.map(item)}
+    </ul>
+  );
+}
+
+function Tree(props: { depth: number }): Element {
+  return (
+    <div>
+      {props.depth}
+      {props.depth > 0 && <Tree depth={props.depth - 1} />}
+    </div>
+  );
+}
+
+function Breaks(props: { on: boolean }) {
+  return <p>before {props.on ? fail("broken") : "fine"} after</p>;
+}
+
+// The throw is caught where the element is made: nothing of it is shown.
+function Careful(props: { on: boolean }) {
+  try {
+    return (
+      <div>
+        a<Breaks on={props.on} />
+      </div>
+    );
+  } catch (e) {
+    return <i>caught</i>;
+  } finally {
+    say("finally");
+  }
+}
+
+function Guards(props: { user?: User; on?: boolean; n: number; s: string | null }) {
+  return (
+    <p>
+      {props.user && <b>{props.user.name}</b>}
+      {props.on && <i>on</i>}
+      {props.n && <i>{props.n + 1}</i>}
+      {props.s && <i>{props.s.length}</i>}
+      {say(props.n) && <i>said</i>}
+      {props.user && props.on && <b>both</b>}
+    </p>
+  );
+}
+
+function Leaf(props: { n: string }) {
+  say(`Leaf ${props.n}`);
+  return <b>{props.n}</b>;
+}
+
+const box = { v: "old" };
+
+function change(to: string): string {
+  box.v = to;
+  return to;
+}
+
+async function later(s: string): Promise<string> {
+  await Promise.resolve();
+  return say(s);
+}
+
+export async function waits(): Promise<string> {
+  const el = (
+    <div id={await later("w1")}>
+      <Leaf n={await later("w2")} />
+      {await later("w3")}
+    </div>
+  );
+  return view(() => (
+    <p>
+      {el}
+      {el}
+    </p>
+  ));
+}
+
+function* steps(): Generator<number, void, string> {
+  const el = (
+    <p>
+      {yield 1}
+      <Leaf n={yield 2} />
+    </p>
+  );
+  say(view(() => <>{el}</>));
+}
+
+export function yields(): void {
+  const g = steps();
+  g.next("");
+  g.next("first");
+  g.next("second");
+}
+
+export function cases(): [string, () => string][] {
+  const none: string | null = null;
+  const few = [1, 2, 3];
+  const twice = <b>two</b>;
+  const zero = few.length - 3;
+  const more = { id: "s", title: "spread" };
+  const Local = (props: { v: string }) => <i>{props.v}</i>;
+  return [
+    [
+      "static",
+      () => view(() => (
+        <div id="a" class="b &amp; c" on title="it's">
+          x &lt; y, isn't it
+          <br />
+        </div>
+      )),
+    ],
+    [
+      "attributes",
+      () => view(() => (
+        <p id={say("i")} title={none} n={zero} on={few.length > 5} class={`c${few.length}`} />
+      )),
+    ],
+    [
+      "texts",
+      () => view(() => (
+        <p>
+          {none}
+          {true}
+          {undefined}
+          {few.length}
+          {"<lit>"}
+          {say("<dyn>")}
+          {1.5}
+        </p>
+      )),
+    ],
+    [
+      "conditions",
+      () => view(() => (
+        <p>
+          {few.length > 2 ? <b>y</b> : <i>n</i>}
+          {few.length > 5 && <b>no</b>}
+          {zero && <b>zero</b>}
+          {sayTrue("t") && (zero > 0 ? <b /> : null)}
+        </p>
+      )),
+    ],
+    [
+      "guards",
+      () => view(() => (
+        <>
+          <Guards user={users[0]} on={true} n={2} s="s" />
+          <Guards n={0} s="" />
+          <Guards on={false} n={1} s={null} />
+        </>
+      )),
+    ],
+    [
+      "rows",
+      () => view(() => (
+        <ul>
+          {users.map((u, i) => (
+            <Row key={u.id} user={u} at={i} />
+          ))}
+        </ul>
+      )),
+    ],
+    [
+      "blocks",
+      () => view(() => (
+        <ul>
+          {users.map(({ id, tags }) => {
+            if (tags.length === 0) {
+              return <li>empty {id}</li>;
+            }
+            const n = tags.length;
+            return (
+              <li>
+                {n}
+                {tags.map((t, k) => (
+                  <>
+                    <i>{k}</i>
+                    {t}
+                  </>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+      )),
+    ],
+    [
+      "empty list",
+      () => view(() => (
+        <ul>
+          {few.filter((x) => x > 5).map((x) => (
+            <li>{x}</li>
+          ))}
+        </ul>
+      )),
+    ],
+    [
+      "lists in conditions",
+      () => view(() => (
+        <ul>
+          {few.length > 2 && few.map((x) => <li>{x}</li>)}
+          {zero ? <b /> : few.map((x) => <i>{x}</i>)}
+        </ul>
+      )),
+    ],
+    [
+      "texts of a list",
+      () => view(() => (
+        <>
+          {few.map((x) => (
+            <b>{x}</b>
+          ))}
+          {few.map((x) => x * 2).join()}
+        </>
+      )),
+    ],
+    [
+      "spread",
+      () => view(() => (
+        <div class="k" {...more}>
+          <b>in</b>
+          {few.length}
+        </div>
+      )),
+    ],
+    [
+      "fragment",
+      () => view(() => (
+        <>
+          <b>1</b>
+          <>
+            {2}
+            <></>
+          </>
+          three
+        </>
+      )),
+    ],
+    [
+      "twice",
+      () => view(() => (
+        <div>
+          {twice}
+          {twice}
+          <Box title="t">{twice}</Box>
+        </div>
+      )),
+    ],
+    [
+      "children",
+      () => view(() => (
+        <Box title={say("title")}>
+          <Leaf n="c1" />
+          <p>text{say("c2")}</p>
+        </Box>
+      )),
+    ],
+    [
+      "generic",
+      () => view(() => (
+        <>
+          <Pair a={1} b={2} show={(v) => `${v * 2};`} />
+          <Pair<string> a="q" b="r" show={(v) => v} />
+        </>
+      )),
+    ],
+    [
+      "returns",
+      () => view(() => (
+        <p>
+          {[-1, 0, 1, 3, 20].map((n) => (
+            <Many n={n} />
+          ))}
+        </p>
+      )),
+    ],
+    ["nested", () => view(() => <Nested names={["a", "b"]} />)],
+    ["tree", () => view(() => <Tree depth={3} />)],
+    ["local", () => view(() => <Local v="local" />)],
+    [
+      "careful",
+      () => view(() => (
+        <p>
+          <Careful on={true} />;<Careful on={false} />
+        </p>
+      )),
+    ],
+    [
+      "try in a function",
+      () => view(() => {
+        try {
+          return (
+            <p>
+              start
+              <Breaks on={true} />
+            </p>
+          );
+        } catch (e) {
+          return <p>again</p>;
+        }
+      }),
+    ],
+    [
+      "order",
+      () => view(() => (
+        <div id={say("1")} title={say("2")}>
+          {say("3")}
+          <Leaf n={say("4")} />
+          {say("5")}
+          <b key={say("key")} id={say("6")}>
+            {say("7")}
+          </b>
+          <Leaf key={say("8")} n={say("9")} />
+          {say("10")}
+        </div>
+      )),
+    ],
+    [
+      "reads",
+      () => view(() => (
+        <div>
+          {box.v}
+          <Leaf n={change("new")} />
+          {box.v}
+        </div>
+      )),
+    ],
+    [
+      "throws",
+      () => {
+        try {
+          return view(() => (
+            <div>
+              {say("a")}
+              {fail("b")}
+              {say("c")}
+            </div>
+          ));
+        } catch (e) {
+          return "thrown";
+        }
+      },
+    ],
+  ];
+}

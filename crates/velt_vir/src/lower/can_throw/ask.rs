@@ -62,16 +62,19 @@ impl Cx<'_> {
         true
     }
 
-    /// In a debug compiler: what the pass before found of what can throw is what this one would find.
+    /// In a debug compiler, and a [`strict`] one: what the pass before found of what can throw is what this one would find.
     /// It goes by the checked program and the functions whose errors a pass missed, which are handed
     /// on with it.
     pub(in crate::lower) fn check_can_throw(&mut self) {
-        let Some(had) = self.can_throw.clone().filter(|_| cfg!(debug_assertions)) else {
+        let Some(had) = self
+            .can_throw
+            .clone()
+            .filter(|_| cfg!(debug_assertions) || strict())
+        else {
             return;
         };
-        let again = self.solve(crate::lower::record::between(), vec![]);
-        if !had.same(&again) {
-            ice("what can throw is another in this pass");
+        if let Some(d) = self.difference(crate::lower::record::between(), &had) {
+            ice(format_args!("what can throw is another in this pass: {d}"));
         }
     }
 
@@ -84,6 +87,7 @@ impl Cx<'_> {
         }
         #[cfg(test)]
         super::missing::solved();
+        self.throws_solved += 1;
         let start = std::time::Instant::now();
         let p = self.hir.program(o);
         let profiled = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -376,6 +380,17 @@ impl Cx<'_> {
             || record::answer("proxy_traps", (), |o| self.can_throw(o).trapped)
     }
 
+    /// May an `any` hold a proxy, and may its trap throw what a caller's `catch` takes?
+    pub(in crate::lower) fn any_proxies(&mut self) -> (bool, bool) {
+        if self.hir.types().one_error.is_none() {
+            return (true, true);
+        }
+        record::answer("any_proxies", (), |o| {
+            let c = self.can_throw(o);
+            (c.proxy_in_any, c.trap_in_any)
+        })
+    }
+
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw? With one error type for all, whether a trap may.
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
@@ -461,6 +476,20 @@ impl Cx<'_> {
             let by = c.by.get(&d).into_iter().flatten();
             c.throws(d) || by.into_iter().any(|&t| self.made_type_throws(t, targs))
         })
+    }
+
+    /// The closure only called by its name, if any, whose code is made for another answer than its callers go by:
+    /// it would give its result by a pointer they don't hand it, or the other way round. None is, where a reload
+    /// (kept.rs) asks again what it has to.
+    pub(in crate::lower) fn made_otherwise(&mut self) -> Option<&str> {
+        let known = self.can_throw.clone()?;
+        let made: Vec<(DefId, Vec<TyId>, bool)> = (self.instances_throw.iter())
+            .filter(|((d, _), _)| known.by_name.contains(d))
+            .map(|((d, targs), yes)| (*d, targs.clone(), *yes))
+            .collect();
+        let other = |(d, targs, yes): &(_, Vec<_>, _)| self.closure_throws(*d, targs) != *yes;
+        let (d, ..) = made.into_iter().find(other)?;
+        Some(&self.fn_def(d).name)
     }
 
     /// Is `d` a closure whose type says that it may throw, which it doesn't?

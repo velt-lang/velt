@@ -1,0 +1,89 @@
+// All arguments of a call run before the defaults of its parameters, which run in order (#7193): where the
+// program can tell, as a later argument changes something.
+let log: string[] = [];
+function a(): number | undefined { log.push("a"); return undefined; }
+function b(): number { log.push("b"); return 2; }
+function d(): number { log.push("default"); return 1; }
+function e(): number { log.push("second"); return 1; }
+function show(what: string): void { console.log(what, log.join(" ")); log = []; }
+
+function f(x: number = d(), y: number = 0): number { return x + y; }
+function two(x: number = d(), y: number = e(), z: number = 0): number { return x + y + z; }
+class P {
+  constructor(readonly x: number = d(), readonly y: number = 0) {}
+  m(x: number = d(), y: number = 0): number { return x + y; }
+  static s(x: number = d(), y: number = 0): number { return x + y; }
+}
+class Q extends P {
+  constructor() { super(a(), b()); }
+  override m(x: number = e(), y: number = 0): number { return x * y; }
+}
+console.log(f(a(), b())); show("function");
+console.log(new P(a(), b()).x); show("new");
+console.log(new P(1).m(a(), b())); show("method");
+console.log(P.s(a(), b())); show("static");
+console.log(new Q().y); show("super");
+const p: P = new Q(); log = [];
+console.log(p.m(a(), b())); show("override");
+console.log(f(undefined, b())); show("undefined");
+console.log(two(a(), a(), b())); show("both");
+console.log(two(a(), b())); show("left out");
+console.log(f(3, b()), f(a()), f()); show("as ever");
+
+let n = 1;
+function bump(): number { n = 10; return 0; }
+function g(x: number = n, y: number = 0): number { return x + y; }
+function u(): number | undefined { return undefined; }
+console.log(g(u(), bump()), n);
+const none: any = {};
+n = 1;
+console.log(g(none.missing, bump()));
+
+const arrow = (x: number = n * 2, y: number = 0): number => x + y;
+n = 1;
+console.log(arrow(u(), bump()));
+async function later(x: number = d(), y: number = 0): Promise<number> { return x + y; }
+console.log(await later(a(), b())); show("async");
+
+function fails(): number { throw new Error("default"); }
+function h(x: number = fails(), y: number = 0): number { return x + y; }
+try { h(a(), b()); } catch (err) { console.log((err as Error).message); }
+show("throws");
+function last(): number { log.push("last"); throw new Error("argument"); }
+try { h(a(), last()); } catch (err) { console.log((err as Error).message); }
+show("argument throws");
+
+const names: string[] = ["k"];
+function push(): number { names.push("v"); return names.length; }
+function list(xs: string[] = names.slice(), k: number = 0): string { return xs.join() + k; }
+function noList(): string[] | undefined { return undefined; }
+console.log(list(noList(), push()));
+
+// A default that changes what an argument after it only reads.
+let seen = 1;
+const at = { n: 1 };
+function change(): number { seen++; at.n++; return seen * 10; }
+function sync(x: number = change(), y: number = 0): string { return x + "=" + y; }
+async function reads(x: number = change(), y: number = 0): Promise<string> { return x + "=" + y; }
+class R {
+  m(x: number = change(), y: number = 0): string { return x + "=" + y; }
+  async am(x: number = change(), y: number = 0): Promise<string> { return x + "=" + y; }
+}
+const lazy = async (x: number = change(), y: number = 0) => x + "=" + y;
+console.log(sync(undefined, seen), sync(undefined, at.n), sync(undefined, seen + 1));
+console.log(await reads(undefined, seen), await reads(undefined, at.n), await reads(undefined, seen + 1));
+console.log(new R().m(undefined, seen), await new R().am(undefined, seen), await new R().am(undefined, at.n));
+console.log(await lazy(undefined, seen), await lazy(undefined, at.n), seen);
+class Cell { v = 1; }
+let cell = new Cell();
+function swap(): number { cell = new Cell(); cell.v = 9; return 1; }
+function given(x: number = swap(), c: Cell = new Cell()): string { return x + "/" + c.v; }
+console.log(given(undefined, cell), cell.v);
+function local(from: string): string {
+  let name = from;
+  const rename = (): number => { name += "!"; return 1; };
+  const shown = (x: number = rename(), s: string = ""): string => x + s;
+  const first = shown(undefined as any, name);
+  return first + " " + name;
+}
+console.log(local("a name"));
