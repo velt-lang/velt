@@ -402,13 +402,13 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.push(v.ty);
             w.thrown.push(v.ty);
         }
-        // `x as T` that fails: lowering throws a `TypeError` ([`super::live_type_error`]).
+        // `x as T` that fails, a value that isn't there: lowering throws a `TypeError` ([`super::live_type_error`]).
         E::Call {
             callee: Callee::Intrinsic(I::Panic),
             args,
-        } if w.program
-            && ty.table.one_error.is_some()
-            && hir::panic_type_error(args, true).is_some() =>
+        } if ty.table.one_error.is_some()
+            && hir::panic_throws(args)
+            && (w.program || args.first().is_some_and(hir::failed_proxy_check)) =>
         {
             w.asserts = true;
         }

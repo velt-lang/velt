@@ -380,6 +380,15 @@ impl FnLower<'_, '_> {
                 if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
                     return unit();
                 }
+                // A message that names a key known at run time (`r[k][i]`).
+                if one && hir::panic_throws(args) && self.throw_made_type_error(a) {
+                    return unit();
+                }
+                // A check of `Proxy`'s, whose error goes to the program's code that uses the proxy.
+                let of_proxy = one && !self.user_body && hir::failed_proxy_check(a);
+                if of_proxy && self.refusing_an_any(|lw| lw.throw_made_type_error(a)) {
+                    return unit();
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),

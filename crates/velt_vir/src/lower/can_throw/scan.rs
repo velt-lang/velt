@@ -637,12 +637,9 @@ impl<'p> Scan<'p, '_> {
             // Of a type parameter's object, which may be a record or an `any`, whose own access may
             // run an accessor or refuse.
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
-            // A type assertion or a conversion that failed is a `TypeError`.
-            Callee::Intrinsic(I::Panic)
-                if !self.sure
-                    && matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
-                    if velt_sema::hir::failed_conversion(s).or(velt_sema::hir::failed_assertion(s)).is_some()) =>
-            {
+            // A type assertion or a conversion that failed, and a value that isn't there, are a
+            // `TypeError`.
+            Callee::Intrinsic(I::Panic) if velt_sema::hir::panic_leaves(args, self.sure) => {
                 self.source(Source::Always);
             }
             Callee::Intrinsic(
