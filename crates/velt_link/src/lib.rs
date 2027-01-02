@@ -141,9 +141,8 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
     let choice = bundled::choose(bundled::Request::from_env(), || bundled::find(req.target))?;
     refuse_link_here(req.target)?;
     // Android is a Linux to `TargetOs`, and this machine's `cc` would take its own C library for it.
-    let other = (os != TargetOs::Ios && os != TargetOs::host())
-        || System::of(req.target) == Some(System::Android);
-    if other && !matches!(choice, bundled::Choice::Bundled(_)) {
+    let other = os != TargetOs::host() || System::of(req.target) == Some(System::Android);
+    if os != TargetOs::Ios && other && !matches!(choice, bundled::Choice::Bundled(_)) {
         return Err(format!(
             "cross-OS linking needs the bundled linker and a link kit for `{}`, and this toolchain \
              has none ({})",

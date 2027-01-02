@@ -92,7 +92,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
     let os = match System::of(&triple) {
         Some(System::Windows) => Some(Os::Windows),
         Some(System::MacOs | System::Ios { .. }) => Some(Os::Darwin),
-        Some(System::Linux) => Some(Os::Linux),
+        Some(System::Linux | System::Android) => Some(Os::Linux),
         _ => None,
     };
     let msvc_ok = os != Some(Os::Windows) || !rest.iter().any(|p| p.starts_with("gnu"));
@@ -217,6 +217,12 @@ impl Target {
     /// ([`Target::deployment_target_arg`] is macOS's).
     pub fn clang_triple(&self) -> String {
         clang_triple(&self.triple)
+    }
+
+    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
+    /// that had none, and emulates it with calls no library of a program has.
+    pub fn thread_data_arg(&self) -> Option<&'static str> {
+        (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
     }
 
     /// Whether code for this target must be position independent (PIE executables).
@@ -477,6 +483,9 @@ mod tests {
             arg("x86_64-apple-darwin"),
             Some("-mmacosx-version-min=10.12")
         );
+        let android = |t: &str| normalize(t).unwrap().thread_data_arg();
+        assert_eq!(android("aarch64-linux-android"), Some("-fno-emulated-tls"));
+        assert_eq!(android("aarch64-unknown-linux-gnu"), None);
         assert_eq!(arg("aarch64-apple-macosx14.0"), None);
         let simulator = normalize("aarch64-apple-ios-sim").unwrap();
         assert_eq!(simulator.deployment_target_arg(), None);
@@ -501,8 +510,6 @@ mod tests {
             "x86_64-unknown-freebsd",
             "x86_64-apple-ios",
             "aarch64-apple-tvos",
-            "aarch64-linux-android",
-            "x86_64-unknown-linux-android29",
             "x86_64-unknown-linux-ohos",
         ] {
             assert!(
