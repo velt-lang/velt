@@ -71,6 +71,7 @@ pub(super) fn sema_stage(
                 };
                 let packages = velt_sema::UnitPackages::of_check(names.cloned(), left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                super::units_key::say_refused();
                 sess.packages_fit = packages.fit();
                 path_unfit = packages.unfit().iter().any(|p| by_path.contains(p));
                 let next = packages.left_out_next();

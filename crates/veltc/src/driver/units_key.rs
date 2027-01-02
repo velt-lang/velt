@@ -27,13 +27,66 @@ fn shipped_dir() -> Option<PathBuf> {
     carried_dir()
 }
 
-/// Is this process's build a `--release` one ([`for_release`])?
+/// Is this process's build a `--release` one of an installed toolchain ([`for_release`])?
 static RELEASE: AtomicBool = AtomicBool::new(false);
 
-/// The build is a `--release` one, which starts from the toolchain's unit also with the build cache
-/// off: what it makes depends on no cache.
-pub(super) fn for_release(release: bool) {
-    RELEASE.store(release, Ordering::Relaxed);
+/// The build of `opts`, `release` or not. A `--release` one of an installed toolchain starts from the
+/// unit the toolchain carries, also with the build cache off, and from no other: what it makes depends
+/// on no cache. One whose toolchain has none to read is made whole, which isn't the same to the byte, so
+/// it says so.
+pub(super) fn for_release(opts: &super::BuildOptions, release: bool) {
+    let installed = prefix().filter(|_| release && !all_std::asked());
+    RELEASE.store(installed.is_some(), Ordering::Relaxed);
+    let Some(dir) = installed.map(|p| p.join(SHIPPED)) else {
+        return;
+    };
+    // The unit is of this machine's target.
+    if opts.target.is_none() && !holds_unit(&dir) {
+        unreadable(&dir);
+    }
+}
+
+/// Does directory `dir` hold a unit, with the facts of it?
+fn holds_unit(dir: &Path) -> bool {
+    let names: Vec<_> = (std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .collect();
+    (["unit", "facts"].iter()).all(|x| names.iter().any(|p| p.extension().is_some_and(|e| e == *x)))
+}
+
+/// Is the build one that takes the toolchain's unit alone ([`for_release`])?
+pub(super) fn by_the_toolchain() -> bool {
+    RELEASE.load(Ordering::Relaxed)
+}
+
+/// Says, once, that the toolchain's unit at `path` can't serve the `--release` build.
+pub(super) fn unreadable(path: &Path) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        crate::style::warning(&format!(
+            "the toolchain's prepared standard library can't be used ({}), so the program is built \
+             without it and may differ in its bytes from one another machine builds; install the \
+             toolchain again",
+            path.display()
+        ));
+    });
+}
+
+/// A `--release` build found the toolchain's unit to be of another std than it loads: an edited one.
+pub(super) fn say_unusable(opts: &super::BuildOptions) {
+    if let Some(dir) = carried_dir().filter(|_| by_the_toolchain() && opts.target.is_none()) {
+        unreadable(&dir);
+    }
+}
+
+/// After the check of a `--release` build: the toolchain's unit didn't decode.
+pub(super) fn say_refused() {
+    let refused = velt_sema::units_take_refused_file();
+    if let Some(path) = refused.filter(|p| carried_dir().is_some_and(|d| p.starts_with(d))) {
+        if by_the_toolchain() {
+            unreadable(&path);
+        }
+    }
 }
 
 /// The toolchain's directory, for a `--release` build with no directory of units.
@@ -43,14 +96,18 @@ pub(super) fn carried_for_release() -> Option<PathBuf> {
 
 /// The directory of [`shipped_dir`], where there is one, whatever is asked.
 fn carried_dir() -> Option<PathBuf> {
+    let dir = prefix()?.join(SHIPPED);
+    dir.is_dir().then_some(dir)
+}
+
+/// Where the running `velt` is installed: it is `<prefix>/bin/velt` and its std `<prefix>/std`.
+fn prefix() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
     let prefix = bin
         .parent()
         .filter(|_| bin.file_name().is_some_and(|b| b == "bin"))?;
-    let own_std = loader::std_root()? == prefix.join("std");
-    let dir = prefix.join(SHIPPED);
-    (own_std && dir.is_dir()).then_some(dir)
+    (loader::std_root()? == prefix.join("std")).then(|| prefix.to_path_buf())
 }
 
 /// The compiler as a toolchain's unit names it, the same on every machine: its version, and its
@@ -191,12 +248,14 @@ pub(super) fn units_std_key(
 }
 
 /// The key of the session: `own`, or `shipped` where the directory of units has none for `own` and the
-/// toolchain has one.
+/// toolchain has one, or where the build takes the toolchain's alone ([`for_release`]).
 fn chosen(sess: &mut Session, own: u64, shipped: u64) -> u64 {
     let mut key = own;
-    if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
+    let alone = by_the_toolchain();
+    let wanted = |_: &PathBuf| alone || velt_sema::units_std_modules(key).is_none();
+    if let Some(dir) = shipped_dir().filter(wanted) {
         velt_sema::units_shipped(shipped, key, &dir);
-        if velt_sema::units_std_modules(shipped).is_some() {
+        if alone || velt_sema::units_std_modules(shipped).is_some() {
             key = shipped;
         }
     }

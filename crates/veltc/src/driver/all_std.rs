@@ -82,6 +82,11 @@ pub(crate) fn auto(release: bool) -> bool {
     }
 }
 
+/// Is `VELT_UNITS` set?
+pub(super) fn asked() -> bool {
+    Asked::now() != Asked::Nothing
+}
+
 /// Does `VELT_UNITS` say so (`auto`, `always`), also for a release build?
 fn auto_asked() -> bool {
     matches!(Asked::now(), Asked::Auto | Asked::Always)
