@@ -30,13 +30,6 @@
 // A shared promise stays on the task it is shared on: a holder handed to another task
 // (sched_share_hand.velt) forwards to a proxy, a node of this task that awaits a role of its own
 // and is handed over in its place.
-//
-// The hub: the node, the result's size, its share glue (`(src, dst) -> u32`, null: copied as it
-// is) and drop glue, the number of roles, its flags, the settled result, the waiters (a buffer of
-// `(holder, waker, ticket)` entries, their count and capacity), and the proxy of the original
-// when it was handed over. A handle: `[view][forward][size][hub][VeltFut header][result slot]`,
-// so for every holder `f - 8` holds its hub (for the original, the node's `N_HUB` word); a handle
-// handed to another task has a hub word of 0 and its proxy in its forward word.
 
 import {
   fnAddress,
@@ -75,6 +68,14 @@ import * as so from "./sched_share_off";
  */
 export const N_HUB: usize = 120;
 
+/**
+ * The hub: the node, the result's size, its share glue (`(src, dst) -> u32`, null: copied as it
+ * is) and drop glue, the number of roles, its flags, the settled result, the waiters (a buffer of
+ * `(holder, waker, ticket)` entries, their count and capacity), and the proxy of the original
+ * when it was handed over. A handle: `[view][forward][size][hub][VeltFut header][result slot]`,
+ * so for every holder `f - 8` holds its hub (for the original, the node's `N_HUB` word); a handle
+ * handed to another task has a hub word of 0 and its proxy in its forward word.
+ */
 export const H_NODE: usize = 0;
 export const H_SIZE: usize = 8;
 export const H_SHARE: usize = 16;
