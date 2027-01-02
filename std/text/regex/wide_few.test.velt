@@ -1,0 +1,64 @@
+// velt/text (tests): WebAssembly's scan by a program's grams (wide_few.velt) finds what a look at every
+// place finds, run by `velt test std/` on every system.
+import { describe, expect, it } from "velt/test";
+import { compileRegExp } from "velt/text/regex/regexp_compile";
+import { Program, SCAN_GRAMS } from "velt/text/regex/program";
+import { ANY, gramHere } from "velt/text/regex/scan_hit";
+import { wideScan } from "velt/text/regex/wide_few";
+
+/** The first place from `from` on, below `end`, where the grams of `prog` are, or -1. */
+function looked(prog: Program, s: string, from: usize, end: usize): i64 {
+  for (let i = from; i < end; i++) {
+    if (gramHere(prog, s, i)) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+describe("the scan with few loops", () => {
+  it("finds the first place of every kind of tuples", () => {
+    // One tuple and several, of one byte to four, letters folded and not.
+    const patterns: [string, string][] = [
+      ["a\\d", ""],
+      ["ab\\d*", ""],
+      ["abc\\d*", ""],
+      ["abcd\\d*", ""],
+      ["abcd\\d*", "i"],
+      ["ab\\d*", "i"],
+      ["(?:ab|cd)x*", ""],
+      ["(?:abc|cdb|dab)x*", ""],
+      ["(?:abcd|dcba|bbbb|cacd)x*", "i"],
+    ];
+    let seed: u32 = 7;
+    let scans = 0;
+    let hits = 0;
+    for (const [pattern, flags] of patterns) {
+      const prog = compileRegExp(pattern, flags, []);
+      if (prog.scan != SCAN_GRAMS) {
+        continue;
+      }
+      for (let round = 0; round < 60; round++) {
+        let s = "";
+        const n = 16 + (round * 7) % 90;
+        for (let i = 0; i < n; i++) {
+          seed = (seed * 48271) % 2147483647;
+          s += "abcdABxy1"[(seed % 9) as i64];
+        }
+        const len = s.length as usize;
+        for (let from: usize = 0; from < len; from += 5) {
+          const found = wideScan(prog, null, s, from, len, ANY);
+          scans++;
+          if (found >= 0) {
+            hits++;
+            expect(looked(prog, s, from, len)).toBe(found);
+          } else {
+            // Nothing is in the places it looked at.
+            expect(looked(prog, s, from, (-2 - found) as usize)).toBe(-1);
+          }
+        }
+      }
+    }
+    expect(scans > 3000 && hits > 500).toBe(true);
+  });
+});
