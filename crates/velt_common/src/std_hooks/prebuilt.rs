@@ -205,6 +205,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/cycles_garbage",
             "std/lang/hooks/cycles_group",
             "std/lang/hooks/cycles_holds",
+            "std/lang/hooks/cycles_kept",
             "std/lang/hooks/cycles_notes",
             "std/lang/hooks/cycles_owner_sched",
             "std/lang/hooks/cycles_roots",

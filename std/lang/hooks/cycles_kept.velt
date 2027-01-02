@@ -1,0 +1,97 @@
+// velt/lang/hooks (internal): the captured variables that outlive the task that made them, for the
+// cycle collector (cycles.velt; docs/internals/design/cycles.md "Captured variables").
+//
+// A task's set is given up at its end. An object it still tracked joins another owner's set at its next release
+// that leaves it shared. The cell of a captured variable has none: its scope released it, and the closures that
+// hold it let go of it only as they end. A handler that a server's request puts into a store, and which
+// holds itself through a list it captured, would stay for good once it is taken out.
+//
+// So the cells that a task which reached module state leaves alive go into one set of the program. Each of such a
+// task's polls holds the module lock (sched_module.velt), and so does its end: that lock guards the set
+// and everything its cells lead to, which no task reaches that isn't one of these. It is searched in steps, at
+// the ends of such tasks, once it has grown by what the last search left, at least `LEAST` / 2. Only cells stay in
+// it: the objects that a search adds leave it again, so they join a task's set as ever.
+//
+// Not the cells of a task in a worker's isolate, whose module state is its own and has no lock, nor those of a
+// task that never reached module state: what it made is its own, or another task has a copy.
+
+import { noInline } from "velt/lang/intrinsics";
+import { free, ld32, st, vat, vlen } from "./weak_mem";
+import { isCell } from "./cycles_table";
+import { collect } from "./cycles_collect";
+import { cycleFreed } from "./cycles_stats";
+import { step } from "./cycles_steps";
+import { objectsOf } from "./cycles_walks";
+import * as ts from "./cycles_roots";
+import { ISOLATED } from "./sched_isolate_fields";
+import { T_FLAGS, TOUCHED } from "./worker_here";
+
+/** The program's set of such cells (0: none yet), guarded by the module lock. */
+const CELLS = new Atomic<u64>(0);
+/** How many join at least between two searches: each may hold much that the program let go of. */
+const LEAST: usize = 64;
+/**
+ * The steps of a search for each task that leaves a cell, of 64 objects or one group: the search is over
+ * before the set has doubled, unless what the cells lead to is some sixty times as many objects.
+ */
+const STEPS: usize = 8;
+
+/**
+ * Task `k`, which ends, leaves `set`: its cells join the program's, which is searched if it is due. Whether
+ * that freed anything, whose drops may have added to `set`.
+ */
+export function keepCells(k: usize, set: usize): bool {
+  if ((ld32(k + T_FLAGS) & (TOUCHED | ISOLATED)) !== TOUCHED) {
+    return false;
+  }
+  const objects = objectsOf(set);
+  if (objects === 0) {
+    return false;
+  }
+  let moved = false;
+  for (let i: usize = 0; i < vlen(objects); i += 2) {
+    const d = vat(objects, i + 1);
+    if (isCell(d)) {
+      const o = vat(objects, i);
+      ts.leave(o);
+      ts.add(cells(), o, d);
+      moved = true;
+    }
+  }
+  free(objects);
+  return moved && search();
+}
+
+function cells(): usize {
+  const have = CELLS.load() as usize;
+  return have !== 0 ? have : newCells();
+}
+
+@noInline
+function newCells(): usize {
+  const set = ts.newSet();
+  st(set + ts.TS_LEAST, LEAST);
+  st(set + ts.TS_CELLS, 1);
+  ts.settle(set, 0, 0);
+  CELLS.store(set as u64);
+  return set;
+}
+
+/**
+ * Some steps of a search of the program's set (cycles_steps.velt), a new one only where it grew enough; whether
+ * that freed anything. Each task that leaves a cell pays for a few, so that none waits for the whole set.
+ */
+function search(): bool {
+  const set = CELLS.load() as usize;
+  const before = cycleFreed();
+  for (let i: usize = 0; i < STEPS && step(set, false); i++) {}
+  return cycleFreed() !== before;
+}
+
+/** The program's end (cycles.velt `cyclesExit`), when one thread is left: what is garbage goes. */
+export function cellsExit(): void {
+  const set = CELLS.load() as usize;
+  if (set !== 0) {
+    while (collect(set) !== 0) {}
+  }
+}

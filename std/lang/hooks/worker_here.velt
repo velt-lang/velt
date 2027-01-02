@@ -23,6 +23,11 @@ export const E_CURRENT: usize = 40;
 export const T_CYCLES: usize = 224;
 export const T_CYCLES_END: usize = 232;
 
+/** In a task's block: its flags (32 bits; sched_task.velt has the others). */
+export const T_FLAGS: usize = 20;
+/** It reached module state: each of its polls holds the module lock (sched_module.velt). */
+export const TOUCHED: u32 = 2048;
+
 /**
  * 1 while a collection of the cycle collector frees the garbage it found (cycles_garbage.velt), which
  * another task may have made: what lay behind a lock is freed by whichever task ends a callback or
