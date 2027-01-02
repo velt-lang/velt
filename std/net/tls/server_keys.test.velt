@@ -22,7 +22,7 @@ import { ServerHandshake } from "velt/net/tls/server_handshake";
 import { S_DONE, S_SEND_FLIGHT } from "velt/net/tls/server_steps";
 import { ServerHandshake12 } from "velt/net/tls/server_handshake12";
 import { ServerKey, serverKey } from "velt/net/tls/server_key";
-import { chooseScheme, schemeNames } from "velt/net/tls/server_signer";
+import { chooseScheme, signWith, schemeNames } from "velt/net/tls/server_signer";
 import { chooseSuite12, ecdsaSuite12 } from "velt/net/tls/suites12";
 import { KEY_ED25519, KEY_P256, KEY_P384, KEY_RSA } from "velt/net/tls/x509/algorithms";
 import { Certificate } from "velt/net/tls/x509/certificate";
@@ -294,6 +294,15 @@ describe("the scheme a server signs with", () => {
     expect(chooseScheme(p384, [0x0403, 0x0603, 0x0807], true)).toBe(0);
     expect(chooseScheme(ed, every, false)).toBe(0x0807);
     expect(chooseScheme(ed, [0x0403, 0x0503], true)).toBe(0);
+    // In TLS 1.2 an ECDSA scheme is a hash, and either curve's key signs with each: its own first.
+    const p256 = serverKey(v.P256_CERT, v.P256_PKCS8, true)!;
+    expect(chooseScheme(p256, every, false)).toBe(0x0403);
+    expect(chooseScheme(p256, [0x0804, 0x0503], false)).toBe(0x0503);
+    expect(chooseScheme(p256, [0x0603], false)).toBe(0x0603);
+    expect(chooseScheme(p256, [0x0503, 0x0603], true)).toBe(0);
+    expect(chooseScheme(p384, every, false)).toBe(0x0503);
+    expect(chooseScheme(p384, [0x0403], false)).toBe(0x0403);
+    expect(chooseScheme(p256, [0x0804, 0x0401], false)).toBe(0);
     // RSA: PSS with the longest hash first; PKCS#1 v1.5 only in TLS 1.2.
     expect(chooseScheme(rsa, every, true)).toBe(0x0806);
     expect(chooseScheme(rsa, [0x0401, 0x0804, 0x0805], true)).toBe(0x0805);
@@ -301,6 +310,36 @@ describe("the scheme a server signs with", () => {
     expect(chooseScheme(rsa, [0x0401, 0x0501, 0x0601], false)).toBe(0x0601);
     expect(chooseScheme(rsa, [0x0401, 0x0804], false)).toBe(0x0804);
     expect(chooseScheme(rsa, [0x0403, 0x0807], false)).toBe(0);
+  });
+});
+
+describe("an ECDSA key of either curve with each hash of TLS 1.2", () => {
+  it("makes a signature that verifies, and another for another hash", () => {
+    const message = utf8Encode("the two randoms and the ECDH parameters");
+    const digests: [usize, u8[]][] = [
+      [0x0403, sha256(message)],
+      [0x0503, sha384(message)],
+      [0x0603, sha512(message)],
+    ];
+    for (const pem of [
+      [v.P256_CERT, v.P256_PKCS8],
+      [v.P384_CERT, v.P384_PKCS8],
+    ]) {
+      const key = serverKey(pem[0], pem[1], true)!;
+      const leaf = new Certificate(key.chain[0]);
+      const pub = leaf.der.slice(leaf.publicKey.start as i64, leaf.publicKey.end as i64);
+      const nonces: string[] = [];
+      for (const [scheme, digest] of digests) {
+        const sig = signWith(key, scheme, message);
+        const ok =
+          key.kind == KEY_P384 ? p384Verify(pub, digest, sig) : p256Verify(pub, digest, sig);
+        expect(`${scheme} ${ok}`).toBe(`${scheme} true`);
+        // r, which the nonce decides: never one for two digests.
+        const r = hexEncode(sig.slice(4, 4 + (sig[3] as i64)));
+        expect(nonces.includes(r)).toBe(false);
+        nonces.push(r);
+      }
+    }
   });
 });
 

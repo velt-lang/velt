@@ -1,5 +1,6 @@
 // velt/net (tests): certificate path validation (path.velt) on real chains, each with the
-// answer of rustls's webpki for the same certificates at the same time (path_cases.test.velt).
+// answer of rustls's webpki for the same certificates at the same time (path_cases.test.velt). Where the
+// server's own is a CA certificate path_self_signed.test.velt has more.
 import { describe, expect, it } from "velt/test";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { TlsFailure } from "velt/net/tls/alert";
@@ -86,7 +87,7 @@ function answer(all: Map<string, u8[]>, f: string[]): string {
 }
 
 describe("PathBuilder", () => {
-  it("answers every chain as webpki does", () => {
+  it("answers every chain as webpki does, but a server's CA certificate as OpenSSL does", () => {
     const all = certificates();
     let n = 0;
     for (const line of chainCases()) {

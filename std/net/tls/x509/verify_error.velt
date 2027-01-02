@@ -16,6 +16,7 @@ export const CERT_EXPIRED: i32 = 2;
 export const CERT_NOT_VALID_YET: i32 = 3;
 /** notBefore is after notAfter. */
 export const INVALID_VALIDITY: i32 = 4;
+/** The server's certificate is a CA's, and its keyUsage is not a server's. */
 export const CA_USED_AS_END_ENTITY: i32 = 5;
 export const END_ENTITY_USED_AS_CA: i32 = 6;
 export const PATH_LEN_VIOLATED: i32 = 7;
@@ -152,7 +153,7 @@ export function describeError(e: i32): string {
     return "a certificate's validity ends before it starts";
   }
   if (e == CA_USED_AS_END_ENTITY) {
-    return "the server's certificate is a CA certificate";
+    return "unsuitable certificate purpose (INVALID_PURPOSE)";
   }
   if (e == END_ENTITY_USED_AS_CA) {
     return "a certificate was issued by one that is not a CA";
