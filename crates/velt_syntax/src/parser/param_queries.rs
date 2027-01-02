@@ -54,16 +54,17 @@ fn of_arrow(params: &mut [ArrowParam]) -> Params {
     known
 }
 
+/// So many queries answered in one round are the last.
+const MOST: usize = 256;
+
 /// Answers the queries in `types`, and those in `known` themselves: `(a: T, b: typeof a, c: typeof
-/// b)`. Two parameters that name each other (TypeScript's TS2502) keep their queries.
+/// b)`. Two parameters that name each other (TypeScript's TS2502) keep their queries, and so do those of a
+/// signature whose answers would double again and again (`b: [typeof a, typeof a], c: [typeof b, typeof b]`, …).
 pub(super) fn answer<'t>(types: impl Iterator<Item = &'t mut TypeExpr>, known: &mut Params) {
     for _ in 0..known.len().min(8) {
         let before = known.clone();
-        let mut changed = false;
-        for (_, t) in known.iter_mut() {
-            changed |= in_type(t, &before);
-        }
-        if !changed {
+        let answered: usize = (known.iter_mut()).map(|(_, t)| in_type(t, &before)).sum();
+        if answered == 0 || answered > MOST {
             break;
         }
     }
@@ -72,29 +73,30 @@ pub(super) fn answer<'t>(types: impl Iterator<Item = &'t mut TypeExpr>, known: &
     }
 }
 
-/// Answers the queries in `t` by `known`. Was there one?
-pub(super) fn in_type(t: &mut TypeExpr, known: &[(String, TypeExpr)]) -> bool {
+/// Answers the queries in `t` by `known`, and gives how many.
+pub(super) fn in_type(t: &mut TypeExpr, known: &[(String, TypeExpr)]) -> usize {
     use TypeExprKind as K;
-    let each = |ts: &mut [TypeExpr]| ts.iter_mut().fold(false, |c, t| in_type(t, known) | c);
+    let each = |ts: &mut [TypeExpr]| ts.iter_mut().map(|t| in_type(t, known)).sum::<usize>();
     let fields = |fs: &mut [ObjectTypeField]| {
-        (fs.iter_mut()).fold(false, |c, f| {
-            let accessors = f.accessors.iter_mut();
-            accessors.fold(in_type(&mut f.ty, known) | c, |c, a| {
-                in_type(&mut a.ty, known) | c
+        (fs.iter_mut())
+            .map(|f| {
+                let accessors = f.accessors.iter_mut();
+                in_type(&mut f.ty, known)
+                    + accessors.map(|a| in_type(&mut a.ty, known)).sum::<usize>()
             })
-        })
+            .sum::<usize>()
     };
     match &mut t.kind {
         K::Query(path) => {
             let Some((first, rest)) = path.split_first() else {
-                return false;
+                return 0;
             };
             // (A default's type, written without the word, is no query: `default_types::placed`.)
             if first.span.lo == t.span.lo {
-                return false;
+                return 0;
             }
             let Some((_, ty)) = known.iter().find(|(n, _)| *n == first.name) else {
-                return false;
+                return 0;
             };
             let span = t.span;
             let whole = TypeExpr {
@@ -115,7 +117,7 @@ pub(super) fn in_type(t: &mut TypeExpr, known: &[(String, TypeExpr)]) -> bool {
                 span,
             };
             *t = rest.iter().fold(whole, member);
-            true
+            1
         }
         K::Named { args, .. } => each(args),
         K::Array(t) | K::KeyOf(t) | K::Weak(t) | K::TupleRest(t) | K::TupleOptional(t) => {
@@ -124,33 +126,33 @@ pub(super) fn in_type(t: &mut TypeExpr, known: &[(String, TypeExpr)]) -> bool {
         K::Tuple { elems, .. } => each(elems),
         K::Union(ts) | K::Intersection(ts) => each(ts),
         K::TemplateLiteral { types, .. } => each(types),
-        K::Indexed { object, key } => in_type(object, known) | in_type(key, known),
+        K::Indexed { object, key } => in_type(object, known) + in_type(key, known),
         K::Object(fs) => fields(fs),
         K::IndexSig {
             fields: fs,
             key,
             value,
             ..
-        } => fields(fs) | in_type(&mut key.ty, known) | in_type(value, known),
+        } => fields(fs) + in_type(&mut key.ty, known) + in_type(value, known),
         K::Function {
             params,
             ret,
             throws,
             ..
         } => {
-            let thrown = throws.as_mut().is_some_and(|t| in_type(t, known));
-            each(params) | in_type(ret, known) | thrown
+            let thrown = throws.as_mut().map_or(0, |t| in_type(t, known));
+            each(params) + in_type(ret, known) + thrown
         }
         K::GenericFunction { ty, .. } | K::Construct { ty, .. } => in_type(ty, known),
         K::Conditional(c) => {
             in_type(&mut c.check, known)
-                | in_type(&mut c.extends, known)
-                | in_type(&mut c.then, known)
-                | in_type(&mut c.else_, known)
+                + in_type(&mut c.extends, known)
+                + in_type(&mut c.then, known)
+                + in_type(&mut c.else_, known)
         }
         K::Mapped(m) => {
-            let name = m.name.as_mut().is_some_and(|t| in_type(t, known));
-            in_type(&mut m.source, known) | in_type(&mut m.value, known) | name
+            let name = m.name.as_mut().map_or(0, |t| in_type(t, known));
+            in_type(&mut m.source, known) + in_type(&mut m.value, known) + name
         }
         K::Predicate { ty: Some(ty), .. } => in_type(ty, known),
         K::Callable { sigs, members } => {
@@ -160,13 +162,13 @@ pub(super) fn in_type(t: &mut TypeExpr, known: &[(String, TypeExpr)]) -> bool {
                 let own = |n: &str| s.sig.params.iter().any(|p| p.name.name == n);
                 let outer: Params = known.iter().filter(|(n, _)| !own(n)).cloned().collect();
                 for p in &mut s.sig.params {
-                    changed |= in_type(&mut p.ty, &outer);
+                    changed += in_type(&mut p.ty, &outer);
                 }
-                changed |= s.sig.ret.as_mut().is_some_and(|t| in_type(t, &outer));
+                changed += s.sig.ret.as_mut().map_or(0, |t| in_type(t, &outer));
             }
             changed
         }
-        _ => false,
+        _ => 0,
     }
 }
 
@@ -209,6 +211,14 @@ mod tests {
     fn two_that_name_each_other_end() {
         let found = kinds("function f(a: typeof b, b: typeof a) {}");
         assert!(found.iter().all(|t| t.starts_with("typeof")), "{found:?}");
+    }
+
+    #[test]
+    fn answers_that_double_end() {
+        let of = |i: usize| format!("a{i}: [typeof a{p}, typeof a{p}]", p = i - 1);
+        let more: Vec<String> = (1..60).map(of).collect();
+        let found = kinds(&format!("function f(a0: A, {}) {{}}", more.join(", ")));
+        assert_eq!(found.len(), 60);
     }
 
     #[test]
