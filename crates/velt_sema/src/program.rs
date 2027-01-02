@@ -26,11 +26,12 @@ pub(crate) const CLONE_CHECK_ENV: &str = "VELT_SEMA_CLONE_CHECK";
 /// The program of a check that reported no error: its definitions built and finished. `ends`: what it
 /// doesn't have of the context isn't freed ([`crate::CheckOptions::ends`]).
 pub(crate) fn build_checked(
-    cx: Ctx,
+    mut cx: Ctx,
     entry: Option<hir::DefId>,
     generated: Bound,
     ends: bool,
 ) -> (hir::Program, Diagnostics) {
+    crate::object_copies::lost_writes::warn(&mut cx);
     if gives_none(&cx) {
         return (hir::Program::default(), reported(cx, entry, generated));
     }
@@ -111,6 +112,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         impls,
         anon_shapes,
         union_shapes,
+        union_templates,
         counted_objects,
         assigned_objects,
         unset_fields,
@@ -136,10 +138,12 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         object,
         function,
         throwing_ops,
+        tested_reads,
         super_calls,
         dyn_members,
         array_methods_open,
         any_call_names,
+        read_first,
         std_noted,
         generator_throw,
         nothing_slots,
@@ -160,9 +164,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught,
         viewless_callbacks,
         gpu_code,
         unchecked,
+        named_errors,
         entries,
         entry_facts,
         hooks_demanded,
@@ -182,6 +188,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         whole_copies,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
     } = p;
@@ -194,6 +201,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("impls", one(impls)),
         ("anon_shapes", set(anon_shapes)),
         ("union_shapes", set(union_shapes)),
+        ("union_templates", set(union_templates)),
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
@@ -216,10 +224,14 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("type_ops", set(type_ops)),
         ("any_impl", one((any_impl, unknown, object, function))),
         ("throwing_ops", set(throwing_ops)),
+        ("tested_reads", set(tested_reads)),
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
-        ("any_call_names", one((any_call_names, std_noted))),
+        (
+            "any_call_names",
+            one((any_call_names, read_first, std_noted)),
+        ),
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
@@ -239,9 +251,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("ends_uncaught", set(ends_uncaught)),
         ("viewless_callbacks", set(viewless_callbacks)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
+        ("named_errors", set(named_errors)),
         ("entry_facts", one(entry_facts)),
         (
             "entries",
@@ -267,6 +281,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("whole_copies", set(whole_copies)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
+        ("any_held", one(any_held)),
         ("source_members", one(source_members)),
         ("symbol_members", one(symbol_members)),
     ]
@@ -280,12 +295,13 @@ fn build(
     ends: bool,
 ) -> (hir::Program, Diagnostics) {
     body::lazy_std::walk_throws(&mut cx);
-    let mut unchecked = finalize::build_defs(&mut cx);
+    let (mut unchecked, heads) = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     unchecked.retain(|d| !cx.entries.contains_key(d));
     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
+    let union_templates = cx.union_templates();
     finalize::build_late_adts(&mut cx, built);
     layout_merge::merge(&mut cx);
     // Nothing lowers a check's program: the std definitions it never read stay unread.
@@ -329,9 +345,14 @@ fn build(
         true => None,
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
+    let read_first = crate::read_first::names(
+        &mut cx,
+        &any_call_names,
+        dyn_members.as_ref().map(|m| m.iter()),
+    );
     let mut any_call_names = any_call_names;
     let std_noted = body::lazy_std::all_noted(&cx);
-    any_call_names.extend(body::lazy_std::program_notes(&std_noted));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -339,9 +360,20 @@ fn build(
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
+    let any_held = match cx.ty.table.one_error {
+        Some(_) => crate::any_held::held(&mut cx, dyn_members.as_ref()),
+        None => None,
+    };
+    let any_held = any_held.map(|ts| {
+        let mut ts: Vec<_> = ts.into_iter().map(|t| cx.erase_type(t)).collect();
+        ts.sort_unstable_by_key(|t| t.0);
+        ts.dedup();
+        ts
+    });
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
+    let proxied_tags = cx.proxied_tags();
     let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
@@ -354,6 +386,7 @@ fn build(
         true => cx.symbol_members().to_vec(),
         false => vec![],
     };
+    let named_errors = cx.hook_errors();
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -369,10 +402,12 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     // By units std's unit has recorded the closures of all of std: those the program doesn't have
     // would make it report where it has nothing to report.
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
     closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
+    let said = cfg!(debug_assertions).then(|| crate::static_tables::said(&cx));
     let ctx::Ctx {
         ty,
         info,
@@ -394,6 +429,7 @@ fn build(
         gen_throw,
         void_members_kept,
         throwing_ops,
+        tested_reads,
         super_calls,
         cpu_targets,
         generic_called,
@@ -409,40 +445,39 @@ fn build(
         std::mem::forget((info, scopes, unit_sums));
     }
     let any_fn_views = fn_views.into_program();
-    let object_views = (object_impls.views).into_program(extended, string_sites);
+    let mut object_views = (object_impls.views).into_program(extended, string_sites);
+    object_views.proxied_tags = proxied_tags;
     let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
         *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
     });
     let mut program = hir::Program {
         own_object_changes,
         types: ty.table,
-        defs: (defs.into_vec().into_iter())
-            .map(|d| d.expect("ICE: definition left unfilled without an error"))
-            .collect(),
+        defs: defs.into_program().with_heads(heads),
         entry,
         impls,
-        // The HIR contract keeps std maps; the checker builds Fx maps.
-        anon_shapes: anon_shapes.into_iter().collect(),
-        union_shapes: union_shapes.into_iter().collect(),
+        anon_shapes,
+        union_shapes,
+        union_templates,
         counted_objects,
-        assigned_objects: assigned_objects.into_iter().collect(),
-        unset_fields: unset_fields.into_iter().collect(),
+        assigned_objects,
+        unset_fields,
         kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
-        disposed_explicitly: disposed_explicitly.into_iter().collect(),
-        changes_held: changes_held.into_iter().collect(),
-        closure_changes: closure_changes.into_iter().collect(),
+        disposed_explicitly,
+        changes_held,
+        closure_changes,
         runs_code: reaches_writes.into_iter().collect(),
         code_written: code_written.classes.into_iter().collect(),
         code_writes_values: code_written.values,
-        weak_crossed: weak_crossed.into_iter().collect(),
-        glue_bodies: glue_bodies.into_iter().collect(),
-        fn_shapes: fn_shapes.into_iter().collect(),
+        weak_crossed,
+        glue_bodies,
+        fn_shapes,
         null_proto_records: objects.null_proto_records,
         void_members_kept,
         record_fills: objects.record_fills,
         module_state,
-        type_ops: type_ops.into_iter().collect(),
+        type_ops,
         any_impl: any.and_then(|a| a.imp),
         unknown: any.and_then(|a| a.imp.map(|_| a.unknown)),
         object: any.and_then(|a| a.imp.map(|_| a.object)),
@@ -450,6 +485,7 @@ fn build(
         dyn_members: dyn_members.map(|m| m.into_iter().collect()),
         array_methods_open,
         any_call_names,
+        read_first,
         std_noted,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
@@ -460,29 +496,32 @@ fn build(
         any_generator_casts,
         closes_delegates,
         gives_cause,
-        throwing_ops: throwing_ops.into_iter().collect(),
-        super_calls: super_calls.into_iter().collect(),
+        throwing_ops,
+        tested_reads,
+        super_calls,
         upcasts,
         upcast_impls,
-        cpu_targets: cpu_targets.into_iter().collect(),
+        cpu_targets,
         type_names,
         generic_dyn_methods: generic_called.names().collect(),
         arg_free_generic_fns: generic_fns.free_of_args.into_iter().collect(),
         fresh_closures: generic_fns.fresh.into_iter().collect(),
         fn_wrappers: generic_fns.wrappers.into_iter().collect(),
-        extension_impls: extension_impls.into_iter().collect(),
-        dyn_bounds: dyn_bounds.into_iter().collect(),
-        lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
-        viewless_callbacks: viewless_callbacks.into_iter().collect(),
+        extension_impls,
+        dyn_bounds,
+        lock_free_callbacks,
+        ends_uncaught: ends_uncaught.into_iter().collect(),
+        viewless_callbacks,
         gpu_code: vec![],
-        unchecked: unchecked.into_iter().collect(),
+        unchecked,
+        named_errors,
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,
         object_views,
-        generated: generated.into_iter().collect(),
+        generated,
         decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
         c_callbacks,
         c_exports: std::mem::take(&mut cx.c_exports),
@@ -493,9 +532,10 @@ fn build(
             k
         },
         extra_keys,
-        whole_copies: whole_copies.into_iter().collect(),
+        whole_copies,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
         added_keys: {
@@ -516,7 +556,11 @@ fn build(
             l
         },
     };
+    if let Some(said) = said {
+        said.check(&program);
+    }
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    crate::call_copies::run(&mut program);
     sort_c_exports(&mut program);
     (program, diags)
 }
@@ -562,6 +606,10 @@ fn asks_nothing(cx: &Ctx) -> bool {
     // that doesn't fit (`Ctx::upcast_tables`).
     let upcasts = &cx.synth_ifaces.upcasts;
     if !cx.ty.array_rests.is_empty() || upcasts.iter().any(|&(_, b)| cx.partial_of(b).is_some()) {
+        return false;
+    }
+    // What a package in the unit declares has its definition there, made when the unit was: the list says it.
+    if !cx.unit_sums.declared.is_empty() {
         return false;
     }
     let base = cx.unit_base as usize;
@@ -622,7 +670,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 .expect("ICE: sort_c_exports: an export taken twice")
         })
         .collect();
-    for d in p.defs.iter_mut() {
+    for (_, d) in p.defs.present_mut() {
         let hir::Def::Fn(f) = d else {
             continue;
         };
@@ -639,7 +687,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 ..
             }] = &mut args[..]
             {
-                *i = new_index[*i as usize];
+                *i = velt_common::U128::new(new_index[i.get() as usize]);
             }
         });
     }

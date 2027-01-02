@@ -4,7 +4,8 @@
 //!
 //! The object is made there (`{ .. } as unknown as T`), or a variable's or a parameter's whose only
 //! other uses tell nothing of what is written later (`typeof o`, `o === null`, a field read before, or
-//! one that no write to a `T` names).
+//! one that no write to a `T` names, or one of an object within, `o.at.x`, where no write names a field
+//! on the way).
 //! For a parameter each call of its function must give such an object: `normalize({ x: 1 })`, with
 //! `function normalize(o: unknown) { const r = o as Opts; .. }`. Every call is known of a function
 //! that is no value, and of a method that no value held as `any` and no interface of std's reaches.
@@ -49,6 +50,17 @@ pub(crate) struct UnseenCasts {
     /// The types held as `any`, once asked.
     held: Option<Vec<TyId>>,
     steps: u32,
+}
+
+impl UnseenCasts {
+    /// The types asked about, in order: whether another cast to one is seen, and whether none is unseen.
+    pub(crate) fn asked(&self) -> Vec<(TyId, bool, bool)> {
+        let mut out: Vec<_> = (self.casts.iter())
+            .map(|(t, c)| (*t, c.seen, c.unseen.is_empty()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
 }
 
 /// Where a value is used: the function, and the span.
@@ -210,6 +222,11 @@ impl<'a> Query<'a, '_> {
                 Look::Nothing => true,
                 Look::Then => before,
                 Look::Field(name) => before || !self.names(to, name),
+                // (Of whatever type: the objects on the way are none of `to`.)
+                Look::Path(names) => {
+                    let named = |w: &str| w.is_empty() || names.iter().any(|n| n == w);
+                    before || !self.writes.iter().any(|(_, w)| named(w))
+                }
             });
         }
         let uses = o.named.get(&v).copied().unwrap_or(0) - silent;
@@ -339,7 +356,7 @@ impl<'a> Query<'a, '_> {
         if self.cx.one_type(ty, as_) || !self.written(as_) {
             return None;
         }
-        Some(Some(self.cx.ty.opt_payload(as_).unwrap_or(as_)))
+        Some(Some(self.cx.present(as_)))
     }
 
     /// May a copy as `to` copy a member where that tells ([`Self::copied_as`])?
@@ -350,7 +367,7 @@ impl<'a> Query<'a, '_> {
 
     /// Does the program write to an object or an array of type `t`, or to one within?
     fn written(&mut self, t: TyId) -> bool {
-        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let t = self.cx.present(t);
         // The writes to an array (`xs.push(x)`) aren't listed.
         let list = matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_));
         let (writes, told) = (self.writes, &mut self.known.written);

@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// Its `const`s whose type is the one written for their value (`body::written_values`),
+    /// with where that is.
+    pub written_consts: rustc_hash::FxHashMap<LocalId, Vec<velt_common::Span>>,
     /// The `let`s declared without a value (`let x;`): read before an assignment they are
     /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
     pub unset_lets: rustc_hash::FxHashSet<LocalId>,
@@ -38,6 +41,9 @@ pub(crate) struct Frame {
     /// (a tuple with a spread of a type parameter a call is inferring, `[X, ...?]`, #943), which
     /// a returned array literal is checked against.
     pub ret_shape: Option<TyId>,
+    /// The result type the context gives a closure but for what functions in it throw: what a returned
+    /// arrow takes its parameters from (`expr::closure_sig::result_shape`).
+    pub ret_of_arrows: Option<TyId>,
     /// Where a closure's result goes (`returns::ReturnSite`).
     pub return_site: returns::ReturnSite,
     pub returns: returns::Returns,
@@ -47,6 +53,8 @@ pub(crate) struct Frame {
     /// annotation: as in TypeScript, the value its body or a `return` gives is evaluated and
     /// dropped (`(s: string) => void` takes `(s) => out.push(s)` whatever `push` returns).
     pub discards_value: bool,
+    /// Is what it returns written to an output (`expr/jsx/write_fn.rs`)?
+    pub jsx_out: expr::jsx::Writes,
     /// The body has a `return` statement of its own.
     pub has_return: bool,
     /// An arrow without a written result type asserted to a function type (`(() => …) as F`):
@@ -242,6 +250,9 @@ pub(crate) struct Frame {
     /// The sources of loops that are the only readers of their held iterator
     /// (`for_map_held::loop_only_source`).
     pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
+    /// For editors: where the parameters are declared. What the body sees of one (its default filled in, an
+    /// index as a number) may be a local of its own, declared at the same place.
+    pub param_names: Vec<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -278,6 +289,14 @@ pub(crate) struct Frame {
     /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
     /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// The variables of plain `catch (e)` clauses where a caught error is an `Error`
+    /// (`expr/thrown_values.rs`).
+    pub plain_catch: Vec<LocalId>,
+    /// Where the variables are declared that hold a thrown value as an `any` or `unknown` and are never
+    /// assigned: a `catch`'s, a rejection handler's parameter.
+    pub value_catch: Vec<Span>,
+    /// Where a plain `catch` variable is read that a test for a generic class made an `any`.
+    pub generic_tested: rustc_hash::FxHashSet<Span>,
     /// Those among them that are read but that nothing tests: `throw e` throws all of them on too
     /// (`expr::errors::untested`).
     pub untested: Vec<LocalId>,
@@ -387,7 +406,7 @@ pub(crate) struct Frame {
     /// What may have cleared them since.
     pub clears: super::expr::path_clears::PathClears,
     /// The reads that give the value of a `return` whose type is the inferred result
-    /// (`cast_narrowed::given_as_is`).
+    /// (`cast_narrowed::given_as_is`) and calls forwarded by arrows (`forwarded_result`).
     pub result_spans: Vec<Span>,
     /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
     /// `null` or `undefined` is left (`exhausted_union_local`).
@@ -496,6 +515,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            written_consts: Default::default(),
             unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],
@@ -504,11 +524,13 @@ impl Frame {
             next_turns: None,
             ret,
             ret_shape: None,
+            ret_of_arrows: None,
             return_site: Default::default(),
             returns: Default::default(),
             captures: vec![],
             escaping: false,
             discards_value: false,
+            jsx_out: Default::default(),
             has_return: false,
             asserted_ret: false,
             never_end: false,
@@ -572,6 +594,7 @@ impl Frame {
             held_iters: Default::default(),
             loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            param_names: vec![],
             fn_consts: Default::default(),
             named_fns: Default::default(),
             fn_values: Default::default(),
@@ -587,6 +610,9 @@ impl Frame {
             origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
+            plain_catch: vec![],
+            value_catch: vec![],
+            generic_tested: Default::default(),
             chain_texts: vec![],
             json_chains: vec![],
             any_calls: 0,

@@ -33,7 +33,7 @@ async function main() {
   const e = book.with((n) => new CodeError(`E${n}`, "failed"));
   console.log(e.code, e.message);
   console.log(JSON.stringify(new Asks(() => ++calls)));
-  const sum = await taskScope(async (scope: TaskScope<never>): Promise<number> => {
+  const sum = await taskScope(async (scope: TaskScope): Promise<number> => {
     const a = scope.spawn(child(1));
     const b = scope.spawn(child(2));
     return (await a) + (await b);

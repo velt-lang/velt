@@ -225,7 +225,7 @@ impl<'a> Parser<'a> {
         let checked: Vec<_> = params.iter().map(ParamDefault::of_arrow_param).collect();
         for i in self.check_param_defaults(&checked, false, true) {
             let ty = params[i].ty.take();
-            params[i].ty = ty.map(super::param_patterns::applied_in_callee);
+            params[i].ty = ty.map(|t| Box::new(super::param_patterns::applied_in_callee(*t)));
         }
         Ok(params)
     }
@@ -275,9 +275,9 @@ impl<'a> Parser<'a> {
         };
         Ok(ArrowParam {
             name,
-            pattern,
-            ty,
-            default,
+            pattern: pattern.map(Box::new),
+            ty: ty.map(Box::new),
+            default: default.map(Box::new),
             optional,
             rest,
         })
@@ -292,17 +292,17 @@ impl<'a> Parser<'a> {
         is_async: bool,
     ) -> PResult<Expr> {
         let body = if self.at(Tok::LBrace) {
-            ArrowBody::Block(self.guarded(|p| p.parse_fn_body())?)
+            ArrowBody::Block(Box::new(self.guarded(|p| p.parse_fn_body())?))
         } else {
             ArrowBody::Expr(Box::new(self.guarded(|p| p.parse_assign())?))
         };
         let span = self.span_from(lo);
         Ok(self.mk_expr(
             ExprKind::Arrow {
-                type_params,
-                params,
-                ret,
-                throws,
+                type_params: type_params.into(),
+                params: params.into(),
+                ret: ret.map(Box::new),
+                throws: throws.map(Box::new),
                 body,
                 is_async,
             },

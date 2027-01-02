@@ -71,6 +71,9 @@ pub struct Config {
     pub modes: Vec<Mode>,
     /// Whose behavior is expected.
     pub oracle: Oracle,
+    /// May a program stop with a `TypeError` where Node goes on, once it has printed what Node has
+    /// (`--casts`)?
+    pub may_stop: bool,
 }
 
 /// Which behavior is the expected one.
@@ -97,6 +100,9 @@ pub struct Behavior {
 pub enum Verdict {
     /// Every mode behaved exactly like the oracle.
     Agree,
+    /// None did otherwise, but in one the program stopped with a `TypeError` where Node went on
+    /// ([`Config::may_stop`]): what comes after isn't compared.
+    Stopped,
     /// Node could not run the program (syntax/type/reference error): it is outside the shared
     /// subset, so nothing can be concluded.
     NodeRejected(String),
@@ -126,6 +132,7 @@ impl Verdict {
     pub fn signature(&self) -> String {
         match self {
             Verdict::Agree => "agree".into(),
+            Verdict::Stopped => "stopped".into(),
             Verdict::NodeRejected(_) => "node-rejected".into(),
             Verdict::OracleTimeout => "oracle-timeout".into(),
             Verdict::VeltRejected { message, .. } => {
@@ -184,9 +191,13 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
         .modes
         .iter()
         .filter(|m| cfg.oracle == Oracle::Node || **m != Mode::Debug);
+    let mut stopped = false;
     for &mode in modes {
         match build_and_run(cfg, mode, &prog, scratch)? {
             Err(verdict) => return Ok(verdict),
+            Ok((actual, stderr)) if cfg.may_stop && stops(&actual, &stderr, &expected) => {
+                stopped = true;
+            }
             Ok((actual, stderr)) if actual != expected => {
                 return Ok(Verdict::Mismatch {
                     mode,
@@ -198,7 +209,17 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
             Ok(_) => {}
         }
     }
-    Ok(Verdict::Agree)
+    Ok(match stopped {
+        true => Verdict::Stopped,
+        false => Verdict::Agree,
+    })
+}
+
+/// Did the program print what Node does as far as it went, and then stop with a `TypeError`?
+fn stops(actual: &Behavior, stderr: &str, expected: &Behavior) -> bool {
+    matches!(actual.status, Status::Exit(1 | 101))
+        && stderr.contains("TypeError")
+        && expected.stdout.starts_with(&actual.stdout)
 }
 
 /// Node's behavior on the TypeScript twin, or the verdict that makes it unusable as an oracle.
@@ -451,6 +472,23 @@ mod tests {
                  invalid projection: field N out of range for agg#N"
             )
         );
+    }
+
+    #[test]
+    fn a_program_may_stop_but_not_print_another_value() {
+        let of = |stdout: &str, code: i32| Behavior {
+            stdout: stdout.into(),
+            status: Status::Exit(code),
+        };
+        let node = of("1\n2\n", 0);
+        let said = "Uncaught TypeError: no";
+        assert!(stops(&of("1\n", 1), said, &node) && stops(&of("", 101), said, &node));
+        assert!(!stops(&of("1\n3\n", 1), said, &node), "another value");
+        assert!(
+            !stops(&of("1\n", 0), said, &node),
+            "it ended as if all was well"
+        );
+        assert!(!stops(&of("1\n", 1), "", &node), "without saying why");
     }
 
     #[test]

@@ -77,7 +77,11 @@ impl FnCx<'_, '_> {
                 // Counted as an integer and passed as a `number`, as JavaScript gives the
                 // position (and `Array`'s callbacks get it): a double counter is a local the
                 // program never wrote that `velt check --perf` would report.
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), self.cx.ty.i64, span);
+                let zero = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+                    self.cx.ty.i64,
+                    span,
+                );
                 self.hidden_local(syn.ident(&i), zero, true, &mut stmts);
                 let next = syn.expr(E::Update {
                     op: ast::UpdateOp::Inc,
@@ -86,7 +90,7 @@ impl FnCx<'_, '_> {
                 });
                 args.push(syn.expr(E::Cast {
                     expr: Box::new(next),
-                    ty: syn.named_type("number"),
+                    ty: Box::new(syn.named_type("number")),
                 }));
             }
             let call = syn.call(syn.name(&cb), args);
@@ -96,7 +100,7 @@ impl FnCx<'_, '_> {
                     expr: Box::new(call),
                 });
                 each.push(syn.stmt(ast::StmtKind::If {
-                    cond: not,
+                    cond: Box::new(not),
                     then: syn.block(vec![syn.stmt(ast::StmtKind::Continue(None))]),
                     els: None,
                 }));
@@ -108,7 +112,7 @@ impl FnCx<'_, '_> {
             }
         }
         each.push(ast::Stmt {
-            kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern: pattern.clone(),
                 ty: None,
@@ -116,7 +120,7 @@ impl FnCx<'_, '_> {
                 span: pattern.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: pattern.span,
         });
         each.push(ast::Stmt {
@@ -126,8 +130,8 @@ impl FnCx<'_, '_> {
         let lp = ast::Stmt {
             kind: ast::StmtKind::ForOf {
                 kind: ast::VarKind::Const,
-                pattern: syn.ident_pat(&x),
-                iter: base.clone(),
+                pattern: Box::new(syn.ident_pat(&x)),
+                iter: Box::new(base.clone()),
                 body: syn.block(each),
                 is_await: false,
             },
@@ -198,7 +202,7 @@ impl FnCx<'_, '_> {
 
 /// `const name = init`.
 fn const_decl(syn: &Synth, name: &str, init: ast::Expr) -> ast::Stmt {
-    syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+    syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
         kind: ast::VarKind::Const,
         pattern: syn.ident_pat(name),
         ty: None,
@@ -206,7 +210,7 @@ fn const_decl(syn: &Synth, name: &str, init: ast::Expr) -> ast::Stmt {
         span: syn.at,
         c_const: false,
         c_global: None,
-    }))
+    })))
 }
 
 /// `base.map(f).filter(p)…`: the base and the helpers in the order they run, when every link is

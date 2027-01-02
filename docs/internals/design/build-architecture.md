@@ -163,7 +163,8 @@ runs on the executor.
 
 One whose check starts over many times costs more by the unit, a check alone when it takes over twice
 the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
-such a note says that its last whole check took few. The two ways load std differently: which it is to
+such a note says that its last whole check took few, and only while it takes no more so than whole: each
+round looks at all of its own code, whatever the unit saves of std's. The two ways load std differently: which it is to
 be is guessed by words in the root file's text, a program guessed wrong is loaded a second time, and
 the note tells the next one. A debug build by the unit links std's prebuilt hook objects as a whole one
 does, one with `VELT_UNITS=1` or `2` none. One whose lowering meets what the unit left out is built
@@ -360,7 +361,13 @@ Steps, each measured on its own:
    check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
    hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
 2. Done: the modules of std the program does not reach are stubs (`driver/all_std.rs`
-   `add_stubs`): path, file and text, no syntax. The unit keeps each std module's imports
+   `add_stubs`): path, file and text, no syntax. A stub can defer reading its text until a
+   diagnostic or a line table needs it. On a first build the unit key hashes the installed
+   file. When the hash matches the toolchain's snapshot and the settled size and time agree
+   before and after the read, the stub can use that entry. A memo hit alone cannot confirm
+   it. First use checks the installed file again. Later builds can use the local index,
+   which records the installed size and time and points into the toolchain's snapshot.
+   The unit keeps each std module's imports
    (`units/imports.rs`) and the facts file beside it what the rewrites read of all of std
    (`units/std_facts.rs`).
 3. Done: the modules the program does reach are read as skeletons (velt_loader
@@ -422,28 +429,38 @@ them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
 
 #### Packages in std's unit
 
-A program's listed packages (`crates/vpm/src/with_std.rs`,
-`PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
-`units::at`), where a check or debug build starts from std's unit. `VELT_UNITS_PACKAGES=off` leaves
-them out. That unit is made in the background by the first check or build that lacks it
-(`driver/units_background.rs`), which goes over std's unit meanwhile: about 8 s of work at the lowest
+The packages a program has from a registry or a repository, whoever wrote them, are checked with std, in one
+unit, before the program (velt_sema `units::at`), where a check or debug build starts from std's unit.
+`VELT_UNITS_PACKAGES=off` leaves them out. `PackageGraph::stored` (vpm `graph/stored.rs`) says which: those
+whose files are as the lock has them, with dependencies that are such packages too. One that can be edited here (a
+path dependency, a workspace member) is checked with the program, and so is what depends on it
+(`VELT_UNITS_PACKAGES=all` takes those too, for tests). No package is named anywhere in this.
+
+That unit is made in the background by the first check or build that lacks it
+(`driver/units_background.rs`), which goes over std's unit meanwhile: some seconds of work at the lowest
 priority and 26 MB of the cache for each set of package versions and of what a program imports of
-them. A program that changes what a package's code was checked with is checked over std's
+them. One is made at a time.
+
+Some code can't be in a unit, as what it is checked to depends on the program:
+
+- A package that converts a function to a type with other parameters, or makes functions of an `any`. The check of
+  the program over std's unit alone sees that itself (`units::at::note_fit`), so nothing is tried: neither by
+  that check nor by `velt cache warm-packages`. It is seen again by each check and written nowhere.
+- What only the packages' own check finds (`units::fit`, errors in one of them, five minutes of work twice). That
+  is tried once: the mark in the units' directory says `never`. Its name is of this velt and the packages'
+  contents, so another version of either is tried again.
+- What says nothing of the packages (a full disk, a program that writes a member std reads) stands for a day.
+
+A program that changes what a package's code was checked with is checked over std's
 unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
-(`driver/packages_left_out.rs`). A package nobody listed is checked with the program always. Of the packages in velt's own repository
-those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
-have a package under one version with other code, and the tests ran on this one's. `http-server` from
-anywhere else (a directory, a branch, another tag) counts when its files are those of the source
-tree this velt was built from, byte for byte: `crates/veltc/build.rs` makes their checksum, and each check
-that looks for the unit reads and compares them (`PackageGraph::stored`), then what the program loaded
-of them with that. Nothing is remembered by a file's size and time. One changed, added or missing file, or
-Windows' line endings, and the package is checked with the program. In CI
-`cargo xtask check --part units` builds the goldens of `http_server` from such a unit.
+(`driver/packages_left_out.rs`). How large a program is, which decides whether std's unit pays for it
+(`driver/units_pay.rs`), leaves the source of packages out that fit in a unit, and counts that of those known not
+to. In CI `cargo xtask check --part units` builds the goldens of `http_server` from such a unit.
 
 **The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
 the files this program loads. Those follow from the entries it imports, so programs with the same
 imports share a unit: of the example servers all but the chat take one, and it the second, as it
-imports `http-server/websocket` too. A package has as many units as sets of its entries are imported.
+imports `velt/net/http/server/websocket` too. A package has as many units as sets of its entries are imported.
 
 **What a unit leaves open.** A pass that decides over the whole program sees only the unit when the
 unit is made. For std that is enough where std's code has nothing the program answers; a package's
@@ -498,6 +515,7 @@ kinds and keys to it, never a second root. The stages it serves:
 | LLVM codegen units (release) | per unit, by its IR text | `llvm` |
 | Optimization to machine code (debug) | per function, by its lowered code | `fn` (`crates/veltc/src/driver/one_go/`) |
 | Cranelift (debug) | per function, by its IR | `cl` |
+| C libraries of packages | per package, by its sources, definitions, flags, zig and target; not with a Rust crate | `c-bundle` (`crates/vpm/src/native/c_build/kept.rs`) |
 | Link | the link stamp, when nothing changed | `crates/veltc/src/driver/stamp.rs` |
 
 A debug build looks for each function by its lowered code, before anything else is done with it
@@ -628,7 +646,7 @@ integrity hash, plus the content hash of its files for a path or git dependency)
 hash of every unit it imports, in import order; the target triple, CPU and feature mask; the
 options that change checking or code (release or debug, cell checks, debug info, backend,
 `VELT_LLVM_OPT` for code only); and the build's conditions and the root package's `define`
-constants. Because the key holds the imports' interface hashes and not their contents, an edit to
+constants (a package's own `define` is in its manifest, and so in its contents). Because the key holds the imports' interface hashes and not their contents, an edit to
 a unit's function bodies that leaves its interface unchanged does not change its dependents' keys.
 
 A function's code entry records the facts its lowering consulted (is this type counted? does the

@@ -32,6 +32,7 @@ impl FnLower<'_, '_> {
         callee: &hir::Callee,
         args: &[hir::Expr],
         ty: TyId,
+        used: bool,
     ) -> Operand {
         let lazy = std::mem::take(&mut self.lazy_call);
         if let (hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden), [p]) = (callee, args) {
@@ -40,7 +41,7 @@ impl FnLower<'_, '_> {
         if let (hir::Callee::Intrinsic(hir::Intrinsic::PromiseSame), [q, p]) = (callee, args) {
             return self.promise_same(q, p, ty, !lazy);
         }
-        let v = self.call_expr(callee, args, ty);
+        let v = self.call_expr(callee, args, ty, used);
         if lazy || self.dead() {
             return v;
         }
@@ -50,6 +51,10 @@ impl FnLower<'_, '_> {
             self.start_union_promises(&v, t);
             return v;
         }
+        let calm = match callee {
+            hir::Callee::Def(d, targs) => self.calm_callee(*d, targs, args),
+            _ => false,
+        };
         let v = match callee {
             hir::Callee::Intrinsic(i) => match self.kept_combinator(*i, v.clone(), t) {
                 Some(started) => started,
@@ -66,7 +71,7 @@ impl FnLower<'_, '_> {
             _ if matches!(self.kind(ty), TyKind::Promise(..)) => v,
             _ => return v,
         };
-        self.start_kept(v.clone(), t);
+        self.start_kept_as(v.clone(), t, calm);
         v
     }
 
@@ -79,6 +84,18 @@ impl FnLower<'_, '_> {
         let result = self.cx.promise_result(t);
         self.result_drop_fn(result)
             .unwrap_or_else(|| cint(0, Ty::Ptr))
+    }
+
+    /// [`Self::unclaimed_drop_fn`] of a promise that fulfills though others of its type `t` may
+    /// reject (`calm_call`): there is only its value to drop.
+    pub(in crate::lower) fn fulfilled_drop_fn(&mut self, t: TyId) -> Operand {
+        let result = self.cx.promise_result(t);
+        let slot = self.cx.promise_slot(t);
+        let drop = match self.cx.needs_drop(result) {
+            true => self.result_drop_fn(slot),
+            false => None,
+        };
+        drop.unwrap_or_else(|| cint(0, Ty::Ptr))
     }
 
     /// `(slot: ptr)` for a rejecting promise type `t`: drop an `Ok` value, report an `Err` as

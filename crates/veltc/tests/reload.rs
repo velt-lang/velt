@@ -1,8 +1,6 @@
 //! Reload goldens: drive `velt dev` through `tests/reload/<case>/<step>/` and check what the
-//! running program does after each step.
-//!
-//! Each step directory holds the files to write into the program directory (step 1: the whole
-//! program, later steps: the files that change) and an `expect` file with lines in order:
+//! running program does after each step. A step holds the files to write into the program's
+//! directory (the first all of them) and an `expect` file with lines in order:
 //! - `action: start|swap|restart|keep|exit`: the supervisor started the program, hot-swapped
 //!   the change into it (JIT mode; `--exe` mode restarts instead), replaced it after a good
 //!   build, kept the old version after a failed build, or saw the program exit;
@@ -14,17 +12,29 @@
 //! - `stdout: <line>`: the program printed `<line>` during this step.
 //!
 //! A line starting with `jit ` or `exe ` applies to that mode only (state that survives a hot
-//! swap starts over on a restart). Every case runs in both `velt dev` modes (JIT host and
-//! `--exe`) on every platform. For servers a client thread keeps connecting throughout; since
-//! the supervisor hands the listening socket over, no connection may be refused. Each case is a
-//! test, `reload_goldens::<case>`; `VELT_RELOAD=<text>` runs only the cases whose name contains
-//! the text. `bench_save_to_first_response` (ignored) times save → first new response.
+//! swap starts over on a restart). Every case runs in both `velt dev` modes on every platform.
+//! For servers a client thread keeps connecting throughout: the supervisor hands the listening
+//! socket over, so no connection may be refused. Each case is a test, `reload_goldens::<case>`;
+//! `VELT_RELOAD=<text>` runs the cases whose name contains the text. `bench_save_to_first_response`
+//! (ignored) times save → first new response.
 
 mod no_window;
+mod reload_ahead;
 #[path = "reload_support/bench.rs"]
 mod reload_bench;
+mod reload_collector;
+mod reload_elsewhere;
+mod reload_generators;
+mod reload_handed;
+mod reload_keeps;
+mod reload_kept;
+mod reload_left;
+mod reload_old_code;
+mod reload_outdated;
+mod reload_report;
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -135,7 +145,7 @@ fn manifest(dir: &Path) {
     std::fs::write(
         manifest,
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{path}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{path}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
@@ -213,7 +223,10 @@ fn run_case_with(
             std::thread::sleep(Duration::from_millis(50));
         }
         apply(step, dir.path());
-        let dev = dev.get_or_insert_with(|| Dev::start_with_env(dir.path(), &args, env));
+        // What old code does is looked at here, not that it is ended (`reload_old_code.rs`).
+        let stays: &[(&str, &str)] = &[("VELT_DEV_OLD_CODE_MS", "600000")];
+        let env = [stays, env].concat();
+        let dev = dev.get_or_insert_with(|| Dev::start_with_env(dir.path(), &args, &env));
         let mut run = Run {
             dev,
             mode,
@@ -456,14 +469,17 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_captures_swapped
     closure_edited_beside_others
     closure_edited_in_another
     closure_moved_async
     closure_numbers_kept
     closure_removed
+    closure_removed_whole
     compile_error
     constant_in_component
     constant_in_main
+    constant_more
     constant_read_later
     console_program
     constant_starts_itself
@@ -471,6 +487,7 @@ reload_goldens! {
     counted_seed
     fatal_keeps_stdout
     first_std_module
+    first_uses_of_std
     fn_identity_change
     generator_expressions
     generic_edit
@@ -490,16 +507,19 @@ reload_goldens! {
     proxy_dropped
     returned_pair
     root_script_state
+    self_stored_function
     shared_counter
     signature_change
     struct_field
     swap_in_a_round
     text_between_tags
     throwing_callback
+    throwing_slot
     told_of_swaps
     type_changes
     view_shapes
     views_beside_literals
+    worker_copies
 }
 
 /// The names of the cases in tests/reload, sorted.
@@ -559,6 +579,31 @@ fn sigterm_stops_the_program() {
     assert!(get(port, "/").is_err(), "the program outlived velt dev");
 }
 
+/// SIGTERM ends `velt dev` at once while the running host takes a save in, whatever that takes (here it never
+/// answers), and the program the way it always does.
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_a_reload_under_way() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    let mut dev = Dev::start_with_env(dir.path(), &[], &[("VELT_DEV_CRASH_ON_RELOAD", "stay")]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
+    let mark = dev.mark();
+    save(&dir.path().join("main.velt"), main.replace("v1", "v2"));
+    ok(dev.wait_stderr(mark, "velt dev: a reload that stays"));
+    dev.signal(libc::SIGTERM);
+    // A hang guard: without an end to the wait for the host's answer this never comes.
+    assert_eq!(
+        dev.wait_exit(Duration::from_secs(60)),
+        Some(128 + libc::SIGTERM)
+    );
+    assert!(get(port, "/").is_err(), "the program outlived velt dev");
+}
+
 /// A server's log line reaches stdout while the server waits for the next request (a worker going
 /// idle writes stdout out), before an interrupt stops the program (#2196): the dev JIT registers
 /// no exit flush, so this is what keeps a server's log complete should the program end by an exit
@@ -589,7 +634,7 @@ fn a_servers_log_is_out_before_an_interrupt() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_spawned_child_does_not_keep_the_port() {
-    const PROGRAM: &str = r#"import { serve } from "http-server";
+    const PROGRAM: &str = r#"import { serve } from "velt/net/http/server";
 import { spawn } from "velt/process/child";
 
 async function main() {
@@ -627,62 +672,6 @@ async function main() {
         bound.is_ok(),
         "port {port} still held after velt dev stopped: {bound:?}"
     );
-}
-
-/// After a restart, the next reload starts a spare host beside the running one (Linux): a
-/// failed build's diagnostics appear once, and the spare is killed when the running host fails
-/// the build or swaps the change in.
-#[cfg(target_os = "linux")]
-#[test]
-fn spare_host_is_discarded() {
-    let dir = TestDir::new();
-    let case = root().join("tests/reload/hello_server/1");
-    apply(&case, dir.path());
-    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
-    let write = |text: String| save(&dir.path().join("main.velt"), text);
-    let dev = Dev::start(dir.path(), &[]);
-    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
-    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
-    // `main` changed: a restart, so the next reload gets a spare.
-    let mark = dev.mark();
-    write(main.replace("1000000000", "1000000001"));
-    ok(dev.wait_stderr(mark, "velt dev: restarted"));
-    let one_program = |what: &str| {
-        // A hang guard: the spare is gone at once, but a loaded machine may take its time.
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while dev.children().len() != 1 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(
-            dev.children().len(),
-            1,
-            "{what}: the spare host is still running"
-        );
-    };
-    one_program("after the restart");
-    // A failed build: one diagnostic, and the spare is gone.
-    let mark = dev.mark();
-    write(
-        main.replace("1000000000", "1000000001")
-            .replace("new Response(", "Response.txt("),
-    );
-    ok(dev.wait_stderr(mark, "velt dev: build failed"));
-    std::thread::sleep(Duration::from_millis(300));
-    let errors = dev.stderr_since(mark);
-    let count = errors
-        .iter()
-        .filter(|l| l.contains("is not a static method"))
-        .count();
-    assert_eq!(count, 1, "{errors:?}");
-    one_program("after the failed build");
-    // A body edit swaps (still with a spare: the last finished reload restarted); the spare
-    // is killed.
-    let mark = dev.mark();
-    write(main.replace("1000000000", "1000000001").replace("v1", "v2"));
-    ok(dev.wait_stderr(mark, "velt dev: hot-swapped"));
-    one_program("after the swap");
-    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
 
 /// A host that crashes while it takes a change is reported as such, not as an ordinary reload,

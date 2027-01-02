@@ -138,7 +138,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let kind = match h.kind {
             H::Cast(x) => return self.int_as(*x, t),
-            H::Lit(hir::Lit::Float(v)) => H::Lit(hir::Lit::Int(v as u128)),
+            H::Lit(hir::Lit::Float(v)) => H::Lit(hir::Lit::Int(velt_common::U128::new(v as u128))),
             H::Unary { op, expr } => H::Unary {
                 op,
                 expr: Box::new(self.std_int_rebuilt(*expr, t)),
@@ -178,11 +178,11 @@ impl FnCx<'_, '_> {
 fn whole(l: &hir::Lit) -> bool {
     match l {
         hir::Lit::Float(v) => v.fract() == 0.0 && *v >= 0.0 && *v < 9.0e15,
-        hir::Lit::Int(n) => *n < 9_000_000_000_000_000,
+        hir::Lit::Int(n) => n.get() < 9_000_000_000_000_000,
         _ => false,
     }
 }
 
 fn zero(l: &hir::Lit) -> bool {
-    matches!(l, hir::Lit::Int(0)) || matches!(l, hir::Lit::Float(v) if *v == 0.0)
+    matches!(l, hir::Lit::Int(n) if n.get() == 0) || matches!(l, hir::Lit::Float(v) if *v == 0.0)
 }

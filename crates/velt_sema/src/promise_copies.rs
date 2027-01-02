@@ -98,7 +98,7 @@ impl crate::visit_ref::Visit for Collect<'_> {
                 args,
             } if !type_args.is_empty() && !args.iter().all(is_empty_array) => {
                 if let Some(&ctor) = self.ctors.get(def) {
-                    let targs = type_args.clone();
+                    let targs = type_args.to_vec();
                     self.call(e, ctor, targs);
                 }
             }

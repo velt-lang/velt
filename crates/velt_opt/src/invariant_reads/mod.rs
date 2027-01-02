@@ -308,7 +308,7 @@ impl Cx<'_> {
         let kept = |place: Place| self.target(&around, b, at, &Operand::Copy(place)).is_some();
         let through = Place {
             local: a.local,
-            proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(array)), Proj::Field(1)].into(),
         };
         kept(through)
     }
@@ -501,6 +501,30 @@ pub(crate) fn natural_loops(
 ) -> Option<Vec<Loop>> {
     let (loops, all) = loops_of(func, preds, doms);
     all.then_some(loops)
+}
+
+/// The natural loops of `func` that hold no loop with a second way in, and whether those are all its
+/// loops. (The copy of a loop over arrays that may be views goes on in the middle of the original where it
+/// finds one, velt_vir's `view_unswitch`: the copy is a natural loop, and the original isn't.)
+pub(crate) fn clean_loops(
+    func: &Function,
+    preds: &[Vec<usize>],
+    doms: &Dominators,
+) -> (Vec<Loop>, bool) {
+    let (mut loops, all) = loops_of(func, preds, doms);
+    if !all {
+        let into: Vec<usize> = (0..func.blocks.len())
+            .filter(|&u| doms.dominates(u, u))
+            .flat_map(|u| {
+                let to = successors(&func.blocks[u].term).into_iter();
+                to.map(move |v| (u, v.0 as usize))
+            })
+            .filter(|&(u, v)| doms.rank(v) <= doms.rank(u) && !doms.dominates(v, u))
+            .map(|(_, v)| v)
+            .collect();
+        loops.retain(|l| !into.iter().any(|&v| l.body[v]));
+    }
+    (loops, all)
 }
 
 /// The natural loops of `func`, one per head that every way back to it passes, and whether those are

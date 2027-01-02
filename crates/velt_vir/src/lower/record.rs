@@ -459,8 +459,11 @@ impl super::Cx<'_> {
         for (key, id) in &self.lay.vtables {
             role(*id, "table", key.say());
         }
+        // A mark stands for the `any` table that another program makes of its type: code that compares with
+        // either is the same. What needs the table itself told so (`Cx::vtable_compared`).
+        let any = self.hir.any_impl().unwrap_or(0);
         for (t, id) in &self.lay.marks {
-            role(*id, "table mark", t.say());
+            role(*id, "table", super::glue::VtableKey::Impl(any, *t).say());
         }
         for ((i, t, slot), id) in &self.lay.slot_tables {
             role(
@@ -483,6 +486,9 @@ impl super::Cx<'_> {
         }
         for (t, id) in &self.cycle_descs {
             role(*id, "cycle descriptor", t.say());
+        }
+        for (t, id) in &self.cycle_cell_descs {
+            role(*id, "cycle descriptor of a variable", t.say());
         }
         if let Some(id) = &self.cycle_table {
             role(*id, "cycle descriptors", ().say());
@@ -581,13 +587,21 @@ impl super::Cx<'_> {
             })
             .collect();
         // Two functions of one symbol are told apart by a number later, in the order they were
-        // made.
+        // made, which the code of whoever names one has too.
         let mut seen: FxHashMap<String, usize> = FxHashMap::default();
+        let mut twice: FxHashSet<String> = FxHashSet::default();
         for i in 0..out.len() {
             if let Some(first) = seen.insert(out[i].symbol.clone(), i) {
+                twice.insert(out[i].symbol.clone());
                 for i in [first, i] {
                     out[i].own = Some("another function has its symbol".into());
                 }
+            }
+        }
+        for f in out.iter_mut().filter(|f| f.own.is_none()) {
+            let named = f.told.iter().filter_map(|t| t.strip_prefix("callee "));
+            if let Some(s) = { named }.find(|s| twice.contains(*s)) {
+                f.own = Some(format!("names one of two functions {s}"));
             }
         }
         out

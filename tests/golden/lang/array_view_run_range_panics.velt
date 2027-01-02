@@ -1,0 +1,13 @@
+// A range error in the middle of accesses one after another, in a program where the array's type may be
+// a view: the writes before it have happened, and it names its own place.
+const log: any = { of: [1, 2, 3] };
+const seen = log.of as f32[];
+
+function fill(xs: f32[], at: number): void {
+  xs[0] = 5;
+  console.log(xs[0], seen[0]);
+  xs[1] = 6;
+  console.log(xs[0] + xs[at] + xs[1]);
+  console.log(xs[0], xs[at + 1], xs[1]);
+}
+fill([1, 2, 3], 2);

@@ -1,0 +1,20 @@
+// `Stats.uid` and `Stats.gid` on every target: Windows and WASI number no users, so both are 0 there, as
+// Node says on Windows.
+import { platform } from "velt/os";
+import { existsSync, lstatSync, removeSync, stat, statSync, writeFileSync } from "velt/fs";
+
+async function main() {
+  const file = "velt_fs_stat_owner_portable_tmp";
+  if (existsSync(file)) {
+    removeSync(file); // left by an interrupted run
+  }
+  writeFileSync(file, "abc");
+  const none = platform() == "win32" || platform() == "wasi";
+  const s = statSync(file);
+  console.log(!none || (s.uid == 0 && s.gid == 0));
+  const later = await stat(file);
+  console.log(later.uid == s.uid, later.gid == s.gid, lstatSync(file).uid == s.uid);
+  removeSync(file);
+}
+
+main();

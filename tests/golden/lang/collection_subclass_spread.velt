@@ -1,0 +1,24 @@
+// check: no leaks
+// The base takes a type argument. Its concrete subclasses need none.
+class Kept<T> extends Set<T> {
+  last: T | undefined;
+}
+class One extends Kept<number> { first = 1; }
+class Two extends One { second = 2; }
+class Word extends Kept<string> { label = "word"; }
+function copy<T>(s: Kept<T>): void {
+  console.log({ ...s });
+}
+const pair = new Two();
+pair.last = 3;
+pair.add(4);
+copy(pair);
+const word = new Word();
+word.last = "end";
+copy(word);
+copy(new Kept<boolean>());
+class Box<T> { value: T | undefined; }
+class Id extends Box<number> { other = "child"; }
+const id: Box<number> = new Id();
+id.value = 6;
+console.log({ ...id });

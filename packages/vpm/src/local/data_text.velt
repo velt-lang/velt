@@ -1,0 +1,27 @@
+// vpm (internal): a manifest's data as text, for the compiler, which reads a merged one as any other.
+
+import { Data, DataKind } from "registry-core";
+import { objectKey, stringLiteral } from "../manifest/edit";
+
+function literal(data: Data): string {
+  switch (data.kind) {
+    case DataKind.Str:
+      return stringLiteral(data.str);
+    case DataKind.Num:
+      return data.str;
+    case DataKind.Bool:
+      return `${data.bool}`;
+    case DataKind.Array:
+      return `[${data.items.map(literal).join(", ")}]`;
+    case DataKind.Object:
+      const entries = data.keys.map(
+        (key: string, i): string => `${objectKey(key)}: ${literal(data.items[i])}`,
+      );
+      return `{ ${entries.join(", ")} }`;
+  }
+}
+
+/** The text of a `package.velt` with `data`. */
+export function manifestText(data: Data): string {
+  return `export const pkg: Package = ${literal(data)};\n`;
+}

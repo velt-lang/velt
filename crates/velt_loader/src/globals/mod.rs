@@ -10,7 +10,8 @@
 //! becomes part of the prelude (its canonical path starts with `std/prelude/`), unless the module
 //! binds that name itself at the top level (an import, as `import { Response } from "./api"`
 //! does, or a declaration), which hides the global, except for a name the module also writes as
-//! `globalThis.<name>`, which reaches past its own binding.
+//! `globalThis.<name>`, which reaches past its own binding, and for one it declares only as a type
+//! and uses as a value (`interface Set { … }` beside `new Set()`).
 //! A regular expression literal (`/a+/`, which the parser reads as `new RegExp(…)`) counts as
 //! naming `RegExp`. std modules import what they use, so they never trigger one.
 //!
@@ -31,6 +32,7 @@ mod bigint_type;
 mod console_json;
 mod holds;
 mod in_code;
+mod in_reload;
 mod later;
 mod perf_now;
 mod run_time_accessors;
@@ -41,6 +43,7 @@ use words::Marks;
 pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
+pub(super) use in_reload::LeftOut;
 pub use later::LaterGlobals;
 
 use std::collections::HashSet;
@@ -50,6 +53,7 @@ use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
 /// A global module: its file and the names that load it.
+#[derive(Clone)]
 pub(super) struct Global {
     pub file: PathBuf,
     pub names: Vec<String>,
@@ -156,7 +160,7 @@ pub(super) fn global_modules(
     let mut files: Vec<PathBuf> = entries
         .into_iter()
         .map(|e| e.path())
-        .filter(|p| vpm::probe::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
+        .filter(|p| vpm::steady::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
         .collect();
     files.sort();
     files
@@ -289,7 +293,8 @@ fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
 /// writes, whatever the module binds itself: `JSON` for a `console.log("%j", x)`, whose `%j`
 /// sema writes through std's `jsonText` ([`console_json`]), `BigInt` for the type `bigint`
-/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one.
+/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one
+/// (`AbortSignal.any` is none).
 pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &str) -> bool {
     (name == "JSON"
         && words.has("console")
@@ -298,7 +303,8 @@ pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &
         || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
         || (name == "AggregateError"
             && words.has("Promise")
-            && mentions_word(words, module, ".any"))
+            && words.has("any")
+            && reads_property(module, "any", Some("AbortSignal")))
 }
 
 /// Whether module `module` (its source's `words`), which binds the names `own` itself, needs a
@@ -311,9 +317,23 @@ pub(super) fn names_any(
 ) -> bool {
     names.iter().any(|n| {
         (names_global(words, module, n, || in_code(words.src, module, n, code))
-            && (!own.contains(n.as_str()) || through_global_this(words.src, n)))
+            && (!own.contains(n.as_str())
+                || through_global_this(words.src, n)
+                || value_beside_type(module, n)))
             || compiler_needs_global(words, module, n)
     })
+}
+
+/// Whether `module` declares `name` only as a type (an interface, a type alias), which hides no value,
+/// and uses the value of that name: `interface Set { … }` beside `new Set()`.
+fn value_beside_type(module: &ast::Module, name: &str) -> bool {
+    let is_type = |item: &ast::Item| match &item.kind {
+        ast::ItemKind::Interface(i) => i.name.name == name,
+        ast::ItemKind::TypeAlias(a) => a.name.name == name,
+        _ => false,
+    };
+    let value = |(id, declared): &velt_syntax::scope::Use| declared.is_none() && id.name == name;
+    module.items.iter().any(is_type) && velt_syntax::scope::uses(module).0.iter().any(value)
 }
 
 /// Whether `src` writes `globalThis.<name>` (a type or value that names the global past the
@@ -380,17 +400,18 @@ fn has_this_fn(module: &ast::Module) -> bool {
 /// `name` as a whole identifier, or for `.name` reads property `name` ([`reads_property`]).
 pub(super) fn mentions_word(words: &Words, module: &ast::Module, word: &str) -> bool {
     match word.strip_prefix('.') {
-        Some(prop) => words.has(prop) && reads_property(module, prop),
+        Some(prop) => words.has(prop) && reads_property(module, prop, None),
         None => words.has(word),
     }
 }
 
 /// Whether `module` reads property `prop`: `x.prop`, `x["prop"]`, or a destructuring pattern
 /// with the key `prop` (`const { prop } = x`, and in parameters, `for…of` and `catch`). An
-/// object literal's `{ prop: … }` is not a read.
-fn reads_property(module: &ast::Module, prop: &str) -> bool {
+/// object literal's `{ prop: … }` is not a read, nor is `but.prop`.
+fn reads_property(module: &ast::Module, prop: &str, but: Option<&str>) -> bool {
     struct Find<'p> {
         prop: &'p str,
+        but: Option<&'p str>,
         found: bool,
     }
     impl Find<'_> {
@@ -430,7 +451,11 @@ fn reads_property(module: &ast::Module, prop: &str) -> bool {
         }
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
-                ast::ExprKind::Member { prop, .. } => self.found |= prop.name == self.prop,
+                ast::ExprKind::Member { object, prop, .. } => {
+                    let but = matches!(&object.kind,
+                        ast::ExprKind::Ident(of) if Some(of.name.as_str()) == self.but);
+                    self.found |= prop.name == self.prop && !but;
+                }
                 ast::ExprKind::Index { index, .. } => {
                     self.found |= matches!(&index.kind,
                         ast::ExprKind::Lit(ast::Lit::Str(key)) if key == self.prop);
@@ -445,7 +470,11 @@ fn reads_property(module: &ast::Module, prop: &str) -> bool {
             }
         }
     }
-    let mut find = Find { prop, found: false };
+    let mut find = Find {
+        prop,
+        but,
+        found: false,
+    };
     visit::walk_module(module, &mut find);
     find.found
 }

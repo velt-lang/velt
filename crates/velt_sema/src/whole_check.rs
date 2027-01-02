@@ -14,13 +14,17 @@ pub(crate) fn check_on_current_thread(
     stack_budget: usize,
 ) -> (Option<Checked>, Diagnostics) {
     timings::start();
-    let out = timings::pass("check", || {
+    if opts.units {
+        units::forget_refusal();
+    }
+    let mut out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
             class_views::check(m, |m| {
                 check_timed(m, root, opts, recovered, gen, loads, stack_budget)
             })
         })
     });
+    error_arguments::merge(&mut out.1);
     timings::finish();
     // Errors of the program's own bodies are the same with its packages checked beside it.
     let settled = matches!(out.0, Some(Checked::Refused));
@@ -128,7 +132,15 @@ fn check_renaming(
         let lifted = lifted
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
-        let closures = closures.as_ref().map(|c| (&c.diags, &c.kept, &c.groups));
+        // (The members' code is the edited function's: a reload gives it the new one.)
+        let of = |g: &nested_closures::ClosureGroup| {
+            let places = (g.name_spans.clone(), g.arrow_spans.clone());
+            (g.names.clone(), places, g.captures.clone())
+        };
+        let closures = (closures.as_ref()).map(|c| {
+            let groups: Vec<_> = c.groups.iter().map(of).collect();
+            (&c.diags, &c.kept, groups)
+        });
         let rest: [&dyn std::fmt::Debug; 16] = [
             &null_proto,
             &ctor_reads,
@@ -149,7 +161,8 @@ fn check_renaming(
         ];
         std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept_probe::probed(facts.as_deref(), modules) {
+    let groups = closures.as_ref().map_or(&[][..], |c| &c.groups);
+    if kept_probe::probed(facts.as_ref(), modules, groups) {
         return ((None, vec![]), Default::default());
     }
     let answers = facts
@@ -177,6 +190,9 @@ fn check_renaming(
     // they are checked with the program, over std's unit.
     let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
     let kept = disk.as_ref().is_some_and(|p| p.is_file());
+    if packages(&order) && units::at::making() {
+        disk.iter().for_each(|p| units::made::makes_packages(p));
+    }
     if packages(&order) && !kept && !units::at::making() {
         disk.iter().for_each(|p| units::made::miss_packages(p));
         let part =
@@ -234,7 +250,9 @@ fn check_renaming(
         }
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
+        cx.library = opts.library;
         cx.lazy.jit = opts.jit;
+        cx.lazy.supervised = opts.supervised;
         cx.lazy.check_only = opts.check_only;
         std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());
@@ -406,6 +424,7 @@ fn check_renaming(
         global_this::drop_site_errors(&mut cx);
         rewritten.check_overloads(&mut cx);
         std_load::report_added(&mut cx);
+        body::expr::species::in_source_order(&mut cx.diags);
         (cx, entry)
     };
     // A check with error-set variables that reports anything is checked again without them,
@@ -441,7 +460,15 @@ fn check_renaming(
                 let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
                 let mut std_cx = match run {
                     Ok((cx, _, _)) => cx,
-                    Err(stopped) => return *stopped,
+                    Err(stopped) => {
+                        // Checked without the program, so no edit of it takes the errors away.
+                        let ((_, diags), _) = &*stopped;
+                        if packages(&order) && diags.iter().any(|d| d.is_error()) {
+                            let why = "one of them has errors".to_string();
+                            units::made::refuse(units::made::Refused::ForThem(why));
+                        }
+                        return *stopped;
+                    }
                 };
                 // Packages whose own check found what the program would have to begin with.
                 if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
@@ -458,7 +485,8 @@ fn check_renaming(
                 if let Some(path) = disk.as_ref().filter(|_| units::made::keeps(with_packages)) {
                     let differs = units::disk::direct_writes_differ(&std_cx, brands);
                     if differs && with_packages {
-                        units::made::refuse("the program writes a member std reads".into());
+                        let why = units::over::WRITES.into();
+                        units::made::refuse(units::made::Refused::ForTheProgram(why));
                     }
                     if !differs {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));

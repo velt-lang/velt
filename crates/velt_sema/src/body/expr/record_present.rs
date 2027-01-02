@@ -356,7 +356,7 @@ impl FnCx<'_, '_> {
         let held = self.record_operand(read);
         let held = self.temp_ident("<held>", held, &mut stmts);
         let one = ast::Lit::Int {
-            value: 1,
+            value: velt_common::U128::new(1),
             suffix: None,
         };
         let step = ast::ExprKind::Binary {

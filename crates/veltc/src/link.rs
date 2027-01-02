@@ -8,7 +8,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// What the link step did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub fn link_executable(
     strip_debug: bool,
     native: &[velt_link::NativeLink],
     c_libs: &[String],
+    library: Option<&[String]>,
 ) -> Result<Linked, String> {
     let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
@@ -34,7 +35,7 @@ pub fn link_executable(
         .ok_or("ICE: linking a program without objects")?;
     let mut objects = program_objects.to_vec();
     // The C `main`, which calls `velt_main`.
-    if !target.starts_with("wasm") {
+    if !target.starts_with("wasm") && library.is_none() {
         let bytes = velt_codegen_cl::emit_entry_object(target)?;
         let entry = entry_object_path(object);
         write_if_changed(&entry, &bytes)?;
@@ -55,7 +56,7 @@ pub fn link_executable(
     }
     // A link that fails half-way must not leave a stamp that matches the old executable.
     let _ = std::fs::remove_file(&stamp_path);
-    let tmp = temporary_output(exe);
+    let tmp = temporary_output(target, exe);
     let linked = velt_link::link(&velt_link::LinkRequest {
         target,
         objects: &objects,
@@ -64,6 +65,7 @@ pub fn link_executable(
         release: strip_debug,
         native,
         c_libs,
+        library,
     })
     .and_then(|()| {
         replace(&tmp, exe).map_err(|e| format!("cannot write `{}`: {e}", exe.display()))
@@ -71,9 +73,14 @@ pub fn link_executable(
     if linked.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+    if let Some(dir) = tmp.parent().filter(|_| target.starts_with("wasm")) {
+        let _ = std::fs::remove_dir(dir);
+    }
     linked?;
-    // Best effort: without a stamp the next build just links again.
-    let _ = std::fs::write(&stamp_path, stamp(&key, exe));
+    // Best effort: without a stamp the next build just links again. A library's objects are gone by then.
+    if library.is_none() {
+        let _ = std::fs::write(&stamp_path, stamp(&key, exe));
+    }
     Ok(Linked::Linked)
 }
 
@@ -81,9 +88,16 @@ pub fn link_executable(
 /// before it is renamed into place. Without a `.` after the stem, the linkers that name a debug
 /// file after their output (`link.exe`, `lld-link`: `<stem>.pdb`) name it as for `exe`, so the
 /// program finds it.
-fn temporary_output(exe: &Path) -> PathBuf {
+///
+/// A WebAssembly module has the name of the linker's output in it: there it is a directory, which holds
+/// the module under its own name, so that every build gives the same bytes.
+fn temporary_output(target: &str, exe: &Path) -> PathBuf {
     let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
-    exe.with_file_name(format!("{stem}.link-{}", unique()))
+    let tmp = exe.with_file_name(format!("{stem}.link-{}", unique()));
+    match exe.file_name().filter(|_| target.starts_with("wasm")) {
+        Some(name) => tmp.join(name),
+        None => tmp,
+    }
 }
 
 /// `<pid>-<n>`: a name no other link, in this process or another, uses at the same time.
@@ -95,9 +109,9 @@ fn unique() -> String {
 
 /// Rename the linked `tmp` to `exe`. Where the executable of a running program cannot be
 /// replaced (Windows, on file systems without POSIX rename semantics), it can be renamed: it is
-/// moved aside to `<exe>.old-<pid>-<n>` (a program started from the path just then does not
-/// find it, but never starts a partial file), and removed once nothing runs it, here or by a
-/// later link of `exe`.
+/// moved aside to `<exe>.old-<pid>-<n>`, and removed once nothing runs it, here or by a
+/// later link of `exe`. A program started from the path just then does not find it, but never starts a
+/// partial file: whoever starts one looks again ([`start`], std/test/timed.velt).
 fn replace(tmp: &Path, exe: &Path) -> std::io::Result<()> {
     if !cfg!(windows) {
         return std::fs::rename(tmp, exe);
@@ -117,10 +131,48 @@ fn replace(tmp: &Path, exe: &Path) -> std::io::Result<()> {
     replaced
 }
 
+/// Starts the program `exe` with `run`, again where it isn't there because a link replaces it just now
+/// ([`replace`]): it is there again in a moment, unless that link was ended.
+pub fn start<T>(exe: &Path, mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let began = Instant::now();
+    let mut found = 0;
+    loop {
+        let ended = run();
+        let is_missing = |e: &std::io::Error| {
+            e.kind() == std::io::ErrorKind::NotFound && began.elapsed() < LIMIT
+        };
+        if !ended.as_ref().is_err_and(is_missing) {
+            return ended;
+        }
+        if exe.is_file() {
+            // There it is again, or what it needs to start isn't.
+            found += 1;
+            if found > 20 {
+                return ended;
+            }
+        } else if !old(exe).is_empty() {
+            // The old one is aside until the new one is there.
+            std::thread::sleep(Duration::from_millis(5));
+        } else if !exe.is_file() {
+            return ended;
+        }
+    }
+}
+
+/// So long a program that is being replaced is looked for.
+const LIMIT: Duration = Duration::from_secs(10);
+
 /// Remove what [`replace`] moved aside from `exe` (best effort: one still running stays).
 fn remove_old(exe: &Path) {
+    for aside in old(exe) {
+        let _ = std::fs::remove_file(aside);
+    }
+}
+
+/// What [`replace`] moved aside from `exe` and is there still.
+fn old(exe: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
-        return;
+        return vec![];
     };
     let prefix = format!("{}.old-", name.to_string_lossy());
     let dir = if dir.as_os_str().is_empty() {
@@ -128,11 +180,9 @@ fn remove_old(exe: &Path) {
     } else {
         dir
     };
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let is_old = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with(&prefix);
+    entries.filter(is_old).map(|e| e.path()).collect()
 }
 
 /// `<dir>/<name>.entry.<ext>` beside the program object `<dir>/<name>.<ext>`.
@@ -222,16 +272,46 @@ mod tests {
     fn links_beside_the_executable_and_renames() {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("my.app.exe");
-        let linked = temporary_output(&exe);
+        let linked = temporary_output("x86_64-pc-windows-msvc", &exe);
         // The debug file a linker names after its output (`<stem>.pdb`) is the executable's.
         assert_eq!(linked.with_extension("pdb"), exe.with_extension("pdb"));
-        assert_ne!(temporary_output(&exe), linked);
+        assert_ne!(temporary_output("x86_64-pc-windows-msvc", &exe), linked);
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&linked, b"new").unwrap();
         replace(&linked, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn a_program_moved_aside_is_looked_for_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("app.exe");
+        let (aside, new) = (tmp.path().join("app.exe.old-1-0"), tmp.path().join("new"));
+        let read = || std::fs::read(&exe);
+        // In no link's hands it is missing at once.
+        let began = Instant::now();
+        assert!(start(&exe, read).is_err());
+        assert!(began.elapsed() < LIMIT / 2);
+        std::fs::write(&aside, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        let mut asked = 0;
+        let found = start(&exe, || {
+            asked += 1;
+            if asked == 3 {
+                std::fs::rename(&new, &exe).unwrap();
+            }
+            read()
+        });
+        assert_eq!((found.unwrap(), asked), (b"new".to_vec(), 3));
+        // There, but something it needs isn't, whether the old one still runs or not.
+        let missing = || Err::<(), _>(std::io::ErrorKind::NotFound.into());
+        let began = Instant::now();
+        assert!(start(&exe, missing).is_err());
+        std::fs::remove_file(&aside).unwrap();
+        assert!(start(&exe, missing).is_err());
+        assert!(began.elapsed() < LIMIT / 2);
     }
 
     #[test]

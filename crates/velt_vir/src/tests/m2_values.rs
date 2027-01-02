@@ -215,7 +215,7 @@ fn dyn_values_clone_print_and_enum_eq() {
                 callee(
                     velt_sema::hir::Callee::Dyn {
                         slot: 0,
-                        method_type_args: vec![],
+                        method_type_args: vec![].into(),
                     },
                     vec![f.bw(d)],
                     t.str,
@@ -264,7 +264,7 @@ fn void_fields_are_zero_sized() {
         ex(
             ExprKind::AdtLit {
                 def: rd,
-                type_args: vec![t.unit],
+                type_args: vec![t.unit].into(),
                 fields: vec![int(0, t.i32), s(msg, t), unit()],
                 converted: velt_sema::hir::Conversion::No,
                 spread: None,

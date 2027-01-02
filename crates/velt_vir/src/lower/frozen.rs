@@ -62,6 +62,7 @@ impl FnLower<'_, '_> {
                 ..
             } => true,
             K::Local(l, _) => self.frozen.contains(l),
+            K::Global(d) => self.used_in_place(*d),
             K::Field { base, .. }
             | K::Index { base, .. }
             | K::UnwrapSome(base, _)
@@ -344,6 +345,9 @@ impl FnLower<'_, '_> {
             let plain =
                 matches!(self.cx.hir.def(def), hir::Def::Fn(c) if !c.is_async && !c.is_generator);
             if *m == PassMode::Borrow && plain {
+                // The callee's symbol has it (abi.rs), so this function's code does too: it is asked
+                // here as well, for whoever keeps the code (record.rs).
+                self.cx.number_of(super::program::Numbered::Def, def.0);
                 out.push(KnownFn {
                     param: (i + skip) as u32,
                     def,
@@ -363,7 +367,7 @@ impl FnLower<'_, '_> {
         f: &hir::Expr,
         args: &[hir::Expr],
         ty: hir::TyId,
-        throws: Option<hir::TyId>,
+        throws: super::callee::Gives,
     ) -> Option<Operand> {
         let K::Local(l, _) = f.kind else {
             return None;
@@ -666,7 +670,8 @@ impl Changed<'_> {
         use hir::StmtKind as S;
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| self.expr(e)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::LetPat { init, .. } => self.expr(init),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);

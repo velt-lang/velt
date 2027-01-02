@@ -1,0 +1,91 @@
+// A nested function that hands itself (or one it calls) on, called by its name where it is written:
+// the value is called by its type, beside others of the type that throw.
+const jobs: (() => void)[] = [];
+const sums: ((n: number) => number)[] = [];
+let refuses = false;
+jobs.push(() => {
+  if (refuses) {
+    throw new RangeError("job");
+  }
+});
+sums.push((n) => {
+  if (refuses) {
+    throw new RangeError("sum");
+  }
+  return n;
+});
+
+/** Hands itself on, throws nothing. */
+function again(count: number): string[] {
+  const seen: string[] = [];
+  let left = count;
+  function step(): void {
+    seen.push(`step ${left}`);
+    left--;
+    if (left > 0) {
+      jobs.push(step);
+    }
+  }
+  step();
+  return seen;
+}
+
+/** One hands the other on, neither throws. */
+function pair(base: number): number {
+  const even = (m: number): number => (m <= 0 ? base : odd(m - 1));
+  const odd = (m: number): number => {
+    sums.push(even);
+    return m <= 0 ? base + 1 : even(m - 1);
+  };
+  return even(3);
+}
+
+/** Hands itself on and throws. */
+function loud(limit: number): number {
+  let calls = 0;
+  function count(m: number): number {
+    calls++;
+    if (calls > limit) {
+      throw new TypeError(`over ${limit}`);
+    }
+    sums.push(count);
+    return m + calls;
+  }
+  return count(1);
+}
+
+/** Through a closure written in it. */
+function inner(base: number): number {
+  function add(m: number): number {
+    const later = (): number => (m > 5 ? base : add(m + 5));
+    sums.push((n) => n + later());
+    return m + base;
+  }
+  return add(1);
+}
+
+function run(): void {
+  for (let i = 0; i < jobs.length && i < 10; i++) {
+    try {
+      jobs[i]();
+      console.log("job", i);
+    } catch (e) {
+      console.log("job", i, String(e));
+    }
+  }
+  const now = sums.slice();
+  for (const [i, f] of now.entries()) {
+    try {
+      console.log("sum", i, f(2));
+    } catch (e) {
+      console.log("sum", i, String(e));
+    }
+  }
+}
+
+const seen = again(3);
+console.log(pair(10), loud(1), inner(100));
+run();
+refuses = true;
+run();
+console.log(seen.join());

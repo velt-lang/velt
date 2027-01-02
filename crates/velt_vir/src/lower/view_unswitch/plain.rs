@@ -18,10 +18,13 @@
 //! the loop's header (copies, arithmetic, casts and reads through pointers), forgotten when a
 //! local in it is assigned or, for a read of memory, when memory may change.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::DefId;
 
 use super::super::FnLower;
+use super::whole::Whole;
 use super::Tests;
 use crate::vir::{self, BinOp, BlockId, Const, Local, Operand, Place, Proj, Rvalue, Terminator};
 use crate::vir::{Ty, UnOp};
@@ -30,18 +33,19 @@ use crate::vir::{Ty, UnOp};
 /// its number.
 pub(in crate::lower) const FLOAT_INDEX: &str = velt_common::std_hook!(float_index);
 
-/// A value as computed from the values the locals in it hold at the point.
+/// A value as computed from the values the locals in it hold at the point. Its parts are shared:
+/// what is known is copied for each way on from a block.
 #[derive(Clone, Debug, PartialEq)]
 enum Term {
     Local(Local),
     Const(Const, Ty),
     /// A field of an aggregate, or (`Deref`) a read of memory.
-    Proj(Box<Term>, Proj),
-    Unary(UnOp, Box<Term>),
-    Binary(BinOp, Box<Term>, Box<Term>),
-    Cast(Box<Term>, Ty),
+    Proj(Rc<Term>, Proj),
+    Unary(UnOp, Rc<Term>),
+    Binary(BinOp, Rc<Term>, Rc<Term>),
+    Cast(Rc<Term>, Ty),
     /// The result of a quiet function (of its definition) given only numbers.
-    Call(DefId, Vec<Term>),
+    Call(DefId, Vec<Rc<Term>>),
 }
 
 impl Term {
@@ -64,7 +68,7 @@ impl Term {
     fn reads_memory(&self, ls: &Locals) -> bool {
         self.any(&|t| match t {
             Term::Proj(_, Proj::Deref(_)) => true,
-            Term::Local(l) => ls.addressed.contains(l),
+            Term::Local(l) => ls.addressed(*l),
             _ => false,
         })
     }
@@ -101,26 +105,41 @@ pub(in crate::lower) fn take_terms() -> usize {
 /// The most rounds [`FnLower::plain_headers`] takes before it proves nothing.
 const MAX_ROUNDS: u32 = 8;
 
-/// The function's locals as [`Known`] sees them.
-struct Locals {
-    /// Those whose own address is taken.
-    addressed: FxHashSet<Local>,
-    /// Those (not parameters, nor addressed) assigned in one place only: a term for one of them
-    /// is its assignment's, the same on every way there.
-    once: FxHashSet<Local>,
-    /// The locals whose terms a test's header can be built from: the tests, the locals their
-    /// headers' places start at, and those the assignments of these read, transitively. Only
-    /// their terms are kept (any other term is never looked up, and forgetting it changes no
-    /// kept one, which mentions only these locals), so what is known stays as small as what
+/// The function's locals as [`Known`] asks for them.
+struct Locals<'w> {
+    whole: &'w Whole,
+    params: usize,
+    /// The locals whose terms a header this loop tests can be built from: the tests, the locals
+    /// their headers' places start at, and those the assignments of these read, transitively.
+    /// Only their terms are kept (any other term is never looked up, and forgetting it changes
+    /// no kept one, which mentions only these locals), so what is known stays as small as what
     /// the tests need instead of growing with every temporary of a long loop.
     relevant: FxHashSet<Local>,
+}
+
+impl Locals<'_> {
+    /// Is the local's own address taken?
+    fn addressed(&self, l: Local) -> bool {
+        self.whole.addressed.contains(&l)
+    }
+
+    /// Is it (no parameter, nor addressed) assigned in one place only? Then a term for it is its
+    /// assignment's, the same on every way there.
+    fn once(&self, l: Local) -> bool {
+        self.whole.once(l, self.params)
+    }
+
+    /// Is a term for what is written to `p` of any use?
+    fn keeps(&self, p: &Place) -> bool {
+        p.proj.is_empty() && self.relevant.contains(&p.local) && self.once(p.local)
+    }
 }
 
 /// What is known at a point of the copy: the terms locals hold, and the plain headers.
 #[derive(Clone, Default, PartialEq)]
 struct Known {
-    env: FxHashMap<Local, Term>,
-    plain: Vec<Term>,
+    env: FxHashMap<Local, Rc<Term>>,
+    plain: Vec<Rc<Term>>,
 }
 
 impl Known {
@@ -133,14 +152,21 @@ impl Known {
 
     fn forget_memory(&mut self, ls: &Locals) {
         self.env.retain(|_, t| !t.reads_memory(ls));
-        self.plain.retain(|t| !t.reads_memory(ls));
+        // A plain array stays one whatever is written: only which array it is may change.
+        self.plain.retain(|t| match &**t {
+            Term::Proj(array, Proj::Deref(_)) => !array.reads_memory(ls),
+            t => !t.reads_memory(ls),
+        });
     }
 
     fn forget_local(&mut self, l: Local, ls: &Locals) {
-        self.env.remove(&l);
-        self.env.retain(|_, t| !t.mentions(l));
+        // (The terms kept mention only relevant locals.)
+        if ls.relevant.contains(&l) {
+            self.env.remove(&l);
+            self.env.retain(|_, t| !t.mentions(l));
+        }
         self.plain.retain(|t| !t.mentions(l));
-        if ls.addressed.contains(&l) {
+        if ls.addressed(l) {
             self.forget_memory(ls);
         }
     }
@@ -153,38 +179,33 @@ impl Known {
         }
     }
 
-    fn place(&self, p: &Place) -> Term {
-        let base = (self.env.get(&p.local).cloned()).unwrap_or(Term::Local(p.local));
-        (p.proj.iter()).fold(base, |t, x| Term::Proj(Box::new(t), x.clone()))
+    fn place(&self, p: &Place) -> Rc<Term> {
+        let base = self.env.get(&p.local).cloned();
+        let base = base.unwrap_or_else(|| Rc::new(Term::Local(p.local)));
+        (p.proj.iter()).fold(base, |t, x| Rc::new(Term::Proj(t, x.clone())))
     }
 
-    fn operand(&self, o: &Operand) -> Term {
+    fn operand(&self, o: &Operand) -> Rc<Term> {
         match o {
             Operand::Copy(p) => self.place(p),
-            Operand::Const(c, t) => Term::Const(c.clone(), *t),
+            Operand::Const(c, t) => Rc::new(Term::Const(c.clone(), *t)),
         }
     }
 
-    fn rvalue(&self, rv: &Rvalue) -> Option<Term> {
-        let b = |o: &Operand| Box::new(self.operand(o));
-        Some(match rv {
-            Rvalue::Use(o) => self.operand(o),
+    fn rvalue(&self, rv: &Rvalue) -> Option<Rc<Term>> {
+        let b = |o: &Operand| self.operand(o);
+        Some(Rc::new(match rv {
+            Rvalue::Use(o) => return Some(b(o)),
             Rvalue::Unary(op, o) => Term::Unary(*op, b(o)),
             Rvalue::Binary(op, x, y) => Term::Binary(*op, b(x), b(y)),
             Rvalue::Cast(o, t) => Term::Cast(b(o), *t),
             Rvalue::AddrOf(_) | Rvalue::Aggregate(..) | Rvalue::Intrinsic(..) => return None,
-        })
+        }))
     }
 
     /// After a write to `p`: the local holds `t` (when it is assigned only there).
-    fn define(&mut self, p: &Place, t: Option<Term>, ls: &Locals) {
-        let keep = |t: &Term| {
-            p.proj.is_empty()
-                && ls.once.contains(&p.local)
-                && ls.relevant.contains(&p.local)
-                && !t.mentions(p.local)
-                && t.small()
-        };
+    fn define(&mut self, p: &Place, t: Option<Rc<Term>>, ls: &Locals) {
+        let keep = |t: &Rc<Term>| ls.keeps(p) && !t.mentions(p.local) && t.small();
         if let Some(t) = t.filter(keep) {
             self.env.insert(p.local, t);
         }
@@ -193,7 +214,7 @@ impl Known {
     fn stmt(&mut self, s: &vir::Stmt, ls: &Locals) {
         match s {
             vir::Stmt::Assign(p, rv) => {
-                let t = self.rvalue(rv);
+                let t = ls.keeps(p).then(|| self.rvalue(rv)).flatten();
                 self.write(p, ls);
                 self.define(p, t, ls);
             }
@@ -217,9 +238,10 @@ impl FnLower<'_, '_> {
     /// docs prove.
     pub(super) fn plain_headers(
         &self,
-        h: BlockId,
-        region: &[BlockId],
+        (h, region): (BlockId, &[BlockId]),
+        boxes: &[(Local, Ty)],
         tests: &Tests,
+        whole: &Whole,
         params: usize,
     ) -> Proven {
         let mut proven = Proven {
@@ -229,7 +251,14 @@ impl FnLower<'_, '_> {
         if tests.leave.is_empty() && tests.slows.is_empty() {
             return proven;
         }
-        let ls = self.locals_seen(params);
+        let ls = self.locals_seen(whole, params, region);
+        // The copy is entered when none of `boxes` is a view.
+        let known = Known {
+            env: FxHashMap::default(),
+            plain: (boxes.iter())
+                .map(|(l, t)| Rc::new(Term::Proj(Rc::new(Term::Local(*l)), Proj::Deref(*t))))
+                .collect(),
+        };
         let cond = |b: BlockId| match &self.blocks[b.0 as usize].1 {
             Some(Terminator::Branch {
                 cond: Operand::Copy(Place { local, proj }),
@@ -248,7 +277,7 @@ impl FnLower<'_, '_> {
         // Assume every access past the length is proved (its way on stays in the copy), and
         // drop those that are not until the rest are proved with the copy they make.
         for _ in 0..MAX_ROUNDS {
-            let outs = self.plain_flow(h, region, tests, &slows, &ls);
+            let outs = self.plain_flow(h, (region, &known), tests, &slows, &ls);
             let plain_at = |b: BlockId| {
                 let c = cond(b)?;
                 let k = outs.get(&b)?;
@@ -274,7 +303,7 @@ impl FnLower<'_, '_> {
 
     /// The header the test `c` read, as a term at a point where `k` is known, when `c` still
     /// holds what it read there.
-    fn tested_header(&self, c: Local, k: &Known) -> Option<Term> {
+    fn tested_header(&self, c: Local, k: &Known) -> Option<Rc<Term>> {
         let p = self.view_loops.hdrs.get(&c)?;
         let hdr = k.place(p);
         k.env.get(&c).filter(|t| t.contains(&hdr)).map(|_| hdr)
@@ -285,7 +314,7 @@ impl FnLower<'_, '_> {
     fn plain_flow(
         &self,
         h: BlockId,
-        region: &[BlockId],
+        (region, known): (&[BlockId], &Known),
         tests: &Tests,
         slows: &FxHashSet<BlockId>,
         ls: &Locals,
@@ -293,13 +322,15 @@ impl FnLower<'_, '_> {
         let inside: FxHashSet<BlockId> = region.iter().copied().collect();
         let mut ins: FxHashMap<BlockId, Known> = FxHashMap::default();
         let mut outs: FxHashMap<BlockId, Known> = FxHashMap::default();
-        ins.insert(h, Known::default());
+        ins.insert(h, known.clone());
         let mut work = vec![h];
         while let Some(b) = work.pop() {
             let (stmts, term) = &self.blocks[b.0 as usize];
             let mut k = ins[&b].clone();
             stmts.iter().for_each(|s| k.stmt(s, ls));
             let mut edges: Vec<(BlockId, Known)> = vec![];
+            // Where a block that tests nothing goes on (last of its ways) with what is known.
+            let mut on = None;
             match term {
                 Some(Terminator::Branch { cond, then, els }) => {
                     let c = match cond {
@@ -318,10 +349,16 @@ impl FnLower<'_, '_> {
                         }
                     }
                     let slow = is(&tests.slows);
+                    // An index below the header's length: an element of a plain array.
+                    let within = c.filter(|_| slow).and_then(|c| self.tested_header(c, &k));
                     if !view {
-                        edges.push((*then, k.clone()));
+                        let mut k = k.clone();
+                        k.plain.extend(within.filter(|h| !k.plain.contains(h)));
+                        edges.push((*then, k));
                     }
-                    if !slow || slows.contains(&b) {
+                    // (One that has the range error alone in the copy doesn't come back.)
+                    let ends = c.is_some_and(|c| self.view_loops.past.contains_key(&c));
+                    if !slow || slows.contains(&b) && !ends {
                         edges.push((*els, plain));
                     }
                 }
@@ -341,21 +378,27 @@ impl FnLower<'_, '_> {
                     }
                     if let Some(p) = dest {
                         let t = quiet.map(|(d, args)| {
-                            Term::Call(d, args.iter().map(|a| k.operand(a)).collect())
+                            Rc::new(Term::Call(d, args.iter().map(|a| k.operand(a)).collect()))
                         });
                         k.write(p, ls);
                         k.define(p, t, ls);
                     }
-                    edges.push((*next, k.clone()));
+                    on = Some(*next);
                 }
                 Some(t) => {
                     let ss = super::super::cfg::successors(t);
-                    edges.extend(ss.into_iter().map(|s| (s, k.clone())));
+                    on = ss.last().copied();
+                    let others = ss.len().saturating_sub(1);
+                    edges.extend(ss.into_iter().take(others).map(|s| (s, k.clone())));
                 }
                 None => {}
             }
             TERMS.with(|t| t.set(t.get() + k.env.len()));
-            outs.insert(b, k);
+            match on {
+                Some(s) => edges.push((s, k)),
+                // (Asked for only at the tests.)
+                None => _ = outs.insert(b, k),
+            }
             for (s, k) in edges {
                 if s == h || !inside.contains(&s) {
                     continue;
@@ -402,71 +445,23 @@ impl FnLower<'_, '_> {
         numbers.then_some((def, args))
     }
 
-    /// The function's locals for [`Known`]: those whose own address is taken, and those
-    /// assigned once.
-    fn locals_seen(&self, params: usize) -> Locals {
-        let mut addressed = FxHashSet::default();
-        let mut sites: FxHashMap<Local, u32> = FxHashMap::default();
-        // Per local assigned as a whole: the locals its (last) assignment reads.
-        let mut reads: FxHashMap<Local, Vec<Local>> = FxHashMap::default();
-        let mut assign = |p: &Place, from: Vec<Local>| {
-            if !matches!(p.proj.first(), Some(Proj::Deref(_))) {
-                *sites.entry(p.local).or_default() += 1;
-            }
-            if p.proj.is_empty() {
-                reads.insert(p.local, from);
-            }
+    /// The function's locals for [`Known`], for the headers that the branches of `region` test.
+    fn locals_seen<'w>(&self, whole: &'w Whole, params: usize, region: &[BlockId]) -> Locals<'w> {
+        let mut ls = Locals {
+            whole,
+            params,
+            relevant: FxHashSet::default(),
         };
-        let locals = |os: &mut dyn Iterator<Item = &Operand>| -> Vec<Local> {
-            os.filter_map(|o| match o {
-                Operand::Copy(p) => Some(p.local),
-                Operand::Const(..) => None,
-            })
-            .collect()
-        };
-        for (stmts, term) in &self.blocks {
-            for s in stmts {
-                if let vir::Stmt::Assign(p, rv) = s {
-                    let from = match rv {
-                        Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) => {
-                            locals(&mut std::iter::once(o))
-                        }
-                        Rvalue::Binary(_, a, b) => locals(&mut [a, b].into_iter()),
-                        Rvalue::AddrOf(_) | Rvalue::Aggregate(..) | Rvalue::Intrinsic(..) => vec![],
-                    };
-                    assign(p, from);
-                    if let Rvalue::AddrOf(a) = rv {
-                        if !matches!(a.proj.first(), Some(Proj::Deref(_))) {
-                            addressed.insert(a.local);
-                        }
-                    }
-                }
-            }
-            if let Some(Terminator::Call {
-                dest: Some(p),
-                args,
-                ..
-            }) = term
-            {
-                assign(p, locals(&mut args.iter()));
-            }
-        }
-        let once: FxHashSet<Local> = (sites.into_iter())
-            .filter(|&(l, n)| n == 1 && l.0 as usize >= params && !addressed.contains(&l))
-            .map(|(l, _)| l)
-            .collect();
-        let hdrs = self.view_loops.hdrs.iter();
-        let mut work: Vec<Local> = hdrs.flat_map(|(c, p)| [*c, p.local]).collect();
-        let mut relevant = FxHashSet::default();
+        let tested = region.iter().filter_map(|&b| {
+            let c = super::branch_on(&self.blocks, b)?;
+            Some([c, self.view_loops.hdrs.get(&c)?.local])
+        });
+        let mut work: Vec<Local> = tested.flatten().collect();
         while let Some(l) = work.pop() {
-            if relevant.insert(l) && once.contains(&l) {
-                work.extend(reads.get(&l).into_iter().flatten().copied());
+            if ls.relevant.insert(l) && ls.once(l) {
+                work.extend(whole.reads.get(&l).into_iter().flatten().copied());
             }
         }
-        Locals {
-            addressed,
-            once,
-            relevant,
-        }
+        ls
     }
 }

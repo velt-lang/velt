@@ -12,6 +12,12 @@
 
 use crate::ast::*;
 
+mod own_names;
+mod taken;
+pub use own_names::{expr_uses, names_used_by, own_name_of};
+pub(crate) use own_names::{own_name_assigned, own_name_in};
+pub use taken::{taken_from_around, Taken};
+
 /// The identifier expressions (and shorthand properties, `{ x }`, and one-name type queries,
 /// `typeof x`) of `module` that refer to a name for which `wanted` holds and that nothing in
 /// scope declares, in source order.
@@ -32,69 +38,161 @@ pub fn declares(module: &Module, name: &str) -> bool {
     crate::on_parser_thread(|| walk_module(module, &|n| n == name).declared.get())
 }
 
+/// A use of a value, and the name in scope that declares it: an import's, a top-level declaration's or an
+/// inner one's (`None`: nothing in the module).
+pub type Use<'a> = (&'a Ident, Option<&'a Ident>);
+
+/// Every use of a value by its name in `module`, in source order, and the names a scope declares again.
+/// More counts than for [`free_values`]: the class of `new`, `instanceof`, `extends` and a struct's
+/// literal, which is looked up as a value as well as a type, the names in decorators, the first name of
+/// `typeof a.b` in a type, computed object keys and the parameter a type predicate tells of.
+pub fn uses(module: &Module) -> (Vec<Use<'_>>, Vec<&Ident>) {
+    crate::on_parser_thread(|| {
+        let mut w = Walker::<true>::new(&|_| true);
+        w.module(module);
+        let mut uses = w.uses;
+        uses.sort_by_key(|(id, _)| id.span.lo);
+        (uses, w.twice)
+    })
+}
+
 /// The walk of `module` for the names `wanted` holds for.
 fn walk_module<'a, 'w>(
     module: &'a Module,
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
-) -> Walker<'a, 'w> {
+) -> Walker<'a, 'w, false> {
     let mut w = Walker::new(wanted);
-    let mut top = vec![];
-    for item in &module.items {
-        w.item_names(item, &mut top);
-    }
-    w.scopes.push(top);
-    for item in &module.items {
-        w.item(item);
-    }
+    w.module(module);
     w
 }
 
 /// The identifiers of expression `e` (an arrow function, say) that name a value nothing inside
 /// `e` declares, as [`free_values`] finds them: the names `e` takes from its surroundings.
 pub fn free_in_expr(e: &Expr) -> Vec<&Ident> {
-    let mut w = Walker::new(&|_| true);
+    let mut w = Walker::<false>::new(&|_| true);
     w.expr(e);
     w.out
 }
 
-struct Walker<'a, 'w> {
+/// Only the editor asks for all bindings. Keep the extra lookups out of
+/// the walk for free names used by the loader and checker.
+struct Walker<'a, 'w, const ALL: bool> {
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
     /// The wanted names each enclosing scope declares, innermost last.
-    scopes: Vec<Vec<&'a str>>,
+    scopes: Vec<Vec<&'a Ident>>,
     out: Vec<&'a Ident>,
     /// A wanted name is declared somewhere.
     declared: std::cell::Cell<bool>,
+    /// Every use with its declaration, for [`uses`].
+    uses: Vec<Use<'a>>,
+    /// The names declared again in one scope, for [`uses`].
+    twice: Vec<&'a Ident>,
+    /// The names written to, for [`own_name_assigned`].
+    assigned: Vec<&'a Ident>,
+    /// For [`taken_from_around`].
+    around: Option<taken::Around<'a>>,
 }
 
-impl<'a, 'w> Walker<'a, 'w> {
+impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
     fn new(wanted: &'w (dyn Fn(&str) -> bool + Sync)) -> Self {
         Walker {
             wanted,
             scopes: vec![],
             out: vec![],
             declared: std::cell::Cell::new(false),
+            uses: vec![],
+            twice: vec![],
+            assigned: vec![],
+            around: None,
         }
     }
 
-    fn bind(&self, id: &'a Ident, names: &mut Vec<&'a str>) {
+    fn module(&mut self, module: &'a Module) {
+        let mut top = vec![];
+        for item in &module.items {
+            self.item_names(item, &mut top);
+        }
+        self.enter(top);
+        module.items.iter().for_each(|item| self.item(item));
+    }
+
+    fn enter(&mut self, names: Vec<&'a Ident>) {
+        if ALL {
+            let again = |(i, id): (usize, &&'a Ident)| {
+                names[..i].iter().any(|n| n.name == id.name).then_some(*id)
+            };
+            self.twice
+                .extend(names.iter().enumerate().filter_map(again));
+        }
+        self.scopes.push(names);
+    }
+
+    fn bind(&self, id: &'a Ident, names: &mut Vec<&'a Ident>) {
         if (self.wanted)(&id.name) {
-            names.push(&id.name);
+            names.push(id);
             self.declared.set(true);
         }
     }
 
-    fn is_bound(&self, name: &str) -> bool {
-        self.scopes.iter().any(|s| s.contains(&name))
+    /// What declares `name` where the walk is.
+    fn bound(&self, name: &str) -> Option<&'a Ident> {
+        let scopes = self.scopes.iter().rev();
+        let mut here = scopes.filter_map(|s| s.iter().rev().find(|id| id.name == name));
+        here.next().copied()
+    }
+
+    /// The class at the head of type `t`, a value too.
+    fn class(&mut self, t: &'a TypeExpr) {
+        if ALL || self.around.is_some() {
+            if let TypeExprKind::Named { path, .. } = &t.kind {
+                path.first().into_iter().for_each(|id| self.reference(id));
+            }
+        }
+    }
+
+    fn decorators(&mut self, ds: &'a [Decorator]) {
+        if ALL {
+            ds.iter().for_each(|d| self.expr(&d.expr));
+        }
+    }
+
+    /// The editor also needs the binding of the name in `[key]`.
+    /// Keep the parser's identifier (with brackets), but look up its contents.
+    fn object_key(&mut self, prop: &'a ObjectProp) {
+        let id = match prop {
+            ObjectProp::KeyValue(k, _) => k,
+            ObjectProp::Method(f) => &f.sig.name,
+            _ => return,
+        };
+        self.key(id);
+    }
+
+    /// [`Self::object_key`], also for the name of a class's member.
+    fn key(&mut self, id: &'a Ident) {
+        if let Some(name) = crate::computed_key_name(id) {
+            let first = name.split('.').next().unwrap_or(name);
+            self.note_taken(first, id.span);
+            if ALL {
+                self.uses.push((id, self.bound(first)));
+            }
+        }
     }
 
     fn reference(&mut self, id: &'a Ident) {
-        if (self.wanted)(&id.name) && !self.is_bound(&id.name) {
+        if !(self.wanted)(&id.name) {
+            return;
+        }
+        let bound = self.bound(&id.name);
+        self.note_taken(&id.name, id.span);
+        if ALL {
+            self.uses.push((id, bound));
+        } else if bound.is_none() {
             self.out.push(id);
         }
     }
 
     /// The values `item` declares in its scope.
-    fn item_names(&self, item: &'a Item, names: &mut Vec<&'a str>) {
+    fn item_names(&self, item: &'a Item, names: &mut Vec<&'a Ident>) {
         match &item.kind {
             ItemKind::Import(imp) => {
                 if item.exported {
@@ -120,7 +218,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    fn pattern_names(&self, p: &'a Pattern, names: &mut Vec<&'a str>) {
+    fn pattern_names(&self, p: &'a Pattern, names: &mut Vec<&'a Ident>) {
         match &p.kind {
             PatternKind::Ident(id) => self.bind(id, names),
             PatternKind::Wildcard => {}
@@ -157,7 +255,16 @@ impl<'a, 'w> Walker<'a, 'w> {
         match &item.kind {
             ItemKind::Function(f) => self.function(f, None),
             ItemKind::Struct(t) | ItemKind::Class(t) => {
+                self.generic_queries(&t.generics);
+                self.decorators(&t.decorators);
+                t.extends.iter().for_each(|t| self.class(t));
+                if self.around.is_some() {
+                    let methods = t.methods.iter().map(|m| &m.decl.sig.name);
+                    let names = t.fields.iter().map(|f| &f.name).chain(methods);
+                    names.for_each(|name| self.key(name));
+                }
                 for field in &t.fields {
+                    self.decorators(&field.decorators);
                     self.ty(&field.ty);
                     if let Some(e) = &field.default {
                         self.expr(e);
@@ -169,6 +276,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 t.methods.iter().for_each(|m| self.function(&m.decl, None));
             }
             ItemKind::Interface(i) => {
+                self.generic_queries(&i.generics);
                 i.fields.iter().for_each(|f| self.ty(&f.ty));
                 i.call_sigs.iter().for_each(|s| self.signature(&s.sig));
                 for m in &i.methods {
@@ -183,14 +291,27 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .iter()
                 .for_each(|m| self.function(&m.decl, None)),
             ItemKind::Enum(e) => {
-                for v in &e.variants {
-                    if let Some(d) = &v.discriminant {
-                        self.expr(d);
-                    }
+                self.decorators(&e.decorators);
+                // A member's value names the enum's members (`B = A + 1`). [`uses`] knows of no
+                // declaration of theirs.
+                let mut names = vec![];
+                if !ALL {
+                    e.variants
+                        .iter()
+                        .for_each(|v| self.bind(&v.name, &mut names));
                 }
+                self.enter(names);
+                e.variants
+                    .iter()
+                    .filter_map(|v| v.discriminant.as_ref())
+                    .for_each(|d| self.expr(d));
+                self.scopes.pop();
             }
             ItemKind::Var(v) => self.var(v),
-            ItemKind::TypeAlias(a) => self.ty(&a.ty),
+            ItemKind::TypeAlias(a) => {
+                self.generic_queries(&a.generics);
+                self.ty(&a.ty);
+            }
             ItemKind::Augment(a) => a.items.iter().for_each(|i| self.item(i)),
             ItemKind::Namespace(n) => n.items.iter().for_each(|i| self.item(i)),
             ItemKind::ExternFn(sig) => self.signature(sig),
@@ -207,26 +328,47 @@ impl<'a, 'w> Walker<'a, 'w> {
                 None => self.bind(&p.name, &mut names),
             }
         }
-        self.scopes.push(names);
+        self.enter(names);
         self.sig_types(sig);
         self.scopes.pop();
     }
 
+    /// A bound such as T extends Parameters<typeof f>[0] also names f.
+    fn generic_queries(&mut self, params: &'a [GenericParam]) {
+        if ALL {
+            for p in params {
+                for ty in p.bounds.iter().chain(&p.default) {
+                    self.ty(ty);
+                }
+            }
+        }
+    }
+
     /// The parameter, return and `throws` types of `sig`.
     fn sig_types(&mut self, sig: &'a FnSig) {
+        self.generic_queries(&sig.generics);
+        self.decorators(&sig.decorators);
+        sig.params
+            .iter()
+            .for_each(|p| self.decorators(&p.decorators));
         sig.params.iter().for_each(|p| self.ty(&p.ty));
-        sig.ret.iter().chain(&sig.throws).for_each(|t| self.ty(t));
+        sig.ret
+            .iter()
+            .chain(sig.throws.as_deref())
+            .for_each(|t| self.ty(t));
     }
 
     /// The type queries in type `t`.
     fn ty(&mut self, t: &'a TypeExpr) {
         use TypeExprKind as T;
         match &t.kind {
-            T::Query(path) => {
-                if let [id] = path.as_slice() {
-                    self.reference(id);
-                }
-            }
+            T::Query(path) => match path.as_slice() {
+                // (A type is no use of the variable.)
+                [_] if self.around.is_some() => {}
+                [id] => self.reference(id),
+                [id, ..] if ALL => self.reference(id),
+                _ => {}
+            },
             T::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             T::Array(x)
             | T::Construct { ty: x, .. }
@@ -234,7 +376,12 @@ impl<'a, 'w> Walker<'a, 'w> {
             | T::Weak(x)
             | T::TupleRest(x)
             | T::TupleOptional(x) => self.ty(x),
-            T::GenericFunction { ty, .. } => self.ty(ty),
+            T::GenericFunction {
+                type_params, ty, ..
+            } => {
+                self.generic_queries(type_params);
+                self.ty(ty);
+            }
             T::Tuple { elems: xs, .. } | T::Union(xs) | T::Intersection(xs) => {
                 xs.iter().for_each(|x| self.ty(x));
             }
@@ -260,7 +407,12 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.ty(&key.ty);
                 self.ty(value);
             }
-            T::Predicate { ty, .. } => ty.iter().for_each(|x| self.ty(x)),
+            T::Predicate { param, ty, .. } => {
+                if ALL {
+                    self.reference(param);
+                }
+                ty.iter().for_each(|x| self.ty(x));
+            }
             T::Callable { sigs, members } => {
                 sigs.iter().for_each(|s| self.signature(&s.sig));
                 self.ty(members);
@@ -299,7 +451,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 None => self.bind(&p.name, &mut names),
             }
         }
-        self.scopes.push(names);
+        self.enter(names);
         self.sig_types(sig);
         for p in &sig.params {
             if let Some(d) = &p.default {
@@ -309,8 +461,22 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.pattern_defaults(pat);
             }
         }
-        self.block(&body.stmts);
+        self.body_block(&body.stmts, own.filter(|o| !o.name.is_empty()).is_some());
         self.scopes.pop();
+    }
+
+    /// The block of a function whose parameters are the innermost scope, after its own name if it is
+    /// `named`: a name declared in it is none of theirs.
+    fn body_block(&mut self, stmts: &'a [Stmt], named: bool) {
+        if ALL {
+            let mut names = vec![];
+            self.block_names(stmts, &mut names);
+            let params = self.scopes.last().map_or(&[][..], |s| s.as_slice());
+            let params = &params[usize::from(named).min(params.len())..];
+            names.retain(|id| params.iter().any(|p| p.name == id.name));
+            self.twice.extend(names);
+        }
+        self.block(stmts);
     }
 
     fn var(&mut self, v: &'a VarDecl) {
@@ -324,11 +490,18 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     /// The names statements `stmts` declare in their block.
-    fn block_names(&self, stmts: &'a [Stmt], names: &mut Vec<&'a str>) {
+    fn block_names(&self, stmts: &'a [Stmt], names: &mut Vec<&'a Ident>) {
         for s in stmts {
             match &s.kind {
                 StmtKind::Var(v) => self.pattern_names(&v.pattern, names),
-                StmtKind::Item(item) => self.item_names(item, names),
+                StmtKind::Item(item) => {
+                    let from = names.len();
+                    self.item_names(item, names);
+                    if let Some(around) = &self.around {
+                        let new = names[from..].iter().map(|id| std::ptr::from_ref(*id));
+                        around.declared.borrow_mut().extend(new);
+                    }
+                }
                 _ => {}
             }
         }
@@ -337,7 +510,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn block(&mut self, stmts: &'a [Stmt]) {
         let mut names = vec![];
         self.block_names(stmts, &mut names);
-        self.scopes.push(names);
+        self.enter(names);
         stmts.iter().for_each(|s| self.stmt(s));
         self.scopes.pop();
     }
@@ -371,7 +544,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 if let Some(init) = init {
                     self.block_names(std::slice::from_ref(init), &mut names);
                 }
-                self.scopes.push(names);
+                self.enter(names);
                 if let Some(init) = init {
                     self.stmt(init);
                 }
@@ -389,7 +562,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 // The loop variables are in scope (uninitialized) in the iterated expression too.
                 let mut names = vec![];
                 self.pattern_names(pattern, &mut names);
-                self.scopes.push(names);
+                self.enter(names);
                 self.expr(iter);
                 self.pattern_defaults(pattern);
                 self.block(&body.stmts);
@@ -406,7 +579,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 for case in cases {
                     self.block_names(&case.body, &mut names);
                 }
-                self.scopes.push(names);
+                self.enter(names);
                 for case in cases {
                     case.test.iter().for_each(|t| self.expr(t));
                     case.body.iter().for_each(|s| self.stmt(s));
@@ -424,18 +597,18 @@ impl<'a, 'w> Walker<'a, 'w> {
                     if let Some(p) = param {
                         self.pattern_names(p, &mut names);
                     }
-                    self.scopes.push(names);
+                    self.enter(names);
                     if let Some(p) = param {
                         self.pattern_defaults(p);
                     }
-                    self.block(&b.stmts);
+                    self.body_block(&b.stmts, false);
                     self.scopes.pop();
                 }
                 if let Some(b) = finally {
                     self.block(&b.stmts);
                 }
             }
-            StmtKind::Item(item) => self.item(item),
+            StmtKind::Item(item) => self.nested_item(item),
         }
     }
 
@@ -450,22 +623,31 @@ impl<'a, 'w> Walker<'a, 'w> {
             E::Lit(_) | E::NumArray(_) | E::This | E::Super => {}
             E::Template { exprs, .. } | E::Array(exprs) | E::Comma(exprs) => self.exprs(exprs),
             E::Unary { expr, .. }
-            | E::Update { target: expr, .. }
             | E::Spread(expr)
             | E::Await(expr)
             | E::Paren(expr)
             | E::NonNull(expr)
             | E::Unsafe(expr)
             | E::Member { object: expr, .. } => self.expr(expr),
-            E::Cast { expr, ty } | E::InstanceOf { expr, ty } => {
+            E::Cast { expr, ty } => {
                 self.expr(expr);
+                self.ty(ty);
+            }
+            E::InstanceOf { expr, ty } => {
+                self.expr(expr);
+                self.class(ty);
                 self.ty(ty);
             }
             E::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
             }
+            E::Update { target, .. } => {
+                self.assigns(target);
+                self.expr(target);
+            }
             E::Assign { target, value, .. } => {
+                self.assigns(target);
                 self.expr(target);
                 self.expr(value);
             }
@@ -484,7 +666,13 @@ impl<'a, 'w> Walker<'a, 'w> {
                 type_args.iter().for_each(|t| self.ty(t));
                 self.exprs(args);
             }
-            E::New { args, .. } => self.exprs(args),
+            E::New { class, args } => {
+                self.class(class);
+                if ALL {
+                    self.ty(class);
+                }
+                self.exprs(args);
+            }
             E::Yield { arg, .. } => {
                 if let Some(a) = arg {
                     self.expr(a);
@@ -503,7 +691,13 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             E::Object(props) | E::StructLit { props, .. } => {
+                if let E::StructLit { name, .. } = &e.kind {
+                    self.class(name);
+                }
                 for p in props {
+                    if ALL || self.around.is_some() {
+                        self.object_key(p);
+                    }
                     match p {
                         ObjectProp::KeyValue(_, x) | ObjectProp::Spread(x) => self.expr(x),
                         ObjectProp::Shorthand(id) => self.reference(id),
@@ -513,37 +707,48 @@ impl<'a, 'w> Walker<'a, 'w> {
             }
             E::Function(f) => self.function(f, Some(&f.sig.name)),
             E::Arrow {
-                params, ret, body, ..
+                type_params,
+                params,
+                ret,
+                body,
+                ..
             } => {
-                let mut names = vec![];
-                for p in params {
-                    match &p.pattern {
-                        Some(pat) => self.pattern_names(pat, &mut names),
-                        None => self.bind(&p.name, &mut names),
-                    }
-                }
-                self.scopes.push(names);
-                params
-                    .iter()
-                    .filter_map(|p| p.ty.as_ref())
-                    .chain(ret)
-                    .for_each(|t| self.ty(t));
-                for p in params {
-                    if let Some(d) = &p.default {
-                        self.expr(d);
-                    }
-                    if let Some(pat) = &p.pattern {
-                        self.pattern_defaults(pat);
-                    }
-                }
-                match body {
-                    ArrowBody::Expr(x) => self.expr(x),
-                    ArrowBody::Block(b) => self.block(&b.stmts),
-                }
-                self.scopes.pop();
+                self.generic_queries(type_params);
+                self.arrow(params, ret.as_deref(), body);
             }
             E::Jsx(el) => self.jsx(el),
         }
+    }
+
+    /// An arrow function: its parameters are in scope in their types and defaults and the body.
+    fn arrow(&mut self, params: &'a [ArrowParam], ret: Option<&'a TypeExpr>, body: &'a ArrowBody) {
+        let mut names = vec![];
+        for p in params {
+            match &p.pattern {
+                Some(pat) => self.pattern_names(pat, &mut names),
+                None => self.bind(&p.name, &mut names),
+            }
+        }
+        self.enter(names);
+        params
+            .iter()
+            .filter_map(|p| p.ty.as_ref())
+            .map(|t| &**t)
+            .chain(ret)
+            .for_each(|t| self.ty(t));
+        for p in params {
+            if let Some(d) = &p.default {
+                self.expr(d);
+            }
+            if let Some(pat) = &p.pattern {
+                self.pattern_defaults(pat);
+            }
+        }
+        match body {
+            ArrowBody::Expr(x) => self.expr(x),
+            ArrowBody::Block(b) => self.body_block(&b.stmts, false),
+        }
+        self.scopes.pop();
     }
 
     fn jsx(&mut self, el: &'a JsxElement) {
@@ -578,112 +783,4 @@ impl<'a, 'w> Walker<'a, 'w> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{free_in_expr, free_values};
-    use crate::parse_ts_file;
-    use velt_common::FileId;
-
-    /// The byte offsets of the free references to `__DEV__` in `src`.
-    fn free(src: &str) -> Vec<u32> {
-        let (module, diags) = parse_ts_file(FileId(0), src);
-        assert!(diags.is_empty(), "{diags:?}");
-        free_values(&module, &|n| n == "__DEV__")
-            .iter()
-            .map(|id| id.span.lo)
-            .collect()
-    }
-
-    fn at(src: &str, needle: &str) -> u32 {
-        src.find(needle).expect("needle") as u32
-    }
-
-    #[test]
-    fn declarations_in_scope_hide_the_name() {
-        let src = "function f(__DEV__: boolean): boolean { return __DEV__; }\n\
-                   function g(): boolean { const __DEV__ = true; return __DEV__; }\n\
-                   function h(): void { for (const __DEV__ of [1, 2]) { console.log(__DEV__); } }\n\
-                   function k(): void { try { } catch (__DEV__) { console.log(__DEV__); } }\n\
-                   function l(): void { for (let __DEV__ = 0; __DEV__ < 1; __DEV__++) {} }\n\
-                   const m = (__DEV__: number): number => __DEV__;\n\
-                   const n = ({ __DEV__ }: { __DEV__: number }): number => __DEV__;\n\
-                   function o(): void { { function __DEV__(): void {} } }\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-    }
-
-    #[test]
-    fn free_uses_are_found_in_every_position() {
-        let src = "const a = __DEV__;\nconst o = { __DEV__ };\n\
-                   function f(x: boolean = __DEV__): boolean { if (x) { return !__DEV__; } return x; }\n\
-                   class C { v: boolean = __DEV__; }\n";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(3), lo(4)]);
-    }
-
-    #[test]
-    fn type_queries_refer_as_expressions_do() {
-        // #1091 re-check: `typeof __DEV__` in a type names the constant.
-        let src = "const v: typeof __DEV__ = true;\n\
-                   function f(x: typeof __DEV__): typeof __DEV__ { return x; }\n\
-                   function g(__DEV__: string): void { const s: typeof __DEV__ = __DEV__; }\n\
-                   type T = { a: typeof __DEV__ };\n";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(6)]);
-    }
-
-    #[test]
-    fn type_queries_in_type_level_forms_are_found() {
-        // Conditional, mapped and template literal types (#934): `infer X` and a mapped type's
-        // key bind type names, not values.
-        let src = "type A<T> = T extends typeof __DEV__ ? T : never;
-                   type B<T> = T extends { v: infer X } ? [X, typeof __DEV__] : typeof __DEV__;
-                   type C = { [K in \"a\" as `p${K}`]: typeof __DEV__ };
-                   type D = `x${typeof __DEV__}`;
-";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(3), lo(4)]);
-    }
-
-    #[test]
-    fn imports_and_top_level_declarations_bind_the_whole_module() {
-        let src =
-            "import { __DEV__ } from \"./e\";\nexport function f(): boolean { return __DEV__; }\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-        let src = "export function f(): boolean { return __DEV__; }\nexport function __DEV__(): void {}\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-        // A sibling scope's declaration does not hide it.
-        let src = "function f(): void { const __DEV__ = 1; }\nfunction g(): boolean { return __DEV__; }\n";
-        assert_eq!(free(src), [at(src, "__DEV__; }")]);
-    }
-
-    /// An arrow's free names: what it uses from around it, not its parameters or the locals
-    /// it or an arrow nested in it declares, wherever they are used before their declaration
-    /// in a sibling block.
-    #[test]
-    fn free_names_of_an_arrow() {
-        let src = "const f = (x) => { const u = a; { const b = 1; } \
-                   const g = (y) => { const v = b + y + u; return { c, d: v }; }; return x; };\n";
-        let (module, diags) = parse_ts_file(FileId(0), src);
-        assert!(diags.is_empty(), "{diags:?}");
-        let crate::ast::ItemKind::Var(v) = &module.items[0].kind else {
-            panic!("not a const: {:?}", module.items[0]);
-        };
-        let arrow = v.init.as_ref().expect("an initializer");
-        let names: Vec<&str> = free_in_expr(arrow).iter().map(|id| &id.name[..]).collect();
-        assert_eq!(names, ["a", "b", "c"]);
-    }
-}
+mod tests;

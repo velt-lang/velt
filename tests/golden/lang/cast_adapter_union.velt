@@ -1,0 +1,7 @@
+// The calls through these views need conversion adapters. Only their generated
+// bodies contain the failing union checks, after the program has been checked.
+type Reader<T> = { read: () => T };
+const box: any = { read: () => "ok" };
+console.log((box as Reader<string | number>).read());
+console.log((box as Reader<string | boolean>).read());
+console.log((box as Reader<"ok" | "other">).read());

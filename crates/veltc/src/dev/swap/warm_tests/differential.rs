@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use velt_vir::vir::Program;
+
 use super::super::compare::comparable;
 use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
@@ -36,6 +38,11 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
+    /// Each version also is what a process that is handed it asks of a build of its sources, with nothing to mend
+    /// (`swap/behind.rs`).
+    pub(super) handed: bool,
+    /// What the running version counts.
+    pub(super) seed: velt_vir::CountedSeed,
     /// The closures of the last version (`Session::closures`).
     pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
 }
@@ -87,6 +94,15 @@ impl Differential {
 
     /// [`Self::start`] of a program whose root is `root` among `files`.
     pub(super) fn start_at(files: &[(&str, &str)], root: &str) -> Option<Differential> {
+        Differential::start_from(files, root, Default::default())
+    }
+
+    /// [`Self::start_at`] of a version that follows one whose counted types are `seed`: they stay counted.
+    fn start_from(
+        files: &[(&str, &str)],
+        root: &str,
+        seed: velt_vir::CountedSeed,
+    ) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
         // With a manifest, the program is a package, its dependencies directories beside it.
@@ -105,8 +121,9 @@ impl Differential {
             let mut sess = Session::new();
             sess.keep_check = true;
             sess.keep_lowering = true;
+            sess.packs_after = Some(0);
             sess.interfaces = Some(Default::default());
-            sess.counted_seed = Some(velt_vir::CountedSeed::default());
+            sess.counted_seed = Some(seed.clone());
             sess.closures_before = Some(Default::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
             if built.is_none() {
@@ -124,10 +141,10 @@ impl Differential {
             eprintln!("no check kept: {}", files[0].1.lines().next().unwrap_or(""));
             return None;
         };
-        let last = sess.debug_kept.take().map(|k| (built, k));
+        let mut last = sess.debug_kept.take().map(|k| (built, k));
         // What the dev loop does before it waits for a save: a reload then has a copy and the
-        // passes' answers.
-        driver::between_saves(Some(&mut kept), None, &Default::default());
+        // passes' answers, and most bodies are put away.
+        driver::between_saves(Some(&mut kept), None, last.as_mut(), &Default::default());
         Some(Differential {
             base: Snapshot::of_build(&sess, &opts.input),
             cold_files: driver::copy_files(&sess.sm),
@@ -143,7 +160,9 @@ impl Differential {
             interfaces: sess.interfaces.take(),
             last_own: None,
             closures: sess.closures.take().unwrap_or_default(),
+            seed: sess.counted_seed.take().expect("counted types"),
             roomless: false,
+            handed: false,
         })
     }
 
@@ -161,7 +180,7 @@ impl Differential {
         }
         warm.interfaces = Some(Default::default());
         warm.running = self.interfaces.clone();
-        warm.counted_seed = Some(velt_vir::CountedSeed::default());
+        warm.counted_seed = Some(self.seed.clone());
         warm.closures_before = Some(self.closures.clone());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
@@ -189,15 +208,19 @@ impl Differential {
             let now: Vec<(&str, &str)> = (now.iter())
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
-            if let Some(next) = Differential::start(&now) {
-                let roomless = self.roomless;
-                *self = Differential { roomless, ..next };
+            if let Some(next) = Differential::start_from(&now, "main.velt", self.seed.clone()) {
+                let (roomless, handed) = (self.roomless, self.handed);
+                *self = Differential {
+                    roomless,
+                    handed,
+                    ..next
+                };
             }
             return Reload::Refused(why);
         };
         let whole = warm.splice_refused.take();
         let again = warm.dev_changed.take().unwrap_or_default();
-        self.again = (again.iter())
+        self.again = (again.functions.iter())
             .map(|&i| program.funcs[i].symbol.clone())
             .collect();
         self.spliced += usize::from(whole.is_none());
@@ -212,39 +235,80 @@ impl Differential {
         // The reload after this one takes the copy made between saves; the first made its own.
         // Asked for by a thread with little stack, as a program's main thread may have.
         let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
+        let last = self.last.as_mut();
         std::thread::scope(|s| {
             (std::thread::Builder::new().stack_size(256 << 10))
                 .spawn_scoped(s, || {
-                    driver::between_saves(kept, lowering, &Default::default())
+                    driver::between_saves(kept, lowering, last, &Default::default())
                 })
                 .expect("a thread")
                 .join()
                 .expect("no panic");
         });
         assert!((self.kept.as_ref()).is_some_and(velt_sema::KeptCheck::is_prepared));
-        let mut cold = Session::new();
-        // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
-        cold.keep_lowering = true;
-        cold.counted_seed = Some(velt_vir::CountedSeed::default());
-        cold.closures_before = Some(self.closures.clone());
-        cold.closures_in_place = warm.literals_only;
-        self.closures = warm.closures.take().unwrap_or_default();
-        if !self.roomless {
-            cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
-        }
-        let built = driver::compile_for_jit(&mut cold, &self.opts);
+        self.seed = warm.counted_seed.take().expect("counted types");
+        let closures = warm.closures.take().unwrap_or_default();
+        let closures = std::mem::replace(&mut self.closures, closures);
+        let room = (!self.roomless).then(|| velt_loader::EditRoom::of(&self.cold_files));
+        let build = |seed: velt_vir::CountedSeed| {
+            let mut cold = Session::new();
+            // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
+            cold.keep_lowering = true;
+            cold.packs_after = Some(0);
+            cold.counted_seed = Some(seed);
+            cold.closures_before = Some(closures.clone());
+            cold.closures_in_place = warm.literals_only;
+            // What the running version's functions may assume of their arguments holds for the next one.
+            cold.dev_params = warm.dev_params.clone();
+            cold.edit_room = room.clone();
+            let built = driver::compile_for_jit(&mut cold, &self.opts);
+            (cold, built)
+        };
+        // From what the running version counts, as the check behind one that was handed over is.
+        let (mut cold, built) = build(self.seed.clone());
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
+        let built = built.whole().into_owned();
         let warm_diags = warm.render_diagnostics();
         assert_eq!(
             warm_diags, diags,
             "{files:?}: the warm diagnostics, then the cold ones"
         );
+        assert!(
+            program.funcs.iter().any(|f| f.is_packed()),
+            "most bodies were put away"
+        );
+        if self.handed {
+            let sources = cold.counted_seed.take().expect("counted types");
+            let counted = self.seed.clone().beyond(&sources);
+            assert!(counted.is_ok(), "{files:?}: {counted:?}");
+            let whole = |p: &Program| velt_codegen_cl::Whole::of(p);
+            let unlike = whole(&program).unlike(&whole(&built));
+            assert!(unlike.is_empty(), "{files:?}: {unlike:?}");
+        }
+        let program = program.whole().into_owned();
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
-        let (warm_lines, cold_lines) = (lines(&program), lines(&built));
-        let (warm, cold) = (comparable(program), comparable(built));
-        if warm != cold {
+        let (warm_lines, mut cold_lines) = (lines(&program), lines(&built));
+        let (warm, cold) = comparable(program.clone(), built);
+        // That build may count a type for the seed alone, which the warm program doesn't: then the warm one is
+        // what a build without the seed makes, and its values are laid out as the seed it hands on says. (Of that
+        // seed's other parts nothing is compared: what is borrowed inside counted objects, the names called or written
+        // through an `any`, the slots, the `await` steps, whether a collection runs code. It may keep more of these.)
+        let without_seed = (warm != cold).then(|| {
+            let (mut nothing, built) = build(Default::default());
+            let built = built.expect("built with the seed").whole().into_owned();
+            let places = lines(&built);
+            let (warm, built) = comparable(program, built);
+            let counted = nothing.counted_seed.take().expect("counted types");
+            let same = self.seed.knows_all_of(&counted)
+                && self.seed.representation_change(&counted).is_none()
+                && counted.representation_change(&self.seed).is_none();
+            (same && built == warm).then_some(places)
+        });
+        if let Some(Some(places)) = without_seed {
+            cold_lines = places;
+        } else if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
                 if let Some((w, c)) = &whole {

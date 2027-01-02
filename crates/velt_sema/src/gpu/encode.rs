@@ -266,7 +266,7 @@ pub(crate) fn fill(p: &mut hir::Program, made: Option<DefId>, printed: &[Printed
         texts: None,
     };
     let mut code = vec![];
-    for d in &mut p.defs {
+    for (_, d) in p.defs.present_mut() {
         let file = match d {
             Def::Fn(f) => {
                 visit::block(&mut f.body.block, &mut v);

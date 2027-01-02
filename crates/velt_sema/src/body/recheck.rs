@@ -15,7 +15,8 @@
 use super::notes::{Checked, Lens, Lists, Made, Node, Noted, Of};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
-use crate::hir::{Def, DefId};
+use crate::hir::{Def, DefId, TyId, TyKind};
+use rustc_hash::FxHashSet;
 use velt_common::Diagnostic;
 
 #[path = "once_done.rs"]
@@ -50,6 +51,9 @@ pub(crate) struct Frame {
     views: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
+    /// The same of the constants a trial is finding the type of: the outermost's place among them
+    /// (`Ctx::typing_globals`).
+    typing: Option<usize>,
     /// The functions whose throws were read here while they were being checked themselves.
     throws_read: Vec<DefId>,
 }
@@ -65,6 +69,7 @@ pub(crate) struct Mark {
     children: usize,
     /// All definitions then.
     defs: usize,
+    pending_methods: usize,
 }
 
 impl Mark {
@@ -86,6 +91,7 @@ impl Mark {
             closures: None,
             children: children(cx).len(),
             defs: cx.info.len(),
+            pending_methods: cx.type_level.expanded.pending_methods.len(),
         }
     }
 
@@ -138,6 +144,10 @@ impl Mark {
 
     /// [`Self::rollback`], but for what `keep` holds for.
     fn undo(&self, cx: &mut Ctx, mut keep: impl FnMut(&Ctx, &Node) -> bool) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let since = split_children(cx, self.children);
         // Outside every body their notes are in the lists already, among the others.
         let outside = cx.rechecks.is_empty();
@@ -177,6 +187,10 @@ impl Mark {
     /// and what is made once. Its closures are created again by the next check
     /// (`reuse_closure`).
     pub(crate) fn rollback_own(&self, cx: &mut Ctx) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let kept = split_children(cx, self.children);
         let closures = drop_notes(cx, &self.lens, &[], &kept, false);
         self.restore_children(cx, kept);
@@ -219,11 +233,22 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
     match &n.of {
         Of::Body(g, c) => {
             cx.defs[g.0 as usize] = None;
-            let error = cx.ty.has_error(cx.fn_info(*g).ret);
+            let ret = cx.fn_info(*g).ret;
+            // A result with an object literal of the body's in it, whose type is an interface of that
+            // check's own, is no type the next check's literal has.
+            let again = cx.ty.has_error(ret) || c.inferred && holds_own_literal(cx, ret);
+            // As one not inferred yet is declared (`collect::sigs`).
+            let unknown = match *cx.ty.kind(ret) {
+                TyKind::Promise(_, e) => cx.ty.intern(TyKind::Promise(cx.ty.error, e)),
+                _ => cx.ty.error,
+            };
             let f = cx.fn_info_mut(*g);
             f.state = BodyState::Unchecked;
-            if c.inferred && error {
+            if c.inferred && again {
                 f.ret_source = RetSource::Body;
+                if !f.is_generator {
+                    f.ret = unknown;
+                }
             }
         }
         Of::Global(g, _) => {
@@ -234,6 +259,22 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
         }
         Of::Once => {}
     }
+}
+
+/// Is `t`, or a part of it, the interface of its own that an object literal with accessors has?
+fn holds_own_literal(cx: &mut Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if matches!(cx.ty.kind(t), TyKind::Dyn(d, _) if cx.literal_ifaces.contains(d)) {
+            return true;
+        }
+        todo.extend(crate::types::contents(cx.ty.kind(t)));
+        todo.extend(cx.union_members(t).into_iter().flatten());
+    }
+    false
 }
 
 /// Drops what the check noted since `at`, and what `dropped`, checked meanwhile, did; `kept` was
@@ -280,6 +321,12 @@ fn drop_made(cx: &mut Ctx, made: Made, closures: Vec<DefId>, all: bool) -> Vec<D
     once_done::undone(cx, once);
     cx.rec.reported.retain(|d| !reported.contains(d));
     let fns = keep_impl_fns(cx, fns);
+    // A trial can be the first to ask for a list, as in
+    // Object.fromEntries(Object.entries(o)). Drop its pending entry with
+    // the function or the next use will call the discarded definition.
+    if !fns.is_empty() {
+        cx.kept_lists.take_made(&fns);
+    }
     let (stay, closures): (Vec<DefId>, Vec<DefId>) =
         (closures.into_iter()).partition(|c| cx.object_impls.keeps(*c));
     cx.closure_defs.extend(stay);
@@ -344,11 +391,11 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
 
 /// The closures `gone` of undone checks have names no closure has, unless they are made again: the
 /// definition of one that a try made or an edit took out stays, and its name may be another one's then
-/// (`closure_names.rs`).
+/// (`closure_names.rs`). It says whose they were, by which two checks are compared (`interface`).
 fn unname(cx: &mut Ctx, gone: &[DefId]) {
     for c in gone {
         if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-            f.name = format!("{{taken out#{}}}", c.0);
+            f.name = crate::interface::taken_out(&f.name, *c);
         }
     }
 }
@@ -491,7 +538,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
     let open = match of {
         Of::Once => frame.open.is_some(),
         _ => frame.open.is_some_and(|at| at < frame.at),
-    };
+    } || frame.typing.is_some();
     let noted = Noted::take(cx);
     cut_children(&mut frame.children, noted.lens());
     frame.saved.put(cx);
@@ -509,6 +556,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         return done(cx, node);
     };
     outer.open = outer.open.into_iter().chain(frame.open).min();
+    outer.typing = outer.typing.into_iter().chain(frame.typing).min();
     for d in frame.throws_read {
         if !outer.throws_read.contains(&d) {
             outer.throws_read.push(d);
@@ -575,6 +623,46 @@ pub(super) fn read_open(cx: &mut Ctx, at: usize) {
     if let Some(f) = cx.rechecks.last_mut() {
         f.open = f.open.into_iter().chain([at]).min();
     }
+}
+
+/// Did the check that runs report an error, or one it ran meanwhile?
+pub(super) fn reported(cx: &Ctx) -> bool {
+    let mut errors = crate::error_count(cx);
+    for n in children(cx) {
+        n.written_diags(0, &mut |_, _, d| errors += usize::from(d.is_error()));
+    }
+    errors > 0
+}
+
+/// [`read_open`] of module constant `d`, whose initializer is being checked.
+pub(super) fn read_global(cx: &mut Ctx, d: DefId) {
+    match cx.typing_globals.iter().position(|x| *x == d) {
+        Some(at) => read_typing(cx, at),
+        None => {
+            read_open(cx, 0);
+            // One checked inside a trial: until the outermost is done, as the next may begin elsewhere.
+            if !cx.typing_globals.is_empty() {
+                read_typing(cx, 0);
+            }
+        }
+    }
+}
+
+/// [`read_open`] of constant number `at` of those a trial is finding the type of.
+pub(super) fn read_typing(cx: &mut Ctx, at: usize) {
+    if let Some(f) = cx.rechecks.last_mut() {
+        f.typing = f.typing.into_iter().chain([at]).min();
+    }
+}
+
+/// The trial of constant number `at` is done. The check after it knows the type: what it has checked that
+/// read no other unknown one is the same in every try around it, and is kept. Did it read one?
+pub(super) fn typing_done(cx: &mut Ctx, at: usize) -> bool {
+    let Some(f) = cx.rechecks.last_mut() else {
+        return false;
+    };
+    f.typing = f.typing.filter(|t| *t < at);
+    f.typing.is_some()
 }
 
 /// The body being checked reads what function `d` throws, whose body is being checked too: what

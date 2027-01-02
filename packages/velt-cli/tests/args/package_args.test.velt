@@ -28,6 +28,18 @@ function made(args: string[]): string[] {
 }
 
 describe("velt add", () => {
+  it("--dev goes with a name and with a URL", () => {
+    for (const args of [
+      ["--dev", "json"],
+      ["json@1", "--dev"],
+      ["https://x.example/a.zip", "--dev"],
+    ]) {
+      expect(parseAdd(args).dev).toBe(true);
+    }
+    expect(parseAdd(["json"]).dev).toBe(false);
+    expect(failure(() => parseAdd(["json", "--dev=1"]))).not.toBe("");
+  });
+
   it("takes a name, and a version after an @", () => {
     expect(added(["json@^1.2"])).toEqual(["json", "^1.2", "-"]);
     expect(added(["json@1.2"])).toEqual(["json", "1.2", "-"]);
@@ -126,9 +138,12 @@ describe("velt init", () => {
 
 describe("velt install and velt publish", () => {
   it("take their options and no word", () => {
-    expect(parseInstall([])).toBe(false);
-    expect(parseInstall(["--locked"])).toBe(true);
+    expect(parseInstall([]).locked).toBe(false);
+    expect(parseInstall(["--locked"]).locked).toBe(true);
     expect(failure(() => parseInstall(["x"]))).toBe("unexpected argument `x` for `velt install`");
+    expect(parsePublish(["-p", "a*", "--package=b"]).selection.packages).toEqual(["a*", "b"]);
+    expect(parsePublish(["--workspace"]).selection.workspace).toBe(true);
+    expect(failure(() => parsePublish(["--fail-fast"]))).toContain("has no `--fail-fast`");
     const plain = parsePublish([]);
     expect(plain.artifacts).toBeNull();
     expect(plain.nativeOnly).toBe(false);

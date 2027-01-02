@@ -201,7 +201,7 @@ impl<'a> Walker<'a> {
             ast::ItemKind::Enum(e) => self.enum_decl(e),
             ast::ItemKind::TypeAlias(a) => self.ty(&a.ty),
             ast::ItemKind::Var(v) => {
-                self.opt_ty(v.ty.as_ref());
+                self.opt_ty(v.ty.as_deref());
                 self.opt_expr(v.init.as_ref());
             }
             ast::ItemKind::Extend(ext) => {
@@ -229,7 +229,7 @@ impl<'a> Walker<'a> {
         self.scoped(|w| {
             for p in &sig.params {
                 w.ty(&p.ty);
-                w.opt_expr(p.default.as_ref());
+                w.opt_expr(p.default.as_deref());
                 match &p.pattern {
                     Some(q) => w.bind_pattern(q, "param"),
                     None => {
@@ -239,7 +239,7 @@ impl<'a> Walker<'a> {
                 }
             }
             w.opt_ty(sig.ret.as_ref());
-            w.opt_ty(sig.throws.as_ref());
+            w.opt_ty(sig.throws.as_deref());
             if let Some(body) = body.filter(|b| w.contains(b.span)) {
                 w.stmts(&body.stmts);
                 w.snapshot();

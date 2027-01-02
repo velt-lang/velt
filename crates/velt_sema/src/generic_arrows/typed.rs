@@ -368,21 +368,21 @@ fn from_arrow(
         if p.rest != rest {
             return None;
         }
-        let ty = p.ty.clone().unwrap_or_else(|| want.clone());
+        let ty = p.ty.clone().unwrap_or_else(|| Box::new(want.clone()));
         let mut default = p.default.clone();
         let mut optional = p.optional;
         if default.is_none() && is_optional(want) && !rest {
-            default = Some(undefined_at(ty.span));
+            default = Some(Box::new(undefined_at(ty.span)));
             optional = true;
         }
         if rest {
-            default = Some(empty_array_at(ty.span));
+            default = Some(Box::new(empty_array_at(ty.span)));
         }
         out.push(ast::Param {
             span: p.name.span.to(ty.span),
             name: p.name.clone(),
             pattern: p.pattern.clone(),
-            ty,
+            ty: *ty,
             default,
             decorators: vec![],
             optional,
@@ -391,16 +391,16 @@ fn from_arrow(
     }
     let body = match body {
         ast::ArrowBody::Block(b) => b.clone(),
-        ast::ArrowBody::Expr(e) => ast::Block {
+        ast::ArrowBody::Expr(e) => Box::new(ast::Block {
             stmts: vec![ast::Stmt {
                 kind: ast::StmtKind::Return(Some((**e).clone())),
                 span: e.span,
             }],
             span: e.span,
-        },
+        }),
     };
-    let ret = ret.clone().unwrap_or(g.ret);
-    let throws = throws.clone().or(g.throws);
+    let ret = ret.as_deref().cloned().unwrap_or(g.ret);
+    let throws = throws.as_deref().cloned().or(g.throws);
     Some(decl(
         name,
         g.type_params,
@@ -408,7 +408,7 @@ fn from_arrow(
         ret,
         throws,
         *is_async,
-        body,
+        *body,
         span,
     ))
 }
@@ -434,7 +434,7 @@ fn calling(name: &ast::Ident, g: GenericFn, init: &ast::Expr, span: Span) -> Opt
         ast::ExprKind::Paren(Box::new(expr(
             ast::ExprKind::Cast {
                 expr: Box::new(value),
-                ty: fn_ty,
+                ty: Box::new(fn_ty),
             },
             at,
         ))),
@@ -506,7 +506,7 @@ fn decl(
             generics,
             params,
             ret: Some(ret),
-            throws,
+            throws: throws.map(Box::new),
             is_async,
             is_unsafe: false,
             is_decorator: false,
@@ -540,7 +540,7 @@ fn hidden_param(i: usize, ty: &ast::TypeExpr, rest: bool) -> ast::Param {
         name,
         pattern: None,
         ty: ty.clone(),
-        default,
+        default: default.map(Box::new),
         decorators: vec![],
         optional,
         rest,

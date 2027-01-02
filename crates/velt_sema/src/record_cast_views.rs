@@ -141,7 +141,7 @@ impl Casts<'_, '_> {
         let [value] = args.as_slice() else {
             return None;
         };
-        let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
+        let core = |t: TyId| self.cx.present(t);
         let (from, to) = (core(made_dynamic(value)?), core(e.ty));
         self.cx.view_record(from)?;
         let cast = self.cx.object_impls.views.casts.contains(&value.span);
@@ -256,7 +256,7 @@ fn made_from(e: &Expr) -> Option<&Expr> {
 
 /// Are the values of type `t` primitives (or nothing)?
 fn plain(cx: &Ctx, t: TyId) -> bool {
-    let core = cx.ty.opt_payload(t).unwrap_or(t);
+    let core = cx.present(t);
     matches!(
         cx.ty.kind(core),
         TyKind::Str
@@ -384,7 +384,7 @@ impl Visit for Casts<'_, '_> {
                     _ => {}
                 }
                 if let E::Field { base, .. } = &place.kind {
-                    let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
+                    let t = self.cx.present(base.ty);
                     self.wrote.insert(t);
                     let at = place.span;
                     let write = |(to, below)| FieldWrite { to, below, at };
@@ -398,7 +398,7 @@ impl Visit for Casts<'_, '_> {
                 }
             }
             E::ToDyn { expr, .. } => {
-                let t = self.cx.ty.opt_payload(expr.ty).unwrap_or(expr.ty);
+                let t = self.cx.present(expr.ty);
                 let record = self.cx.view_record(t).is_some() || self.cx.has_type_params(t);
                 if record {
                     self.dynamic.push(e.span);
@@ -474,9 +474,10 @@ impl Ctx<'_> {
         }
         let views = &self.object_impls.views;
         // One through `any`, or of a record: [`Self::note_written_records`].
-        let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
+        let mut writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
+        writes.extend(self.frozen_as_writes());
         let mut told_in = Holders::default();
         for (from, to, direct) in casts {
             let told = direct
@@ -491,7 +492,7 @@ impl Ctx<'_> {
 
     /// Are the values of a field of type `t` primitives, also of a union of them?
     fn plain_field(&mut self, t: TyId) -> bool {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         members.into_iter().all(|m| plain(self, m))
     }
@@ -725,7 +726,7 @@ impl Ctx<'_> {
     /// Is each value of type `t` one a record of `v` holds as it is? `missing`: or `undefined`,
     /// which a missing entry reads as.
     pub(crate) fn record_holds(&mut self, v: TyId, t: TyId, missing: bool) -> bool {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         let dynamic = self.dynamic(v).is_some();
         if let (Some(n), false) = (self.ty.nothing_of(t), dynamic) {
             let has = self.ty.nothing_of(v);
@@ -735,7 +736,7 @@ impl Ctx<'_> {
                 return false;
             }
         }
-        let held = self.ty.opt_payload(v).unwrap_or(v);
+        let held = self.present(v);
         let of = self.union_members(held).unwrap_or_else(|| vec![held]);
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         members.into_iter().all(|m| match dynamic {

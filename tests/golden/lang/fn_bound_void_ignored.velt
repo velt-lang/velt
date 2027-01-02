@@ -1,0 +1,39 @@
+// check: no leaks
+function call<T extends (n: number) => void>(o: { visit: T }, n: number): void {
+  const visit = o.visit;
+  visit(n);
+}
+function opt<T extends (n: number) => void>(o: { visit?: T }): void {
+  const visit = o.visit;
+  if (visit) visit(4);
+}
+function mixed<T extends (n: number) => void>(f: T, g: T): void {
+  f(5);
+  g(6);
+}
+class Item {
+  n: number;
+  constructor(n: number) { this.n = n; }
+}
+function test(): void {
+  let total = 0;
+  const add = (n: number) => { total += n; };
+  const count = (n: number) => { total += n; return total; };
+  const text = (n: number) => { total += n; return "sum=" + total; };
+  const item = (n: number) => { total += n; return new Item(n); };
+  call({ visit: add }, 1);
+  call({ visit: count }, 2);
+  call({ visit: item }, 3);
+  opt({ visit: text });
+  opt({});
+  mixed(add, count);
+  console.log(total);
+  const fail = (n: number): number => {
+    if (n < 0) throw new RangeError("negative");
+    return n;
+  };
+  try { call({ visit: fail }, -1); } catch (e) { console.log("caught"); }
+  call({ visit: count }, 7);
+  console.log(total);
+}
+test();

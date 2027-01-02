@@ -106,7 +106,11 @@ impl FnCx<'_, '_> {
         set_place_mode(&mut h, UseMode::Borrow);
         let (span, i64_, bool_) = (h.span, self.cx.ty.i64, self.cx.ty.bool_);
         let tag = self.intrinsic(Intrinsic::AnyTag, vec![h], i64_, span);
-        let string = self.mk(H::Lit(hir::Lit::Int(TAG_STRING)), i64_, span);
+        let string = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(TAG_STRING))),
+            i64_,
+            span,
+        );
         let kind = H::Binary {
             op: hir::BinOp::Eq,
             lhs: Box::new(tag),

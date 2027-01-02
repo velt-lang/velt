@@ -61,7 +61,9 @@ fn hides(cx: &Ctx, dead: &FxHashSet<DefId>) -> bool {
         | FnWrapped::Hidden(_)
         | FnWrapped::HiddenLocal(..)
         | FnWrapped::HiddenFn(..) => !dead.contains(d) && crate::body::lazy_std::walks(cx, *d),
-        FnWrapped::Local(_) | FnWrapped::Fn(..) | FnWrapped::Entry(_) => false,
+        FnWrapped::Local(_) | FnWrapped::Fn(..) | FnWrapped::Entry(_) | FnWrapped::Method(_) => {
+            false
+        }
     })
 }
 

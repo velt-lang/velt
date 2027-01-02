@@ -300,7 +300,7 @@ mod tests {
                             BinOp::BitAnd,
                             Operand::Copy(Place {
                                 local: Local(q as u32),
-                                proj: vec![Proj::Deref(Ty::U64)],
+                                proj: [Proj::Deref(Ty::U64)].into(),
                             }),
                             c(crate::frozen_tests::RC_FROZEN, Ty::U64),
                         ),
@@ -402,7 +402,7 @@ mod tests {
                         BinOp::BitAnd,
                         Operand::Copy(Place {
                             local: Local(q),
-                            proj: vec![Proj::Deref(Ty::U64)],
+                            proj: [Proj::Deref(Ty::U64)].into(),
                         }),
                         c(crate::frozen_tests::RC_FROZEN, Ty::U64),
                     ),
@@ -479,7 +479,7 @@ mod tests {
                 BinOp::BitOr,
                 Operand::Copy(Place {
                     local: Local(2),
-                    proj: vec![Proj::Deref(Ty::U64)],
+                    proj: [Proj::Deref(Ty::U64)].into(),
                 }),
                 Operand::Copy(Place::local(Local(8))),
             ),
@@ -556,7 +556,7 @@ mod tests {
                         BinOp::BitAnd,
                         Operand::Copy(Place {
                             local: Local(q),
-                            proj: vec![Proj::Deref(Ty::U64)],
+                            proj: [Proj::Deref(Ty::U64)].into(),
                         }),
                         c(crate::frozen_tests::RC_FROZEN, Ty::U64),
                     ),

@@ -19,7 +19,7 @@ pub(crate) struct Users {
 pub(crate) const USERS: &[Users] = &[
     // The documentation (`docs` compiles snippets against every package without native code).
     Users {
-        package: "web",
+        package: "http-router",
         goldens: &[],
         binaries: &["docs"],
     },
@@ -88,11 +88,16 @@ pub(crate) const USERS: &[Users] = &[
         binaries: &["docs"],
     },
     // What a build starts in the background outlives the launcher and `velt` (`background_outlives_velt`
-    // builds the launcher, and reads how vpm runs the compiler).
+    // builds the launcher, and reads how vpm runs the compiler). What is kept for the next command is used
+    // through it (`launcher_answers` builds it, `check_again` reads which variables it sets).
     Users {
         package: "velt-launcher",
         goldens: &[],
-        binaries: &["background_outlives_velt"],
+        binaries: &[
+            "background_outlives_velt",
+            "launcher_answers",
+            "check_again",
+        ],
     },
     Users {
         package: "vpm",
@@ -187,9 +192,9 @@ mod tests {
 
     #[test]
     fn manifests_name_their_path_dependencies() {
-        let text = r#"dependencies: { "http-server": { path: "../../packages/http-server" },
+        let text = r#"dependencies: { "velt/net/http/server": { path: "../../packages/http-server" },
             gui: { path: "../packages/gui" },
-            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/web"#;
+            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/http-router"#;
         assert_eq!(path_dependencies(text), ["http-server", "gui"]);
     }
 

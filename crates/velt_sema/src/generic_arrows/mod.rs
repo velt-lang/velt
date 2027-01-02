@@ -250,14 +250,14 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
                     kind: ast::ExprKind::Array(vec![]),
                     span: Span::new(ty.span.file, ty.span.hi, ty.span.hi),
                 }),
-                false => p.default.clone(),
+                false => p.default.as_deref().cloned(),
             };
             Some(ast::Param {
                 span: p.name.span.to(ty.span),
                 name: p.name.clone(),
                 pattern: p.pattern.clone(),
-                ty,
-                default,
+                ty: *ty,
+                default: default.map(Box::new),
                 decorators: vec![],
                 optional: p.optional,
                 rest: p.rest,
@@ -266,19 +266,19 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
         .collect::<Option<Vec<_>>>()?;
     let body = match body {
         ast::ArrowBody::Block(b) => b.clone(),
-        ast::ArrowBody::Expr(e) => ast::Block {
+        ast::ArrowBody::Expr(e) => Box::new(ast::Block {
             stmts: vec![ast::Stmt {
                 kind: ast::StmtKind::Return(Some((**e).clone())),
                 span: e.span,
             }],
             span: e.span,
-        },
+        }),
     };
     let sig = ast::FnSig {
         name: name.clone(),
-        generics: type_params.clone(),
+        generics: type_params.to_vec(),
         params,
-        ret: ret.clone(),
+        ret: ret.as_deref().cloned(),
         throws: throws.clone(),
         is_async: *is_async,
         is_unsafe: false,
@@ -293,7 +293,7 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
     };
     Some(ast::FnDecl {
         sig,
-        body: body.into(),
+        body: (*body).into(),
         overloads: vec![],
     })
 }

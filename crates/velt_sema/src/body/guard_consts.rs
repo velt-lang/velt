@@ -12,6 +12,7 @@ use super::recheck::Mark;
 use super::{FnCx, LocalKind};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
+use crate::extra_keys::named::Constant;
 use crate::hir::{self, LocalId, TyId};
 use crate::resolve::TyEnv;
 
@@ -25,9 +26,20 @@ impl FnCx<'_, '_> {
         self.note_guard_const(local, v);
     }
 
+    /// Notes what object the variable `local`, declared with the value `h`, is made of
+    /// (`crate::extra_keys::named`).
+    pub(super) fn note_local_made_of(&mut self, local: LocalId, h: &hir::Expr) {
+        if !self.cx.scopes[self.module].is_std {
+            if let Some(span) = super::locals::declared(&self.f, local) {
+                let at = self.made_of_local(h);
+                self.cx.note_made_of(Constant::Local(span), h, at);
+            }
+        }
+    }
+
     /// Records the type guards that the constant `local`, declared as `v`, holds.
     fn note_guard_const(&mut self, local: LocalId, v: &ast::VarDecl) {
-        if let Some((ty, index)) = written_guard(v.ty.as_ref(), v.init.as_ref()) {
+        if let Some((ty, index)) = written_guard(v.ty.as_deref(), v.init.as_ref()) {
             if let Some(t) = self.resolve_quiet(ty) {
                 let own = (local, String::new());
                 self.f.guard_consts.insert(own, (t, index));

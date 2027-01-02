@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             Some(s) => s,
             None => self.all_scopes(),
         };
-        let known = scopes.get(&l).is_some_and(|s| !s.unknown());
+        let known = scopes.get(&l).is_some_and(|s| !s.unknown() && !s.ends());
         self.scope_stores = Some(scopes);
         known
     }
@@ -69,7 +69,7 @@ impl FnLower<'_, '_> {
             return true;
         }
         let targs = self.targs.clone();
-        (self.cx.stores_of_block(body, &targs)).is_some_and(|s| !s.unknown())
+        (self.cx.stores_of_block(body, &targs)).is_some_and(|s| !s.unknown() && !s.ends())
     }
 
     fn all_scopes(&mut self) -> ScopeStores {
@@ -158,7 +158,8 @@ impl Walk<'_, '_> {
     fn stmt(&mut self, s: &hir::Stmt) {
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| self.expr(e)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::LetPat { init, .. } => self.expr(init),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);

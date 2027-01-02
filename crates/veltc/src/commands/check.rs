@@ -56,7 +56,9 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
         let (result, lint) = check_resolved(sess, args, resolved, &package, false);
         return report_and_exit(sess, args, result, &lint, None);
     };
-    if let Some(answer) = asked.kept() {
+    let kept = asked.kept();
+    let compared = kept.clone().filter(|_| check_kept::compares());
+    if let Some(answer) = kept.filter(|_| compared.is_none()) {
         check_kept::say_used();
         answer.print();
         return ExitCode::from(answer.code);
@@ -72,6 +74,16 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
     };
     let answer = answer(sess, args, &result, &[], None, code);
     answer.print();
+    if let Some(kept) = compared {
+        check_kept::say_used();
+        assert!(
+            kept == answer,
+            "ICE: the kept answer is another: {kept:?}, not {answer:?}"
+        );
+    }
+    if sess.checked_twice {
+        return ExitCode::from(code);
+    }
     asked.keep((sess, &seen), &opts, (began, &project), &answer);
     ExitCode::from(code)
 }
@@ -380,7 +392,7 @@ fn std_scope(
     // std's own `#name` variants that the target does not use, as for a package.
     if let Ok(src) = std::fs::read_to_string(&imports) {
         let map = vpm::manifest::read::read_std_imports(velt_common::FileId(0), &src);
-        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target());
+        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target(), false);
         extra_roots.retain(|f| !unused.contains(&file_key(f)));
     }
     let scope = CheckScope {
@@ -399,26 +411,41 @@ fn std_scope(
     Ok((opts, scope, vec![]))
 }
 
-/// `--target`'s triple is one velt builds for: x86_64 or aarch64 on Windows, macOS or Linux, or
-/// one of the WebAssembly targets (a typo would otherwise check for the conditions of `native`).
+/// `--target`'s triple is one velt builds for: x86_64 or aarch64 on Windows, macOS, Linux or
+/// Android, iOS and its simulator, or one of the WebAssembly targets (a typo would otherwise check
+/// for the conditions of `native`).
 fn check_target(target: &str) -> Result<(), BuildError> {
+    super::wasm::refuse_wasi_threads(target).map_err(BuildError::Failed)?;
+    if let Some(why) = velt_common::target::refusal(target) {
+        return Err(BuildError::Failed(why));
+    }
     let rest = target
         .strip_prefix("x86_64-")
         .or_else(|| target.strip_prefix("aarch64-"));
     let native = rest.is_some_and(|rest| {
         matches!(
             rest,
-            "pc-windows-msvc" | "unknown-linux-gnu" | "unknown-linux-musl"
+            "pc-windows-msvc"
+                | "unknown-linux-gnu"
+                | "unknown-linux-musl"
+                | "linux-android"
+                | "apple-ios"
+                | "apple-ios-sim"
         ) || rest.starts_with("apple-darwin")
             || rest.starts_with("apple-macos")
     });
     if native || super::wasm::is_wasm(target) {
         return Ok(());
     }
-    Err(BuildError::Failed(format!(
-        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS and \
-         Linux, wasm32-wasip1 and wasm32-unknown-unknown)"
-    )))
+    Err(BuildError::Failed(unsupported(target)))
+}
+
+/// What is said of a `target` velt knows nothing of.
+pub(super) fn unsupported(target: &str) -> String {
+    format!(
+        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, Linux \
+         and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
+    )
 }
 
 /// Build options for checking `input` (inside its package, if any), comparing the variants of
@@ -449,7 +476,7 @@ fn without_other_variants(mut scope: CheckScope, opts: &driver::BuildOptions) ->
     if imports.is_empty() {
         return scope;
     }
-    let unused = unselected_variants(root, imports, &opts.target());
+    let unused = unselected_variants(root, imports, &opts.target(), !opts.release);
     scope.extra_roots.retain(|f| !unused.contains(&file_key(f)));
     scope
 }
@@ -647,7 +674,7 @@ fn location(sm: &SourceMap, span: Span) -> Value {
     let (line, column) = sm.line_col(span.file, span.lo);
     let (end_line, end_column) = sm.line_col(span.file, span.hi);
     json!({
-        "file": file.path.to_string_lossy(),
+        "file": velt_common::shown::shown(&file.path).to_string(),
         "line": line,
         "column": column,
         "endLine": end_line,

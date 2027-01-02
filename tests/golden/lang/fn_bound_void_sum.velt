@@ -1,0 +1,13 @@
+// check: no leaks
+function sum<T extends (x: number) => void>(xs: number[], options: { visit: T }): number {
+  const visit = options.visit;
+  let total = 0;
+  xs.forEach(x => {
+    const value: any = visit(x);
+    if (typeof value === "number") total += value;
+  });
+  return total;
+}
+const identity = (n: number) => n;
+console.log(sum([20, 22], { visit: identity }));
+console.log(sum([20, 22], { visit: () => {} }));

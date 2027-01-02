@@ -334,47 +334,89 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     }
 }
 
-/// One test per package, `debug::<test>` (with the attributes given before it), and one of its
-/// release build, `release::<test>`; `in k of n` makes the test shard `k` of `n` ([`shard_of`]).
+type PackageTest = (&'static str, Option<(usize, usize)>);
+
+/// A test per package or shard. The release builds run at night. Most packages
+/// have the same shards in both modes. Keep both lists with the tests so the
+/// coverage check uses precisely what the tests run.
 macro_rules! package_tests {
-    ($($(#[$attr:meta])* $test:ident = $name:literal $(in $k:literal of $n:literal)?),* $(,)?) => {
+    (debug { $($debug:tt)* } release { $($release:tt)* } $($both:tt)*) => {
         mod debug {
-            $(
-                #[test]
-                $(#[$attr])*
-                fn $test() {
-                    super::package_passes($name, false, None $(.or(Some(($k, $n))))?);
-                }
-            )*
+            package_tests!(@cases debug; $($both)* $($debug)*);
         }
         mod release {
-            $(
-                #[test]
-                #[ignore = "a release build of every test file: the nightly run has it"]
-                fn $test() {
-                    super::package_passes($name, true, None $(.or(Some(($k, $n))))?);
-                }
-            )*
+            package_tests!(@cases release; $($both)* $($release)*);
         }
-        /// The packages with tests here.
-        const TESTED: &[&str] = &[$($name),*];
+    };
+    (@cases $mode:ident; $($(#[$attr:meta])* $test:ident = $name:literal $(in $k:literal of $n:literal)?,)*) => {
+        $(
+            package_tests!(@$mode $test, $name, package_tests!(@shard $($k, $n)?); $(#[$attr])*);
+        )*
+        pub(super) const TESTED: &[super::PackageTest] = &[
+            $(($name, package_tests!(@shard $($k, $n)?))),*
+        ];
+    };
+    (@shard) => { None };
+    (@shard $k:literal, $n:literal) => { Some(($k, $n)) };
+    (@debug $test:ident, $name:literal, $shard:expr; $(#[$attr:meta])*) => {
+        #[test]
+        $(#[$attr])*
+        fn $test() {
+            super::package_passes($name, false, $shard);
+        }
+    };
+    (@release $test:ident, $name:literal, $shard:expr;) => {
+        #[test]
+        #[ignore = "a release build of every test file: the nightly run has it"]
+        fn $test() {
+            super::package_passes($name, true, $shard);
+        }
     };
 }
 
 package_tests! {
+    debug {
+        // X11 through GLFW for now; the macOS and Windows backends come later.
+        #[cfg_attr(not(target_os = "linux"), ignore = "packages/gui has only its X11 backend yet")]
+        gui = "gui",
+        http_server_1 = "http-server" in 1 of 4,
+        http_server_2 = "http-server" in 2 of 4,
+        http_server_3 = "http-server" in 3 of 4,
+        http_server_4 = "http-server" in 4 of 4,
+        registry_server = "registry-server",
+        vpm_1 = "vpm" in 1 of 4,
+        vpm_2 = "vpm" in 2 of 4,
+        vpm_3 = "vpm" in 3 of 4,
+        vpm_4 = "vpm" in 4 of 4,
+    }
+    release {
+        gui = "gui",
+        http_server_1 = "http-server" in 1 of 8,
+        http_server_2 = "http-server" in 2 of 8,
+        http_server_3 = "http-server" in 3 of 8,
+        http_server_4 = "http-server" in 4 of 8,
+        http_server_5 = "http-server" in 5 of 8,
+        http_server_6 = "http-server" in 6 of 8,
+        http_server_7 = "http-server" in 7 of 8,
+        http_server_8 = "http-server" in 8 of 8,
+        registry_server_1 = "registry-server" in 1 of 3,
+        registry_server_2 = "registry-server" in 2 of 3,
+        registry_server_3 = "registry-server" in 3 of 3,
+        vpm_1 = "vpm" in 1 of 10,
+        vpm_2 = "vpm" in 2 of 10,
+        vpm_3 = "vpm" in 3 of 10,
+        vpm_4 = "vpm" in 4 of 10,
+        vpm_5 = "vpm" in 5 of 10,
+        vpm_6 = "vpm" in 6 of 10,
+        vpm_7 = "vpm" in 7 of 10,
+        vpm_8 = "vpm" in 8 of 10,
+        vpm_9 = "vpm" in 9 of 10,
+        vpm_10 = "vpm" in 10 of 10,
+    }
     cloudflare = "cloudflare",
-    // X11 through GLFW for now; the macOS and Windows backends come later.
-    #[cfg_attr(not(target_os = "linux"), ignore = "packages/gui has only its X11 backend yet")]
-    gui = "gui",
     host_cloudflare = "host-cloudflare",
-    // Every file builds a server: 500 s of the 600 s in one part on Windows.
-    http_server_1 = "http-server" in 1 of 4,
-    http_server_2 = "http-server" in 2 of 4,
-    http_server_3 = "http-server" in 3 of 4,
-    http_server_4 = "http-server" in 4 of 4,
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
-    registry_server = "registry-server",
     // Its files build and start the programs: many times as slow on Windows as elsewhere, where a
     // part of six took more than the limit. Of twelve, each has at most one of the slow files.
     velt_cli_1 = "velt-cli" in 1 of 12,
@@ -390,21 +432,31 @@ package_tests! {
     velt_cli_11 = "velt-cli" in 11 of 12,
     velt_cli_12 = "velt-cli" in 12 of 12,
     velt_launcher = "velt-launcher",
-    vpm_1 = "vpm" in 1 of 4,
-    vpm_2 = "vpm" in 2 of 4,
-    vpm_3 = "vpm" in 3 of 4,
-    vpm_4 = "vpm" in 4 of 4,
-    web = "web",
+    http_router = "http-router",
 }
 
 #[test]
 fn every_package_has_its_tests_here() {
     for package in packages(&root()) {
         let name = package.file_name().unwrap().to_string_lossy();
-        assert!(
-            TESTED.contains(&&*name),
-            "packages/{name} is missing in package_tests!"
-        );
+        let files = package_files(&package);
+        for (mode, cases) in [("debug", debug::TESTED), ("release", release::TESTED)] {
+            assert!(
+                cases.iter().any(|(p, _)| *p == name),
+                "missing {mode} tests for {name}"
+            );
+            let mut taken = vec![];
+            for &(_, shard) in cases.iter().filter(|(p, _)| *p == name) {
+                let part = shard.map_or_else(|| files.clone(), |s| shard_of(&files, s));
+                assert!(
+                    !part.is_empty(),
+                    "{mode} {name} has an empty shard {shard:?}"
+                );
+                taken.extend(part);
+            }
+            taken.sort();
+            assert_eq!(taken, files, "{mode} {name} must run each file once");
+        }
     }
 }
 

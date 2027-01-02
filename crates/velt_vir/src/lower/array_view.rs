@@ -36,7 +36,10 @@
 //!
 //! A program without such a conversion has no view types and compiles as before.
 
+mod checked;
 mod flush;
+mod past;
+pub(crate) use past::ViewPart;
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -121,7 +124,7 @@ impl Cx<'_> {
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
             });
-        let TyKind::Array(mut e) = self.raw_kind(t).clone() else {
+        let TyKind::Array(e) = self.raw_kind(t).clone() else {
             return;
         };
         if std {
@@ -130,9 +133,14 @@ impl Cx<'_> {
         self.facts.array_view_targets.insert(t);
         // Its elements' record members convert in std (union_record_view.rs).
         self.note_inner_records(e);
-        // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):
-        // an object among them may be a view too (any_view.rs), as when the program converts
-        // one itself.
+        self.note_row_objects(e);
+    }
+
+    /// The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude): an object
+    /// among them, of a view of a `t`, may be a view too (any_view.rs), as when the program
+    /// converts one itself.
+    pub(super) fn note_row_objects(&mut self, t: TyId) {
+        let mut e = t;
         while let TyKind::Array(x) = self.raw_kind(e).clone() {
             e = x;
         }
@@ -166,7 +174,12 @@ impl Cx<'_> {
     }
 
     /// The array types a value of `t` holds as itself, an option's payload or a union member.
-    fn inner_arrays(&mut self, t: TyId, out: &mut Vec<TyId>, seen: &mut FxHashSet<TyId>) {
+    pub(super) fn inner_arrays(
+        &mut self,
+        t: TyId,
+        out: &mut Vec<TyId>,
+        seen: &mut FxHashSet<TyId>,
+    ) {
         if !seen.insert(t) {
             return;
         }
@@ -222,6 +235,39 @@ impl FnLower<'_, '_> {
         (is, self.proxy_untag(d))
     }
 
+    /// On in a new block where the array of the header at `hdr` is empty, as a view's own header is; one
+    /// with elements is plain, and goes to `plain`: one test, of what an operation on it reads anyway.
+    pub(super) fn unless_filled(&mut self, hdr: &Place, plain: vir::BlockId) {
+        let len = Operand::Copy(proj(hdr, Proj::Field(1)));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, len, cint(0, Ty::U64)));
+        let test = self.new_block();
+        self.note_view_zero(hdr, &empty);
+        self.branch(empty, test, plain);
+        self.switch_to(test);
+    }
+
+    /// [`Self::unless_filled`], where the new block does what an empty array needs by one call and goes
+    /// on to `plain`, with what a plain array has set before. A copy (view_unswitch) asks there itself.
+    pub(super) fn view_asked(&mut self, hdr: &Place, plain: vir::BlockId) {
+        let len = Operand::Copy(proj(hdr, Proj::Field(1)));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, len, cint(0, Ty::U64)));
+        self.note_view_ask(hdr, &empty);
+        let ask = self.new_block();
+        self.branch(empty, ask, plain);
+        self.switch_to(ask);
+    }
+
+    /// Is what an empty array of the view type `t` needs one call, that of `part`? Not where a `catch` of
+    /// this function takes a `TypeError` of it or an error of the view's code goes on from here (the call
+    /// gives none back), nor in code shared by element types.
+    pub(super) fn view_called(&mut self, part: ViewPart, t: TyId) -> bool {
+        let e = self.elem_ty(t);
+        !self.in_view_glue
+            && !self.cx.is_ph(e)
+            && !(self.user_body && self.cast_error_caught())
+            && !self.view_part_throws(part, e)
+    }
+
     /// Whether the header at `hdr`, whose data pointer is `d`, is a view's: a view's header is
     /// its tagged view object (bit 0 set) with length and capacity 0 (`array_view_new`). Bit 0
     /// alone is not enough: an array over memory it doesn't own (`addressArray`, a constant
@@ -230,14 +276,23 @@ impl FnLower<'_, '_> {
     /// odd address has its bit 0 cleared where it is made (`addressArray`'s lowering), and an
     /// owned one has a capacity (`addressArrayOwned`'s owner).
     fn view_test(&mut self, hdr: &Place, d: Operand) -> Operand {
+        let is = self.view_data(hdr, d);
+        self.note_view_test(hdr, &is);
+        is
+    }
+
+    /// [`Self::view_test`], unknown to the copies of view_unswitch: one they make themselves.
+    pub(super) fn view_bits(&mut self, hdr: &Place) -> Operand {
+        self.view_data(hdr, Operand::Copy(proj(hdr, Proj::Field(0))))
+    }
+
+    fn view_data(&mut self, hdr: &Place, d: Operand) -> Operand {
         let tagged = self.proxy_tagged(d);
         let len = Operand::Copy(proj(hdr, Proj::Field(1)));
         let cap = Operand::Copy(proj(hdr, Proj::Field(2)));
         let both = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, len, cap));
         let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, both, cint(0, Ty::U64)));
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, tagged, empty));
-        self.note_view_test(hdr, &is);
-        is
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, tagged, empty))
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it
@@ -262,37 +317,6 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
-    }
-
-    /// After the view `v` (a box of the view type `ty`, which took the `any` at `p`) is made by
-    /// a conversion whose `TypeError` a `catch` takes (any_errors.rs `cast_error_caught`): its
-    /// elements converted now (`arrayViewCheck`), and the first that is not an element its
-    /// conversion's `TypeError` (#5294). Converted when a read reached it, an element's
-    /// `TypeError` came from std's view code, which stops the program, past that `catch`.
-    fn array_view_checked(&mut self, v: &Operand, p: &Place, ty: TyId) {
-        let e = self.elem_ty(ty);
-        let payload = self.cx.payload_ty(ty);
-        let pp = self.operand_place(v.clone(), Ty::Ptr);
-        let (_, obj) = self.array_view_of_hdr(&proj(&pp, Proj::Deref(payload)));
-        let msg = hooks::array_view_check(self, [e], ty::ArrayView::arg(obj))
-            .emit(self)
-            .place();
-        let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
-        let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
-        let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
-        let (fine, failed) = (self.new_block(), self.new_block());
-        self.branch(ok, fine, failed);
-        self.switch_to(failed);
-        // The view holds the `any` it took: it goes with the view, not as the conversion's.
-        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
-        let vp = self.operand_place(v.clone(), Ty::Ptr);
-        self.drop_glue(vp, ty);
-        self.cast_failed_with(msg.clone());
-        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
-        self.switch_to(fine);
-        // An `undefined` given back as `any` may still hold a block of its own.
-        let any = self.cx.any_ty();
-        self.drop_glue(msg, any);
     }
 
     /// The view of type `ty` of the array the `any` at `p` holds (moved in): the array's live
@@ -352,12 +376,24 @@ impl FnLower<'_, '_> {
     /// itself, or for a view its mirror, brought up to date with the original as `sync` needs.
     pub(super) fn view_inline(&mut self, hdr: Place, t: TyId, sync: ViewSync) -> Place {
         let e = self.elem_ty(t);
-        let (is, v) = self.array_view_of_hdr(&hdr);
         let at = Place::local(self.temp(Ty::Ptr));
         let len = Operand::Copy(proj(&hdr, Proj::Field(1)));
-        let here = self.addr(hdr);
+        let here = self.addr(hdr.clone());
         self.assign(at.clone(), Rvalue::Use(here));
         let (yes, join) = (self.new_block(), self.new_block());
+        if matches!(sync, ViewSync::All) && self.view_called(ViewPart::Whole, t) {
+            self.view_asked(&hdr, join);
+            let own = self.addr(hdr);
+            self.view_call(ViewPart::Whole, vec![own], t, Some(at.clone()));
+            self.goto(join);
+            self.switch_to(join);
+            let payload = self.cx.payload_ty(t);
+            return proj(&at, Proj::Deref(payload));
+        }
+        if sync.one().is_none() {
+            self.unless_filled(&hdr, join);
+        }
+        let (is, v) = self.array_view_of_hdr(&hdr);
         if let Some(i) = sync.one() {
             // A view's own header has length 0: an index below the header's length is
             // a plain array's element, read with no test of the view bit.
@@ -372,7 +408,7 @@ impl FnLower<'_, '_> {
         let view = || ty::ArrayView::arg(v.clone());
         // Where a `catch` of this function takes a `TypeError`, an element that is not of the
         // view's type throws it here (#5314); converted in std's code it would stop the program.
-        let caught = self.user_body && self.cast_error_caught();
+        let caught = self.user_body && self.cast_error_taken();
         match sync {
             ViewSync::Store(i) => self.view_store_sync(v.clone(), e, i, caught),
             ViewSync::All if caught => {
@@ -588,7 +624,7 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(t);
         let arr = Place {
             local: p,
-            proj: vec![Proj::Deref(payload)],
+            proj: [Proj::Deref(payload)].into(),
         };
         let (_, v) = self.array_view_of_hdr(&arr);
         self.view_unlist(e, &v);

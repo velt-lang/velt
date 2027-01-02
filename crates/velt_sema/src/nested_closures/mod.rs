@@ -102,6 +102,8 @@ pub(crate) fn rewrite(
                 items,
                 span: m.ast.span,
                 jsx_import_source: m.ast.jsx_import_source.clone(),
+                typescript: m.ast.typescript,
+                value_catches: m.ast.value_catches.clone(),
                 fn_names,
             });
             (m, rw)
@@ -315,21 +317,23 @@ impl Rw {
             let S::Item(item) = &s.kind else { continue };
             let I::Function(f) = &item.kind else { continue };
             let sc = scan_fn(f);
+            // (By scopes, as `scan::fn_takes`.)
+            let by_scope = std::cell::OnceCell::new();
+            let takes = |n: &String| {
+                let used = || velt_syntax::scope::names_used_by(f);
+                !sc.binds.contains(n) || by_scope.get_or_init(used).contains(n.as_str())
+            };
             if !f.sig.generics.is_empty() || !f.overloads.is_empty() || sc.this {
-                pinned.extend(sc.refs.into_iter().filter(|n| !sc.binds.contains(n)));
+                pinned.extend(sc.refs.iter().filter(|n| takes(n)).cloned());
                 continue;
             }
             let encloses = sc
                 .values
                 .iter()
-                .filter(|n| !sc.binds.contains(*n) && !sc.classes.contains(*n))
+                .filter(|n| takes(n) && !sc.classes.contains(*n))
                 .any(|n| locals.contains(&class_key(n)))
                 || type_names(f).iter().any(|n| locals.contains(&type_key(n)));
-            let free = sc
-                .refs
-                .into_iter()
-                .filter(|n| !sc.binds.contains(n))
-                .collect();
+            let free = sc.refs.iter().filter(|n| takes(n)).cloned().collect();
             cands.push(Cand {
                 at,
                 name: f.sig.name.clone(),
@@ -375,9 +379,15 @@ impl Rw {
         let mut keep = FxHashSet::default();
         let mut group_of: FxHashMap<usize, usize> = FxHashMap::default();
         let mut recursive: Vec<Vec<usize>> = vec![];
+        let mut around = Scan::declared(stmts.iter()).binds;
+        around.extend(self.scope.iter().cloned());
         for g in sccs(&idx, &edges) {
             let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
-            if !cyclic || held::self_held(stmts, &cands, &g) {
+            let alone = || {
+                held::self_held(stmts, &cands, &g)
+                    && !held::one_environment(stmts, &cands[g[0]], &around)
+            };
+            if !cyclic || alone() {
                 continue;
             }
             if let Some(why) = g.iter().find_map(|&a| group_misfit(stmts, &cands[a])) {
@@ -731,7 +741,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
         E::Function(Box::new(f))
     } else {
         E::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: f
                 .sig
                 .params
@@ -739,15 +749,15 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
                 .map(|p| ast::ArrowParam {
                     name: p.name,
                     pattern: p.pattern,
-                    ty: Some(p.ty),
+                    ty: Some(Box::new(p.ty)),
                     default: p.default,
                     optional: p.optional,
                     rest: p.rest,
                 })
                 .collect(),
-            ret: f.sig.ret,
+            ret: f.sig.ret.map(Box::new),
             throws: f.sig.throws,
-            body: ast::ArrowBody::Block(f.body.into_block()),
+            body: ast::ArrowBody::Block(Box::new(f.body.into_block())),
             is_async: f.sig.is_async,
         }
     };
@@ -770,7 +780,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
         c_global: None,
     };
     ast::Stmt {
-        kind: S::Var(var),
+        kind: S::Var(Box::new(var)),
         span: s.span,
     }
 }

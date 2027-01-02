@@ -345,7 +345,7 @@ pub(crate) struct FnInfo<'m> {
     /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its
     /// calls, and a closure passed there does not escape (`ownership::kept_fns`).
     pub lent_fn_params: u64,
-    /// Async closures: the captured variables the body modifies (name, first place). Allowed
+    /// Closures and generator function expressions: the captured variables the body modifies (name, first place). Allowed
     /// when the closure stays on its task, an error when it may reach a thread boundary
     /// (`crate::ownership::local_async`).
     pub mutated_captures: Vec<(String, Span)>,
@@ -369,7 +369,7 @@ impl<'m> FnInfo<'m> {
         self.rest = sig.is_some_and(|s| s.params.last().is_some_and(|p| p.rest));
         self.sig_unsafe = sig.is_some_and(|s| s.is_unsafe);
         self.generator = match source {
-            Some(FnSource::Decl(decl)) => decl.sig.generator.clone(),
+            Some(FnSource::Decl(decl)) => decl.sig.generator.as_deref().cloned(),
             _ => None,
         };
         self.ret_this = matches!(source, Some(FnSource::Decl(d))

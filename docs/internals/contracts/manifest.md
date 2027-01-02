@@ -7,7 +7,7 @@ compiling or running anything (design: [package-manifest.md](../design/package-m
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "hello",                // or "acme/hello": segments, each [a-z][a-z0-9]* words joined by - or _
+  name: "hello",                // or "acme/hello": segments of [a-z0-9]+ words joined by - or _ ("Package names")
   version: "0.1.0",             // semver, required
   velt: "0.1",                  // optional: the toolchain versions that build it
   description: "Says hello",    // optional: one line, shown by `velt search`
@@ -21,6 +21,9 @@ export const pkg: Package = {
     http: { version: "0.3" },   // object form
     util: { path: "../util" },  // local package (version optional)
   },
+  devDependencies: {            // optional: what only its own tests and tools import
+    testkit: "0.4",
+  },
   paths: {                      // optional import aliases
     "@app/*": "src/*",          // "@app/util" → src/util.velt or src/util/index.velt
     "@config": "src/config",    // exact alias
@@ -32,11 +35,17 @@ export const pkg: Package = {
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
-  build: { cpu: "x86-64-v3" },  // optional: how the root package's program is built
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
-  define: { __DEV__: "false" }, // optional: build-time constants (root package only)
-  allowNative: ["sqlite"],      // optional: packages whose native code the program allows
+  tools: { pack: "src/tools/pack.velt" },  // optional: programs for its users' command line
+  define: { __DEV__: "false" }, // optional: build-time constants (for its own modules; the root package's for all)
+  allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
+  workers: {                    // optional: where its modules' state lives on workers
+    process: ["src/store.ts"],
+    perWorker: ["src/cache.velt"],
+    checked: ["json"],
+  },
   imports: {                    // optional conditional imports
     "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" },
   },
@@ -50,23 +59,25 @@ export const pkg: Package = {
 };
 ```
 
-`velt/package` (`std/package/manifest.velt` and `workspace.velt`, re-exported by its
-`index.velt`) declares the `Package` type (documentation, and the import resolves). The reader
-below is the definition of a valid manifest; its fields are one table, `vpm::manifest::schema`,
-which a test (`crates/vpm/src/manifest/tests.rs`) checks against `std/package/manifest.velt` and
-`workspace.velt`. The language server does not analyze a file named `package.velt` as a program:
-its diagnostics are the reader's, and completion and hover come from the schema
-(`vpm::manifest::ide`). With the package's registry (`$VELT_REGISTRY` when it is a URL, else
-`registry`, else `$VELT_REGISTRY`'s directory, else the public registry, as `velt install` picks
-it) it also completes versions and package names, explains dependencies and checks requirements
-against the versions that are not yanked plus the one `velt.lock.json` pins
+`velt/package` (`std/package/manifest.velt` and `workspace.velt`, re-exported by its `index.velt`)
+declares the `Package` type (documentation, and the import resolves). The reader below is the
+definition of a valid manifest; its fields are one table, `vpm::manifest::schema`, which a test
+(`crates/vpm/src/manifest/tests.rs`) checks against `std/package/manifest.velt` and
+`workspace.velt`. The package manager and the registry read it with
+`packages/registry-core/src/manifest`, which `packages/velt-cli/tests/readers` holds to the same
+answers: a key added to the table needs a case there. The language server does not analyze a file
+named `package.velt` as a program: its diagnostics are the reader's, and completion and hover come
+from the schema (`vpm::manifest::ide`). With the package's registry (`$VELT_REGISTRY` when it is a
+URL, else `registry`, else `$VELT_REGISTRY`'s directory, else the public registry, as `velt install`
+picks it) it also completes versions and package names, explains dependencies and checks
+requirements against the versions that are not yanked plus the one `velt.lock.json` pins
 (`vpm::manifest::ide::registry`, `crates/velt_lsp/src/registry.rs`). The data is fetched in the
 background (at most four fetches at once, each within 5 s to connect and 15 s in all, kept five
 minutes); completion waits up to 400 ms for data on its way, and an unreachable registry adds
-nothing. A `registry` that is plain
-`http://` to another machine is not asked from the editor (opening a checkout must not make it
-talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package under a root in
-`registries` is asked of that registry, by the same rule, and of no other.
+nothing. A `registry` that is plain `http://` to another machine is not asked from the editor
+(opening a checkout must not make it talk to hosts the checkout names); `$VELT_REGISTRY` is always
+asked. A package under a root in `registries` is asked of that registry, by the same rule, and of no
+other.
 
 ## The data-only subset (`vpm::manifest::read`)
 - At most one import, `import type { … } from "velt/package"` naming at least one type; then
@@ -98,10 +109,15 @@ with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
-  The first segment is the name's **root**. A segment is what a one-word name always was: a
+  The first segment is the name's **root**. It is what a one-word name always was: a
   lowercase letter, then lowercase letters and digits, words joined by single `-` or `_`, and no
-  Windows device name, in any position (`acme/con` is refused: each segment is a directory). There
-  are no capitals, so no two names differ only by case.
+  Windows device name. A segment below it is the same, but may start with a digit, and has a letter
+  somewhere: `acme/3d`, `acme/64bit`, not `acme/3` and not `3d` (`is_valid_lower_segment`). No
+  segment is a Windows device name (`acme/con` is refused: each is a directory). There are no
+  capitals, so no two names differ only by case.
+- A digit in front needs no care elsewhere: a symbol escapes it (`velt_vir`'s `mangle`: `3d` is
+  `4_33d`, as a length comes before the text), a C library's file name begins with `velt_c_`, and
+  what a package builds is a file, `3d` or `3d.exe`.
 - A segment has no `.` and a version always has one, which is how a path that holds both is read
   (below).
 - A name with `/` has at most 128 characters, and so has every name a registry takes.
@@ -125,7 +141,7 @@ For a specifier that isn't relative or a `#name`, in every source file type, aft
 (which never apply to `velt/…`):
 
 1. **std**, when it is `velt/…` and std has that module.
-2. **The importing package's own `dependencies`**: the longest name that is the whole specifier or its
+2. **The importing package's own `dependencies`** (and `devDependencies`, below): the longest name that is the whole specifier or its
    first segments. The rest of the specifier is a module below that package's `src/`; no rest is
    `src/lib`. A transitive dependency is never found this way. The longest match is final: when that
    package has no such module, that is the error, and neither a shorter name nor npm is tried.
@@ -140,8 +156,8 @@ the dependency wins, with one warning per dependency (#2619). A dependency whose
 
 `vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
 (`velt_loader`'s `packages::classify`). The modules of a package are told by its name
-(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
-two packages.
+(`SourceModule::package`), never by the first part of their path: `velt/net/http/router` and
+`velt/db/sqlite` are two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
@@ -249,6 +265,90 @@ names have the paths they always had.
   reader's, so a private package called `core` stays valid.
 - A registry with accounts records owners by the account's id, and shows names.
 
+## `devDependencies`
+Entries as in `dependencies`, in every form. They are what the package's own tests, benches and tools
+import.
+
+- **Who has them.** The package that is built, and each member of the workspace at hand for its own
+  builds. They are never followed for a package that somebody depends on, wherever it is from:
+  `ResolvedPackage.devDependencies` (`packages/vpm`) is filled for members alone, and `vpm::local`
+  follows the root's.
+- **Who may import them.** Nothing that reaches a user of the package: no module it **exports**, not its
+  `entry`, and no file of the package that one of those imports, directly or not. Everything else in
+  the package may: `tests/`, `bench/`, `tools/`, any file outside `src/` that nothing exported needs.
+- **What is exported.** A package exports by path: `acme/auth/token` is `src/token` of `acme/auth`. So
+  every source file below `src/` is exported, except test files (`*.test.velt`, `*.test.ts`,
+  `*.test.tsx`), which no other package can import. A tool that needs a dev dependency lives outside
+  `src/`. A package without a `src/`, with all its files in its root, exports nothing by path: only
+  its `entry` and what that reaches count.
+- **Where it is an error.** At the import, in every check and build, for the modules that program loads
+  (`velt_loader`'s `dev_imports`; the editor shows it too). `velt publish` looks at all that is
+  exported, whether a program loads it or not (`veltc publishable`), before it sends anything.
+- A name is in one of the two lists, and never the package's own name; both are manifest errors.
+- `velt publish` leaves `devDependencies` out of the published `package.velt` (`published_manifest.velt`),
+  and the index doesn't have them. The published files are `src/` and no `tests/`; a test file under
+  `src/` goes along, and one that needs a dev dependency doesn't run there, which its error says.
+- The lock has them among the packages of the root, or of a member (`dependencies` of its entry).
+  `allowNative` is asked for them as for any.
+- `velt add --dev <pkg>` adds one. A name that is in the other list moves, for `velt add` without
+  `--dev` as well. `velt remove` takes a name out of whichever has it.
+
+## `package.local.velt`
+A file that isn't committed, whose fields go before `package.velt`'s in every build on this machine:
+
+```ts ignore
+export const local: LocalPackage = {
+  dependencies: { ui: { path: "../../lib/packages/ui" } },
+  build: { cpu: "native" },
+};
+```
+
+- **One merger.** `packages/registry-core/src/manifest/local_file.velt` reads a file and merges its data
+  into a manifest's; `packages/vpm/src/local/` finds the files, and the install puts the merged manifest
+  into its record, from which the compiler takes it. A compiler without a package manager uses no local
+  file. The editor's messages are of `vpm::manifest::read::local_problems`.
+- **What goes before what.** Objects are merged by key; anything else, and one entry of `dependencies`,
+  `devDependencies` or `imports`, is replaced as a whole. A name `package.velt` has in one of its two
+  lists stays in that one.
+- **What it can't have:** `name`, `version`, `velt`, `registry`, `registries`. It alone has
+  `nativeFromSource`: the packages from a repository or an archive whose sources may be built here
+  (`true`: all), as `VELT_NATIVE_FROM_SOURCE=1` allows for one command.
+- **Where.** Beside `package.velt`, and in every folder above; the nearest goes first. One above has
+  `dependencies` alone, and changes only what the package or one it uses names. In a workspace the
+  members have one resolution, so the file with dependencies is beside `velt.workspace.velt`, and one
+  beside a member has the other fields. Only those of the package that is built count.
+- **Not where other users have a say** (`packages/vpm/src/files/rights.velt`, the one place with this
+  rule but for the compiler's twin of it for `velt.workspace.velt`). A file isn't used, and the line on
+  stderr says so, when every user may write to it, to a folder above the package on the way to it
+  (`/tmp`) or to the folder its link leads to, or when it belongs to somebody who is neither the
+  administrator, the owner of the package's folder, the user who runs velt nor the owner of a folder on
+  the way (who may replace the package as well: a container's administrator in a user's repository, a CI
+  job in the runner's folder). When the package's own folder is open to all, as everything is on some
+  mounted disks, the letters say nothing: the owners decide, and the file must belong to one of the last
+  two. The rights are asked for only when there is a file. A change of rights alone doesn't make an
+  install out of date: `velt install` looks again. On Windows no rights are looked at.
+- **A path leads to a whole workspace.** Where a file takes `ui` from a folder that is a member of another
+  workspace, every member of that one which the package or one it uses names comes from there too. A
+  version that isn't one that is asked for is an error. A path also goes before `"workspace"`, wherever
+  the package lies.
+- **The lock** is read and never written while a local file changes something: a version it has holds, and
+  another one is an error. `velt.lock.json` stays what it is without the file.
+- **`allowNative`** may be in the file. What `package.velt` allows from a repository is also allowed from
+  the folder a local file has in its place; from another repository or an archive it is not.
+- **Who leaves it out:** `--locked`, with a line that says so, and `velt add` and `velt update`, which are
+  about what is committed. `velt publish` refuses where one changes the package or anything the lock has
+  it built from, for several members before the first goes out. A file that git tracks is refused.
+- **What is said.** Each command that builds says in one line on stderr which file changes what
+  (`package.local.velt: dependencies.ui, build.cpu`; one above by its full path). Of more than four changes of one file it names the
+  first and counts the others; `-v` and `velt install` name all. A `--release` build warns. An error for a
+  package that a registry doesn't have says that one on this machine can be named in the file.
+- **`--local <file>`** uses that file alone, `--local none` none (`$VELT_LOCAL` for the compiler).
+- **`velt dev`** holds the files it started with. A change of one is taken in as one of `package.velt`; one
+  that appears later is said, and looked at from the next start. The language server takes in every
+  change of one, as of `package.velt`.
+- **`velt manifest --json`** has `local`: the `files`, the `places` where one is looked for, and the merged
+  `manifest`. It fetches and writes nothing.
+
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
@@ -260,8 +360,12 @@ names have the paths they always had.
 ## `define`
 - `define: Record<string, string>`: name (`[A-Za-z_$][A-Za-z0-9_$]*`) → the source of a literal
   (`vpm::manifest::define_literal`: `true`, `false`, `null`, a non-negative number, a string in
-  double quotes (JSON) or in single quotes without escapes). Only the root package's apply
-  (`vpm::PackageGraph::defines`). The loader parses each non-std module with them
+  double quotes (JSON) or in single quotes without escapes). A module is read with the `define`
+  of the package that contains it, and the root package's laid over it
+  (`velt_loader::PackageResolver::defines_of`): a dependency brings the values its own code
+  needs, the program decides where both name one, a dependency never sees another
+  dependency's, and the program gets no name from a dependency. That is so in every build,
+  `velt build --js` too. The loader parses each non-std module with them
   (`velt_syntax::parse_with`, `ParseOptions::defines`): an identifier expression (or
   shorthand property) of a defined name that nothing in its scope declares
   (`velt_syntax::scope::free_values`) is the literal.
@@ -279,9 +383,11 @@ names have the paths they always had.
   `package.json` or `package.velt`: its own `.d.ts` files and those below `src/`, skipping
   `node_modules`, `target`, `dist`, hidden and symlinked directories and nested packages),
   ignoring those files' syntax errors. A name a module refers to (`free_values`; any module for
-  a global declaration, its own module otherwise) without a `define` is an error at its first
-  declaration ("`X` is declared here but has no value"); so is a `define`
-  whose literal is not of a declared `boolean`, `string` or `number`.
+  a global declaration, its own module otherwise) and is read without a `define` of is an error at the
+  first declaration in that module's package, or else at the first one there is ("`X` is declared here but has no
+  value"); so is a `define` whose literal is not of a `boolean`, `string` or `number` that the package it is for
+  declares. Two packages may give one name different types. A value of another type is a warning where it need do no
+  harm: a dependency's own that no module of it reads, and the program's at a package that declares the name after another.
 
 ## npm packages
 `vpm::npm::NpmResolver`. The loader asks it about a bare specifier (one `resolve_spec` classifies as
@@ -311,14 +417,19 @@ without a source.
 (`WORKSPACE_FILE`) at a workspace root is read by the manifest reader
 (`manifest::read::read_workspace`: the same data subset and bounds; one `export const workspace:
 Workspace = { … }` with `members` (required, non-empty `/`-separated relative globs: `*`, `**` as a
-whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `velt`,
+whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `version`, `velt`,
 `registry`, `dependencies` (no `"workspace"` values; no key naming a member)). `Workspace::find`
-takes the nearest workspace file at or above a directory; `Workspace::load` lists members with
+takes the nearest workspace file at or above a directory; the search ends at one above where another user
+has a say, by the rule of `package.local.velt` (`crates/vpm/src/rights.rs`), and who misses the workspace is
+told so. A member's `version` may be `"workspace"`
+(`manifest::INHERITED_VERSION`): `Manifest::from_path`, `from_dir` and `installed_at` give the workspace's
+number (`workspace::member_version`), `Manifest::read` and `parse`, which have the text alone, the word;
+the published `package.velt` has the number, and a registry refuses the word. `Workspace::load` lists members with
 `npm::workspace::dirs_with` (marker `package.velt`, never entering `target`; literal segments match
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
 checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member
 is `"workspace"`; every `"workspace"` names a member or a workspace dependency; no cycle of
-`"workspace"` dependencies between members. Each error is located (`file:line:col: error: …`, via
+`"workspace"` `dependencies` between members (one through `devDependencies` is none). Each error is located (`file:line:col: error: …`, via
 `manifest::ide::locate` and the globs' spans, `WorkspaceFile::member_spans`). Membership of a
 package below a workspace file is decided by its globs alone (`velt_toolchain::members::lists`, also
 the launcher's): a package they don't list installs on its own (`Installed::notes` says so) and
@@ -523,9 +634,14 @@ package directory inside it, which the record would still vouch for.
 - `imports`: conditional imports, Node's `imports` field (`vpm::imports`). A key is `#` and
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
-  built-in `vpm::imports::CONDITIONS` (`native`, `darwin`, `linux`, `win32`, `x64`, `arm64`, `wasm`,
-  `wasi`, `js`, `default`; `x64` and `arm64` are a native target's processor, Node's `process.arch`
-  names) or any name spelled as a host package's condition (a lowercase letter, then lowercase
+  built-in `vpm::imports::CONDITIONS` (`native`, `ios`, `darwin`, `android`, `linux`, `win32`, `x64`,
+  `arm64`, `wasm`, `wasi`, `js`, `browser`, `development`, `default`; an iOS build has `ios` and `darwin`, an Android
+  build `android` and `linux`, so `ios` after `darwin` or `native`, and `android` after `linux` or
+  `native`, is an error: it never applies; `browser` is the condition of `velt build --js`, which no
+  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `development` is the condition
+  of everything but a `--release` build (below); `x64` and `arm64` are a native
+  target's processor, Node's `process.arch` names) or any name spelled as a host package's condition (a
+  lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
   package has (the root package's condition that is neither built-in nor a dependency's host
   condition is warned about when the project opens, `vpm::host::unreachable_conditions`; std's map
@@ -545,8 +661,22 @@ package directory inside it, which the record would still vouch for.
   workspace lists (`NpmResolver::is_npm_package`); below `node_modules` and a git dependency's
   provided packages always. Variants are compared through relative re-exports, local `export { a }`
   of imported bindings and `export *` (expanded breadth first, `default` left out; a name two stars
-  bring in with different signatures, or a star from outside the package, is an error). `velt
+  bring in with different signatures, or a star from outside the package, is an error). A `browser` variant is TypeScript with
+  types of its own: only functions that it and another variant both declare are compared, and `velt
+  build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
+  **`development`** (`vpm::imports::DEVELOPMENT`): `velt dev`, `run`, `test`, `check`, the language
+  server and a plain `velt build` have it, `velt build --js` too; the same commands with `--release`
+  don't. The command alone sets it, on every target, for the packages a program depends on as for the
+  program's own, each by its own map: `"#inspector": { development: "./src/inspector.velt", default:
+  "./src/empty.velt" }` keeps a developer's tool out of what is released. It is one condition more, so
+  the order written decides beside a target's (`native` before it hides it in a native build). `velt
+  check` checks the development file; the other one is compared with it, as all variants are, and is
+  checked by the release build that takes it, which a CI should make. What is kept between builds is
+  kept for each: a build's stamp and the key of what it makes hold `release`, a unit with packages
+  holds the files it was made of. Std's map can't name it (an error), so std's unit is one for both
+  (`driver/units_key.rs`). A velt that doesn't know it takes it for a host package's condition, which
+  no build has: it uses `default`, with the warning for such a condition in the root package.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,
   `vpm::host_modules`). A key is a module name: not empty, no control characters, not `__proto__`,
@@ -562,7 +692,7 @@ package directory inside it, which the record would still vouch for.
   compiler knows no platform; this object is all a platform is: `target` (a triple; the build
   checks it is one the JavaScript glue runs), `condition` (spelled as a condition, not a
   built-in one), `entry` (a `.mjs`/`.js` module below `./src/` whose file name is not one the
-  build writes: `program.wasm`, `velt_web.mjs`, `velt_serve.mjs`, `velt_modules.mjs`, `hosts`,
+  build writes: `program.wasm`, `velt_web.mjs`, `velt_threads.mjs`, `velt_serve.mjs`, `velt_modules.mjs`, `hosts`,
   `.velt-host`, and the by-products `program.o`, `program.entry.o`, `program.wasm.build-stamp`,
   `program.wasm.link-stamp`; `vpm::host::BUILD_FILES`), and `scaffold` (optional: a
   `/`-separated path inside the build's directory, every component a name (no trailing `/`),
@@ -570,6 +700,16 @@ package directory inside it, which the record would still vouch for.
   without ASCII case), → a file below `./src/`; `{{name}}` in it
   becomes the program's name). Missing `target`, `condition` or `entry`, or an unknown key, is
   an error. `to_velt` writes it after `hostModules`; `velt manifest --json` prints it.
+- `tools`: programs for the command line of the projects that depend on the package, `Record<string,
+  string | { entry, description? }>` (`Manifest::tools`, `vpm::manifest::tools`). `velt <name>` runs one
+  there, and `velt tool <package> <name>`. One runs only when somebody types its name: reading the
+  field builds and runs nothing, whoever reads it. A name is one segment of a package's name, of at most
+  64 characters; two that differ only in `-` and `_` are an error. `entry` is a `/`-separated path below
+  `src/` without `.` and `..` (an archive carries only `src/`), a `.velt`, `.ts` or `.tsx` file. The
+  string form is an `entry` alone. `description` has the rules of the package's. A publish, and the
+  registry, refuse a package without a file its `tools` name, spelled exactly so. A
+  `package.local.velt` can't have the field. `to_velt` writes it after `host`, a tool without a
+  description as its string; `velt manifest --json` prints each as an object, when there are any.
 - `entry` is a `/`-separated path inside the package (not empty, not absolute, no `..`).
 - `description`: one line of at most 300 characters (Unicode scalar values), no
   control characters, no leading or trailing whitespace, not empty. `keywords`: at most 10
@@ -733,11 +873,13 @@ registry: "https://registry.example.com",
   `c-headers.json`, + the license files at the package's root: regular files, not links, named
   `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` in any case, alone or followed by `.md`, `.txt`,
   `.rst` or `.html`, by `-` or `_` and a part such as `APACHE-2.0` or `third_party.txt`, or by a dot
-  and a kind such as `MIT` or `LESSER` (`license_names.velt`; not `license.key`), + for C `sources`
-  or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any
+  and a kind such as `MIT` or `LESSER` (`license_names.velt`; not `license.key`;
+  for a workspace's member without one, the workspace's: `packages/vpm/src/registry/licenses.velt`, for
+  `velt publish` alone, not for what a path or a repository has), + for C `sources` or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any
   `target/` under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with any other path, such as a `velt.toml`, is
-  rejected. Their checksum is the same content hash `velt.lock.json` records, and every download is
+  rejected, and so is one without a module its `workers.process` or `workers.perWorker` names, spelled
+  exactly so (`velt publish` refuses it before it sends or writes anything). Their checksum is the same content hash `velt.lock.json` records, and every download is
   verified against it before it enters the cache.
 - `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
   environment sets (as curl reads it): `https_proxy` / `HTTPS_PROXY` for
@@ -758,7 +900,11 @@ jsx: { importSource: "sigx" },  // or "velt/jsx" (the default), an "@alias" from
 - The JSX runtime of the package's modules ([jsx.md](jsx.md) "Choosing the provider"): a module
   containing JSX imports `<importSource>/jsx-runtime`. A `/** @jsxImportSource x */` comment in a
   file (or `// @jsxImportSource x`, which `tsc` ignores) wins; without either the source is
-  `velt/jsx`.
+  `velt/jsx`. When a program has errors, contains JSX of a package that names no source, and that
+  package depends on one with a `jsx-runtime` (a Velt package, or an npm package it imports or a git
+  dependency provides), it is checked once more with that runtime. If errors go away, the first error
+  says which dependency has the runtime and what to write, and those that went are left out
+  (`veltc`'s `driver/jsx_runtime.rs`). A package that means `velt/jsx` can say so.
 - The value is a module specifier: a dependency (`"sigx"`), `"velt/x"`, a `paths` alias, or a
   path starting with `./` / `../`, which is relative to the package root (not to the importing
   file, unlike a pragma). Each package's `jsx` applies to its own modules only
@@ -841,7 +987,7 @@ Contract: [native_abi.md](native_abi.md).
 
 ## Build settings
 ```ts ignore
-build: { cpu: "x86-64-v3" },
+build: { cpu: "x86-64-v3", wasm: { threads: true } },
 ```
 - `vpm::Manifest::build` (`Option<BuildConfig>`): `cpu`, the CPU the program is built for, as
   `velt build --cpu` (`baseline`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `native` or an LLVM CPU
@@ -850,6 +996,10 @@ build: { cpu: "x86-64-v3" },
 - The reader checks only the spelling (lowercase letters, digits, `.` and `-`): "build.cpu `<x>`
   is not a CPU name (such as `x86-64-v3`, `native` or `znver4`)"; the build checks the CPU
   against the target. An unknown key in `build` is an error.
+- `wasm` (`WasmConfig`): `threads: true` makes a browser build (`wasm32-unknown-unknown`) one for
+  several threads, as `velt build --threads` (docs/internals/design/wasm-threads.md). Only the root
+  package's makes a build so (`commands::wasm::thread_target`); a native, a WASI and a `--host`
+  build do not use it. A browser build without threads notes the dependencies that have it.
 - `to_velt` writes `build` last; `velt manifest --json` prints it when present.
 
 ## Toolchain requirement

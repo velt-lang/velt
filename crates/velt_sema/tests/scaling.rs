@@ -16,8 +16,6 @@ mod alias_mentions;
 mod alike_types;
 #[path = "scaling/asked_guards.rs"]
 mod asked_guards;
-#[path = "scaling/catch_missed.rs"]
-mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
@@ -65,6 +63,8 @@ mod record_casts;
 mod repeated_types;
 #[path = "scaling/replaced_once.rs"]
 mod replaced_once;
+#[path = "scaling/reruns.rs"]
+mod reruns;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
 #[path = "scaling/shared_closures.rs"]

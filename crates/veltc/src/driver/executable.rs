@@ -8,7 +8,10 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
-    if matches!(opts.emit, Emit::Exe | Emit::Obj) {
+    if matches!(
+        opts.emit,
+        Emit::Exe | Emit::Lib | Emit::StaticLib | Emit::Obj
+    ) {
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
     }
     // From before the stamp, which names objects a build at the same time could remove, through
@@ -32,15 +35,16 @@ pub(super) fn build_on_current_thread(
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let stamp_path = stamp::path(&paths.executable);
         let objects = stamp::read(&stamp_path, &key)
-            .map(|(n, std, c_libs)| {
+            .map(|held| {
                 // Not checked again, and the check is what finds them.
-                sess.c_libs = c_libs;
-                (0..n)
+                sess.c_libs = held.c_libs.clone();
+                let objects = (0..held.objects)
                     .map(|i| paths.unit_object(i))
-                    .chain(std)
-                    .collect::<Vec<_>>()
+                    .chain(held.std.iter().cloned())
+                    .collect::<Vec<_>>();
+                (held, objects)
             })
-            .filter(|objects| objects.iter().all(|o| o.is_file()));
+            .filter(|(_, objects)| objects.iter().all(|o| o.is_file()));
         if objects.is_none() {
             known = stamp::known(&stamp_path);
             // A build that fails half-way must not leave a stamp of the old one.
@@ -59,21 +63,28 @@ pub(super) fn build_on_current_thread(
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let _ = std::fs::remove_file(stamp::path(&paths.executable));
     }
-    if let Some((_, paths, _, Some(objects))) = &stamped {
+    if let Some((_, paths, stamp_path, Some((held, objects)))) = &stamped {
         // Before anything asks for units: said only to who asks for it.
         if std::env::var_os("VELT_UNITS_SAY").is_some() {
             eprintln!("velt-units: the program is as it was built last: used again");
         }
+        let before = vpm::probe::stat(&paths.executable);
         link_stage(sess, opts, &target, objects, paths)?;
+        if vpm::probe::stat(&paths.executable) != before {
+            stamp::linked_again(stamp_path, held, &paths.executable);
+        }
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
     sess.one_go = one_go::applies(sess, opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
-        Some(_) => vpm::probe::record_reusing(known, || {
-            stamp::note_project(opts);
-            compile_to_vir_linking(sess, opts, VirFor::Link)
-        }),
+        Some((_, paths, ..)) => {
+            let output = vpm::probe::Output::of(&paths.executable);
+            vpm::probe::record_build(output, known, || {
+                stamp::note_project(opts);
+                compile_to_vir_linking(sess, opts, VirFor::Link)
+            })
+        }
         None => (
             compile_to_vir_linking(sess, opts, VirFor::Link),
             vpm::probe::Seen::default(),
@@ -112,6 +123,7 @@ pub(super) fn build_on_current_thread(
         target: target.clone(),
         optimize: opts.release,
         cpu: opts.cpu.clone(),
+        library: opts.emit.library(),
     };
     if opts.emit == Emit::Llvm {
         return velt_codegen_llvm::emit_ir_for(&program, &cg)
@@ -144,6 +156,7 @@ pub(super) fn build_on_current_thread(
     };
     let (objects, cached) =
         emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
+    sess.library = opts.emit.library().then(|| exports(&program));
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);
@@ -160,6 +173,10 @@ pub(super) fn build_on_current_thread(
 
     let t = Instant::now();
     let mut object_paths = Vec::with_capacity(objects.len());
+    let (own, mut paths) = (opts.emit.library().then(|| Objects::beside(&paths)), paths);
+    if let Some(own) = &own {
+        paths.object = own.0.join(paths.object.file_name().unwrap_or_default());
+    }
     // Each object is freed once written: the linker reads them from their files.
     for (i, obj) in objects.into_iter().enumerate() {
         let path = paths.unit_object(i);
@@ -202,4 +219,36 @@ pub(super) fn build_on_current_thread(
         let _ = stamp::write(&stamp_path, &stamp::render(&key, &sess.sm, &built));
     }
     Ok(Artifact::Executable(paths.executable))
+}
+
+/// The functions a library gives its host: std's start, turn and end, and the program's `@export`s.
+fn exports(program: &vir::Program) -> Vec<String> {
+    (program.funcs.iter())
+        .filter(|f| f.linkage == vir::Linkage::Export && !f.symbol.starts_with("std_"))
+        .map(|f| f.symbol.clone())
+        .filter(|s| s != "velt_main")
+        .collect()
+}
+
+/// The directory of a library's objects beside it, which goes with the build however it ends: no
+/// later build reads them, as a program's does, and a host's tools take what lies there.
+struct Objects(std::path::PathBuf);
+
+impl Objects {
+    fn beside(paths: &OutputPaths) -> Objects {
+        let name = format!(".objects-{}", std::process::id());
+        let mut of = paths
+            .executable
+            .file_name()
+            .unwrap_or_default()
+            .to_os_string();
+        of.push(name);
+        Objects(paths.executable.with_file_name(of))
+    }
+}
+
+impl Drop for Objects {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

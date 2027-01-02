@@ -18,7 +18,7 @@ use super::replaceable::{ctor_this, Scan};
 use super::Cx;
 
 /// The fields constructors write late (module docs), told apart as `FieldWrites` does.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct LateWrites {
     classes: FxHashSet<(DefId, String)>,
     names: FxHashSet<String>,
@@ -55,6 +55,15 @@ impl<'h> Cx<'h> {
     pub(super) fn field_rewritten(&mut self, base: TyId, index: u32) -> bool {
         crate::lower::record::answer("field_rewritten", (base, index), |_| {
             self.find_field_rewritten(base, index)
+        })
+    }
+
+    /// [`Self::field_rewritten`] with a value: a move out of the field leaves it none.
+    pub(super) fn field_given_late(&mut self, base: TyId, index: u32) -> bool {
+        crate::lower::record::answer("field_given_late", (base, index), |_| {
+            self.field_assigned(base, index)
+                || self.written_late(base, index)
+                || self.initialized_late(base, index)
         })
     }
 
@@ -209,9 +218,8 @@ impl<'h> Cx<'h> {
     fn late_stmt(&mut self, s: &hir::Stmt, w: &mut Walk) {
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| self.late_expr(e, w)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.late_expr(init, w)
-            }
+            S::LetPat { init, .. } => self.late_expr(init, w),
+            S::Expr(init) | S::Return(Some(init)) => self.late_expr(init, w),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.late_expr(cond, w);

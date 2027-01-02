@@ -1,6 +1,6 @@
 //! A function of many loops.
 
-use super::common::programs::load_src;
+use super::common::programs::{load_src, ok_src};
 use super::{assert_linear_counted, check_work};
 
 /// A function of `n` loops in a row, each with a counter of its own.
@@ -46,5 +46,41 @@ fn locals_of_ended_scopes_cost_nothing() {
         };
         let steps = || [check_work().move_loop_state];
         assert_linear_counted(&[50, 200], load, ["move_loop_state"], steps, 1.5);
+    }
+}
+
+/// Loops in each other: what a loop's body found from a state is kept, so a pass over the outer one
+/// checks the inner one no more often than its state changes. It was checked anew in each pass, which
+/// doubled the work with each level, and `??` made the state change at every one (#5825, #5835).
+#[test]
+fn loops_in_each_other_are_not_checked_again_at_every_level() {
+    let _guard = super::serial();
+    let shapes = [
+        ("for (const a@ of xs ?? [1]) {", "}"),
+        ("for (const a@ of xs || [1]) {", "}"),
+        (
+            "for (let a@ = 0; a@ < 1; a@++) { const y@ = [t]; all.push(y@);",
+            "}",
+        ),
+        (
+            "while (t < 99) { if (on) { const y@ = [t]; all.push(y@);",
+            "} }",
+        ),
+    ];
+    for (open, close) in shapes {
+        let work = |n: usize| {
+            let opens: String = (0..n).map(|i| open.replace('@', &i.to_string())).collect();
+            let src = format!(
+                "let on = true;\nfunction f(xs: number[] | undefined): number {{\n  let t = 0;\n  const all: number[][] = [];\n  {opens} t++; {}\n  return t + all.length;\n}}\nconsole.log(f([1]));\n",
+                close.repeat(n)
+            );
+            let before = check_work().move_loop_state;
+            ok_src(&src);
+            check_work().move_loop_state - before
+        };
+        // The state has a few entries more with each level: with the square of the levels at most.
+        let (few, many) = (work(6), work(12));
+        assert!(few > 0, "{open}: nothing counted");
+        assert!(many <= 6 * few, "{open}: {few} for 6 levels, {many} for 12");
     }
 }

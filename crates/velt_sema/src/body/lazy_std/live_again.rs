@@ -38,7 +38,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
             (cx.info.len(), cx.loads_added.len(), cx.lazy.record_hooks),
             (late.defs.len(), late.constructs, late.record_conversion),
             (
-                late.tasks,
+                (late.tasks, late.jobs),
                 late.module_state,
                 late.promises,
                 late.host_text,
@@ -47,6 +47,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         )
     };
     let before = state(cx);
+    super::std_uses::walk_since(cx);
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
     let changed = state(cx) != before || cx.std_missed;

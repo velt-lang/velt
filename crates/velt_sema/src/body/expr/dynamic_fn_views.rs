@@ -17,6 +17,8 @@
 //! A generator type has such a function too (#5864): it passes the values of the generator `f`
 //! holds through a generator of the type (`dynamic_generator.rs`).
 
+pub(super) mod method;
+
 use std::collections::hash_map::Entry;
 
 use velt_common::Span;
@@ -35,8 +37,14 @@ pub(crate) struct FnViews {
     /// Each function type seen, with its conversion function once made (`None`: it has none,
     /// lowering keeps the exact check).
     pub made: rustc_hash::FxHashMap<TyId, Option<DefId>>,
+    /// The types among them that the program's own code converts to, also where a package's, which
+    /// may be dead code, did before it and has the function in its module.
+    pub own: rustc_hash::FxHashSet<TyId>,
     /// Types seen and not made yet, with the module and the span of the conversion.
     pub pending: Vec<(TyId, usize, Span)>,
+    /// The types of object literals' methods using `this` that a write through `any` may replace, with
+    /// the function that makes one of what is written ([`method`]).
+    pub methods: rustc_hash::FxHashMap<TyId, Option<DefId>>,
     /// A target written with type parameters holds a function type (`o as { list: () => T[] }`
     /// in `read<T>`): the module of the first one, not std's where another has one. Its
     /// instantiations are found once every body is checked ([`make_fn_views`]).
@@ -49,7 +57,8 @@ pub(crate) struct FnViews {
 impl FnViews {
     /// The conversion functions made, in order (`hir::Program::any_fn_views`).
     pub(crate) fn into_program(self) -> Vec<DefId> {
-        let mut out: Vec<DefId> = self.made.into_values().flatten().collect();
+        let made = self.made.into_values().chain(self.methods.into_values());
+        let mut out: Vec<DefId> = made.flatten().collect();
         out.sort_unstable_by_key(|d| d.0);
         out
     }
@@ -115,9 +124,9 @@ impl Ctx<'_> {
     }
 
     /// The conversion functions made that are live once live code has the function type they
-    /// give: those of conversions in std and in packages the program depends on, whose
-    /// definitions are live only where something reaches them (`lazy_std::live_roots`). Lowering
-    /// does, where it makes the conversion.
+    /// give, or that the program's own code makes too (`FnViews::own`): those of conversions in std
+    /// and in packages the program depends on, whose definitions are live only where something
+    /// reaches them (`lazy_std::live_roots`). Lowering does, where it makes the conversion.
     pub(crate) fn library_fn_views(&self) -> impl Iterator<Item = (TyId, DefId)> + '_ {
         let library = |d: DefId| {
             let m = self.modules[self.fn_info(d).module];
@@ -133,6 +142,9 @@ impl Ctx<'_> {
     /// `any`, which makes every method of a live class live (`lazy_std`): known here, while bodies
     /// are checked. The function is made after them, when that has the program checked again.
     pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
+        if !self.modules[module].is_std && !self.modules[module].is_dependency() {
+            self.fn_views.own.insert(t);
+        }
         if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
             e.insert(None);
             self.fn_views.pending.push((t, module, span));
@@ -249,6 +261,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     crate::object_ifaces::make_dynamic_object_impls(cx);
     cx.make_partial_impls();
     make_fn_views(cx);
+    crate::fn_hiding::settle_entries(cx);
     // Before the passes that see every body (`lazy_std::finish_live`).
     if std::mem::take(&mut cx.fn_views.generators) {
         crate::body::lazy_std::reach(cx);
@@ -257,15 +270,17 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 
 /// A conversion function asks for each function type the program holds as `any` and for those it
 /// widens, and a generic target is converted to at the program's types: packages that convert so
-/// are not checked in std's unit, before there is a program (`units::at`).
+/// are not checked in std's unit, before there is a program (`units::at`). The check of a program notes it
+/// of the packages with it.
 fn refuse_in_unit(cx: &Ctx) {
-    if !cx.makes_unit() {
-        return;
-    }
-    let package = |m: usize| !cx.modules[m].is_std;
+    use crate::units::at::{self, VIEWS};
     let views = &cx.fn_views;
-    if views.generic.is_some_and(package) || views.pending.iter().any(|(_, m, _)| package(*m)) {
-        crate::units::at::refuse_packages(format_args!("one of them makes functions of an `any`"));
+    let pending = views.pending.iter().map(|(_, m, _)| *m);
+    let mut found = (views.generic.into_iter().chain(pending)).filter(|&m| !cx.modules[m].is_std);
+    if !cx.makes_unit() {
+        at::note_fit(cx, VIEWS, found);
+    } else if found.next().is_some() {
+        at::refuse_packages(format_args!("one of them {VIEWS}"));
     }
 }
 
@@ -323,13 +338,22 @@ fn make_fn_views(cx: &mut Ctx) {
         held: None,
     };
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, (module, span), &mut fns);
+        velt_common::give_up::point();
+        let made = make_view(cx, t, (module, span), &mut fns, false);
         cx.fn_views.made.insert(t, made);
+    }
+    let methods = (cx.fn_views.methods.iter()).filter(|(_, d)| d.is_none());
+    let mut methods: Vec<TyId> = methods.map(|(t, _)| *t).collect();
+    methods.sort_unstable_by_key(|t| t.0);
+    for t in methods {
+        velt_common::give_up::point();
+        let made = make_view(cx, t, (cx.root, Span::DUMMY), &mut fns, true);
+        cx.fn_views.methods.insert(t, made);
     }
 }
 
 /// The function `(f: any) => T` for the function or overload set type `t`: the closure calling
-/// `f` through `any`; for a generator type, the generator running the one `f` holds
+/// `f` through `any`, `method` with its first argument as `this`; for a generator type, the generator running the one `f` holds
 /// (`dynamic_generator.rs`). `None` when there is no `any` or `t` has no such conversion (a
 /// result of a promise type, which no `any` holds).
 fn make_view(
@@ -337,6 +361,7 @@ fn make_view(
     t: TyId,
     (module, span): (usize, Span),
     fns: &mut FnTypes,
+    method: bool,
 ) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
@@ -354,7 +379,11 @@ fn make_view(
         // The conversion calls its `next()` by name.
         cx.note_dyn_members(None);
     }
-    let name = format!("<any as {}>", cx.display(t));
+    let kind = match method {
+        true => crate::hir::METHOD_VIEW,
+        false => "<any as ",
+    };
+    let name = format!("{kind}{}>", cx.display(t));
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, module, FnKind::Free, None);
     info.params = vec![ParamSig {
@@ -371,13 +400,14 @@ fn make_view(
     let env = TyEnv::new(module, &[]);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, Some(t)));
     // A value widened later passes every argument on.
-    g.dyn_fn.widened = fns.widened.clone();
+    g.dyn_fn.widened = Some(fns.widened.clone());
     g.fn_name = name.clone();
     g.body_def = Some(def);
     g.cx.checking.push(def);
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
+        Some(n) if method => g.dynamic_as_method(held, t, n),
         Some(n) => match g.dynamic_as_fn(held, t, n) {
             Ok(v) => Some(v),
             Err(held) => {
@@ -446,6 +476,6 @@ fn make_view(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     FnViews {
-        made, pending, generic, generators,
+        made, own, pending, methods, generic, generators,
     }
 }

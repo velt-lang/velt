@@ -1,6 +1,6 @@
 //! What a debug build's compiled function depends on, found before the passes over it, the
-//! translation and the compilation run: its lowered code and everything they read besides it
-//! ([`Parts`]). Two functions with the same parts are compiled to the same code, whatever else is
+//! translation and the compilation run: its lowered code, as it is written down (`velt_vir`'s `Seen`: a
+//! body put away is not taken out for this), and everything they read besides it ([`Parts`]). Two functions with the same parts are compiled to the same code, whatever else is
 //! in their programs.
 //!
 //! Each part stands alone, so that a check can leave one out and see what it is for. What is
@@ -12,7 +12,8 @@ use std::sync::OnceLock;
 use velt_build_cache::{Key, KeyHasher};
 use velt_codegen_cl::Refs;
 use velt_opt::{Asked, DebugPlan};
-use velt_vir::fingerprint::{code_bytes, Canon, Mode, Names};
+use velt_vir::fingerprint::{Canon, Mode, Names};
+use velt_vir::vir::codec::Seen;
 use velt_vir::vir::{Const, DebugTyId, FuncId, Function, Program, SrcLoc, Ty};
 
 /// The parts by name, in the order [`Parts::of`] gives them.
@@ -29,7 +30,8 @@ pub(super) struct Parts {
 }
 
 impl Parts {
-    /// Those of `func`, function `id` as it is before the passes, and what it refers to.
+    /// Those of `func`, function `id` as it is before the passes, its body put away or not, and what it
+    /// refers to.
     pub fn of(
         table: &Table,
         program: &Program,
@@ -37,20 +39,22 @@ impl Parts {
         id: FuncId,
         func: &Function,
     ) -> (Parts, Refs) {
-        let mut asked = plan.asked(id, func);
+        let mut own = Vec::with_capacity(4 << 10);
+        let seen = func.see(&mut own, &|agg| table.aggs[agg.0 as usize]);
+        let mut asked = plan.asked(id, func, &seen.named);
         // The same order in every program.
         let symbol = |f: &FuncId| program.func(*f).symbol.as_str();
         asked.makes.sort_by(|a, b| symbol(a).cmp(symbol(b)));
-        let refs = Refs::of(id, func, &asked.makes);
+        let refs = Refs::of(id, &seen, &asked.makes);
         let mut p = Parts::default();
-        p.bytes.reserve(4 << 10);
+        p.bytes.reserve(seen.code.len() + (1 << 10));
         p.digest(&table.build);
         p.end();
         p.text(&func.symbol);
         p.end();
         p.kind(program, func);
         p.end();
-        code_bytes(func, &|agg| table.aggs[agg.0 as usize], &mut p.bytes);
+        p.bytes.extend_from_slice(&seen.code);
         p.end();
         p.numbers(refs.pattern());
         p.end();
@@ -58,11 +62,11 @@ impl Parts {
             p.named(table, program, c);
         }
         p.end();
-        p.names(func);
+        p.names(func, &seen);
         p.end();
-        p.vars(table, program, func, refs.start());
+        p.vars(table, program, &seen, refs.start());
         p.end();
-        p.lines(table, program, func, refs.start());
+        p.lines(table, program, &seen, refs.start());
         p.end();
         p.asked(&asked);
         p.end();
@@ -83,7 +87,7 @@ impl Parts {
             .flat_map(|&e| (e as u64).to_le_bytes())
             .collect();
         let mut h = KeyHasher::new();
-        h.part(b"velt function 1");
+        h.part(b"velt function 2");
         h.part(&ends);
         h.part(&self.bytes);
         h.finish()
@@ -132,13 +136,23 @@ impl Parts {
             baseline,
             cold,
             rare,
+            keeps_registers,
             inline,
             inline_calls,
             stops_unwind,
             called_by_name,
             c_abi,
+            packed: _,
         } = func;
-        let flags = [is_poll, baseline, cold, rare, stops_unwind, called_by_name];
+        let flags = [
+            is_poll,
+            baseline,
+            cold,
+            rare,
+            keeps_registers,
+            stops_unwind,
+            called_by_name,
+        ];
         self.bytes.extend(flags.map(|&f| u8::from(f)));
         self.bytes.extend([*linkage as u8, *inline as u8]);
         // Few functions have either.
@@ -176,10 +190,11 @@ impl Parts {
     }
 
     /// The names a debugger shows, and those of the parameters (the out-pointer's says what it is).
-    fn names(&mut self, func: &Function) {
-        for (i, l) in func.locals.iter().enumerate() {
-            let name = l.name.as_ref();
-            let name = name.filter(|_| i < func.params.len() || l.debug.is_some());
+    fn names(&mut self, func: &Function, seen: &Seen) {
+        for (i, l) in seen.locals.iter().enumerate() {
+            let name = l
+                .name
+                .filter(|_| i < func.params.len() || l.debug.is_some());
             let said = u8::from(l.lent) | u8::from(l.counts_live) << 1;
             self.bytes.push(said | u8::from(name.is_some()) << 2);
             if let Some(name) = name {
@@ -189,8 +204,8 @@ impl Parts {
     }
 
     /// The variables a debugger shows: the types by their keys, which hold what they are made of.
-    fn vars(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
-        for (i, l) in (0..).zip(&func.locals) {
+    fn vars(&mut self, table: &Table, program: &Program, seen: &Seen, start: Option<SrcLoc>) {
+        for (i, l) in (0..).zip(&seen.locals) {
             let Some(d) = &l.debug else {
                 continue;
             };
@@ -214,27 +229,15 @@ impl Parts {
 
     /// Each from where the function starts: the code of a function that only moved is as it was, also
     /// one whose package lies elsewhere, so the path of its file is no part. Runs of statements are at one place, which is said once.
-    fn lines(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
+    fn lines(&mut self, table: &Table, program: &Program, seen: &Seen, start: Option<SrcLoc>) {
         self.bytes.push(u8::from(program.files.is_empty()));
         let file = start.and_then(|at| table.files.get(at.file as usize));
         self.bytes.push(u8::from(file.is_some()));
-        let mut run: Option<(Option<SrcLoc>, u32)> = None;
-        for block in &func.locs {
-            self.number(block.len() as u32);
-            for &at in block {
-                match &mut run {
-                    Some((of, n)) if *of == at => *n += 1,
-                    _ => {
-                        if let Some((_, n)) = run.replace((at, 1)) {
-                            self.number(n);
-                        }
-                        self.at(table, at, start);
-                    }
-                }
-            }
-        }
-        if let Some((_, n)) = run {
+        self.number(seen.counts.len() as u32);
+        self.numbers(&seen.counts);
+        for &(n, at) in &seen.runs {
             self.number(n);
+            self.at(table, at, start);
         }
     }
 
@@ -316,7 +319,7 @@ impl Table {
             }
         }
         // The name of its last parameter says whether a caller lends it a slot.
-        let last = (f.params.len().checked_sub(1)).and_then(|i| f.locals.get(i)?.name.as_deref());
+        let last = (f.params.len().checked_sub(1)).and_then(|i| f.locals.get(i)?.name());
         p.bytes.push(u8::from(last == Some("ret.out")));
         p.bytes.push(f.linkage as u8);
         p.text(&format!("{:?}", f.c_abi));

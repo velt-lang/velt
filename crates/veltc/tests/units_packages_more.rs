@@ -106,12 +106,11 @@ fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
     check_programs("entries", &programs);
 }
 
-/// Keys an object has that its type lacks: given by the package, which is for the program to know, and
-/// given by the program to objects whose values the package lists.
+/// Keys an object has that its type lacks: given by the package, whose unit keeps which objects it
+/// gives one, and given by the program to objects whose values the package lists.
 #[test]
 fn keys_a_type_lacks_are_there_for_a_package_and_from_one() {
-    let why = Some("one of them gives an object a key its type lacks");
-    check_programs("keys", &[("marked", why)]);
+    check_programs("keys", &[("marked", None)]);
     check_programs("values", &[("plain", None), ("more", None)]);
 }
 
@@ -120,6 +119,32 @@ fn keys_a_type_lacks_are_there_for_a_package_and_from_one() {
 fn a_package_reaches_the_static_members_of_a_value_s_class() {
     let why = Some("it reaches a class's static members through an `any`");
     check_programs("statics", &[("reached", why)]);
+}
+
+/// The program and the package only compare the class of a value; another package gives it away, and is
+/// checked with the program then.
+#[test]
+fn a_package_that_only_compares_the_class_of_a_value_stays_in_the_unit() {
+    check_programs("statics_compared", &[("compared", None)]);
+    refuse_programs("statics_given", &["given"]);
+}
+
+/// A package's generic function casts parsed data to the list, or the record of lists, that the program
+/// calls it for: only the program's call says that it is one (#8169).
+#[test]
+fn a_package_s_generic_loader_gives_the_program_its_rows() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/units_packages_programs/loads");
+    for (program, prints) in [("rows", "4,5\n"), ("groups", "6\n")] {
+        let dir = test_dir::TestDir::new();
+        let dir = dir.path();
+        let app = std::fs::read_to_string(from.join(format!("{program}.velt"))).unwrap();
+        write(dir, "a", "n", &app);
+        std::fs::copy(from.join("lib.velt"), dir.join("lib/src/lib.velt")).unwrap();
+        for how in [How::Whole, ALL, How::Over] {
+            let ran = run_as(dir, how, &["run", "main.velt"]);
+            assert_eq!(ran.out, prints, "{program}: {}", ran.said);
+        }
+    }
 }
 
 /// Small programs with a package each, by what was wrong of it by units once.
@@ -408,7 +433,8 @@ fn an_error_in_a_package_s_body_is_told_once() {
 
 /// A function of a package that the program doesn't reach is checked all the same, so what it calls
 /// as a method counts (`units::has_code`): here a `run` no code reached calls, for which a list of
-/// functions read by a key is refused.
+/// functions is refused where the class's own `run` may be one: a key that isn't written reads a member of
+/// an `any` that holds a `Counter`. Without that read the list is none of the class's (#8408).
 #[test]
 fn what_an_unreached_function_of_a_package_calls_counts() {
     let app = r#"import { named } from "lib";
@@ -435,7 +461,13 @@ console.log(new Counter().run());
 
     let calls = "export interface Runs { run(): number }\n\
                  export function started(r: Runs): number { return r.run(); }\n";
-    for (helper, refused) in [("", false), (calls, true)] {
+    let read = "const held: any = new Counter();\nconst part: string = \"count\";\nconsole.log(held[part]);\n";
+    let keyed = format!("{app}{read}");
+    for (app, helper, refused) in [
+        (&*keyed, "", false),
+        (&keyed, calls, true),
+        (app, calls, false),
+    ] {
         let dir = test_dir::TestDir::new();
         let helper = format!("export function helper(n: number): number {{ return n; }}\n{helper}");
         write(dir.path(), "lib", "n", app);
@@ -491,7 +523,7 @@ fn a_package_s_function_types_are_solved_in_every_round() {
     let programs = [
         ("functions", None),
         ("promises", None),
-        // More than the package's check knew them to throw: not over its unit.
+        // More than the package's check knew them to throw.
         ("throwing", STORES),
         ("throwing_through", STORES),
     ];

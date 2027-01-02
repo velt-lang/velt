@@ -1,0 +1,6 @@
+declare host("page") function stop(): void;
+
+function main(): void {
+  process.stdout.write("partial");
+  stop();
+}

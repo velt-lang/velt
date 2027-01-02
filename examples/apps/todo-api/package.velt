@@ -4,5 +4,5 @@ export const pkg: Package = {
   name: "todo-api",
   version: "0.1.0",
   // The HTTP server: the repository's package.
-  dependencies: { "http-server": { path: "../../../packages/http-server" } },
+  dependencies: { "velt/net/http/server": { path: "../../../packages/http-server" } },
 };

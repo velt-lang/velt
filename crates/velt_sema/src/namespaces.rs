@@ -619,7 +619,7 @@ impl Rewrite<'_> {
         inner.params.extend(generic_names(&sig.generics));
         inner.generics(&mut sig.generics);
         sig.params.iter_mut().for_each(|p| inner.ty(&mut p.ty));
-        for t in sig.ret.iter_mut().chain(sig.throws.iter_mut()) {
+        for t in sig.ret.iter_mut().chain(sig.throws.as_deref_mut()) {
             inner.ty(t);
         }
     }

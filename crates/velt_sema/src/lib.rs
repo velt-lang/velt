@@ -22,16 +22,17 @@
 extern crate self as velt_sema;
 pub mod console_format;
 pub mod hir;
-pub mod iteration_wrappers;
 pub mod js_protos;
 pub mod lazy_bodies;
 
 mod absent_fields;
 mod added_define_fns;
 mod analysis;
+mod call_copies;
 mod ctx_lookup;
 mod lib_dom_names;
 mod literal_ifaces_via_any;
+mod named_calls;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
@@ -41,6 +42,7 @@ mod anon;
 mod anon_unions;
 mod any;
 mod any_defaults;
+mod any_held;
 mod any_iface_sites;
 mod array_rest;
 mod asserted_targets;
@@ -58,8 +60,10 @@ mod call_sigs;
 mod callables;
 mod check_work;
 mod class_views;
+mod closed_types;
 mod closure_names;
 pub mod closure_sites;
+pub mod closure_uses;
 mod collect;
 mod contained_closures;
 mod copy_flow;
@@ -80,9 +84,12 @@ mod display;
 pub mod effects;
 mod element_flow;
 mod enum_keys;
+mod error_arguments;
 mod error_message;
+mod error_params;
 pub mod expansive_types;
 mod extra_keys;
+mod facts;
 mod ffi_ptr;
 mod field_inference;
 mod field_literals;
@@ -117,12 +124,15 @@ mod key_order_writes;
 mod lock_copies;
 mod module_names;
 mod never_made;
+mod rejecters;
 mod shared_shapes;
 mod shown_accessors;
+mod spawned_errors;
 mod static_tables;
 pub mod transfer_starts;
 mod unshared_locks;
 pub mod value_params;
+mod values_thrown;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
@@ -136,6 +146,7 @@ mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;
+mod iface_names;
 mod iface_overloads;
 mod iface_writes;
 mod impl_fns;
@@ -155,16 +166,34 @@ mod intrinsic_decls;
 mod js_api;
 mod json;
 mod kept;
+mod kept_again;
+mod kept_alike;
+mod kept_answers;
+mod kept_block;
 mod kept_c;
+mod kept_calls;
+mod kept_checks;
 mod kept_const_reads;
 mod kept_consts;
 mod kept_copies;
 mod kept_facts;
+mod kept_imports;
 mod kept_literals;
+mod kept_more;
+mod kept_numbers;
+mod kept_orders;
+mod kept_owned;
+mod kept_plain;
 mod kept_probe;
 mod kept_reload;
 mod kept_rules;
 mod kept_scans;
+mod kept_self_consts;
+mod kept_shape;
+mod kept_unchanged;
+mod kept_unfree;
+mod kept_versions;
+mod kept_views;
 mod key_groups;
 mod known;
 mod known_classes;
@@ -195,6 +224,7 @@ mod options;
 mod overload_adapter;
 mod overload_erasure;
 mod overloads;
+mod own_names;
 mod ownership;
 mod par;
 mod param_copies;
@@ -202,6 +232,7 @@ mod part_access;
 mod program;
 mod promise_copies;
 pub mod property_order;
+mod read_first;
 mod readonly;
 mod record_cast_views;
 mod record_interfaces;
@@ -230,6 +261,7 @@ mod struct_tuples;
 mod suggest;
 mod symbols;
 mod synth_ifaces;
+mod taken_names;
 mod thread_locals;
 mod throws;
 mod timings;
@@ -277,18 +309,25 @@ pub use body::expr::made_up::program_is_made_up;
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
-pub use closure_names::ClosureNames;
+pub use closure_names::{ClosureNames, LeftClosure};
+pub use collect::OVERRIDDEN_ACROSS_STD;
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use error_message::may_have_getters as may_have_error_message_getters;
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
+pub use kept_answers::Took;
+pub use kept_imports::IMPORTS;
 pub use kept_literals::{LiteralEdit, Reloaded};
+pub use kept_more::MORE;
+pub use kept_numbers::Aligned;
+pub use kept_owned::Late;
 pub use kept_reload::{body_name, member_name};
 pub use kept_rules::Waiting;
 pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
+pub use resolve::is_built_in_generic;
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
@@ -296,14 +335,17 @@ pub use throws::closure_site_defs;
 pub use timings::{check_rounds, executor_reached, forget_std_bodies_left};
 pub use timings::{std_bodies, std_bodies_left};
 pub use type_walk::Walked;
+pub use types::is_built_in_type_name;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
-    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
+    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, Fit as PackagesFit,
+    UnitPackages,
 };
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::made::{
-    have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
-    take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
+    have_packages_unit, have_unit, make_only_with_packages, makes_another, makes_only_packages,
+    refused_packages, take_missed as take_missed_unit, take_missed_packages, MissedUnit,
+    ProgramsMiss, Refused as RefusedPackages,
 };
 pub use units::over::units_over_wanted;
 pub use units::{
@@ -312,12 +354,12 @@ pub use units::{
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 
+pub use error_arguments::one_a_package as error_arguments_by_package;
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
-pub(crate) use sema_stack::{
-    stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES,
-};
+pub use sema_stack::SEMA_STACK_BYTES;
+pub(crate) use sema_stack::{stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET};
 
 /// CONTRACT: check a whole program. `modules[root]` must define `main`.
 /// Returns `Some(program)` iff there are no errors; warnings may accompany either outcome.

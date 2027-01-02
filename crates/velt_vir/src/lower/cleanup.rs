@@ -83,7 +83,7 @@ impl super::Cx<'_> {
             && match std::env::var("VELT_UNWIND_PADS").as_deref() {
                 Ok("0") => false,
                 Ok("1") => true,
-                _ => self.unwinding.always || self.hir.hooks_demanded().contains(index),
+                _ => self.unwinding.always || self.demands(index),
             };
         self.unwinding.on = Some(on);
         on

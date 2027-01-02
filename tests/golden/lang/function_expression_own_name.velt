@@ -1,0 +1,243 @@
+// A function expression's own name inside it is the function itself (expected output from `node`).
+const fact = function fact(n: number): number {
+  return n <= 1 ? 1 : n * fact(n - 1);
+};
+console.log(fact(5), fact.name);
+
+// Under another name, and with a function of the same name around it.
+function named(n: number): number {
+  return 100 + n;
+}
+
+const other = function named(n: number): number {
+  return n <= 0 ? 7 : named(n - 1);
+};
+console.log(other(3), named(3), other.name);
+
+// Only in a default, in shorthand, as a value.
+const inDefault = function named(n: number, d: number = n > 0 ? named(0) : 7): number {
+  return d;
+};
+console.log(inDefault(2));
+const inShorthand = function named(n: number): number {
+  const o = { named };
+  return n === 0 ? 7 : o.named(n - 1);
+};
+console.log(inShorthand(2));
+const inKey = function named(n: number): string {
+  return JSON.stringify({ [named.name]: n });
+};
+console.log(inKey(2));
+const itself = function me(): boolean {
+  const f: () => boolean = me;
+  return f === me;
+};
+console.log(itself());
+
+// In what is nested in it: an arrow, a function, an object's method, a class.
+const nested = function down(n: number): number {
+  const viaArrow = (): number => down(n - 1);
+  function viaFunction(): number {
+    return down(n - 1);
+  }
+  const o = {
+    viaMethod(): number {
+      return down(n - 1);
+    },
+  };
+  if (n <= 0) {
+    return 1;
+  }
+  return n % 3 === 0 ? viaArrow() : n % 3 === 1 ? viaFunction() : o.viaMethod();
+};
+console.log(nested(9));
+const viaClass = function viaClass(n: number): number {
+  class C {
+    next(k: number): number {
+      return viaClass(k - 1);
+    }
+  }
+  return n <= 0 ? 3 : new C().next(n);
+};
+console.log(viaClass(4));
+
+// A nearer name is another: a parameter, a local, a destructured one, a function, a class,
+// a loop's and a `catch` variable.
+const parameter = function named(named: number): number {
+  return named + 1;
+};
+const local = function named(n: number): number {
+  const named = n * 2;
+  return named;
+};
+const destructured = function named(o: { named: number }): number {
+  const { named } = o;
+  return named;
+};
+const inner = function named(n: number): number {
+  function named(k: number): number {
+    return k * 3;
+  }
+  return named(n);
+};
+const loop = function named(): number {
+  let sum = 0;
+  for (const named of [1, 2]) {
+    sum += named;
+  }
+  return sum;
+};
+const caught = function named(): string {
+  try {
+    throw new Error("c");
+  } catch (named) {
+    return (named as Error).message;
+  }
+};
+console.log(parameter(1), local(2), destructured({ named: 3 }), inner(4), loop(), caught());
+
+// A nearer one in one block, the function in another.
+const both = function named(n: number): number {
+  if (n > 0) {
+    const named = 5;
+    return named;
+  }
+  return n < 0 ? named(1) : 0;
+};
+console.log(both(-1), both(0));
+
+// Made anew each time, with what is around it; asynchronous, generic, a generator, called at once.
+function make(k: number): (n: number) => number {
+  return function down(n: number): number {
+    return n <= 0 ? k : down(n - 1);
+  };
+}
+
+console.log(make(7)(3), make(8)(3));
+const slow = async function step(n: number): Promise<number> {
+  return n < 1 ? 0 : n + (await step(n - 1));
+};
+console.log(await slow(4));
+const generic = function g<T>(x: T, n: number): T {
+  return n > 0 ? g(x, n - 1) : x;
+};
+console.log(generic("a", 2), generic(5, 2));
+const walk = function* walk(n: number): Generator<number, void, undefined> {
+  if (n > 0) {
+    yield n;
+    yield* walk(n - 1);
+  }
+};
+console.log([...walk(3)].join(","));
+
+function* outside(n: number): Generator<number, void, undefined> {
+  yield 100;
+}
+
+const inside = function* outside(n: number): Generator<number, void, undefined> {
+  if (n > 0) {
+    yield n;
+    yield* outside(n - 1);
+  }
+};
+console.log([...inside(3)].join(","), [...outside(3)].join(","));
+const viaMethod = function* outside(n: number): Generator<number, void, undefined> {
+  class C {
+    next(k: number): Generator<number, void, undefined> {
+      return outside(k - 1);
+    }
+  }
+  if (n > 0) {
+    yield n;
+    yield* new C().next(n);
+  }
+};
+console.log([...viaMethod(3)].join(","));
+let changed = function again(n: number): string {
+  return n > 0 ? again(n - 1) : "first";
+};
+const first = changed;
+changed = (n: number): string => "second";
+console.log(first(2), changed(2));
+console.log(
+  (function sum(n: number): number {
+    return n === 0 ? 0 : n + sum(n - 1);
+  })(4),
+);
+
+// As an argument, a property, a field, one inside another.
+console.log(
+  [3, 4]
+    .map(function fib(n: number): number {
+      return n < 2 ? n : fib(n - 1) + fib(n - 2);
+    })
+    .join(","),
+);
+const o = {
+  deep: function deep(xs: any): number {
+    return Array.isArray(xs) ? 1 + Math.max(0, ...xs.map((x: any): number => deep(x))) : 0;
+  },
+};
+console.log(o.deep([1, [2, [3]]]));
+
+class Counter {
+  down = function down(n: number): number {
+    return n <= 0 ? 0 : down(n - 1);
+  };
+}
+
+console.log(new Counter().down(3));
+const outer = function f(n: number): number {
+  const g = function g(k: number): number {
+    return k <= 0 ? f(n - 1) : g(k - 1);
+  };
+  return n <= 0 ? 42 : g(2);
+};
+console.log(outer(2));
+let ticks = 0;
+setTimeout(
+  function tick(): void {
+    ticks++;
+    if (ticks < 3) {
+      setTimeout(tick, 1);
+    } else {
+      console.log("ticks", ticks);
+    }
+  },
+  1,
+);
+const optional = function opt(n: number, s?: string): string {
+  return n > 0 ? opt(n - 1) : (s ?? "none");
+};
+console.log(optional(1, "x"), optional(0, "x"));
+const rest = function rest(n: number, ...xs: number[]): number {
+  return n > 0 ? rest(n - 1, ...xs, n) : xs.length;
+};
+console.log(rest(3));
+const pattern = function pat({ n, k = 2 }: { n: number; k?: number }): number {
+  return n > 0 ? pat({ n: n - 1 }) : k;
+};
+console.log(pattern({ n: 2, k: 9 }));
+const typed = function t(n: number): number {
+  const f: typeof t = t;
+  return n > 0 ? f(n - 1) : 3;
+};
+console.log(typed(2));
+const walked = function* walker(k: i64): Generator<i64> {
+  if (k > 0) {
+    yield* walker(k - 1);
+  }
+  yield k;
+};
+console.log([...walked(3)].join(","));
+const nearer = function me(n: number): number {
+  if (n > 0) {
+    let me = 1;
+    me = me + 1;
+    me++;
+    return me;
+  }
+  const inner = (me: number) => (me = me * 2);
+  return n < 0 ? me(1) : inner(4);
+};
+console.log(nearer(1), nearer(0), nearer(-1));

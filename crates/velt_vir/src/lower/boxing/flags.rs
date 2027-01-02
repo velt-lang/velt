@@ -2,7 +2,6 @@
 
 use velt_sema::hir::{TyId, TyKind};
 
-use super::seed::flags;
 use super::Boxing;
 use crate::lower::Cx;
 
@@ -33,7 +32,11 @@ impl Cx<'_> {
         next.any_reflect |= self.facts.any_reflect.get();
         next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
-        next.any_applies |= self.facts.any_applies.get();
+        // A read of a function's property may call its getter (std/lang/hooks/fn_props.velt), which the
+        // pass that builds such reads would only find.
+        next.any_applies |= self.facts.any_applies.get() || fn_props;
+        next.any_calls |= self.facts.any_calls.get();
+        next.any_indexes |= self.facts.any_indexes.get();
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
@@ -53,7 +56,8 @@ impl Cx<'_> {
     /// alone, as what std's code and glue do can; the flags that anything asked for; and whether there
     /// is an `RwLock`, for which functions are built a second time (read mode).
     pub(in crate::lower) fn asks(&mut self) -> Vec<bool> {
-        let mut own = Boxing::initial(self.hir);
+        // (Its flags alone are read, and the types a program begins with set none.)
+        let mut own = Boxing::default();
         self.close_flags(&mut own);
         let f = &self.facts;
         let asks = [
@@ -67,6 +71,8 @@ impl Cx<'_> {
             f.any_named_reads,
             f.any_number,
             f.any_applies,
+            f.any_calls,
+            f.any_indexes,
             f.any_identity,
             f.generic_any,
             f.fn_held,
@@ -92,4 +98,70 @@ impl Cx<'_> {
 /// A class that lost its only sharing isn't told by it, and stays longer (`crate::lower_started`).
 pub(in crate::lower) fn outgrown(was: &[bool], is: &[bool]) -> bool {
     was.iter().zip(is).any(|(was, is)| *was && !is)
+}
+
+/// How many [`CountedSeed::flags`](super::CountedSeed) there are: [`FLAGS`] names each, and `with_seed` sets each.
+pub(super) const FLAG_COUNT: usize = 26;
+
+/// What each of [`CountedSeed::flags`](super::CountedSeed) decides, program-wide, about live values or the tables
+/// they point at.
+pub(super) const FLAGS: [&str; FLAG_COUNT] = [
+    "how `any` values hold objects",
+    "the identity of function values",
+    "the `any` tables of generic closures",
+    "the `any` tables' write slots",
+    "the properties of function values",
+    "the `any` tables' `in` slot",
+    "the transfer entries of environments",
+    "the `any` tables' delete slot",
+    "the `any` tables' keys slot",
+    "the `any` tables' reflection slot",
+    "whether a read of a record held as `any` asks again",
+    "the `any` tables' number slot",
+    "what a shared read counts",
+    "the `any` tables' member slots",
+    "the wrappers of function values",
+    "whether a function's apply slot calls one that returns a promise",
+    "how `any` values compare promises of two types",
+    "the `any` tables' try-write slot",
+    "whether an array's drop tests for an owner of its buffer",
+    "the environments of rest wrappers",
+    "the scoped many-threads walk of values that can hold cycles",
+    "functions whose call can't be made held as `any`",
+    "what a function made from an `any` with properties is as an `any`",
+    "whether a `with` takes the module lock for the record view of a function",
+    "the `any` tables' call slot",
+    "the `any` tables' index slot",
+];
+
+/// The program-wide choices of `b`, as [`FLAGS`] names them.
+pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
+    [
+        b.any_identity.get(),
+        b.fn_identity.get(),
+        b.generic_any.get(),
+        b.any_writes.get(),
+        b.fn_props.get(),
+        b.any_has.get(),
+        b.shared_fns.get(),
+        b.any_delete.get(),
+        b.any_keys.get(),
+        b.any_reflect.get(),
+        b.any_named_reads.get(),
+        b.any_number.get(),
+        b.read_indirect.get(),
+        b.any_members.get(),
+        b.fn_wrappers.get(),
+        b.any_applies.get(),
+        b.any_promise_types.get(),
+        b.any_try_writes.get(),
+        b.array_owners.get(),
+        b.rest_wrappers.get(),
+        b.cycle_walks.get(),
+        b.any_never_calls.get(),
+        b.callable_anys.get(),
+        b.fn_views.get(),
+        b.any_calls.get(),
+        b.any_indexes.get(),
+    ]
 }

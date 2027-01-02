@@ -13,8 +13,11 @@ mod rc_stats;
 #[allow(dead_code)]
 mod reload_support;
 mod test_dir;
+mod untangle;
 #[allow(dead_code)]
 mod wasm_tools;
+
+use untangle::untangle;
 
 /// Strings made by the trim, case, replace and fill modules' objects and dropped by the program
 /// (and the other way round: the program's strings are what the objects read and copy), and
@@ -79,45 +82,6 @@ impl Drop for Stopped {
     fn drop(&mut self) {
         reload_support::stop(&mut self.0);
     }
-}
-
-/// The lines of `velt dev`'s supervisor (`velt dev: …`) and of a hook library's link
-/// (`velt: std's prebuilt hook library…`) cut out of `raw`, what three processes wrote to one
-/// standard error: the rest, the host's lines and the runtime's counters, and those lines. Each
-/// of those lines is one write (`style::line`), which no other process cuts, but it may cut the
-/// runtime's counters line, which is written in pieces (`rc stats: retain=velt dev: started in
-/// 5 ms` and `204 release=…` on the next line). A line not yet complete stays where it is.
-fn untangle(raw: &str) -> (String, Vec<String>) {
-    const OTHERS: [&str; 2] = ["velt dev: ", "velt: std's prebuilt hook library"];
-    let (mut rest, mut others) = (String::new(), vec![]);
-    let mut text = raw;
-    loop {
-        let next = (OTHERS.iter())
-            .filter_map(|m| text.find(m))
-            .min()
-            .and_then(|at| Some((at, at + text[at..].find('\n')?)));
-        let Some((at, end)) = next else {
-            rest.push_str(text);
-            return (rest, others);
-        };
-        rest.push_str(&text[..at]);
-        others.push(text[at..=end].to_string());
-        text = &text[end + 1..];
-    }
-}
-
-/// The counters line cut by the supervisor's line, and a link's line not yet complete.
-#[test]
-fn untangle_cuts_the_other_lines_out_of_the_counters() {
-    let raw = "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=velt dev: \
-               program exited (0)\n204 release=204\nvelt: std's prebuilt hook lib";
-    let (host, others) = untangle(raw);
-    assert_eq!(
-        host,
-        "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=204 release=204\n\
-         velt: std's prebuilt hook lib"
-    );
-    assert_eq!(others, ["velt dev: program exited (0)\n"]);
 }
 
 /// What `velt dev -v a.velt` in `dir` prints until the program exits, under the debug allocator
@@ -226,6 +190,8 @@ fn counter<'a>(line: &'a str, name: &str) -> &'a str {
 
 /// What the link of the library says under `-v` when it is done (`prebuilt_jit.rs`).
 const LINKED: &str = "std's prebuilt hook library";
+/// And the link of the library of std's lasting modules, a process of its own, where it fails.
+const LASTING_FAILED: &str = "the library of std's lasting modules: its link failed";
 
 /// A linker in `dir` (`cc`, the system's driver) that starts linking only once a gate file is
 /// there, and counts its runs in a file: the linker's path, the gate's, and the count's. A
@@ -341,7 +307,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert_eq!(out, OUTPUT, "{compiled}");
     let linked = Some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
-    let (out, unlinked) = dev(dir, &unlinkable, linked, None);
+    let (out, unlinked) = dev(dir, &unlinkable, Some(LASTING_FAILED), None);
     assert_eq!(out, OUTPUT, "{unlinked}");
     assert!(
         unlinked.contains("std's prebuilt hook modules are compiled in"),
@@ -474,7 +440,7 @@ fn fill(dir: &Path, std: &Path) {
 /// the program as an edit of a loaded std file does (its files are watched though the module is
 /// never loaded). Then, with the edited module's object stored, a reload links a second library
 /// and the program calls the edited `trim` in it, not the first library's. Throughout, the
-/// program (positions.velt in each library) and the test hook's object in each library use one
+/// program (which has positions.velt, a lasting module) and the test hook's object in each library use one
 /// `STR_EPOCH` (`velt`'s word), which a string freed before and after each reload bumps.
 #[test]
 fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
@@ -510,13 +476,12 @@ fn a_std_edit_reloads_and_the_next_library_replaces_the_first() {
     };
     let line = |text: &str| format!("{text}{ONE_WORD}");
     // Each module of the library that the program calls (the test hook's object imports
-    // `STR_EPOCH`: `velt`'s word), and positions, whose thread-local values the library defines.
+    // `STR_EPOCH`: `velt`'s word).
     let found = |mark| {
         for m in ["string/trim", "hooks/prebuilt_probe"] {
             let said = format!("std/lang/{m}: object found");
             dev.wait_stderr(mark, &said).unwrap();
         }
-        dev.wait_stderr(mark, POSITIONS).unwrap();
     };
     let linked = "hook library is linked and open";
     // The first start links the library in the background, and the thread waiting for the link
@@ -820,8 +785,8 @@ fn a_stale_link_ending_during_a_check_changes_nothing_it_calls() {
 /// A program that exits at once ends its host before a slow link is done: the link runs in a
 /// process of its own (`velt cache hook-library`), which outlives the host. Ten such starts while
 /// the first link waits (a gated linker: no start finds the library, and their own links wait for
-/// its lock), then ten after it is stored: one link, one library, which every later start loads,
-/// and no temporary directory left. The gated linker is a shell script: Unix only.
+/// its lock), then ten after it is stored: one link and one library of each kind (std's lasting modules
+/// have their own), which every later start loads, and no temporary directory left. The gated linker is a shell script: Unix only.
 #[cfg(unix)]
 #[test]
 fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
@@ -862,11 +827,11 @@ fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
             .filter(|p| (p.file_name().unwrap().to_string_lossy()).starts_with("velt-hook-"))
             .collect()
     };
-    // The gate opens: the first link ends, storing the library and removing its directory.
+    // The gate opens: the first link of each ends, storing its library and removing its directory.
     gate.open();
     // timing: a limit on waiting for that, which only a broken link reaches.
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    while (stored().is_empty() || !left().is_empty()) && std::time::Instant::now() < limit {
+    while (stored().len() < 2 || !left().is_empty()) && std::time::Instant::now() < limit {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     for i in 0..10 {
@@ -879,8 +844,8 @@ fn quick_exits_link_the_library_once_and_leave_nothing_behind() {
         );
     }
     let links = std::fs::read_to_string(&runs).unwrap_or_default();
-    assert_eq!(links.lines().count(), 1, "links run: {links:?}");
-    assert_eq!(stored().len(), 1, "{:?}", stored());
+    assert_eq!(links.lines().count(), 2, "links run: {links:?}");
+    assert_eq!(stored().len(), 2, "{:?}", stored());
     assert!(left().is_empty(), "left in TMPDIR: {:?}", left());
 }
 
@@ -907,6 +872,7 @@ fn the_library_links_at_a_lower_priority() {
         "unknown-linux-gnu"
     };
     let target = format!("{}-{os}", std::env::consts::ARCH);
+    std::fs::write(dir.join("some.o"), "for the linker to refuse").unwrap();
     let ps = no_window::command("ps")
         .args(["-o", "nice=", "-p", &std::process::id().to_string()])
         .output()
@@ -920,7 +886,7 @@ fn the_library_links_at_a_lower_priority() {
         .args(["-n", "5", env!("CARGO_BIN_EXE_velt")])
         .args(["cache", "hook-library", "--target", &target, "--key"])
         .arg("0".repeat(64))
-        .arg(dir.join("none.o"))
+        .arg(dir.join("some.o"))
         .env("VELT_LINKER", &linker)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .output()
@@ -957,14 +923,15 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
         let Ok(line) = line else { break };
         said.push_str(&line);
         said.push('\n');
-        if line.contains("their library is being linked") {
+        // (That of the lasting modules, then the other.)
+        if line.contains("hook modules are compiled in: their library is being linked") {
             break;
         }
     }
-    assert!(said.contains("being linked"), "{said}");
-    // The link shares that standard error (`-v`): read it to its end, as a terminal would.
+    assert_eq!(said.matches("is being linked").count(), 2, "{said}");
+    // The links share that standard error (`-v`): read it to its end, as a terminal would.
     std::thread::spawn(move || err.for_each(drop));
-    // Killed at once: the link has just started.
+    // Killed at once: the links have just started.
     child.kill().unwrap();
     child.wait().unwrap();
     // An entry of the build cache's (its checksum beside it is a `.check`).
@@ -975,14 +942,15 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
             .flatten()
             .flatten())
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .any(|f| f.path().extension().is_none())
+        .filter(|f| f.path().extension().is_none())
+        .count()
     };
     // timing: a limit on a link that never ends, which only a killed or broken link reaches.
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    while !stored() {
+    while stored() < 2 {
         assert!(
             std::time::Instant::now() < limit,
-            "no library in {}",
+            "not both libraries in {}",
             libraries.display()
         );
         std::thread::sleep(std::time::Duration::from_millis(100));

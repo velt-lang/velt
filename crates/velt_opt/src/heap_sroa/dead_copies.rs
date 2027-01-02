@@ -66,7 +66,7 @@ fn copied_into(func: &Function, locals: &[Local]) -> Vec<Local> {
     (locals.iter().copied())
         .filter(|l| {
             let i = l.0 as usize;
-            let named = func.locals[i].debug.is_some();
+            let named = func.locals[i].debug().is_some();
             copies[i] && defs[i] > 1 && !taken[i] && !named
         })
         .collect()
@@ -345,7 +345,7 @@ mod tests {
             line: 1,
             col: 1,
         };
-        f.locals[l.0 as usize].debug = Some(Box::new(LocalDebug {
+        f.locals[l.0 as usize].set_debug(Some(LocalDebug {
             decl,
             end: None,
             ty: DebugTyId(0),

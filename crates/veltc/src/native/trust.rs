@@ -117,19 +117,47 @@ pub(super) fn check(
 
 /// Do the modules `edited` of `modules` (by index, each with its new text parsed) still pass
 /// [`check`]? For a `velt dev` reload of an edit of bodies alone: what the modules import and
-/// export is as it was checked.
+/// export is as it was checked, so that only the uses of a module imported as a whole (`ns.f`) ask what
+/// that one exports, which walks all it imports.
 pub(super) fn holds(
     edited: &[(usize, &ast::Module)],
     modules: &[SourceModule],
     sm: &SourceMap,
     graph: Option<&PackageGraph>,
 ) -> bool {
-    let mut raw = RawExports::new(modules);
-    let mut diags = Diagnostics::new();
-    for (i, ast) in edited {
-        check_module(&modules[*i], ast, sm, graph, &mut raw, &mut diags);
+    let mut raw = None;
+    edited.iter().all(|(i, ast)| {
+        let m = &modules[*i];
+        let found = unsafe_sites::find(ast);
+        if let Trust::Trusted = trust_of(m, sm, graph) {
+            let mut diags = Diagnostics::new();
+            lint(&found.sites, sm.get(m.file).text(), &mut diags);
+            return diags.is_empty();
+        }
+        found.sites.is_empty()
+            && !m.ast.items.iter().any(|item| match &item.kind {
+                ast::ItemKind::Import(imp) => uses_raw(m, imp, &found.qualified, modules, &mut raw),
+                _ => false,
+            })
+    })
+}
+
+/// Does `m` use a raw export of the module it imports as a whole by `imp`, among its `qualified` names?
+fn uses_raw<'a>(
+    m: &SourceModule,
+    imp: &ast::Import,
+    qualified: &[(String, ast::Ident)],
+    modules: &'a [SourceModule],
+    raw: &mut Option<RawExports<'a>>,
+) -> bool {
+    let Some((ns, target)) = imp.namespace.as_ref().zip(target_of(m, &imp.from)) else {
+        return false;
+    };
+    let mut used = (qualified.iter().filter(|(of, _)| *of == ns.name)).peekable();
+    used.peek().is_some() && {
+        let exports = (raw.get_or_insert_with(|| RawExports::new(modules))).of(target);
+        used.any(|(_, member)| exports.contains(&member.name))
     }
-    diags.is_empty()
 }
 
 /// [`check`] of the module `m` with the code `ast`: its unsafe code when `m` is trusted.

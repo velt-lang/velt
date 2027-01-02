@@ -264,6 +264,10 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Lit(ast::Lit::Str(k)) => Some(k.as_str()),
             _ => None,
         };
+        let obj = match self.keyed_constructor(obj, key, want, span) {
+            Ok(h) => return Ok(h),
+            Err(obj) => obj,
+        };
         let (obj, any) = self.dynamic_receiver(obj, Some(key))?;
         // A symbol constant (`o[KEY]`, `o[Symbol.iterator]`) names the member it keys.
         if let Some(name) = self.symbol_const_of(index) {
@@ -382,6 +386,10 @@ impl FnCx<'_, '_> {
         if user {
             let names = &mut self.cx.method_facts.call_names;
             names.insert(prop.name.clone());
+            if args.iter().any(crate::read_first::may_run_code) {
+                let names = &mut self.cx.method_facts.call_first;
+                names.insert(prop.name.clone());
+            }
         }
         let key = self.key_lit(&prop.name, prop.span);
         let text = format!("{}.{}", self.callee_text(&recv), prop.name);
@@ -761,7 +769,7 @@ impl FnCx<'_, '_> {
         }
         let span = h.span;
         if let H::Lit(Lit::Int(n)) = h.kind {
-            return self.mk(H::Lit(Lit::Float(n as f64)), f64_, span);
+            return self.mk(H::Lit(Lit::Float(n.get() as f64)), f64_, span);
         }
         let base = self.cx.widened(h.ty);
         let h = self.coerce(h, base);

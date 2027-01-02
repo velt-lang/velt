@@ -270,7 +270,7 @@ fn literal_number(e: &ast::Expr) -> Option<f64> {
         E::Lit(Lit::Int {
             value,
             suffix: None,
-        }) => Some(*value as f64),
+        }) => Some(value.get() as f64),
         E::Lit(Lit::Float {
             value,
             suffix: None,

@@ -61,7 +61,9 @@ impl FnCx<'_, '_> {
         // method's) never sees this one's.
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
+        let ordered = std::mem::take(&mut self.order_defaults);
         let signature_result = self.signature_result_hint.take();
+        let awaited = self.awaited_whole.take().filter(|(at, _)| *at == span);
         let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
@@ -97,7 +99,14 @@ impl FnCx<'_, '_> {
             .map_or(0, |i| i + 1);
         if args.len() < min || args.len() > c.params.len() {
             self.cx.ask_left_out(c.params.len(), args.len());
+            let before = self.cx.diags.len();
             self.arg_count_error(&c.what, min, c.params.len(), args.len(), span);
+            // A declared function takes as many in every round.
+            if c.what.starts_with("function `") {
+                if let Some(d) = self.cx.diags.get(before).cloned() {
+                    self.cx.settle(&d);
+                }
+            }
             self.check_args_loose(args);
             return self.failed_call(c, &slots);
         }
@@ -106,7 +115,7 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
-        let mut untold = None;
+        let (mut untold, mut wider) = (None, vec![]);
         // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
         let ret_core = self.ret_core(c, exp);
         let whole = exp;
@@ -123,7 +132,10 @@ impl FnCx<'_, '_> {
         });
         if let Some(e) = exp {
             let e = self.cx.ty.without_error_types(e);
-            self.cx.match_context(c.ret, e, &mut context);
+            wider = self.cx.match_context(c.ret, e, &mut context);
+            if let Some(whole) = awaited {
+                wider.extend(self.awaited_wider(c, whole, &slots, &context));
+            }
             untold = self.untold_context(c, args, &slots, e);
         }
         let nulls = self.null_args(c, args);
@@ -132,35 +144,51 @@ impl FnCx<'_, '_> {
                 self.optional_slot(a, crate::body::OptionalSlot::Param);
             }
         }
-        // A type parameter bounded by a function type (`F extends (x: number) => number`) is
+        // A type parameter with an exact function bound (`F extends (x: number) => number`) is
         // that function type: arrows take their parameter types from it, other functions convert
         // to it, and the body calls it as one (`fn_bound_value`; issue #1212).
         for (k, slot) in slots.iter_mut().enumerate() {
             let Some(Some(b)) = c.constraints.get(k) else {
                 continue;
             };
-            if slot.is_none() && self.cx.exact_fn_bound(*b) {
-                *slot = Some(*b);
+            if slot.is_none() {
+                if self.cx.exact_fn_bound(*b) {
+                    *slot = Some(*b);
+                } else if let Some(hint) =
+                    self.void_bound_result(*b, super::fn_bounds::CallbackResult::Infer)
+                {
+                    if !self.infer_callback_result(c, k) {
+                        *slot = Some(
+                            self.stored_callback(c, args, k, *b)
+                                .unwrap_or_else(|| self.common_callback(*b)),
+                        );
+                        continue;
+                    }
+                    // A neighbouring callback may have supplied the result
+                    // context, as in `[keep(a), keep(b)]`. Infer each result.
+                    if context[k].is_none_or(|t| {
+                        matches!(self.cx.ty.kind(t), TyKind::FnPtr { ret, .. } if *ret != self.cx.ty.unit)
+                    }) {
+                        context[k] = Some(hint);
+                    }
+                }
             }
         }
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
         let at = (span, exp.zip(whole));
-        let checked = self.args_told_apart(
-            (c, args),
-            at,
-            &mut slots,
-            &mut context,
-            untold,
-            |s, ts, by| {
-                s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
-                    s.beside_f32s(&receiver, |s| {
-                        s.args_in_rounds((c, span), slots, by, args, flags)
-                    })
+        let rounds = |s: &mut Self, ts: &mut _, by: (&[Option<TyId>], &_)| {
+            s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
+                s.beside_f32s(&receiver, |s| {
+                    s.args_in_rounds((c, span), slots, by, args, flags)
                 })
-            },
-        );
+            })
+        };
+        let taking = (&wider[..], &mut slots, &mut context);
+        let checked = self.args_giving_nothing((c, args), span, taking, |s, slots, context| {
+            s.args_told_apart((c, args), at, slots, context, untold.clone(), rounds)
+        });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
@@ -177,6 +205,7 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(c.ret, e, &mut slots);
             self.cx.match_through_impl(c.ret, e, &mut slots);
         }
+        self.prefer_bounds(c, &mut slots, &explicit, &checked);
         // An argument that is already an error (reported) leaves its slots unknown: no second
         // error about inferring them. So does one holding an error type when checking the
         // arguments reported one (a callback returning a call that broke a bound); an
@@ -204,10 +233,13 @@ impl FnCx<'_, '_> {
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
-        let mut pre = guarded.then(|| self.f.tries.push(vec![])).map(|()| vec![]);
+        let ordered = ordered && self.default_sees_args(c, &checked);
+        let mut pre = (guarded || ordered)
+            .then(|| self.f.tries.push(vec![]))
+            .map(|()| vec![]);
         for (h, p) in checked.into_iter().zip(&c.params) {
-            let defaulted = pre.is_some() && self.defaulted_arg(&h, p);
-            let h = self.hoist_arg(h, p, (true, defaulted), &mut pre);
+            let defaulted = pre.is_some() && self.defaulted_arg(&h, p, ordered);
+            let h = self.hoist_arg(h, p, (true, defaulted, ordered), &mut pre);
             let outer = self.cx.type_level.use_site.replace(h.span);
             let target = self.cx.subst(p.ty, &type_args);
             let target = match args.get(hargs.len()) {
@@ -231,6 +263,7 @@ impl FnCx<'_, '_> {
             } else {
                 h
             };
+            let h = self.frameless_arg(h, args.get(hargs.len()), target);
             let arg_ty = h.ty;
             self.note_undefined_arg(p.default.is_some(), arg_ty, (hargs.len(), span));
             // A cast's value may be its operand's, whose span is not the argument's.
@@ -275,7 +308,7 @@ impl FnCx<'_, '_> {
             if p.mode == PassMode::BorrowMut {
                 self.use_mutably(&mut h, "modify");
             }
-            let h = self.hoist_arg(h, p, (false, defaulted), &mut pre);
+            let h = self.hoist_arg(h, p, (false, defaulted, ordered), &mut pre);
             hargs.push(h);
         }
         for p in &c.params[args.len()..] {

@@ -8,6 +8,7 @@ use velt_common::Diagnostic;
 use super::Facts;
 use crate::ctx::Ctx;
 use crate::hir::{self, DefId};
+use crate::replaced_holders::implicit::Runs;
 
 /// Why a function may reach module state: the `let` or kept `const` it uses, or that it calls a
 /// function value whose body is not known; with the next of the calls that lead there (`None`:
@@ -77,6 +78,20 @@ pub(super) fn propagate(facts: &FxHashMap<DefId, Facts>) -> FxHashMap<DefId, Rea
     reach
 }
 
+/// Does `reach` have one of the callbacks `withs` or a function C calls?
+pub(super) fn refuses<'e>(
+    cx: &Ctx,
+    reach: &FxHashMap<DefId, Reach>,
+    withs: impl Iterator<Item = &'e hir::Expr>,
+) -> bool {
+    let named = withs.filter_map(|cb| match cb.kind {
+        hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => Some(d),
+        _ => None,
+    });
+    let from_c = super::called_by_c(cx).into_iter();
+    from_c.chain(named).any(|d| reach.contains_key(&d))
+}
+
 /// Does none of the callbacks `withs`, the functions exported to C and those C calls run code that
 /// uses module state? Only the bodies they reach are looked at. `false` when one is a function
 /// value whose body is not known.
@@ -86,7 +101,7 @@ pub(super) fn none_reaches<'e>(
     im: &crate::replaced_holders::implicit::Implicit,
     withs: impl Iterator<Item = &'e hir::Expr>,
 ) -> bool {
-    let mut todo: Vec<DefId> = (cx.c_exports.iter().map(|e| e.def))
+    let mut todo: Vec<DefId> = (cx.c_exports.iter().filter(|e| !e.first).map(|e| e.def))
         .chain(cx.c_thunks.iter().map(|t| t.0))
         .chain(cx.any_thread_callbacks.iter().map(|c| c.0))
         .collect();
@@ -108,7 +123,10 @@ pub(super) fn none_reaches<'e>(
         }
         todo.extend(&f.edges);
         for &t in &f.tys {
-            todo.extend(im.hooks_reached(cx, t));
+            todo.extend(im.hooks_reached(cx, t, Runs::InUse).iter());
+        }
+        for &t in &f.ends {
+            todo.extend(im.hooks_reached(cx, t, Runs::AtEnd).iter());
         }
         if f.resumes && !generators {
             generators = true;
@@ -175,6 +193,7 @@ pub(super) fn vars_reached(facts: &FxHashMap<DefId, Facts>, mut todo: Vec<DefId>
 pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
     refuse_in_c_thunks(cx, reach);
     let found: Vec<_> = (cx.c_exports.iter())
+        .filter(|e| !e.first)
         .filter_map(|e| {
             Some((
                 e.span,
@@ -199,6 +218,7 @@ pub(super) fn refuse_in_exports(cx: &mut Ctx, reach: &FxHashMap<DefId, Reach>) {
                 span,
             )
             .with_note("C may call it on a thread Velt didn't start, which can't take the module lock and give it back: module-level `let`s and kept constants can't be used from it")
+            .with_note("if C calls it on the program's first thread alone, say so: `{ thread: \"first\" }` as the decorator's second argument")
             .with_note("pass what it needs in its arguments (C keeps a `Ptr` for it), and return what it computes"),
         );
     }

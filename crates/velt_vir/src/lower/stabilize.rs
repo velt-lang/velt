@@ -14,15 +14,33 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
+#[path = "plain_array_arg.rs"]
+mod plain_array_arg;
+
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
-use super::call::Stabilize;
 use super::lent_read::Writes;
 use super::operand::proj;
 use super::sequence::root_local;
 use super::FnLower;
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// How a direct call's borrowed arguments are kept alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stabilize {
+    /// A function value or a method chosen at run time, which may run any user code: borrows
+    /// through counted objects are shared or retained.
+    Share,
+    /// A direct call of a function: `Share`, with what the function can write known
+    /// (replaceable.rs).
+    Direct(super::replaceable::CalleeId),
+    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
+    Facts,
+    IfView, // Quiet where the array it is given is no view: a view alone is shared.
+    /// A runtime extern: plain borrows.
+    No,
+}
 
 impl FnLower<'_, '_> {
     /// A borrowed argument (or receiver) of a call that may run user code (see the module docs).
@@ -80,7 +98,12 @@ impl FnLower<'_, '_> {
             true => Writes::Of(reach.callee),
             false => Writes::None,
         };
-        if self.cx.counted(ty)
+        // (Nor does one that may be `null`: `walk(n.next)` of a list.)
+        let object = match self.cx.kind(ty) {
+            TyKind::Option(inner, _) => inner,
+            _ => ty,
+        };
+        if self.cx.counted(object)
             && (is_part(a) || matches!(a.kind, hir::ExprKind::Global(_)))
             && !reach.moved
             && !reach.sibling

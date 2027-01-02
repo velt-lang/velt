@@ -6,10 +6,12 @@
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::arg_moves::PartOp;
+use super::callee::Gives;
 pub(super) use super::copied_args::transferred;
 use super::operand::proj;
 use super::spawn_args::GivenArgs;
 use super::stabilize::ArgReach;
+pub(super) use super::stabilize::Stabilize;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -20,6 +22,7 @@ impl FnLower<'_, '_> {
         callee: &hir::Callee,
         args: &[hir::Expr],
         ty: TyId,
+        used: bool,
     ) -> Operand {
         let transfer = std::mem::take(&mut self.spawning.transfer_call);
         self.note_call_use(callee, args);
@@ -60,7 +63,7 @@ impl FnLower<'_, '_> {
                     def.0
                 )),
             },
-            hir::Callee::Indirect(f) => self.call_indirect(f, args, ty, transfer),
+            hir::Callee::Indirect(f) => self.call_indirect(f, args, ty, transfer, used),
             hir::Callee::Virtual { slot } => self.call_virtual(*slot, args, ty, transfer),
             hir::Callee::Dyn {
                 slot,
@@ -190,18 +193,18 @@ impl FnLower<'_, '_> {
             }
         }
         let mut argv = pre;
-        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can
-        // one quiet for borrows, except that it may move the buffer of an array it pushes onto:
-        // an argument in an array's buffer is shared then.
+        // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can one quiet
+        // for borrows, but it may move the buffer of an array it pushes onto, and an argument in it.
         let quiet = self.cx.quiet(def);
         let how = match quiet
             || self.cx.quiet_for_borrows(def) && !args.iter().any(|a| self.in_array_buffer(a))
         {
             true => Stabilize::Facts,
+            false if self.quiet_for_plain_array(def, args) => Stabilize::IfView,
             false => Stabilize::Direct(self.cx.callee_id(def, &targs)),
         };
-        // An index's conversion (`xs[i]` with a number `i`) reads only the number it is given.
         if quiet || f.name == FLOAT_INDEX {
+            // (An index's conversion reads only the number it is given.)
             self.note_quiet_call(fid, def, by_arg);
         }
         let outer = std::mem::replace(&mut self.frozen_args, frozen != 0);
@@ -220,6 +223,7 @@ impl FnLower<'_, '_> {
             .filter(|(_, p)| f.body.locals[p.local.0 as usize].mutable)
             .fold(0u64, |m, (i, _)| m | 1 << i);
         let changed = std::mem::replace(&mut self.changed_args, changed);
+        self.cx.lent_args = self.cx.lent_mask(def, argv.len());
         argv.extend(self.lower_args(args, &modes, how, Some(def), tables >> argv.len()));
         self.changed_args = changed;
         argv.extend(loc_arg);
@@ -360,6 +364,7 @@ impl FnLower<'_, '_> {
         let mut recv = self.proxy_recv.take();
         let kept = std::mem::take(&mut self.kept_args);
         let changed = std::mem::take(&mut self.changed_args);
+        let lent_args = std::mem::take(&mut self.cx.lent_args);
         // Owned arguments evaluated before a later one that may throw: dropped on that path
         // until the call takes them (`pending_owned`).
         let mut pending: Vec<Place> = vec![];
@@ -441,8 +446,8 @@ impl FnLower<'_, '_> {
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             self.stable_borrow_in(a, &args[i + 1..], true, reach)
                         }
-                        Stabilize::Facts => self.stable_borrow_as(a, &args[i + 1..], false),
                         Stabilize::No => self.borrowed_arg(a),
+                        _ => self.stable_borrow_as(a, &args[i + 1..], false),
                     };
                     // A value the callee modifies stays where it is (it may only be shared). A
                     // frozen one changes for nobody, and is not counted (frozen.rs).
@@ -496,6 +501,7 @@ impl FnLower<'_, '_> {
                     // lent, as an object is.
                     let lent = *m != PassMode::Copy || self.needs_drop(a.ty);
                     let v = match how {
+                        Stabilize::IfView if lent => self.borrow_if_plain(a),
                         _ if lent && how != Stabilize::No => {
                             let share = how != Stabilize::Facts;
                             let reach = self.arg_reach(how, args, modes, i, changed);
@@ -532,6 +538,7 @@ impl FnLower<'_, '_> {
                 matches!(vt, Ty::Agg(_)).then_some((i, reg, vt))
             })
             .collect();
+        let lent = super::param_attrs::lent_args(lent_args, args, (&argv, &starts));
         let mut reads = vec![];
         for (i, reg, vt) in &pointed {
             // Read in argument order, when the callee would have read them.
@@ -548,6 +555,7 @@ impl FnLower<'_, '_> {
         for p in pending {
             self.take_temp(&p);
         }
+        self.own_lent_args(lent);
         if let (Some(r), Some(v)) = (recv, argv.first()) {
             self.proxy_recv_lowered(r, &v.clone());
         }
@@ -556,26 +564,13 @@ impl FnLower<'_, '_> {
         argv
     }
 
+    /// The arguments of a call with the borrow ABI; `spawned` gets those of one that starts a task.
     /// Borrow-ABI arguments: every aggregate by pointer, the caller keeps ownership (a value
     /// moved into the call is dropped by the caller after it). `modes` (when the callee's param
     /// modes are known): Copy aggregates read out of a place are copied first when another
     /// argument (or the receiver: `receiver_mut`) is borrowed mutably, so no pointer argument
     /// aliases a `noalias` one. `transfer` (the call starts a spawned task): each argument is a
     /// copy for the task (transfer.rs).
-    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
-    /// in it is this scope's.
-    fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
-        let v = self.consume_read(a);
-        match self.dead() || !self.needs_drop(a.ty) {
-            true => v,
-            false => {
-                let ty = self.sub(a.ty);
-                self.own_value(v, ty)
-            }
-        }
-    }
-
-    /// The arguments of a call with the borrow ABI; `spawned` gets those of one that starts a task.
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],
@@ -710,8 +705,9 @@ impl FnLower<'_, '_> {
         callee: vir::Callee,
         mut argv: Vec<Operand>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: impl Into<Gives>,
     ) -> Operand {
+        let Gives { throws, ok } = throws.into();
         let never = self.cx.is_never(ret) && throws.is_none();
         let abi = match callee {
             vir::Callee::Extern(_) => self.cx.extern_ret_abi(ret),
@@ -726,8 +722,11 @@ impl FnLower<'_, '_> {
         if let Some(out) = abi.out {
             let tmp = self.temp(out);
             argv.push(self.addr(Place::local(tmp)));
+            self.tag_neither(tmp, throws);
             self.call(callee, argv, None, never);
+            self.tag_written(tmp, throws);
             return match throws {
+                Some(e) if ok && !self.cx.is_never(ret) => self.ok_result(tmp, ret, e),
                 Some(e) => self.check_result(tmp, ret, e),
                 None => self.owned_result(Some(tmp), ret),
             };
@@ -773,26 +772,20 @@ impl FnLower<'_, '_> {
             self.terminate(vir::Terminator::Unreachable);
             return unit();
         }
+        self.ok_result(res, ret, err)
+    }
+
+    /// The value of the `Result<ret, err>` in `res`, which has no error.
+    pub(super) fn ok_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         if self.cx.is_unit(ret) {
             return unit();
         }
+        let rty = self.cx.intern(TyKind::Result(ret, err));
         let ov = self.cx.view(rty, 0);
-        let v = Operand::Copy(proj(&proj(&rp, Proj::Cast(ov)), Proj::Field(1)));
+        let v = Operand::Copy(proj(
+            &proj(&Place::local(res), Proj::Cast(ov)),
+            Proj::Field(1),
+        ));
         self.own_value(v, ret)
     }
-}
-
-/// How a direct call's borrowed arguments are kept alive (stabilize.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stabilize {
-    /// A function value or a method chosen at run time, which may run any user code: borrows
-    /// through counted objects are shared or retained.
-    Share,
-    /// A direct call of a function: `Share`, with what the function can write known
-    /// (replaceable.rs).
-    Direct(super::replaceable::CalleeId),
-    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
-    Facts,
-    /// A runtime extern: plain borrows.
-    No,
 }

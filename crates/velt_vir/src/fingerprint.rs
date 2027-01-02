@@ -15,7 +15,7 @@
 //!   count as an edit of every function that awaits it (or of `main`). A text names an aggregate
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
-//!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
+//!   `setThrownAt` and `fillThrownAt`) is left out: nearly every call that may throw records one, so
 //!   counting it would make an edit that only moves lines change `main` and force a restart. So
 //!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
@@ -46,19 +46,21 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
-mod code;
+mod entries;
 
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
+use rustc_hash::FxHasher;
+
 use crate::vir::{
-    AggId, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue, StaticId,
-    Stmt, Terminator, Ty,
+    AggId, AggLayout, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj,
+    Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
-pub use code::code_bytes;
+pub use entries::{has_entry, hooks_as_entries};
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
 pub type Fingerprint = u128;
@@ -72,9 +74,12 @@ pub enum Mode {
     Link,
 }
 
-/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)?
+/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)? So is a generator object's,
+/// which ends with its state: what steps, closes, traces and frees it is in its own table.
 pub fn is_state_layout(name: &str) -> bool {
-    name.ends_with(" state") || name.ends_with(" promise")
+    [" state", " promise", " generator"]
+        .iter()
+        .any(|of| name.ends_with(of))
 }
 
 /// The prints of statics by how far down they were reached ([`Canon::static_print`]).
@@ -97,9 +102,9 @@ pub struct Names {
     /// spelled out, the texts of 480 modules' functions were 667 MB.
     agg_names: Vec<String>,
     statics: Vec<Fingerprint>,
-    /// The symbol of std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument
-    /// [`Mode::HotReload`] leaves out.
-    set_thrown_at: String,
+    /// The symbols of std's `setThrownAt` and `fillThrownAt` (std/lang/hooks/uncaught.velt),
+    /// whose argument [`Mode::HotReload`] leaves out.
+    throw_places: [String; 2],
 }
 
 impl Names {
@@ -113,7 +118,10 @@ impl<'p> Canon<'p> {
     /// Precompute the program's aggregate and static spellings.
     pub fn new(program: &'p Program, mode: Mode) -> Self {
         let names = Names {
-            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+            throw_places: [
+                crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+                crate::mangle::mangle(velt_common::std_hook!(fill_thrown_at)),
+            ],
             ..Names::default()
         };
         Canon::resume(program, mode, names)
@@ -183,6 +191,15 @@ impl<'p> Canon<'p> {
         fingerprint(&self.text(func))
     }
 
+    /// How `func` is called: what it takes and gives.
+    pub fn signature(&self, func: &Function) -> Fingerprint {
+        let mut out = String::new();
+        func.params.iter().for_each(|t| self.ty(&mut out, *t));
+        out.push(')');
+        self.ty(&mut out, func.ret);
+        fingerprint(&out)
+    }
+
     /// [`Self::function`] with each reference to a prebuilt hook's function spelled as one to its
     /// entry point in the hook's object (`velt_hook_<name>`, an extern): the same for code that
     /// calls a module compiled into the program and code that calls it in `velt dev`'s hook
@@ -196,6 +213,7 @@ impl<'p> Canon<'p> {
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
     /// hashes it, BLAKE3, next to the compiler and target).
     pub fn text(&self, func: &Function) -> String {
+        debug_assert!(!func.is_packed(), "a body put away has no text");
         let mut out = String::new();
         let _ = write!(out, "fn(");
         func.params.iter().for_each(|t| self.ty(&mut out, *t));
@@ -266,7 +284,11 @@ impl<'p> Canon<'p> {
 
     /// How a function's text names aggregate `id`: the same for two aggregates exactly when their
     /// spellings are.
+    /// (The block of module state by its name: what a function reads of it is in its places.)
     fn agg_name(&self, id: AggId) -> &str {
+        if self.state_block(Ty::Agg(id)).is_some() {
+            return " module slots";
+        }
         match self.mode {
             Mode::Link => self.agg(id),
             Mode::HotReload => self
@@ -316,8 +338,7 @@ impl<'p> Canon<'p> {
         }
         // The cycle collector's list of types, given to it by `main`, which has run: what the list
         // of a later version adds, the collector takes for something it can't look through.
-        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
-        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+        if self.mode == Mode::HotReload && data.is_glue_list() {
             return fingerprint("a list of glue");
         }
         let depth = path.len();
@@ -456,16 +477,32 @@ impl<'p> Canon<'p> {
             .map_or("?", |e| e.symbol.as_str())
     }
 
+    /// The layout of `ty` if it is the block of module state, which a later version of `velt dev` has with more
+    /// slots after those there are.
+    fn state_block(&self, ty: Ty) -> Option<&AggLayout> {
+        let Ty::Agg(id) = ty else { return None };
+        let layout = self.program.aggs.get(id.0 as usize);
+        layout.filter(|l| l.name == crate::STATE_AGG_NAME)
+    }
+
     fn place(&self, out: &mut String, place: &Place) {
         out.push_str(" _");
         number(out, place.local.0);
+        let mut state = None;
         for proj in &place.proj {
+            let block = state.take();
             match proj {
                 Proj::Field(n) => {
                     out.push('.');
                     number(out, *n);
+                    let field = block.and_then(|l: &AggLayout| l.fields.get(*n as usize));
+                    if let Some((ty, offset)) = field {
+                        let _ = write!(out, "@{offset}");
+                        self.ty(out, *ty);
+                    }
                 }
                 Proj::Deref(ty) => {
+                    state = self.state_block(*ty);
                     out.push_str(".*");
                     self.ty(out, *ty);
                 }
@@ -602,7 +639,9 @@ impl<'p> Canon<'p> {
             Callee::Func(f) => {
                 let name = self.func_name(f.0);
                 let _ = write!(out, " F{name}");
-                if self.mode == Mode::HotReload && name == self.names.set_thrown_at.as_str() {
+                if self.mode == Mode::HotReload
+                    && self.names.throw_places.iter().any(|p| *p == name)
+                {
                     return;
                 }
             }
@@ -654,34 +693,38 @@ pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
 
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
+    debug_assert!(!func.is_packed(), "a body put away has no operands");
+    func.blocks.iter().flat_map(block_operands).collect()
+}
+
+/// Every operand of `block`, its terminator's too.
+pub fn block_operands(block: &BasicBlock) -> Vec<&Operand> {
     let mut out = vec![];
-    for block in &func.blocks {
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Assign(_, rv) => match rv {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
-                    Rvalue::Binary(_, a, b) => out.extend([a, b]),
-                    Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
-                    Rvalue::AddrOf(_) => {}
-                },
-                Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
-                Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
-                Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
-                Stmt::Nop => {}
-            }
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Assign(_, rv) => match rv {
+                Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
+                Rvalue::Binary(_, a, b) => out.extend([a, b]),
+                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
+                Rvalue::AddrOf(_) => {}
+            },
+            Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
+            Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
+            Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
+            Stmt::Nop => {}
         }
-        match &block.term {
-            Terminator::Branch { cond: a, .. }
-            | Terminator::Switch { value: a, .. }
-            | Terminator::Return(a) => out.push(a),
-            Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr(through) = callee {
-                    out.push(&through.target);
-                }
-                out.extend(args);
+    }
+    match &block.term {
+        Terminator::Branch { cond: a, .. }
+        | Terminator::Switch { value: a, .. }
+        | Terminator::Return(a) => out.push(a),
+        Terminator::Call { callee, args, .. } => {
+            if let Callee::Ptr(through) = callee {
+                out.push(&through.target);
             }
-            Terminator::Goto(_) | Terminator::Unreachable => {}
+            out.extend(args);
         }
+        Terminator::Goto(_) | Terminator::Unreachable => {}
     }
     out
 }
@@ -725,43 +768,6 @@ fn target_static(target: &Const) -> &StaticId {
     }
 }
 
-/// [`Canon::function_hooks_as_entries`] of the function whose canonical text is `text`.
-pub fn hooks_as_entries(text: &str) -> Fingerprint {
-    let entries = hook_entries();
-    // Words are separated by spaces and lines by newlines; a function's name is a word.
-    let lines: Vec<String> = (text.split('\n'))
-        .map(|line| {
-            let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
-                .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
-                    Some(entry) => format!("E{entry}").into(),
-                    None => w.into(),
-                })
-                .collect();
-            words.join(" ")
-        })
-        .collect();
-    fingerprint(&lines.join("\n"))
-}
-
-/// Is `symbol` a function that [`hooks_as_entries`] spells as its entry point?
-pub fn has_entry(symbol: &str) -> bool {
-    hook_entries().contains_key(symbol)
-}
-
-/// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
-/// module's object ([`Canon::function_hooks_as_entries`]).
-fn hook_entries() -> &'static std::collections::HashMap<String, String> {
-    use velt_common::std_hooks::{prebuilt, HOOKS};
-    static ENTRIES: std::sync::OnceLock<std::collections::HashMap<String, String>> =
-        std::sync::OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        (HOOKS.iter())
-            .filter(|h| h.prebuilt)
-            .map(|h| (crate::mangle::mangle(&h.qualified()), prebuilt::symbol(h)))
-            .collect()
-    })
-}
-
 /// The longest spelling of an aggregate that one around it repeats (`Canon::agg_text`).
 const WHOLE: usize = 256;
 
@@ -770,15 +776,15 @@ fn digest(text: &str) -> String {
     format!("#{:x}", fingerprint(text))
 }
 
-/// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
-/// same for one compiler binary).
+/// Two independent 64-bit hashes of `text`: rustc-hash's and std's SipHash (the lower half), with fixed
+/// keys, so the result is the same for one compiler binary.
 pub fn fingerprint(text: &str) -> Fingerprint {
     fingerprint_of(text)
 }
 
 /// [`fingerprint`] of any value.
 fn fingerprint_of(value: impl Hash) -> Fingerprint {
-    let mut a = DefaultHasher::new();
+    let mut a = FxHasher::default();
     value.hash(&mut a);
     let mut b = DefaultHasher::new();
     0x5eed_u32.hash(&mut b);

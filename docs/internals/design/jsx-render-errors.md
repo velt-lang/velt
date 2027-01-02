@@ -2,6 +2,9 @@
 
 Status: proposed. Issue: [#82](https://github.com/velt-lang/velt/issues/82).
 
+Written before every error was an `Error` ([errors](errors.md)): a component's error has no type
+parameter `E` any more, and a caught error is an `Error` without the intrinsic proposed below.
+
 ## Summary
 
 `velt/jsx` reports a failing component as a `RenderError` that holds the original error only as

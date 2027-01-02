@@ -36,7 +36,7 @@ impl FnCx<'_, '_> {
 pub(super) fn radix_literal(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Paren(inner) => radix_literal(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(&value.get()),
         _ => false,
     }
 }

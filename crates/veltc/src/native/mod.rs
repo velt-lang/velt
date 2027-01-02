@@ -31,6 +31,7 @@ pub fn check_declares(
     graph: Option<&PackageGraph>,
     std_files: &HashSet<FileId>,
     target: &str,
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> CChecked {
     let mut checked = c_decls::Checked::default();
@@ -66,7 +67,7 @@ pub fn check_declares(
     if let Some(root) = check_std {
         headers::check_std(p, sm, root, std_files, target, diags);
     }
-    headers::check(p, sm, graph, std_files, target, diags)
+    headers::check(p, sm, graph, std_files, target, inputs, diags)
 }
 
 /// The error for a `declare function` (not `declare c`) outside the standard library.
@@ -103,24 +104,37 @@ fn compiler_symbol(f: &hir::ExternFnDef, name: &str) -> Diagnostic {
     )
 }
 
-/// What the linker adds for a program: the C libraries of `c_libs` built from `sources`.
+/// What the linker takes for a program's `c_libs`: the files of those built from `sources`, and all it
+/// names, with what those need.
 pub fn program_links(
     graph: Option<&PackageGraph>,
     c_libs: &[String],
     release: bool,
     target: &str,
-) -> Result<Vec<velt_link::NativeLink>, String> {
+) -> Result<LinkedLibraries, String> {
     c_sources::links(graph, c_libs, release, target)
 }
 
+/// Does the program declare a function or a variable of C outside std, whose own (`std_files`) are of the
+/// platform's C library alone? Its build asks a C compiler, and its start loads what it names.
+pub fn has_c(
+    program: &hir::Program,
+    std_files: &std::collections::HashSet<velt_common::FileId>,
+) -> bool {
+    let mut spans = program.defs.iter().filter_map(c_decls::c_library_of);
+    spans.any(|(_, span)| !std_files.contains(&span.file))
+}
+
+pub(crate) mod ahead;
 mod c_decls;
 mod c_sources;
 mod headers;
 mod missing_libs;
 pub use c_decls::{link_args as c_link_args, links as c_links};
 pub use c_sources::{
-    dev_libraries as c_dev_libraries, first_for_target, system_libraries as c_system_libraries,
-    velt_h_dir,
+    are_built as c_are_built, dev_libraries as c_dev_libraries, first_for_target,
+    needs_redistributable, system_libraries as c_system_libraries, velt_h_dir,
+    Linked as LinkedLibraries,
 };
 pub use headers::{
     inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,

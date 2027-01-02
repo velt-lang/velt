@@ -14,14 +14,14 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::array_view::{ViewFlush, ViewSync};
+use super::array_view::{ViewFlush, ViewPart, ViewSync};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The stable sort every `sort(cmp)` runs (std/lang/sort/stable.velt).
-const STABLE_SORT: &str = velt_common::std_item!(lang_sort_stable, "stableSort");
+pub(super) const STABLE_SORT: &str = velt_common::std_item!(lang_sort_stable, "stableSort");
 
 impl FnLower<'_, '_> {
     /// The array intrinsic `i` on the array of the view type `aty` whose box pointer `bxp`
@@ -111,16 +111,35 @@ impl FnLower<'_, '_> {
     /// `length` of the array of the view type `t` whose box pointer `bxp` holds: a view's is
     /// the original's (`arrayViewLen`), with nothing converted.
     pub(in crate::lower) fn view_len(&mut self, bxp: &Place, t: TyId) -> Operand {
-        let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let base = self.retained_hop(bxp, t);
         let hdr = proj(&base, Proj::Deref(payload));
+        self.view_len_of(hdr, t)
+    }
+
+    /// [`Self::view_len`] of the array with the header at `hdr`.
+    pub(in crate::lower) fn view_len_of(&mut self, hdr: Place, t: TyId) -> Operand {
+        let e = self.elem_ty(t);
         let out = Place::local(self.temp(Ty::U64));
         // The header's length in a temporary of its own, which a loop's copy knows as the
         // header's (view_unswitch/plain.rs); `out` is assigned again for a view.
         let n = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(n));
         self.assign(out.clone(), Rvalue::Use(n.clone()));
+        if self.view_called(ViewPart::Len, t) {
+            let join = self.new_block();
+            self.view_asked(&hdr, join);
+            // Through an array header's length field (below).
+            let a = self.cx.array_agg();
+            let held = Place::local(self.temp(Ty::Agg(a)));
+            let n = proj(&held, Proj::Field(1));
+            let own = self.addr(hdr);
+            self.view_call(ViewPart::Len, vec![own], t, Some(n.clone()));
+            self.assign(out.clone(), Rvalue::Use(Operand::Copy(n)));
+            self.goto(join);
+            self.switch_to(join);
+            return Operand::Copy(out);
+        }
         // A view's own header has length 0: a longer array is plain.
         let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, n, cint(0, Ty::U64)));
         let (test, yes, join) = (self.new_block(), self.new_block(), self.new_block());

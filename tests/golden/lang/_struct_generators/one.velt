@@ -1,0 +1,2 @@
+export declare generated("./index") function hand<R>(to: { n: i64 }, v: R): i64;
+export declare generated("./index") function twice<R>(v: R): string;

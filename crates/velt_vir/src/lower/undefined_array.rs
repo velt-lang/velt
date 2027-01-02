@@ -54,7 +54,9 @@ impl Cx<'_> {
     pub(super) fn undefined_array_types(&mut self, o: Overview<'_>) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
-        for &(d, i) in hir.unset_fields().all(o) {
+        let mut unset: Vec<_> = hir.unset_fields().all(o).copied().collect();
+        unset.sort_unstable_by_key(|(d, i)| (d.0, *i));
+        for (d, i) in unset {
             let velt_sema::hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
@@ -354,7 +356,8 @@ impl FnLower<'_, '_> {
         let synthetic = match &e.kind {
             hir::ExprKind::Local(l, _) => {
                 let info = self.info.get(l.0 as usize).and_then(|i| i.vir);
-                let name = info.and_then(|v| self.locals.get(v.0 as usize)?.name.clone());
+                let name =
+                    info.and_then(|v| self.locals.get(v.0 as usize)?.name().map(str::to_string));
                 // Sema names its temporaries `<spread>`, never a name a program can write.
                 name.is_none_or(|n| n.starts_with('<'))
             }

@@ -1,0 +1,11 @@
+iface_wider_parameter.velt:12:5: error: mismatched types
+  = note: expected Put<El>, found Put<Input>
+  = note: `Put<Input>` converts to `Put<El>` through a wrapper that checks each call's arguments, but its method `take` takes a value of type `Input`, and one of type `El` passed to it need not be one
+iface_wider_parameter.velt:13:5: error: mismatched types
+  = note: expected Cell<El>, found Cell<Input>
+  = note: `Cell<Input>` converts to `Cell<El>` through a wrapper that checks each call's arguments, but its field `value` may be written, and a value of type `El` put there need not be of type `Input`: declare the field `readonly` if it is only read
+iface_wider_parameter.velt:14:5: error: mismatched types
+  = note: expected List<El>, found List<Input>
+  = note: `List<Input>` converts to `List<El>` through a wrapper that checks each call's arguments, but its member `all` gives a value of type `Input[]`, which is not taken for a `El[]` there
+iface_wider_parameter.velt:15:38: error: mismatched types
+  = note: expected (Put<Input>) => void, found (Put<El>) => void

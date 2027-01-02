@@ -464,7 +464,7 @@ impl FnCx<'_, '_> {
         let ck = self.check_call(&c, vec![None; n], args, self.hint(exp), span);
         let kind = H::Variant {
             def: d,
-            type_args: ck.type_args,
+            type_args: ck.type_args.into(),
             variant: vi as u32,
             args: ck.args,
         };

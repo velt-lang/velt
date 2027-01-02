@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "page",
+  version: "0.1.0",
+  host: { target: "wasm32-unknown-unknown-threads", condition: "web", entry: "./src/entry.mjs" },
+  hostModules: { "page:talk": "./src/talk.mjs" },
+};

@@ -71,6 +71,10 @@ pub(super) fn note_uses_of(
         cx.note_looked(seen);
         cx.note_written_records(record_writes, writes);
         cx.note_uncopied();
+        // The rows of the lists generic code casts to (`cast<Row[]>`) are elements too.
+        if !writes.is_empty() {
+            cx.instantiated_view_targets();
+        }
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
         {

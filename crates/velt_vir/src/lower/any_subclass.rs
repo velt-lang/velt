@@ -8,14 +8,44 @@
 //! instantiations the program makes objects of (`Boxing::class_instances`): the tables a lowering
 //! pass built, known to the next one. Only the classes some code asks for are kept
 //! (`Facts::instances_asked`), so other programs take no more passes for it.
+//!
+//! A subclass that adds nothing its base class's glue would do otherwise (`class RangeError extends
+//! Error {}`) is left to that glue ([`FnLower::same_members`]): every `Error` that becomes an `any`
+//! would have the reads and calls of each of std's error classes otherwise. So are its keys (`in`,
+//! `Object.keys`, `delete`) where the two list the same ([`FnLower::same_keys`]).
 
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_member::ST_UNSUPPORTED;
 use super::class_test::ClassWord;
 use super::glue::Glue;
 use super::{cint, Cx, FnLower, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+
+/// Does `g` do for an object what the fields and members of its class say, and nothing else?
+fn by_members(g: Glue) -> bool {
+    matches!(
+        g,
+        Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnySet
+    )
+}
+
+/// Does `g` do for an object what its keys say, beside its members?
+fn by_keys(g: Glue) -> bool {
+    matches!(g, Glue::AnyHas | Glue::AnyKeys | Glue::AnyDelete)
+}
+
+/// Are the members `a` of a subclass those of its base class, `b`, in any order?
+fn same(a: &[DynMember], b: &[DynMember]) -> bool {
+    a.len() == b.len()
+        && a.iter().all(|m| {
+            b.iter().any(|n| {
+                // (A `readonly` field names the class it was asked of.)
+                let def = m.def == n.def || m.kind == DynMemberKind::ReadonlyField;
+                (&m.name, m.kind, m.owner, m.rest) == (&n.name, n.kind, n.owner, n.rest) && def
+            })
+        })
+}
 
 impl Cx<'_> {
     /// The types of the subclasses of class type `t` an object held as a `t` may be of: a generic
@@ -102,7 +132,15 @@ impl FnLower<'_, '_> {
         if !self.cx.has_subclasses(d) {
             return;
         }
-        let subs = self.cx.any_subclasses(d);
+        let mut subs = self.cx.any_subclasses(d);
+        if by_members(g) || by_keys(g) {
+            subs.retain(|&(_, s, _)| {
+                !self.same_members(s, d) || by_keys(g) && !self.same_keys(s, d)
+            });
+            if subs.is_empty() {
+                return;
+            }
+        }
         let vt = self.obj_vtable(Operand::Copy(Place::local(params[0])), ty);
         let id = self.vtable_class_id(vt.clone());
         let own = self.new_block();
@@ -112,7 +150,8 @@ impl FnLower<'_, '_> {
             .zip(&blocks)
             .map(|((cid, _, _), b)| (*cid as i128, *b))
             .collect();
-        // `own` is reached by the class id of `d` itself (the cases list the subclasses only).
+        // `own` is reached by the class id of `d` itself, and by those of the subclasses that are the
+        // same to `g` (the cases list the others).
         self.terminate(Terminator::Switch {
             value: id,
             cases,
@@ -136,6 +175,45 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(cint(unsupported, ret)));
         }
         self.switch_to(own);
+    }
+
+    /// Does an `any` find in an object of `s`, a subclass of `d`, the fields and members of a `d`
+    /// alone, each with the code it has in `d`?
+    fn same_members(&mut self, s: DefId, d: DefId) -> bool {
+        let (sub, base) = (self.cx.adt_def(s), self.cx.adt_def(d));
+        if sub.generics + base.generics != 0 || sub.fields.len() != base.fields.len() {
+            return false;
+        }
+        same(&self.dyn_members_of(s), &self.dyn_members_of(d))
+            && same(&self.call_members_of(s), &self.call_members_of(d))
+    }
+
+    /// Beside [`Self::same_members`]: does an object of `s` list the keys an object of `d` does, in the order it
+    /// does, and is what it inherits of a built-in the same?
+    fn same_keys(&mut self, s: DefId, d: DefId) -> bool {
+        let fields = |a: &hir::AdtDef| -> Vec<(String, bool, bool, bool, bool)> {
+            let one = |f: &hir::FieldDef| {
+                (
+                    f.name.clone(),
+                    f.optional,
+                    f.cell,
+                    f.declared_only,
+                    f.private,
+                )
+            };
+            a.fields.iter().map(one).collect()
+        };
+        let of = |s: &mut Self, d: DefId| {
+            let prefix = match s.std_class(d) {
+                true => s.cx.adt_def(d).fields.len(),
+                false => s.std_base_fields(d),
+            };
+            let order = s.cx.class_record(d).map(|r| (r.words, r.after));
+            let builtin = (s.class_builtin(d)).map(|b| (b.names, b.extra, b.typed_len));
+            let keeps = s.cx.keeps_extras(d);
+            (prefix, s.cx.error_keys(d), order, builtin, keeps)
+        };
+        fields(self.cx.adt_def(s)) == fields(self.cx.adt_def(d)) && of(self, s) == of(self, d)
     }
 
     /// Return what glue `g` of `ty` gives for `params`.

@@ -9,6 +9,8 @@
 //! write by the caller's location, and [`report`] prints the counts at the end of a check, so one
 //! run over the goldens lists every place that still writes across the boundary.
 
+mod program_defs;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
@@ -17,6 +19,10 @@ use std::rc::Rc;
 
 use super::slots::Slots;
 use crate::any_iface_sites::{Key, Scan};
+use crate::inst_sites::{Body, Converts};
+use crate::units::codec::away::Away;
+
+mod lent;
 
 /// A `Vec<T>` indexed by `DefId` number, with a frozen prefix, whose entries may be decoded on
 /// first use from a unit kept on disk ([`Lazy`]).
@@ -37,6 +43,10 @@ pub(crate) struct DefTable<T> {
     /// `T::clone`, of a table that is shared.
     /// Without its type, as `slots::Free` keeps its own: the table stays covariant.
     clone_entry: Option<unsafe fn(*const (), *mut ())>,
+    /// The shared entries lent now ([`DefTable::lend`]): a table's own would be missing meanwhile, so
+    /// a pass that asks for one goes by another answer in a reload than in a whole check.
+    #[cfg(debug_assertions)]
+    lent: RefCell<Vec<u32>>,
 }
 
 /// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
@@ -46,6 +56,12 @@ struct Kept {
     /// What the scans depend on beside their bodies ([`DefTable::kept_for`]).
     key: Key,
     scans: Vec<Option<Rc<Scan>>>,
+    /// The scan of every body that holds nothing.
+    nothing: Rc<Scan>,
+    /// What each body says of instantiations, and what that depends on beside it
+    /// ([`DefTable::kept_sites`]).
+    sites: Vec<Option<Rc<Body>>>,
+    converts: Rc<Converts>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -96,6 +112,35 @@ impl<T> Lazy<T> {
 struct Layer<T> {
     slots: Slots<T>,
     below: Option<Rc<Layer<T>>>,
+    /// The entries that aren't in `slots` but written out, and how one is read
+    /// ([`DefTable::put_away`]): it is in `slots` from then on.
+    away: Option<Written<T>>,
+}
+
+/// Entries written out, and how one is read.
+struct Written<T> {
+    away: Away,
+    read: fn(&Away, usize) -> T,
+}
+
+impl<T> Layer<T> {
+    /// Entry `i`, if this layer has it.
+    fn get(&self, i: usize) -> Option<&T> {
+        if i >= self.slots.len() {
+            return None;
+        }
+        if let Some(x) = self.slots.get(i) {
+            return Some(x);
+        }
+        let Written { away, read } = self.away.as_ref()?;
+        if !away.has(i) {
+            return None;
+        }
+        // SAFETY: `away` was made of these very slots' values, and what it is put away of borrows
+        // nothing (`put_away`).
+        unsafe { self.slots.read_back(i, read(away, i)) };
+        self.slots.get(i)
+    }
 }
 
 /// Writes a copy of the `T` at `from` to `to`.
@@ -106,6 +151,24 @@ struct Layer<T> {
 unsafe fn clone_to<T: Clone>(from: *const (), to: *mut ()) {
     // SAFETY: the caller's promise.
     unsafe { to.cast::<T>().write((*from.cast::<T>()).clone()) };
+}
+
+impl DefTable<crate::defs::DefInfo<'_>> {
+    /// The head of entry `i`, a type's, without decoding the rest of its record or keeping it.
+    pub(crate) fn adt_head(&self, i: usize) -> Option<crate::units::codec::AdtHead> {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
+            let crate::defs::DefInfo::Adt(a) = x else {
+                return None;
+            };
+            return Some(crate::units::codec::AdtHead {
+                qual_name: a.qual_name.clone(),
+                kind: a.kind,
+                generics: a.generics.names.len(),
+            });
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::adt_head(&mut lazy.src.reader(lazy.range(i)))
+    }
 }
 
 impl<T> DefTable<Option<T>> {
@@ -153,6 +216,8 @@ impl<T> Default for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }
@@ -169,6 +234,8 @@ impl<T> DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 
@@ -183,6 +250,11 @@ impl<T> DefTable<T> {
 
     #[cold]
     fn decode(&self, i: usize) -> &T {
+        #[cfg(debug_assertions)]
+        assert!(
+            !self.lent.borrow().contains(&(i as u32)),
+            "ICE: definition {i} asked for while it is lent"
+        );
         if let Some(x) = self.under(i) {
             return x;
         }
@@ -203,10 +275,7 @@ impl<T> DefTable<T> {
     fn under(&self, i: usize) -> Option<&T> {
         let mut at = self.under.as_deref();
         while let Some(layer) = at {
-            if let Some(x) = (i < layer.slots.len())
-                .then(|| layer.slots.get(i))
-                .flatten()
-            {
+            if let Some(x) = layer.get(i) {
                 return Some(x);
             }
             at = layer.below.as_deref();
@@ -250,41 +319,15 @@ impl<T> DefTable<T> {
         self.items.get_mut(i).expect("ICE: decoded entry")
     }
 
-    /// Gives what the table holds to all copies made of it from now on, with what it shared already: a copy takes no entry with it,
-    /// and has one of its own from its first write.
-    pub(crate) fn share(&mut self)
-    where
-        T: Clone,
-    {
-        let n = self.items.len();
-        let slots = std::mem::replace(&mut self.items, Slots::empty(n)).seal();
-        let below = self.under.take();
-        self.under = Some(Rc::new(Layer { slots, below }));
-        self.clone_entry = Some(clone_to::<T>);
-        self.items.note_writes();
-    }
-
-    /// Entry `i` as it was when the table was shared.
-    pub(crate) fn shared(&self, i: usize) -> Option<&T> {
-        self.under(i)
-    }
-
-    /// How many entries were there when the table was shared: the later ones are its own.
-    pub(crate) fn shared_len(&self) -> usize {
-        self.under.as_ref().map_or(0, |u| u.slots.len())
-    }
-
-    /// The entries written since [`DefTable::share`], each once: what a copy has that the others
-    /// don't, but for those pushed. An entry only read is not among them, decoded or not.
-    pub(crate) fn wrote(&self) -> (&[u32], usize) {
-        (self.items.wrote(), self.items.len())
-    }
-
     /// What was kept of entry `i` is no longer so.
     #[inline]
     fn written(&mut self, i: usize) {
-        if let Some(scan) = self.kept.get_mut().scans.get_mut(i) {
+        let kept = self.kept.get_mut();
+        if let Some(scan) = kept.scans.get_mut(i) {
             *scan = None;
+        }
+        if let Some(sites) = kept.sites.get_mut(i) {
+            *sites = None;
         }
     }
 
@@ -303,12 +346,49 @@ impl<T> DefTable<T> {
         if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
             return Some(s.clone());
         }
-        let s = Rc::new(scan(self.at(i))?);
-        let scans = &mut self.kept.borrow_mut().scans;
+        let s = scan(self.at(i))?;
+        let mut kept = self.kept.borrow_mut();
+        let s = match s.is_empty() {
+            true => kept.nothing.clone(),
+            false => Rc::new(s),
+        };
+        let scans = &mut kept.scans;
         if scans.len() <= i {
             scans.resize(self.items.len(), None);
         }
         scans[i] = Some(s.clone());
+        Some(s)
+    }
+
+    /// The sites kept from now on depend on `converts`: those of others are dropped.
+    pub(crate) fn kept_sites_for(&mut self, converts: &Converts) {
+        let kept = self.kept.get_mut();
+        if *kept.converts != *converts {
+            kept.sites.clear();
+            kept.converts = Rc::new(converts.clone());
+        }
+    }
+
+    /// What `scan` reads out of entry `i` (`inst_sites`), kept as [`Self::kept`] keeps a scan. A debug
+    /// compiler reads it again each time.
+    pub(crate) fn kept_sites(
+        &self,
+        i: usize,
+        scan: impl Fn(&T) -> Option<Body>,
+    ) -> Option<Rc<Body>> {
+        if let Some(Some(s)) = self.kept.borrow().sites.get(i) {
+            debug_assert!(
+                scan(self.at(i)).is_some_and(|now| now == **s),
+                "ICE: definition {i} says other instantiations than what was kept of it"
+            );
+            return Some(s.clone());
+        }
+        let s = Rc::new(scan(self.at(i))?);
+        let sites = &mut self.kept.borrow_mut().sites;
+        if sites.len() <= i {
+            sites.resize(self.items.len(), None);
+        }
+        sites[i] = Some(s.clone());
         Some(s)
     }
 
@@ -354,12 +434,13 @@ impl<T> DefTable<T> {
     }
 
     /// Every entry, to write: a whole-table write while a prefix is frozen is counted once.
+    #[cfg(test)]
     #[track_caller]
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         if self.frozen_below > 0 {
             violation(Location::caller());
         }
-        self.kept.get_mut().scans.clear();
+        *self.kept.get_mut() = Kept::default();
         self.decode_all();
         self.items.all_mut().iter_mut()
     }
@@ -380,7 +461,8 @@ impl<T> DefTable<T> {
             .filter_map(|i| Some((i, self.items.get(i).or_else(|| self.under(i))?)))
     }
 
-    /// The entries, for `hir::Program`.
+    /// The entries, one after another.
+    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.decode_all();
         self.items.into_vec()
@@ -391,59 +473,6 @@ impl<T> DefTable<T> {
         if self.is_frozen(i) {
             violation(Location::caller());
         }
-    }
-}
-
-impl DefTable<Option<crate::hir::Def>> {
-    /// Definition `i` taken out to be read while the rest of the context is changed; the caller
-    /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
-    pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {
-        self.at_mut(i).take()
-    }
-
-    /// Put back definition `i`, which [`DefTable::lift`] took out.
-    pub(crate) fn give_back(&mut self, i: usize, def: crate::hir::Def) {
-        *self.at_mut(i) = Some(def);
-    }
-
-    /// Mark every entry not decoded yet absent, without decoding it: the std definitions a
-    /// check by units that nothing lowers never read (`CheckOptions::check_only`), which the
-    /// passes over every definition after the bodies would otherwise decode.
-    pub(crate) fn absent_unread(&mut self) {
-        if self.lazy.is_none() || self.items.full() {
-            return;
-        }
-        for i in 0..self.items.len() {
-            if self.items.get(i).or_else(|| self.under(i)).is_none() {
-                // SAFETY: a `Def` holds no borrow.
-                unsafe { self.items.put(i, Some(crate::hir::Def::Absent)) };
-            }
-        }
-    }
-
-    /// Take the code out of every function, for a check whose program nothing lowers. It is not
-    /// freed: the command ends with the check.
-    pub(crate) fn leave_out_code(&mut self) {
-        for i in 0..self.items.len() {
-            if self.items.get(i).is_none() && self.under(i).is_some() {
-                self.fill(i);
-            }
-            if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
-                std::mem::forget(std::mem::take(&mut f.body.block.stmts));
-                std::mem::forget(f.body.block.value.take());
-            }
-        }
-    }
-
-    /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
-    /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
-    /// already is marked too: which are depends on whether std's unit was just checked or loaded
-    /// from disk.
-    pub(crate) fn mark_absent(&mut self, i: usize) {
-        self.written(i);
-        // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the table
-        // was made with.
-        unsafe { self.items.put(i, Some(crate::hir::Def::Absent)) };
     }
 }
 
@@ -490,17 +519,60 @@ pub(crate) mod decoded {
             const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     }
 
+    /// The functions of this crate in the backtrace `bt`, innermost first, but this table's, as
+    /// `ownership::kept_closures::bodies`. A frame's line of its own says its file, and then its name has no
+    /// path; built without debug info (as CI builds) there is no such line, and the path is in the symbol,
+    /// with the crate's hash (`velt_sema[1f3a…]::ownership::…`). Windows has no symbols then.
+    fn sites_of(bt: &str) -> Vec<String> {
+        let mut sites: Vec<String> = vec![];
+        let mut function = String::new();
+        let mut lines = bt.lines().map(str::trim).peekable();
+        while let Some(l) = lines.next() {
+            if let Some((_, f)) = l.split_once(": ").filter(|_| !l.starts_with("at ")) {
+                function = without_hashes(f);
+            }
+            let site = match lines.peek().and_then(|l| l.strip_prefix("at ")) {
+                Some(at) => {
+                    let at = at.replace('\\', "/");
+                    let file = at.split_once("crates/velt_sema/src/").map(|(_, f)| f);
+                    (file.and_then(|f| f.split_once(".rs:")))
+                        .map(|(f, _)| format!("{}::{function}", f.replace('/', "::")))
+                }
+                None if l.starts_with("at ") => None,
+                None => {
+                    let path = function.trim_start_matches('<');
+                    path.strip_prefix("velt_sema::").map(str::to_string)
+                }
+            };
+            sites.extend(site.filter(|s| !s.contains("def_table::")));
+        }
+        sites
+    }
+
+    /// `text` without the parts `[…]` that hold only a hash in hexadecimal digits.
+    fn without_hashes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('[') {
+            let (before, from) = rest.split_at(at);
+            let digits = from[1..].bytes().take_while(u8::is_ascii_hexdigit).count();
+            let hash = digits > 0 && from[1 + digits..].starts_with(']');
+            out.push_str(before);
+            let end = if hash { digits + 2 } else { 1 };
+            out.push_str(if hash { "" } else { "[" });
+            rest = &from[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn trace<T>() {
         if !tracing() {
             return;
         }
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let mut frames = bt
-            .lines()
-            .map(str::trim)
-            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
-            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+        let sites = sites_of(&bt);
+        let mut frames = sites.iter().map(String::as_str);
         let key = format!(
             "{} | {} <- {}",
             std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),
@@ -536,6 +608,8 @@ impl<T> From<Vec<T>> for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }
@@ -678,6 +752,9 @@ pub(crate) fn report() {
         eprintln!("velt-units: {n:>6}  {at}");
     }
 }
+
+#[path = "def_table_shared.rs"]
+mod shared;
 
 #[cfg(test)]
 mod tests {

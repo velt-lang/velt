@@ -234,7 +234,7 @@ pub(crate) fn synth_method(
             });
             Callee::Dyn {
                 slot: 0,
-                method_type_args: margs,
+                method_type_args: margs.into(),
             }
         }
         Target::Getter {

@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
                     return self.error_expr(span);
                 }
                 let one = at(ast::ExprKind::Lit(ast::Lit::Int {
-                    value: 1,
+                    value: velt_common::U128::new(1),
                     suffix: None,
                 }));
                 let op = match op {

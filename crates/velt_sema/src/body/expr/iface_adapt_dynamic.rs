@@ -125,6 +125,7 @@ pub(crate) fn make_dynamic_iface_adapters(cx: &mut Ctx) {
         false => cx.types_at_never(),
     };
     while done < cx.dyn_iface_targets.len() {
+        velt_common::give_up::point();
         let (iface, to, module, span) = cx.dyn_iface_targets[done].clone();
         let first = !(cx.dyn_iface_targets[..done].iter()).any(|(i, ..)| *i == iface);
         done += 1;

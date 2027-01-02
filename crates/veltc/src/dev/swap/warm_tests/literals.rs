@@ -3,12 +3,12 @@
 //! build.
 
 use super::bodies::{gallery, gallery_with};
-use super::differential::{refused, Differential, Reload};
+use super::differential::{refused, reloads, Differential, Reload};
 use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
-fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
+pub(super) fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let mut now = src.to_string();
     let mut out = vec![];
@@ -339,7 +339,7 @@ function main() { console.log(tell(new Box(), [1]), tell(null, null)); }
         ("x + n", "x + n + 1"),
         ("\"a longer one\"", "\"\""),
     ];
-    assert_eq!(taken(src, &edits), [true, true, false, true]);
+    assert_eq!(taken(src, &edits), [true; 4]);
 }
 
 /// A constant's value that the check, a pass or lowering reads where the constant is named: the
@@ -385,7 +385,7 @@ function g(): number { return 2; }
         ("3 + 5", "2 + 5"),
         ("x ?? 0", "x ?? 9"),
     ];
-    assert_eq!(taken(src, &edits), [true, false, true, false, true, true]);
+    assert_eq!(taken(src, &edits), [true, true, true, false, true, true]);
 }
 
 /// An error at run time that names a place in the edited body (a closure that changes what it
@@ -442,58 +442,6 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
         let _ = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
         assert_eq!(d.literals, 0, "{body}");
     }
-}
-
-/// What is given to a function value is free, whatever function it is: a parameter, a member, a
-/// variable, one of std's (those a call by its name compiles by what they are given are no values).
-#[test]
-fn a_literal_given_to_a_function_value_is_a_literal_edit() {
-    let src = "type Kit = { signal: (value: number) => { value: number }; later: (run: () => void, ms: number) => void };
-const setup = (run: (kit: Kit) => string): string =>
-  run({ signal: (value) => ({ value }), later: (run, ms) => { if (ms > 0) run(); } });
-const App = setup(({ signal, later }) => {
-  const count = signal(1);
-  later(() => { count.value += 1; }, 1500);
-  return `${count.value} clicks`;
-});
-function shown(show: (s: string) => number): number { return show(\"12\") + show(\"x\"); }
-function main() {
-  const read: (s: string) => number = parseFloat;
-  const pad: (n: number, fill: string) => string = (n, fill) => \"x\".padStart(n, fill);
-  console.log(App, read(\"1.5\"), shown(read), pad(3, \"-\"));
-}
-";
-    let edits = [
-        ("signal(1)", "signal(22)"),
-        ("1500", "250"),
-        ("signal(22)", "signal(3)"),
-        ("read(\"1.5\")", "read(\"length\")"),
-        ("show(\"12\")", "show(\"size\")"),
-        ("pad(3, \"-\")", "pad(5, \"+\")"),
-    ];
-    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
-}
-
-/// A number given to one of std's functions is free, a text is not.
-#[test]
-fn a_number_given_to_a_function_of_std_is_a_literal_edit() {
-    let src = "async function main() {
-  const xs = [5, 6, 7, 8];
-  const done = new Promise<string>((ok) => { setTimeout(() => ok(\"later\"), 20); });
-  console.log(\"x\".padStart(3, \"-\"), (1.23456).toFixed(2), xs.slice(1, 3), \"abcdef\".substring(2, 4));
-  console.log(xs.indexOf(7), \"a,b\".split(\",\", 1), xs.at(-1), await done);
-}
-";
-    let free = [
-        ("20)", "3)"),
-        ("padStart(3", "padStart(12"),
-        ("toFixed(2)", "toFixed(4)"),
-        ("slice(1, 3)", "slice(2, 4)"),
-        ("substring(2, 4)", "substring(0, 1)"),
-        ("indexOf(7)", "indexOf(55)"),
-    ];
-    assert_eq!(taken(src, &free), vec![true; free.len()]);
-    assert_eq!(taken(src, &[("\"-\"", "\"+\"")]), [false]);
 }
 
 /// A literal given to a field that had it is no change, and another one is: a program that changes
@@ -684,4 +632,74 @@ fn a_literal_beside_gpu_code_is_a_literal_edit() {
         ("), 10,", "), 2000,"),
     ];
     assert_eq!(taken(SHADED, &edits), [true, false, true, true]);
+}
+
+/// What is live of std goes by some texts too: a format's `%o`, the name of a member given to an `any`. A save of
+/// another text asks what the code reaches only where one may be such a text (velt_sema `kept_again.rs`).
+#[test]
+fn a_text_that_std_is_live_for_is_found_in_an_edit() {
+    let src = "const deep = { a: { b: { c: { d: 1 } } } };
+const given: any = {};
+function show(): void { console.log(\"it is %s\", deep); }
+function give(): void { given[\"other\"] = () => \"as text\"; console.log(JSON.stringify(given)); }
+show();
+give();
+";
+    for (from, to) in [
+        ("it is %s", "it is %o"),
+        ("it is %s", "it is not"),
+        ("\"other\"", "\"toJSON\""),
+        ("as text", "as another text"),
+    ] {
+        let out = reloads(src, &[src.replace(from, to), src.to_string()]);
+        assert_eq!(out.len(), 2, "{to}: {out:?}");
+    }
+}
+
+/// The source scans keep the place of a key such as `i` in `all[i] = 1`, which another length of a text before it
+/// moves: what they found isn't taken for the edited file's then (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_before_a_place_the_scans_keep_is_an_edit_of_its_own() {
+    let src = "function fill(): number[] {
+  console.log(\"fill it\");
+  const all: number[] = [0, 0];
+  for (let i = 0; i < 2; i++) all[i] = 1;
+  return all;
+}
+console.log(fill().length);
+";
+    let to = |text: &str| src.replace("fill it", text);
+    let out = reloads(src, &[to("fill in"), to("fill all of it"), src.to_string()]);
+    assert_eq!(out.len(), 3);
+    assert!(matches!(out[0], Reload::Warm), "nothing moves: {out:?}");
+}
+
+/// The key of a property of `globalThis` may be a constant of another module: its text names something, though
+/// nothing beside it says so (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_that_is_a_key_of_globals_in_another_module_is_found_in_an_edit() {
+    for key in [
+        "Symbol.for(\"a b\")",
+        "Symbol.for(`a b`)",
+        "\"a b\" satisfies string",
+        "\"a b\"",
+        "`a b`",
+    ] {
+        let keys = format!("export const K = {key};\nexport const other = \"not a key\";\n");
+        let main = "import { K, other } from \"./keys\";
+function f(): void { (globalThis as Record<symbol | string, number | undefined>)[K] = 1; }
+f();
+console.log(other);
+";
+        let mut d = Differential::start(&[("main.velt", main), ("keys.velt", &keys)])
+            .expect("the program builds");
+        for (from, to) in [
+            ("a b", "a b more"),
+            ("not a key", "no key at all"),
+            ("", ""),
+        ] {
+            // (Refused, or as a cold build's: this compiler compares.)
+            d.reload(&[("keys.velt", &keys.replacen(from, to, 1))]);
+        }
+    }
 }

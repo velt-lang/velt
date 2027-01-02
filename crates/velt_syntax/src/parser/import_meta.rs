@@ -84,7 +84,7 @@ impl<'a> Parser<'a> {
         ];
         let init = self.mk_expr(
             ExprKind::New {
-                class: class.clone(),
+                class: Box::new(class.clone()),
                 args,
             },
             span,
@@ -94,7 +94,7 @@ impl<'a> Parser<'a> {
             kind: ItemKind::Var(VarDecl {
                 kind: VarKind::Const,
                 pattern,
-                ty: Some(class),
+                ty: Some(Box::new(class)),
                 init: Some(init),
                 span,
                 c_const: false,

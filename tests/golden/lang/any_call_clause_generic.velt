@@ -16,8 +16,8 @@ class MyErr<T> {
   }
 }
 function both(x: number): number {
-  if (x > 20) throw new MyErr<string>("s");
-  if (x > 10) throw new MyErr<number>(x);
+  if (x > 20) throw (new MyErr<string>("s")) as any;
+  if (x > 10) throw (new MyErr<number>(x)) as any;
   return helper(x);
 }
 function via(x: number): number throws MyErr<number> | MyErr<string> {
@@ -26,7 +26,7 @@ function via(x: number): number throws MyErr<number> | MyErr<string> {
 for (const x of [1, 11, 21]) {
   try {
     console.log(via(x));
-  } catch (e) {
+  } catch (e: any) {
     if (e instanceof MyErr) console.log("caught", e.v);
   }
 }

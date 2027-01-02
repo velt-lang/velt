@@ -251,7 +251,7 @@ impl FnCx<'_, '_> {
         let v = VarDecl {
             kind: VarKind::Const,
             pattern: pat(P::Ident(name.clone()), span),
-            ty,
+            ty: ty.map(Box::new),
             init: Some(init),
             span,
             c_const: false,
@@ -614,7 +614,7 @@ fn member(object: &Expr, prop: ast::Ident) -> Expr {
 fn int(n: usize, span: Span) -> Expr {
     mk(
         E::Lit(ast::Lit::Int {
-            value: n as u128,
+            value: velt_common::U128::new(n as u128),
             suffix: None,
         }),
         span,
@@ -687,7 +687,7 @@ pub(in crate::body) fn as_any(e: Expr) -> Expr {
     mk(
         E::Cast {
             expr: Box::new(e),
-            ty,
+            ty: Box::new(ty),
         },
         span,
     )

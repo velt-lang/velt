@@ -103,13 +103,13 @@ pub(crate) fn rest_adapter(
     let cast = |e: ast::Expr, ty: &ast::TypeExpr| {
         expr(ast::ExprKind::Cast {
             expr: Box::new(e),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         })
     };
     let text = |s: String| expr(ast::ExprKind::Lit(ast::Lit::Str(s)));
     let int = |n: usize| {
         expr(ast::ExprKind::Lit(ast::Lit::Int {
-            value: n as u128,
+            value: velt_common::U128::new(n as u128),
             suffix: None,
         }))
     };
@@ -178,8 +178,8 @@ pub(crate) fn rest_adapter(
         optional: false,
     });
     Some(expr(ast::ExprKind::Arrow {
-        type_params: vec![],
-        params,
+        type_params: vec![].into(),
+        params: params.into(),
         ret: None,
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(call)),
@@ -283,11 +283,11 @@ pub(crate) fn rest_param_cast(
     let read = expr(ast::ExprKind::Ident(p.name.clone()));
     let as_unknown = expr(ast::ExprKind::Cast {
         expr: Box::new(read),
-        ty: unknown,
+        ty: Box::new(unknown),
     });
     Some(expr(ast::ExprKind::Cast {
         expr: Box::new(as_unknown),
-        ty: target.clone(),
+        ty: Box::new(target.clone()),
     }))
 }
 
@@ -364,10 +364,10 @@ pub(crate) fn optional_defaults(args: &[ast::Expr]) -> Option<Vec<ast::Expr>> {
                                     name: inner,
                                     span: p.name.span,
                                 },
-                                ty: Some(ast::TypeExpr {
+                                ty: Some(Box::new(ast::TypeExpr {
                                     kind: ast::TypeExprKind::Union(vec![ty.clone(), undefined]),
                                     span: ty.span,
-                                }),
+                                })),
                                 default: None,
                                 ..p.clone()
                             }
@@ -388,7 +388,7 @@ pub(crate) fn optional_defaults(args: &[ast::Expr]) -> Option<Vec<ast::Expr>> {
                             params,
                             ret: ret.clone(),
                             throws: throws.clone(),
-                            body: ast::ArrowBody::Block(ast::Block { stmts, span }),
+                            body: ast::ArrowBody::Block(Box::new(ast::Block { stmts, span })),
                             is_async: *is_async,
                         },
                         span,
@@ -435,19 +435,19 @@ fn default_let(
         els: Box::new(read()),
     });
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Let,
             pattern: ast::Pattern {
                 id: ast::NodeId(u32::MAX),
                 kind: ast::PatternKind::Ident(name.clone()),
                 span: name.span,
             },
-            ty: Some(ty.clone()),
+            ty: Some(Box::new(ty.clone())),
             init: Some(value),
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

@@ -257,7 +257,13 @@ impl FnCx<'_, '_> {
             span,
         };
         let args = vec![msg];
-        let error = synth(ast::ExprKind::New { class, args }, span);
+        let error = synth(
+            ast::ExprKind::New {
+                class: Box::new(class),
+                args,
+            },
+            span,
+        );
         let error = self.expr(&error, None, Want::Move);
         self.note_cast_fault();
         self.f.fault_throws.insert(span);

@@ -127,7 +127,7 @@ pub(crate) fn fn_type(sig: &ast::FnSig, span: Span) -> ast::TypeExpr {
             rest: sig.params.last().is_some_and(|p| p.rest),
             params: sig.params.iter().map(|p| p.ty.clone()).collect(),
             ret: Box::new(ret),
-            throws: sig.throws.clone().map(Box::new),
+            throws: sig.throws.clone(),
         },
         span,
     };
@@ -340,7 +340,7 @@ fn interface_alias(
 
 /// `T | undefined` for the written type of an optional field (the added `undefined` is
 /// zero-width, as `velt_syntax` `or_undefined` adds it).
-fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
+pub(crate) fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
     let span = ty.span;
     let undefined = ast::TypeExpr {
         kind: ast::TypeExprKind::Undefined,

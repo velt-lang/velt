@@ -5,6 +5,8 @@ import { describe, expect, it } from "velt/test";
 import {
   checkNativeTarget,
   hasSources,
+  isBuilt,
+  isBuiltEverywhere,
   Manifest,
   ManifestError,
   readManifest,
@@ -27,6 +29,46 @@ function refusal(fields: string): string {
     return e instanceof ManifestError ? e.message : `not a ManifestError: ${e.message}`;
   }
 }
+
+describe("workers", () => {
+  it("is read and written back, without its empty lists", () => {
+    const m = read(
+      `dependencies: { ui: "1" }, workers: { process: ["src/store.ts"], perWorker: [], checked: ["ui"] }`,
+    );
+    expect(m.workers?.process).toEqual(["src/store.ts"]);
+    expect(m.workers?.checked).toEqual(["ui"]);
+    expect(m.toJson()).toContain(`"workers":{"process":["src/store.ts"],"checked":["ui"]}`);
+    expect(read("").toJson()).not.toContain("workers");
+  });
+
+  it("takes the package's own modules, each in one list once", () => {
+    const module = (
+      field: string,
+      path: string,
+    ): string => `\`workers.${field}\` entry \`${path}\` must be a module file of the package, as a \`/\`-separated path relative to its root with its extension (such as \`src/store.ts\`: no \`.\` or \`..\` parts)`;
+    for (const path of ["./a.velt", "/a.velt", "a/../b.velt", "a", ".velt", "c:/a.velt"]) {
+      expect(refusal(`workers: { process: ["${path}"] }`)).toContain(module("process", path));
+      expect(refusal(`workers: { perWorker: ["${path}"] }`)).toContain(module("perWorker", path));
+    }
+    expect(refusal(`workers: { process: ["node_modules/x/i.js"] }`)).toContain(
+      "is a module of an npm package",
+    );
+    expect(refusal(`workers: { process: ["a.velt", "A.velt"] }`)).toContain(
+      "`workers.process` lists `A.velt` twice",
+    );
+    expect(refusal(`workers: { process: ["a.velt"], perWorker: ["A.velt"] }`)).toContain(
+      "`workers` lists `a.velt` in both `process` and `perWorker`: pick one",
+    );
+  });
+
+  it("checks dependencies only", () => {
+    expect(refusal(`workers: { checked: ["ui"] }`)).toContain("`workers.checked`");
+    expect(refusal(`workers: { checked: ["a b"] }`)).toContain(
+      "`workers.checked` entry `a b` must be the name of a dependency, as `dependencies` writes it",
+    );
+    expect(refusal(`workers: { shared: [] }`)).toContain("unknown key `shared` in the manifest");
+  });
+});
 
 describe("url dependencies", () => {
   it("reads every field", () => {
@@ -138,6 +180,17 @@ describe("native.c", () => {
     );
   });
 
+  it("reads a library whose C files are all under `platforms`", () => {
+    const m = read(
+      `native: { targets: ["aarch64-apple-darwin"], c: { g: { headers: ["native/g.h"], defines: { A: "1" }, platforms: { darwin: { sources: ["native/cocoa.m"] }, linux: {} } } } }`,
+    );
+    const g = m.native!.libraries.get("g")!;
+    expect(g.sources).toEqual([]);
+    expect(isBuilt(g)).toBe(true);
+    expect(isBuiltEverywhere(g)).toBe(false);
+    expect(hasSources(m.native!)).toBe(true);
+  });
+
   it("reads a Rust crate under native/, a library the package builds", () => {
     const m = read(
       `native: { targets: ["x86_64-unknown-linux-gnu"], c: { md: { crate: "native/md/", headers: ["native/md/md.h"] }, root: { crate: "native", unchecked: true } } }`,
@@ -187,7 +240,9 @@ describe("native.c", () => {
 
   it("takes a framework only under `darwin`", () => {
     for (const condition of ["linux", "win32", "native", "default"]) {
-      expect(system("framework:Accelerate", condition)).toContain("a framework is macOS-only");
+      expect(system("framework:Accelerate", condition)).toContain(
+        "only macOS and iOS have frameworks",
+      );
     }
     expect(system("framework:Accelerate", "darwin")).toBe("accepted");
     expect(system("x", "macos")).toContain("`macos` is not a condition of a native target");
@@ -309,6 +364,18 @@ describe("native.c", () => {
       `x: { crate: "native/md", platforms: { linux: { links: ["X11"] } } }`,
       "has `platforms` but no `sources`",
     ],
+    [
+      `x: { crate: "native/md", platforms: { linux: { sources: ["native/a.c"] } } }`,
+      "lists `sources` and `crate`",
+    ],
+    [
+      `x: { platforms: { linux: { sources: ["native/a.c"] } }, system: { default: "x" } }`,
+      "lists `sources` and `system`",
+    ],
+    [
+      `x: { platforms: { linux: { sources: ["native/a.c"] } }, headers: ["src/a.h"] }`,
+      "is not under `native/`",
+    ],
     ["x: { sytem: {} }", "unknown key `sytem`"],
     [`x: { sources: ["native/a.cc"] }`, "`native/a.cc` is not a C file"],
     ["x: { sources: [] }", "`sources` is empty"],
@@ -326,11 +393,11 @@ describe("native.c", () => {
     ["x: 1", "a C library must be an object, not a number"],
     [
       `x: { sources: ["native/a.m"] }`,
-      "only macOS compiles: list it in `platforms.darwin.sources`",
+      "only macOS and iOS compile: list it in `platforms.darwin.sources`",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { sources: ["native/a.m"] } } }`,
-      "an Objective-C file is macOS-only",
+      "only macOS and iOS compile an Objective-C file",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { freebsd: {} } }`,
@@ -338,7 +405,7 @@ describe("native.c", () => {
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { links: ["framework:Cocoa"] } } }`,
-      "a framework is macOS-only",
+      "only macOS and iOS have frameworks",
     ],
     [
       `x: { sources: ["native/a.c"], platforms: { linux: { links: ["-lfoo"] } } }`,
@@ -476,9 +543,10 @@ describe("readWorkspaceFile", () => {
 
   it("reads every field", () => {
     const ws = readWorkspaceFile(
-      `export const workspace: Workspace = { members: ["packages/*", "!packages/old", "."], velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" } } };`,
+      `export const workspace: Workspace = { members: ["packages/*", "!packages/old", "."], version: "0.7.0", velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" } } };`,
     );
     expect(ws.members).toEqual(["packages/*", "!packages/old", "."]);
+    expect(ws.version).toBe("0.7.0");
     expect(ws.toolchain).toBe("0.2");
     expect(ws.registry).toBe("https://r.example.com");
     expect(ws.dependencies.get("json")?.simple).toBe("1.2");
@@ -513,6 +581,10 @@ describe("readWorkspaceFile", () => {
       "unknown key `memebers` in the manifest",
     );
     expect(workspace(`{ members: ["a"], velt: "x y" }`)).toContain("not a version requirement");
+    expect(workspace(`{ members: ["a"], version: "0.7" }`)).toContain("is not a semver version");
+    expect(workspace(`{ members: ["a"], version: "workspace" }`)).toContain(
+      "version `workspace` is not a semver version",
+    );
     expect(workspace(`{ members: ["a"], registry: "x" }`)).not.toBe("accepted");
     expect(workspace(`{ members: ["a"], dependencies: { json: "workspace" } }`)).toBe(
       "`json: \"workspace\"` is for members; here, write the requirement itself",

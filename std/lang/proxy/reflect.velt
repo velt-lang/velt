@@ -4,6 +4,7 @@
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
 import { anyTrySet, share, stdUsed } from "velt/lang/intrinsics";
+import { refuseSize } from "velt/lang/proxy/collection";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import { classKeys, everyFunctionHas } from "velt/lang/hooks/class_own";
@@ -59,6 +60,9 @@ export class Reflect {
           return getter(share(receiver));
         }
       }
+      if (key === "size" && receiver instanceof Proxy) {
+        refuseSize(target);
+      }
     }
     if (Array.isArray(target)) {
       // An array element named by its string (`"1"`), as a trap passes it on.
@@ -82,11 +86,8 @@ export class Reflect {
       }
     }
     if (symbol) {
-      if (target instanceof Record) {
-        // A record's symbol table (std/lang/record/reflect.velt).
-        return target[RECORD_SYM_GET](key);
-      }
-      return target[plainKey(key)];
+      // A record's symbol table (std/lang/record/reflect.velt).
+      return target instanceof Record ? target[RECORD_SYM_GET](key) : target[plainKey(key)];
     }
     const inherited = key === "toString" || key === "valueOf" ? inheritedMethod(target, key) : null;
     if (inherited != null) {
@@ -266,7 +267,7 @@ export class Reflect {
     if (typeof key === "symbol" && target instanceof Record) {
       return target[RECORD_SYM_DELETE](key) as boolean;
     }
-    return anyDeletePlain(target, proxyKey(key));
+    return anyDeletePlain(target, key);
   }
 
   /**
@@ -325,7 +326,8 @@ export class Reflect {
 
   /**
    * Defines the property `key` of `target` with `attributes`: a proxy's `defineProperty` trap,
-   * or on a plain value a write of `attributes.value` (other attributes are not supported yet).
+   * or on a plain value a write of `attributes.value` (other attributes are not supported yet). A
+   * record gets an entry `__proto__` so, which a write adds none for (`anyRec_symSet`).
    */
   static defineProperty(target: any, key: any, attributes: PropertyDescriptor): boolean {
     reflectTarget("defineProperty", target);
@@ -363,7 +365,9 @@ export class Reflect {
       );
     }
     if (attributes.value !== undefined) {
-      return Reflect.set(target, key, attributes.value);
+      return key === "__proto__" && target instanceof Record
+        ? target[RECORD_SYM_SET](share(key), attributes.value)
+        : Reflect.set(target, key, attributes.value);
     }
     return true;
   }

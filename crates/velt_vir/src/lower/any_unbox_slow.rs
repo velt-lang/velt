@@ -33,11 +33,36 @@ mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
 
+use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+impl Glue {
+    /// What a glue for a part of a conversion has in its name for how it fails.
+    pub(super) fn kind(self) -> &'static str {
+        match self {
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => of.name(),
+            _ => "",
+        }
+    }
+
+    /// Does a failure of this conversion return to the caller, rather than stop?
+    pub(super) fn fails_to_caller(self) -> bool {
+        matches!(
+            self,
+            Glue::AnyUnboxTry
+                | Glue::AnyUnboxTryKept
+                | Glue::AnyUnboxTryWritten
+                | Glue::AnyUnboxTryLazy
+                | Glue::AnyWalk(_)
+                | Glue::AnyFill(_)
+                | Glue::AnyElements
+        )
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Where `any_unbox` found that the `any` at `p` (of type `from`) does not hold a `ty` of
@@ -52,18 +77,23 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
-            if self.cast_fail.miss.is_some() {
-                return self.any_unbox_try_miss(p, ty, out, done);
-            }
-            if self.routes_type_error() {
-                return self.any_unbox_try_call(p, ty, out, done);
-            }
-            if let Some(to) = self.cast_fail.msg.clone() {
-                return self.any_unbox_try_pass(p, ty, &to, out, done);
-            }
-            return self.any_unbox_rest_call(p, ty, out, done);
+            return self.any_unbox_rest_glue(p, ty, out, done);
         }
         self.any_unbox_rest_here(p, from, ty, out, done);
+    }
+
+    /// [`Self::any_unbox_rest`] by the glue, for whoever takes its `TypeError`.
+    pub(super) fn any_unbox_rest_glue(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        if self.cast_fail.miss.is_some() {
+            return self.any_unbox_try_miss(p, ty, out, done);
+        }
+        if self.routes_type_error() && self.throws_type_error_text() {
+            return self.any_unbox_try_call(p, ty, out, done);
+        }
+        if let Some(to) = self.cast_fail.msg.clone() {
+            return self.any_unbox_try_pass(p, ty, &to, out, done);
+        }
+        self.any_unbox_rest_call(p, ty, out, done);
     }
 
     /// Does the slow path of converting an `any` of type `from` to `ty` go through
@@ -90,6 +120,7 @@ impl FnLower<'_, '_> {
             true => Glue::AnyUnboxKept,
             false => Glue::AnyUnbox,
         };
+        let glue = self.unbox_glue(glue);
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
@@ -170,11 +201,17 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let glue = match self.keeps_members && self.builds_integers(ty) {
-            _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
-            true => Glue::AnyUnboxTryKept,
-            false => Glue::AnyUnboxTry,
+        let taken = self.cast_error_taken();
+        // Of a type that builds no integer there is one glue, whether or not a write keeps its
+        // members' numbers: each made for both was 420 pairs of 1.6 kB in a page of components.
+        let keeps = self.keeps_members && self.builds_integers(ty);
+        let glue = match (keeps, self.cast_fail.written || !taken) {
+            (true, true) => Glue::AnyUnboxTryWritten,
+            (true, false) => Glue::AnyUnboxTryKept,
+            (false, true) => Glue::AnyUnboxTryLazy,
+            (false, false) => Glue::AnyUnboxTry,
         };
+        let glue = self.unbox_glue(glue);
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
@@ -205,8 +242,30 @@ impl FnLower<'_, '_> {
     /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
     pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
         let any = self.cx.any_ty();
-        self.cast_fail.msg = Some(self.deref_param(args[4], any));
+        let msg = self.deref_param(args[4], any);
+        self.cast_fail.msg = Some(msg.clone());
+        let runs = self.cx.conversions_run_code();
+        let Some(e) = self.cx.hir.types().one_error.filter(|_| runs) else {
+            return self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        };
+        // What the program's code throws meanwhile (a proxy's trap, an accessor) goes back in the
+        // message's place: std's `anyThrownError` throws it as it is.
+        let vt = self.cx.ty(e);
+        let slot = self.new_local(vt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot,
+            ty: e,
+        });
         self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        self.scopes.pop();
+        self.switch_to(handler);
+        self.any_into(Operand::Copy(Place::local(slot)), e, any, &msg);
+        self.terminate(Terminator::Return(Operand::Const(
+            vir::Const::Bool(false),
+            Ty::Bool,
+        )));
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and
@@ -289,6 +348,47 @@ impl FnLower<'_, '_> {
         self.switch_to(end);
     }
 
+    /// `convert`, a conversion to `ty` that is made only for what it refuses, and its value dropped. The memo
+    /// forgets what it built: another part of the value may hold the same object, and finds none of them.
+    pub(super) fn converted_and_dropped(
+        &mut self,
+        ty: TyId,
+        convert: impl FnOnce(&mut Self) -> Operand,
+    ) {
+        let memo = self.any_memo.filter(|_| self.builds_objects(ty));
+        let memo = memo.map(|m| self.as_usize(Operand::Copy(Place::local(m))));
+        let built = memo.clone().map(|m| {
+            hooks::any_memo_built(self, Construct::Dynamic, ty::USize::arg(m))
+                .emit(self)
+                .op()
+        });
+        let v = convert(self);
+        if self.dead() {
+            return;
+        }
+        if !self.cx.is_unit(ty) {
+            let vt = self.cx.ty(ty);
+            let v = Place::local(self.copy_to_temp(v, vt));
+            self.drop_glue(v, ty);
+        }
+        if let (Some(m), Some(built)) = (memo, built) {
+            let (m, built) = (ty::USize::arg(m), ty::USize::arg(built));
+            hooks::any_memo_forget(self, Construct::Dynamic, m, built).emit(self);
+        }
+    }
+
+    /// May a conversion to `ty` build an object: is it no type of plain values?
+    fn builds_objects(&mut self, ty: TyId) -> bool {
+        let mut core = ty;
+        while let TyKind::Option(inner, _) = self.cx.kind(core) {
+            core = inner;
+        }
+        !matches!(
+            self.cx.kind(core),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Literal(_)
+        )
+    }
+
     /// Stop the program where the conversion to `ty` nears the end of the stack. A conversion
     /// that builds an object from another's members converts each member the same way, a call
     /// per level, so a value nested deep enough (a list of a million objects held as `any`)
@@ -359,6 +459,15 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
+        match self.cast_fail.part.take() {
+            Some(ConvertedBy::Walk) => return self.any_view_walked(p, from, ty, out, done),
+            Some(ConvertedBy::Fill) => {
+                self.any_object_fill(p, (from, None), ty, out, done);
+                // (Called for an object alone.)
+                return self.terminate(Terminator::Unreachable);
+            }
+            None => {}
+        }
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if self.cx.is_union(ty) {
             // No member's own descriptor (any_set.rs `any_unbox_union`): an object or array of

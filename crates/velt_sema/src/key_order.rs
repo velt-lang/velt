@@ -29,8 +29,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod plan;
 pub(crate) use plan::plan_sources;
 pub use plan::{
-    plan_parts, PlanPart, HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, ONLY_SOURCE, PLAN_PROXY, PLAN_SOURCE,
-    SPREAD_PLAN, SPREAD_RESULT, STEP_INDEX, STEP_SOME,
+    order_types, plan_parts, plan_types, PlanPart, HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, ONLY_SOURCE,
+    PLAN_PROXY, PLAN_SOURCE, SPREAD_PLAN, SPREAD_RESULT, STEP_INDEX, STEP_SOME,
 };
 
 /// The types whose keys are listed in an order other than their declaration's: the field
@@ -51,6 +51,16 @@ impl KeyOrders {
     /// Does each object of `d` carry its own key order (module docs)?
     pub fn per_object(&self, d: DefId) -> bool {
         self.per_object.contains(&d)
+    }
+
+    /// Every type with an order other than its declaration's ([`Self::of`]).
+    pub(crate) fn orders(&self) -> impl Iterator<Item = (DefId, &[u32])> {
+        self.orders.iter().map(|(d, o)| (*d, o.as_slice()))
+    }
+
+    /// The types whose objects each have their own ([`Self::per_object`]).
+    pub(crate) fn each_its_own(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.per_object.iter().copied()
     }
 }
 
@@ -328,6 +338,20 @@ pub fn key_orders(
     eligible: impl Fn(DefId) -> bool,
 ) -> KeyOrders {
     key_orders_with(entries, fields, eligible, &FxHashSet::default())
+}
+
+/// The orders of the finished program `hir`, whose literals write their keys as `entries` say.
+pub(crate) fn of_program(hir: &crate::hir::Program, entries: &[(DefId, Vec<u32>)]) -> KeyOrders {
+    let adt = |d: DefId| match hir.def(d) {
+        crate::hir::Def::Adt(a) => Some(a),
+        _ => None,
+    };
+    key_orders_with(
+        entries,
+        |d| adt(d).map_or(0, |a| a.fields.len()),
+        |d| adt(d).is_some_and(may_carry_order),
+        &ordered_classes(hir),
+    )
 }
 
 /// [`key_orders_with`] the program's classes whose objects carry their own order: the ones the

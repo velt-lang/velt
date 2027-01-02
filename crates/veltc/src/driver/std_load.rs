@@ -26,6 +26,7 @@ pub(super) fn load_options<'a>(
         target: Some(opts.target()),
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
         debug_runtime: super::debug_runtime::debug_runtime(),
+        development: !opts.release,
         check_variants: opts.check_variants,
         // A program can't change std's variants: `velt check --std` compares them.
         skip_std_variants: scope.units || !scope.eager_std,
@@ -47,6 +48,10 @@ pub(super) fn load_options<'a>(
         // later check by units checks again (its glue): they must be whole there.
         full_std_bodies: scope.units,
         edit_room: None,
+        parsed: Default::default(),
+        stop_above: None,
+        apart: None,
+        for_js: false,
     }
 }
 
@@ -81,7 +86,7 @@ pub(crate) struct StdLoad<'a> {
 }
 
 impl<'a> StdLoad<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         (state, base): (&'a mut loader::LoadState, &'a [velt_sema::SourceModule]),
         generator_build: bool,
         (opts, scope): (&'a BuildOptions, &'a CheckScope),
@@ -237,5 +242,13 @@ fn refusal(demanded: &[String]) -> velt_sema::StdBatch {
     velt_sema::StdBatch {
         refused: demanded.to_vec(),
         ..Default::default()
+    }
+}
+
+impl Session {
+    /// The parts of std the versions of the running program used, for the check of the next
+    /// (`velt_sema::Loads::std_before`).
+    pub(crate) fn std_before(&self) -> Vec<String> {
+        (self.counted_seed.as_ref()).map_or_else(Vec::new, velt_vir::CountedSeed::std_uses)
     }
 }

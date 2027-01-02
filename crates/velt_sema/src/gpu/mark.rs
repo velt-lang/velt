@@ -220,7 +220,7 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
 /// The first parameter with a default value the program writes: `k?: u32` is a `null` one to the
 /// parser, and an error for its type.
 fn written_default(sig: &ast::FnSig) -> Option<(&ast::Param, &ast::Expr)> {
-    (sig.params.iter().filter(|p| !p.optional)).find_map(|p| Some((p, p.default.as_ref()?)))
+    (sig.params.iter().filter(|p| !p.optional)).find_map(|p| Some((p, p.default.as_deref()?)))
 }
 
 /// `@index` at `at`, on parameter `param` of a function that is `marked` `@gpu` or not.

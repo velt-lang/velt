@@ -9,7 +9,7 @@
 // only documents (Vite serves the client modules and assets) and reads the template on each
 // request, so edits to index.html show up without a restart.
 
-import { serve, HttpServer } from "http-server";
+import { serve, HttpServer } from "velt/net/http/server";
 import { readFile, readFileBytes, exists } from "velt/fs";
 import { args, exit } from "velt/process";
 import { decodeURIComponent } from "velt/net/url";
@@ -127,7 +127,7 @@ async function* streamDocument(
   template: string,
   app: Element,
   manifest: IslandsManifest | null,
-): AsyncGenerator<u8[], IoError | AbortError> {
+): AsyncGenerator<u8[]> {
   const r = new Renderer();
   r.manifest = manifest;
   r.streaming = true;

@@ -138,6 +138,16 @@ pub fn key_symbol(id: u64) -> String {
     format!("velt_tls_key_{id}")
 }
 
+/// What the word of a closure that `velt dev` counts ([`living_word`]) is at least once a value of it was made
+/// that no end is seen of: one without an environment.
+pub const LIVING_UNCOUNTED: u64 = 1 << 32;
+
+/// The id of the word that counts the living values of the closure named `name`, in code for `velt dev`
+/// (lower/closure/living.rs).
+pub fn living_word(name: &str) -> u64 {
+    stable_id(&format!("velt.lower.living:{name}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

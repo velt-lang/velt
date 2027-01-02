@@ -29,7 +29,9 @@ pub(crate) struct Rounds(std::cell::Cell<usize>);
 
 impl Rounds {
     /// Round `name` starts.
+    #[track_caller]
     pub(crate) fn start(&self, name: &'static str) {
+        velt_common::give_up::point();
         let nth = self.0.get() + 1;
         self.0.set(nth);
         note_lately(name);
@@ -117,8 +119,14 @@ pub fn forget_std_bodies_left() {
 }
 
 /// One more body of std is checked ([`std_bodies`]).
-pub(crate) fn note_std_body() {
+/// With `VELT_SEMA_TIMINGS=bodies` its name is printed.
+pub(crate) fn note_std_body(name: &str) {
     STD_BODIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if PASSES.with(|p| p.borrow().is_some())
+        && std::env::var_os("VELT_SEMA_TIMINGS").is_some_and(|v| v == "bodies")
+    {
+        eprintln!("velt-sema: checks {name}");
+    }
 }
 
 /// The check by std's unit uses `n` bodies of it ([`std_bodies_left`]).
@@ -137,8 +145,11 @@ pub(crate) fn start() {
     PASSES.with(|p| *p.borrow_mut() = on.then(Vec::new));
 }
 
-/// Run `f`, the pass `name`, timing it when timing is on.
+/// Run `f`, the pass `name`, timing it when timing is on. The check may be told to stop before it
+/// (`velt_common::give_up`).
+#[track_caller]
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    velt_common::give_up::point();
     if PASSES.with(|p| p.borrow().is_none()) {
         return f();
     }
@@ -225,6 +236,14 @@ pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
         for l in d.labels.iter().skip(1) {
             eprintln!("velt-sema:   {}", l.message);
         }
+    }
+}
+
+/// The name of a round for grown throws sets (`sets`), or for views of unions alone.
+pub(crate) fn grown_round(sets: bool) -> &'static str {
+    match sets {
+        true => "round: grown throws sets",
+        false => "round: grown union views",
     }
 }
 

@@ -20,7 +20,7 @@ export const D_ALONE: usize = 2;
 export const D_CARRIES: usize = 4;
 /** An arrow that changes only the object whose field it is. */
 export const D_OWN: usize = 8;
-/** It may lead back to itself: of a copy only the variables' cells are asked about. */
+/** It may lead back to itself: of a copy only the variables' cells are reported. */
 export const D_RING: usize = 16;
 /** It changes something itself: a variable of the entries, or one it alone owns. */
 export const D_SELF: usize = 32;
@@ -33,6 +33,11 @@ export const V_PLACE: usize = 8;
 export const V_TEXT: usize = 16;
 export const V_TRACE: usize = 24;
 export const V_SIZE: usize = 32;
+/**
+ * With an environment's descriptor and 1: the environment is asked about for what it holds alone, and
+ * never reported itself.
+ */
+export const V_WITNESS: usize = 2;
 /** The variable is an object of a tracked set: its count word has a slot above the count. */
 const V_TRACKED: u64 = 0x1_0000_0000;
 /** An object a lock counts: its glue does all that is asked of it (`locked`). */
@@ -88,7 +93,7 @@ export function heldOnce(p: usize, v: usize): bool {
 
 /** The descriptor that `v` (`heldOnce`) is, or is an entry of. */
 export function descriptorOf(v: usize): usize {
-  return (v & 1) != 0 ? v - 1 : v - ((word(v + V_PLACE) >> V_FROM) as usize);
+  return (v & 1) != 0 ? v & ~(V_WITNESS | 1) : v - ((word(v + V_PLACE) >> V_FROM) as usize);
 }
 
 /** The first (`second`: the second) part of the text whose word is at `at`, by its place from `from` on. */

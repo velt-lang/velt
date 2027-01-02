@@ -141,8 +141,8 @@ fn a_variables_name() {
     edited("names", "sum", |p| {
         let i = at(p, "sum");
         let mut locals = p.funcs[i].locals.iter_mut();
-        let s = locals.find(|l| l.name.as_deref() == Some("s") && l.debug.is_some());
-        s.expect("a variable").name = Some("t".into());
+        let s = locals.find(|l| l.name() == Some("s") && l.debug().is_some());
+        s.expect("a variable").set_name(Some("t".into()));
     });
 }
 
@@ -150,7 +150,7 @@ fn a_variables_name() {
 fn where_a_variable_is_declared() {
     edited("vars", "sum", |p| {
         let i = at(p, "sum");
-        let debug = p.funcs[i].locals.iter_mut().find_map(|l| l.debug.as_mut());
+        let debug = p.funcs[i].locals.iter_mut().find_map(|l| l.debug_mut());
         debug.expect("a variable").decl.line += 1;
     });
 }

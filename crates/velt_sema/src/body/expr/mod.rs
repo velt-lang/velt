@@ -25,7 +25,7 @@ mod array_ctor;
 mod array_elems;
 mod array_rest;
 mod arrow_defaults;
-mod arrow_result_core;
+pub(super) mod arrow_result_core;
 mod asserted_rmw;
 mod assertion_fits;
 mod assertion_overlaps;
@@ -197,7 +197,6 @@ mod frozen_array;
 mod frozen_write;
 mod gen_closure;
 mod gen_value;
-mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_closure_type;
 mod generic_conversions;
@@ -268,7 +267,7 @@ mod literal_this_result;
 pub(crate) mod own_facts;
 mod plain_values;
 mod protected;
-mod species;
+pub(crate) mod species;
 mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
@@ -323,7 +322,7 @@ mod object_define;
 mod object_frozen;
 pub(crate) mod object_keys;
 mod object_method;
-mod object_own;
+pub(crate) mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
@@ -373,7 +372,7 @@ mod push_rule;
 mod record;
 mod record_call;
 mod record_compound;
-mod record_literal;
+pub(crate) mod record_literal;
 mod record_logical;
 mod record_present;
 mod record_props;
@@ -435,6 +434,7 @@ mod this_fn_expr;
 mod this_param;
 mod this_type;
 mod three_state;
+mod thrown_values;
 mod throws_mismatch;
 mod to_string_calls;
 mod top_level_await;
@@ -483,7 +483,7 @@ pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{callable_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, written_object, PendingWrites};
 pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
@@ -764,7 +764,7 @@ impl FnCx<'_, '_> {
             },
             A::Arrow { .. } => self.closure(e, exp, true),
             A::Function(d) => self.function_expr(d, exp, span),
-            A::Array(elems) => self.array_lit(elems, exp, span),
+            A::Array(elems) => self.array_made((e, elems), exp, span),
             A::NumArray(n) => self.num_array(n, exp, span),
             A::Object(props) => {
                 self.per_use_spreads(props);

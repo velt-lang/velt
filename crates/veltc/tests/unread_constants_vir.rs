@@ -16,6 +16,10 @@ function counted(): () => number { calls += 1; return () => heavy(5); }
 class Made { n: number; constructor(n: number) { this.n = n; } run(): number { return heavy(this.n); } }
 class Loud { n: number; constructor(n: number) { this.n = heavy(n); } }
 class Held { n = 1; run(): number { return heavy(1); } [Symbol.dispose](): void { this.run(); } }
+type Options = { name?: string; at?: i64; run?: () => number };
+function part(run: () => number, options: Options = {}): () => number { return run; }
+let lowest: i64 = 1;
+function numbered(options: { name?: string; n: number } = { n: ++calls }): () => number { return () => heavy(options.n); }
 export function used(): number { return 1; }
 ";
 
@@ -60,6 +64,10 @@ fn a_constant_nothing_reads_is_left_out_with_what_it_calls() {
         "export const unread = new Map<string, () => number>([[\"a\", () => heavy(9)]]);",
         "export const unread: Made[] = [new Made(1)];\nexport const other = () => unread[0].run();",
         "export let unread = (): number => heavy(9);",
+        // What an object literal leaves out, and a negative number, do nothing.
+        "export const unread = part(() => heavy(9));",
+        "export const unread = part(() => heavy(9), { name: \"a\" });",
+        "export const unread: Options[] = [{ at: -1, run: () => heavy(9) }];",
         // One read by one that is left out.
         "export const inner = (): number => heavy(9);\nexport const unread = (): number => inner();",
     ] {
@@ -81,6 +89,11 @@ fn a_constant_whose_making_does_something_stays() {
         "export const unread = counted();",
         "export const unread = new Loud(1);",
         "export const unread = { deep: again(3), run: () => heavy(9) };\nexport const same = unread;",
+        // A default that counts, a field beside one left out that writes, and a number that may be too
+        // small to be negated.
+        "export const unread = numbered();",
+        "export const unread: Options = { name: `${heavy(1)}`, run: () => 1 };",
+        "export const unread: Options = { at: -lowest, run: () => heavy(9) };",
         // Its dispose runs at exit where the program drops its module state.
         "export const unread: Held[] = [new Held()];",
         "class Sub extends Held {}\nexport const unread: Sub[] = [new Sub()];",
@@ -131,6 +144,46 @@ const gone = (): number => a();
                 has(&v, &format!("P4partN{name}N")) || has(&v, &format!("V4partN{name}N")),
                 "{name}"
             );
+        }
+    }
+}
+
+/// What `part` declares in a program that makes a proxy of a `Seen`, which its main module uses.
+const SEEN: &str = "function heavy(n: number): number { console.log(\"heavy\"); return n; }
+class Theme { size: number = 1; }
+export class Seen { size: number = 1; }
+class Under extends Seen { more: number = 2; }
+interface Sized { size: number }
+function run(size: number): () => number { return () => heavy(size); }
+function ofTheme(t: Theme): () => number { return run(t.size); }
+function ofSeen(s: Seen): () => number { return run(s.size); }
+function ofUnder(s: Under): () => number { return run(s.more); }
+function ofAny<T extends Sized>(t: T): () => number { return run(t.size); }
+export const theme = new Theme();
+export const seen: Seen = new Proxy(new Seen() as any, {
+  get(t: any, k: any): any { console.log(\"asked\"); return t[k]; },
+}) as Seen;
+const under = new Under();
+export function used(): number { return seen.size; }
+";
+
+/// A field read asks a handler where its type may be a proxy's, and only there.
+#[test]
+fn beside_a_proxy_a_constant_that_reads_a_field_of_another_type_is_left_out() {
+    for units in [false, true] {
+        let v = vir(
+            &format!("{SEEN}export const unread = ofTheme(theme);\n"),
+            MAIN,
+            units,
+        );
+        assert!(!has(&v, "heavy"), "units: {units}");
+        for constant in ["ofSeen(seen)", "ofUnder(under)", "ofAny(seen)"] {
+            let v = vir(
+                &format!("{SEEN}export const unread = {constant};\n"),
+                MAIN,
+                units,
+            );
+            assert!(has(&v, "heavy"), "{constant} (units: {units})");
         }
     }
 }

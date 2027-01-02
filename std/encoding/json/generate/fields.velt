@@ -7,8 +7,10 @@ import { isIndex, jsonQuote } from "velt/encoding/json/generate/facts";
 import {
   fieldRead,
   leftOut,
+  lateMember,
   mayLeaveOut,
   runsCode,
+  writeMemberValue,
   writeValue,
   writtenFields,
 } from "velt/encoding/json/generate/values";
@@ -74,6 +76,14 @@ function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool):
     const name = out.literal(f.name);
     // A member a key list may leave out is not read then (`leftOut`): one left out anyway is
     // not written, any other is written as `null`, which the layout drops with its key.
+    if (!raw && (f.isGetter || lateMember(model, f.type) != "")) {
+      if (!maybe) {
+        out.line(`let sep = ${wrote ? "true" : "false"};`);
+        maybe = true;
+      }
+      writeLate(out, model, f, v);
+      continue;
+    }
     const listed = !raw && runsCode(model, f.type, []);
     const [x, test, wid] = fieldRead(out, model, f, v);
     if (test.length > 0) {
@@ -222,6 +232,10 @@ function writeMember(
   shared: bool = false,
   bare: bool = false,
 ): void {
+  if (!raw && (f.isGetter || lateMember(model, f.type) != "")) {
+    writeLate(out, model, f, v);
+    return;
+  }
   const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
   const name = out.literal(f.name);
   const key = jsonQuote(f.name) + ":";
@@ -249,6 +263,21 @@ function writeMember(
   if (test.length > 0) {
     out.line(`}`);
   }
+}
+
+/** The key list comes before a getter, and the hook before its comma and key. */
+function writeLate(out: Output, model: Model, f: Field, v: string): void {
+  const name = out.literal(f.name);
+  out.line(`if (!(${leftOut(name)})) {`);
+  const [x, test, wid] = fieldRead(out, model, f, v);
+  if (test.length > 0) {
+    out.line(`if (${test}) {`);
+  }
+  writeMemberValue(out, model, wid, x, name);
+  if (test.length > 0) {
+    out.line(`}`);
+  }
+  out.line(`}`);
 }
 
 /** Is model type `id` a `number` that `writeValue` writes with `appendJsonNumber`? */

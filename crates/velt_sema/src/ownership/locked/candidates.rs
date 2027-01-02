@@ -13,8 +13,9 @@ use super::summary::Summaries;
 use super::values::Resolver;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
 use crate::visit;
+use crate::visit_ref;
 
 /// Concrete type arguments of a function, and whether every instantiation was found.
 type Instances = (Vec<Vec<TyId>>, bool);
@@ -254,10 +255,10 @@ fn direct_calls(cx: &mut Ctx) -> CallIndex {
     let fns: Vec<DefId> = cx.unit_fns();
     let mut out = CallIndex::default();
     for caller in fns {
-        let Some(Def::Fn(mut body)) = cx.defs[caller.0 as usize].take() else {
+        let Some(body) = cx.defs.lend(caller) else {
             continue;
         };
-        visit::exprs_mut(&mut body.body.block, &mut |e: &mut Expr| match &e.kind {
+        visit_ref::exprs(&body.body.block, &mut |e: &Expr| match &e.kind {
             E::Call {
                 callee: Callee::Def(g, targs),
                 ..
@@ -265,7 +266,7 @@ fn direct_calls(cx: &mut Ctx) -> CallIndex {
             | E::FnRef(g, targs) => out.entry(*g).or_default().push((caller, targs.clone())),
             _ => {}
         });
-        cx.defs[caller.0 as usize] = Some(Def::Fn(body));
+        cx.defs.give(caller, body);
     }
     out
 }
@@ -317,7 +318,7 @@ pub(super) fn would_cross(
     let mut after = transfers(&mut bodies);
     crate::body::lazy_std::put_bodies_back(cx, originals);
     if let Some(m) = found.made.first() {
-        return Some(Crossing::Promise(super::made_span(m)));
+        return Some(Crossing::Promise(m.span()));
     }
     for span in before {
         if let Some(i) = after.iter().position(|x| *x == span) {

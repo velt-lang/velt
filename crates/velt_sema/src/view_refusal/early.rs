@@ -22,9 +22,10 @@
 //! of 8, and copied its objects).
 //!
 //! **Bodies this round doesn't check** leave no doubt here, and need none. Each round checks all of the
-//! program's bodies, in a context of its own. A check that keeps itself for `velt dev`, whose
-//! reloads check the edited ones alone, doesn't ask early (`analysis::analyze` goes past
-//! [`decide`]), and a reload that finds other views is refused (`rounds::unfinished`). std's bodies
+//! program's bodies, in a context of its own. A check that keeps itself for `velt dev` asks before the
+//! point it keeps (`analysis::analyze`): a reload checks the edited bodies with the answer, as a round
+//! that expects the views would, and the others left no doubt. One that finds other views is refused
+//! (`rounds::unfinished`). std's bodies
 //! from its unit (`crate::units`), and those a table knows (`crate::std_known`), are not checked
 //! again in a round that expects views either: it has them as this one does.
 //!
@@ -50,7 +51,12 @@ use crate::hir::DefId;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Found {
     None,
-    Views { extends: bool, classes: Vec<String> },
+    Views {
+        extends: bool,
+        classes: Vec<String>,
+        /// The writes that throw (`Views::tests`).
+        tests: Vec<String>,
+    },
 }
 
 /// What this round found out about views before its end.
@@ -198,7 +204,12 @@ pub(crate) fn decide(cx: &mut Ctx) {
         None => ask(cx),
     };
     cx.views_early.found = Some(found.clone());
-    let Found::Views { extends, classes } = found else {
+    let Found::Views {
+        extends,
+        classes,
+        tests,
+    } = found
+    else {
         return;
     };
     let more = extends && !cx.object_impls.views.extends;
@@ -209,10 +220,12 @@ pub(crate) fn decide(cx: &mut Ctx) {
     if asked_of(cx, &classes) {
         return crate::timings::mark("mark: views asked: a class's fields");
     }
-    if !new && !more && classes.is_empty() {
+    let tests = more_than(&cx.object_impls.views.tests, tests);
+    if !new && !more && classes.is_empty() && tests.is_empty() {
         return;
     }
     crate::timings::mark("mark: views without a round");
+    cx.take_tests(tests);
     cx.views_early.taken = true;
     cx.object_impls.views.expected = true;
     cx.object_impls.views.extends |= extends;
@@ -235,6 +248,10 @@ fn ask(cx: &mut Ctx) -> Found {
             classes: match set_to("2") {
                 true => vec![],
                 false => crate::extra_keys::added_classes(cx, &extended),
+            },
+            tests: match set_to("2") {
+                true => vec![],
+                false => cx.tested_writes(),
             },
         },
     }
@@ -259,6 +276,36 @@ impl Ctx<'_> {
             let classes = self.object_impls.views.added_classes.clone();
             let classes = more_than(&assumed.added_classes, classes);
             grow(&mut assumed.added_classes, classes);
+            let tests = self.object_impls.views.tests.clone();
+            let tests = more_than(&assumed.view_tests, tests);
+            grow(&mut assumed.view_tests, tests);
         }
+    }
+
+    /// The writes `tests` throw (`Views::tests`), which their bodies were checked without: a function that
+    /// has one may throw, as lowering finds. Sorted.
+    pub(super) fn take_tests(&mut self, tests: Vec<String>) {
+        for (key, at) in &self.object_impls.views.untested {
+            if tests.binary_search(key).is_ok() {
+                self.throwing_ops.insert(*at);
+                self.hidden_throws.insert(*at);
+            }
+        }
+        grow(&mut self.object_impls.views.tests, tests);
+    }
+
+    /// Of the context a check keeps, copied before the end of its last round: the classes that end
+    /// found ([`take_unasked`]), which the reload counts as known (`assumed`). No body it keeps asked
+    /// about one; an edited one may, and nothing would look at its doubt. (No program is known where
+    /// that gave a wrong answer: each one tried was refused, or asked while running.)
+    pub(crate) fn note_late_classes(&mut self, assumed: &Assumed) {
+        let known = &mut self.object_impls.views.added_classes;
+        grow(known, more_than(known, assumed.added_classes.clone()));
+    }
+
+    /// Does the check of the edited bodies know every class its end counts as known?
+    pub(crate) fn knows_classes(&self, assumed: &Assumed) -> bool {
+        let known = &self.object_impls.views.added_classes;
+        assumed.added_classes.iter().all(|c| known.contains(c))
     }
 }

@@ -108,18 +108,16 @@ match JavaScript.
   finishes first, the set moves to an orphan task that keeps the process alive until it is done
   (as Node waits for pending work). Only a cancelled task (an HTTP request whose client left)
   cancels its unfinished local promises.
-- Errors are typed ([TypeScript alignment](ts-alignment.md#errors-typed-throw-try-and-catch)).
-  A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
+- Every error is an `Error` ([Errors](errors.md)). A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
-  is called with and what the executor throws (ignored once the promise is settled), which
-  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
-  `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). It rejects with what `reject` is called with and what the
+  executor throws (ignored once the promise is settled).
+  `Promise.withResolvers<T>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -341,7 +339,13 @@ inside (two closures over one signal, #4967): the object becomes counted; a clos
 the variable keeps the error. For the same reason a closure argument that only reads an object
 another argument lends the callee to change shares it, as a `const` bound to it first would
 (`topic.subscribe((d) => handler(d, topic.name))`, #379), even when the call may run the closure
-before it returns: the closure sees what the callee changed by then, as in JavaScript.
+before it returns: the closure sees what the callee changed by then, as in JavaScript. And a
+closure in an object argument, or in another closure, may change a class instance that another
+argument lends the callee to read (`box.match({ ready: () => box.bump() })`): the instance is
+counted then. So may one that is itself the argument (`box.run(() => box.bump())`), also where the
+callee changes the instance too, and one beside a part of the instance (`walk(c.xs, { f: () =>
+c.reset() })`), an array too: the callee keeps the one it was given. Not an array variable that the
+closure itself captures and changes, which the callee may be walking: bind it to a `const` for that.
 
 ### Extern ABI
 
@@ -411,7 +415,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
   while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
-  without the lock.
+  without the lock. A module constant that holds a function without captures, or a class, is
+  never changed and has no count: reading it is no use of module state (rt_abi.md "Module state"),
+  what the function reaches is.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
   the value included (it is kept in velt/task's module state), as a clone in one transfer, so
   what the value captures and what module state holds stay one object. Each worker gets its own
@@ -537,7 +543,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   a program that shares pays only for the types it shares (`VELT_DEBUG_COUNTED=1` prints the
   counted types of a build).
 - Count operations appear only where JavaScript semantics require sharing; counts are
-  non-atomic except for strings and `shared<T>`; numbers and Copy structs are never counted;
+  non-atomic except for strings and `shared<T>`; numbers and Copy structs are never counted, nor are
+  objects a module constant holds whose fields never change (rt_abi.md "Module state");
   small strings never touch the heap.
 - **Gate.** A change to the memory model passes, on every primary platform: all end-to-end
   tests in debug and release; `bench/compare.ps1` and `bench/benchmarks-game/compare.ps1`

@@ -3,7 +3,7 @@
 // same. The new object's `out` is then the captured list, and `c.out.push` changes the
 // request's copy of it, so each is an error (the second through the call of the field's
 // function as well).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

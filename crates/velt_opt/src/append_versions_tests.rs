@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::interp::{Arg, Interp, RecordingHost};
+use crate::invariant_reads::natural_loops;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::vir::{BinOp, FuncId, Local, Operand, Program, Rvalue, Ty};
@@ -355,7 +356,11 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
     for at in [0, 1] {
         let (p, call) = local_append(at);
         let main = p.funcs.last().expect("main");
-        assert!(of_local(main, call), "the address assigned in block {at}");
+        let held = LocalAddresses::of(main);
+        assert!(
+            held.appended(main, call),
+            "the address assigned in block {at}"
+        );
     }
     // A parameter's array is not a local one.
     let (mut p, call) = local_append(1);
@@ -364,7 +369,7 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
         panic!("the append's block calls it");
     };
     args[0] = copy_local(Local(0));
-    assert!(!of_local(main, call));
+    assert!(!LocalAddresses::of(main).appended(main, call));
 }
 
 /// `main(n, m)`: a local header `h` (`p = &h`) and `for i < n { s += (*p).len; if i % m == 0 {
@@ -383,10 +388,11 @@ fn header_loop(pad: usize, inner: Option<(Ty, bool)>) -> (Program, usize) {
     );
     let len = |l: Local| Place {
         local: l,
-        proj: vec![
+        proj: [
             velt_vir::vir::Proj::Deref(Ty::Agg(hdr)),
             velt_vir::vir::Proj::Field(1),
-        ],
+        ]
+        .into(),
     };
     let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
     let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
@@ -617,4 +623,48 @@ fn an_append_after_a_carried_value_is_set_goes_on_from_the_append() {
     for (args, before) in RUNS.iter().zip(before) {
         assert_eq!(run_main(&p, *args), before, "{args:?}");
     }
+}
+
+/// `main` returns by way of a loop with two ways in, left at once.
+fn with_two_entries(p: &mut Program) {
+    use velt_vir::vir::{BasicBlock, BlockId, Const};
+    let f = p.funcs.last_mut().expect("main");
+    let n = f.blocks.len() as u32;
+    let yes = || Operand::Const(Const::Bool(true), Ty::Bool);
+    let branch = |then, els| Terminator::Branch {
+        cond: yes(),
+        then: BlockId(then),
+        els: BlockId(els),
+    };
+    let ret = (f.blocks.iter_mut())
+        .find(|b| matches!(b.term, Terminator::Return(_)))
+        .expect("main returns");
+    let ret = std::mem::replace(&mut ret.term, branch(n, n + 1));
+    for term in [Terminator::Goto(BlockId(n + 1)), branch(n + 2, n), ret] {
+        f.blocks.push(BasicBlock {
+            stmts: vec![],
+            term,
+        });
+        if !f.locs.is_empty() {
+            f.locs.push(vec![None]);
+        }
+    }
+}
+
+#[test]
+fn a_loop_with_two_ways_in_elsewhere_changes_nothing_for_the_others() {
+    let (mut p, head) = program(false);
+    with_two_entries(&mut p);
+    let before: Vec<_> = RUNS.iter().map(|&r| run_main(&p, r)).collect();
+    assert!(optimize(&mut p), "the loop around the append is copied");
+    let f = p.funcs.last().expect("main");
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let (loops, all) = clean_loops(f, &preds, &doms);
+    assert!(!all, "the other loop has two ways in");
+    let lp = (loops.iter().find(|l| l.head == head)).expect("the loop is still one");
+    let calls = |b: usize| matches!(f.blocks[b].term, Terminator::Call { .. });
+    assert!(!(0..f.blocks.len()).any(|b| lp.body[b] && calls(b)));
+    let after: Vec<_> = RUNS.iter().map(|&r| run_main(&p, r)).collect();
+    assert_eq!(before, after);
 }

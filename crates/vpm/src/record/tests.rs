@@ -78,6 +78,12 @@ impl World {
             "workspace": null,
             "members": [],
             "inputs": inputs,
+            "localChoice": "auto",
+            "localFound": false,
+            "localFiles": [],
+            "localLine": null,
+            "localShort": null,
+            "localManifest": null,
             "warnings": ["`json` 1.0.0 was yanked"],
             "packages": [
                 package("app", &self.root, &[("util", self.util()), ("json", self.json())], false),
@@ -203,4 +209,80 @@ fn a_new_member_ends_a_record() {
     assert!(w.read().is_some());
     w.package(&base.join("new1"), "new1", "");
     assert!(w.read().is_none());
+}
+
+#[test]
+fn a_record_is_of_the_local_files_that_were_asked_for() {
+    let w = world();
+    let text = "export const pkg: Package = { name: \"app\", version: \"0.1.0\", define: { DEBUG: \"false\" } };";
+    w.write(|r| {
+        r["localFound"] = true.into();
+        r["localLine"] = "package.local.velt: define.DEBUG".into();
+        r["localManifest"] = text.into();
+    });
+    let opened = w.read().unwrap();
+    assert_eq!(opened.graph.packages()[0].define["DEBUG"], "false");
+    assert_eq!(
+        opened.local.line.as_deref(),
+        Some("package.local.velt: define.DEBUG")
+    );
+    assert!(opened.local.manifest.is_some());
+    assert_eq!(opened.graph.local_choice(), "auto");
+    // `--locked` uses none of them.
+    assert!(w.read_with(true).is_none());
+    // One made for another choice is no record of this one, unless there is no local file.
+    w.write(|r| r["localChoice"] = "none".into());
+    assert_eq!(w.read().unwrap().graph.local_choice(), "");
+    w.write(|r| {
+        r["localChoice"] = "none".into();
+        r["localFound"] = true.into();
+    });
+    assert!(w.read().is_none());
+}
+
+/// A file asked for by its path isn't one of the places a record without a local file knows.
+#[test]
+fn a_record_without_a_local_file_is_not_of_one_named_by_its_path() {
+    let w = world();
+    let text = std::fs::read_to_string(record_file(&w.root, Some(TARGET))).unwrap();
+    let mut record: Record = serde_json::from_str(&text).unwrap();
+    for (found, now, same) in [
+        (false, "auto", true),
+        (false, "none", true),
+        (false, "locked", true),
+        (false, "held:", true),
+        (false, "/desk/other.velt", false),
+        (true, "auto", true),
+        (true, "none", false),
+        (true, "/desk/other.velt", false),
+    ] {
+        record.local_found = found;
+        assert_eq!(record.is_of_choice(now), same, "{found} {now}");
+    }
+}
+
+/// The path in the environment is as a user writes it, and the record's as the package manager does.
+#[test]
+fn a_named_file_is_absolute_with_slashes() {
+    let here = std::env::current_dir().unwrap();
+    let up = here.parent().unwrap().join("x/mine.velt");
+    let shown = |p: &Path| match cfg!(windows) {
+        true => p.to_string_lossy().replace('\\', "/"),
+        false => p.to_string_lossy().into_owned(),
+    };
+    assert_eq!(settled(Path::new("../x/./mine.velt")), shown(&up));
+    assert_eq!(settled(&up), shown(&up));
+    let written: &[(&str, &str)] = match cfg!(windows) {
+        true => &[
+            (r"C:\desk\mine.velt", "C:/desk/mine.velt"),
+            (r"C:\desk/sub\..\mine.velt", "C:/desk/mine.velt"),
+            (r"\\?\C:\desk\mine.velt", "C:/desk/mine.velt"),
+            ("C:/desk/mine.velt", "C:/desk/mine.velt"),
+        ],
+        // There `\` is a character of a name.
+        false => &[("/desk//a\\b.velt", "/desk/a\\b.velt")],
+    };
+    for (written, is) in written {
+        assert_eq!(settled(Path::new(written)), *is);
+    }
 }

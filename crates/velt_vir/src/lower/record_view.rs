@@ -88,11 +88,18 @@ impl Cx<'_> {
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
     /// with string keys may become a view type, and so may the records its values hold, which
-    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object).
+    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object). An array its
+    /// values are is one of another element type there (`Record<string, f32[]>` of `number[]`s):
+    /// a view too (array_view.rs).
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        if self.view_record_value(t).is_some() {
-            self.note_inner_records(t);
+        let Some(mut value) = self.view_record_value(t) else {
+            return;
+        };
+        self.note_inner_records(t);
+        while let Some(v) = self.view_record_value(value) {
+            value = v;
         }
+        self.note_array_view(value);
     }
 
     /// Is the code being lowered the standard library's (a std body or its shared glue)?
@@ -233,6 +240,7 @@ impl FnLower<'_, '_> {
                         let got = Place::local(self.temp(at));
                         // The source's own read first (`AnyGet`: a field, a getter), else std's.
                         let join = self.new_block();
+                        self.view_get_proxy((&r, rty), &kp, &got, join);
                         let slow = self.view_get_own(&srcop, &kp, &got, join);
                         self.switch_to(slow);
                         let key = ty::Str::arg(self.addr(kp));
@@ -444,10 +452,15 @@ impl FnLower<'_, '_> {
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
             // An object of another type is a view of it, as one cast by itself (#5879).
+            // What isn't of the type goes to who called this, std's `Record`, where that throws.
+            let throws = self.throws_refusals();
+            let routes = self.cast_routes;
+            self.cast_routes |= throws;
             let v = self.any_unbox_kept_if(&got, st, |lw| match lw.record_view_kept(src) {
                 Some(kept) => Operand::Copy(kept),
                 None => Operand::Const(Const::Bool(false), Ty::Bool),
             });
+            self.cast_routes = routes;
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
@@ -559,9 +572,16 @@ impl FnLower<'_, '_> {
         let key = self.addr(kp.clone());
         let out = self.addr(got.clone());
         let st = self.any_slot(desc, SLOT_GET, vec![data, key, out], vec![Ty::Ptr; 3]);
-        let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
+        let st = self.any_get_status(st);
+        let ok = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8));
         let ok = self.rvalue_temp(Ty::Bool, ok);
         self.branch(ok, done, slow);
+        if self.cx.hir.types().one_error.is_some() {
+            // A getter that threw isn't run again.
+            self.switch_to(slow);
+            self.any_threw_check(&st, got, true);
+            return self.cur;
+        }
         slow
     }
 
@@ -607,8 +627,15 @@ impl FnLower<'_, '_> {
             .cx
             .view_record_value(ty)
             .unwrap_or_else(|| self.cx.any_ty());
-        hooks::record_view_sync_all(self, [vt], ty::RecordViewSource::arg(src))
-            .emit_end_to(self, fresh.clone());
+        let sync = hooks::record_view_sync_all(self, [vt], ty::RecordViewSource::arg(src));
+        match sync.ends_by_throwing(self) && self.throws_refusals() {
+            // Before the old one is dropped: the view stays as it is.
+            true => {
+                let v = sync.emit_thrown(self);
+                self.move_into(v, &fresh);
+            }
+            false => sync.emit_end_to(self, fresh.clone()),
+        }
         self.drop_glue(mirror.clone(), map_ty);
         self.assign(mirror, Rvalue::Use(Operand::Copy(fresh)));
     }
@@ -718,9 +745,11 @@ impl FnLower<'_, '_> {
         };
         let word = Operand::Copy(self.field_place(view, ty, VIEW_FIELD));
         let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
-        let msg = hooks::record_view_check(self, [vt], ty::RecordViewSource::arg(src))
-            .emit(self)
-            .place();
+        let msg = self.held_while(view.clone(), ty, |lw| {
+            hooks::record_view_check(lw, [vt], ty::RecordViewSource::arg(src))
+                .emit(lw)
+                .place()
+        });
         let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
         let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
         let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));

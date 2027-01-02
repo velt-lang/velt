@@ -276,8 +276,8 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
 - **The engine of regular expressions.** `prebuilt.rs` `REGEX`: the plain functions of
   `std/text/regex/engine.velt` on the address of a block that holds a compiled pattern. Positions
   come back as the address of a block of words (`words.velt`), which `RegExp` reads in place and
-  frees. Debug builds link it (a program with one regex compiles 269 functions with it, 695
-  without); a release build compiles the engine in.
+  frees. Native builds link it, debug and release, and debug builds for WebAssembly (a program with one regex compiles 269 functions with it, 695
+  without). A release build for WebAssembly compiles the engine in.
 - **What a hook is lent.** A `&string` stays its caller's. A hook that keeps one (stores it, or hands
   it to a function that does) is inferred to take it, and from source its callers adapt; a program's
   call of an object can't, and both would release the string. `velt cache hooks` refuses such a hook
@@ -337,6 +337,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
+  Of several builds at once one makes an object, and the others go on without it (`prebuilt_fill.rs`).
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
   of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
   wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
@@ -348,13 +349,19 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   on both WebAssembly targets (out_hooked_wasi.velt: what one thread leaves of it, its idle and
   bounded flushes through `flushForExit`; a JS host's writes are the glue's, out_js.velt).
 - **Under `velt dev`** (`prebuilt_jit.rs`): the JIT looks the objects up as a debug build does and
-  links those of the modules that keep no state of the program's (no `static` or `tls` line) into
-  one shared library per std state, stored in the build cache, which the host opens and the
-  program calls into; the library calls the mimalloc inside `velt`, which exports `mi_*`.
+  links them into two shared libraries per std state, stored in the build cache, which the host opens and the
+  program calls into; the libraries call the mimalloc inside `velt`, which exports `mi_*`.
+  - A module of whose object a running program holds something (`held` lines: state of its own, or a
+    function whose address it gives away), or that shares a thread-local value with one, is in the
+    library of the *lasting* modules (`prebuilt_lasting.rs`): the executor, stdout's writer, the slow path
+    of a mutex, the blocks of module state. A process takes it with its first check or never, so there is one copy of that
+    state for all versions of a program. A save that edits one of these std files restarts the program.
+  - The others are in the library a reload may replace.
+
   A start that finds no library links it in the background and compiles the modules in, so no
-  start waits for a linker; the next start or reload opens it. Their std files are watched.
-  Anything that fails compiles the modules in (`-v` says why); Windows always does for now
-  (#4281).
+  start waits for a linker; the next start opens it, or for the second kind the next reload. The objects are
+  looked for beside the parse of the program (`prebuilt_ahead.rs`). Their std
+  files are watched. Anything that fails compiles the modules in (`-v` says why).
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler
   executable's size and time, the absolute std root, each file's size and time), so it cannot be
   handed to another one, and a build before the warm-up, without clang, in CI or with the cache
@@ -433,8 +440,8 @@ and a second implementation to keep in step.
 ## Limitations
 
 - Cached objects carry no line information, so release builds with `-g` do not use the cache.
-- `velt dev`'s JIT host compiles std in the program: it resolves symbols from a table and cannot
-  load an object file.
+- `velt dev`'s JIT host compiles std in the program, but for the prebuilt hook modules, which it calls in
+  shared libraries: it resolves symbols from a table and cannot load an object file.
 
 ## Not yet implemented
 

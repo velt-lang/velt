@@ -9,6 +9,7 @@
 //! ([`Control::start_ready`]).
 
 mod lines;
+mod local;
 mod stdio;
 mod words;
 
@@ -33,6 +34,7 @@ use super::supervisor::{build_exe, host_launch, next_output, swapped};
 use super::swap::CRASH_ON_RELOAD_ENV;
 use super::versions::Versions;
 use super::watch::POLL;
+use crate::dev::local_files::{later, LocalFiles};
 
 pub use lines::Lines;
 use words::{event, text, Input, Order, Restart};
@@ -116,11 +118,15 @@ struct Control {
     build: Option<Build>,
     /// The build that takes the place of one that can't be stopped, and when it was asked for.
     next: Option<(Order, Instant)>,
+    /// The `package.local.velt` files, which are fixed at the start, and what was last said of them.
+    local: LocalFiles,
+    said: Option<String>,
     versions: Arc<Mutex<Option<Versions>>>,
 }
 
 /// Runs until the starter says `stop` or is gone.
 pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
+    let local = LocalFiles::hold(args.build.input.as_deref());
     let (input, output) = stdio::take().map_err(|e| format!("cannot take the input: {e}"))?;
     let out = Lines::to(output)?;
     crate::style::by_a_thread();
@@ -150,7 +156,7 @@ pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
         .spawn(read)
         .map_err(|e| format!("cannot start a thread: {e}"))?;
     let to = Mutex::new(tell.clone());
-    let hosts = Handover::start(move |report| {
+    let hosts = Handover::start(None, move |report| {
         if let Ok(to) = to.lock() {
             let _ = to.send(Heard::Host(report));
         }
@@ -173,6 +179,8 @@ pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
         left: false,
         build: None,
         next: None,
+        local,
+        said: None,
         versions: Arc::default(),
     };
     loop {
@@ -187,6 +195,9 @@ pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
                 Err(RecvTimeoutError::Disconnected) => return Err("nobody is heard".into()),
             },
         };
+        for file in control.local.appeared() {
+            control.say_local(&[], std::slice::from_ref(&file), Some(&later(&file)));
+        }
         // The programs first: an answer may be of one that has ended since.
         control.look();
         if let Some(heard) = heard {
@@ -210,6 +221,8 @@ impl Control {
                 }
             }
             Heard::Host(Report::Built(built)) => self.built(built),
+            // (No program is handed over under `--control`.)
+            Heard::Host(Report::Told(..)) => {}
             Heard::Reloaded(answer) => self.reloaded(answer),
             Heard::Linked(linked) => self.linked(linked),
         }
@@ -278,7 +291,12 @@ impl Control {
             let tell = self.tell.clone();
             let ask = move || {
                 // Which files changed since the last build is not known here.
-                let _ = tell.send(Heard::Reloaded(request_reload(&channel, &[])));
+                let _ = tell.send(Heard::Reloaded(request_reload(
+                    &channel,
+                    &[],
+                    |_| {},
+                    &mut None,
+                )));
             };
             if std::thread::Builder::new().spawn(ask).is_ok() {
                 build.worker = Worker::Running;
@@ -320,7 +338,7 @@ impl Control {
                 let mut versions = versions.lock().unwrap_or_else(|e| e.into_inner());
                 next_output(&mut versions, exe)
             };
-            let linked = or_internal_error(|| build_exe(&args, &env, &mut sess, next));
+            let linked = or_internal_error(|| build_exe(&args, &env, &mut sess, &mut vec![], next));
             crate::commands::report(&sess, args.build.verbose);
             let linked = linked.map_err(|(err, output)| {
                 crate::commands::failure_code(&err);
@@ -568,6 +586,7 @@ impl Control {
             let ms = build.since.elapsed().as_millis();
             let mut fields = vec![("id", build.order.id.to_string()), ("ms", ms.to_string())];
             fields.extend_from_slice(more);
+            self.say_in_force();
             self.out.send(event(name, &fields));
         }
     }

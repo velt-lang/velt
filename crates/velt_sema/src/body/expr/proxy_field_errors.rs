@@ -63,6 +63,13 @@ pub(crate) fn settle_program_facts(cx: &mut Ctx) {
     FnCx::new(cx, root, env, Frame::new(FnKind::Free, None)).program_facts(0);
 }
 
+/// [`FnCx::program_traps`] of `get`, asked outside a body.
+pub(crate) fn has_get_traps(cx: &mut Ctx) -> bool {
+    let env = TyEnv::new(cx.root, &[]);
+    let root = cx.root;
+    FnCx::new(cx, root, env, Frame::new(FnKind::Free, None)).program_traps(&["get"])
+}
+
 impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have a `get` or `set` trap
     /// (module docs)?

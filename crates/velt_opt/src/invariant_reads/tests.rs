@@ -69,14 +69,15 @@ struct Aggs {
 fn length(a: &Aggs, p: Local) -> Place {
     Place {
         local: p,
-        proj: vec![
+        proj: [
             Proj::Deref(Ty::Agg(a.view)),
             Proj::Field(0),
             Proj::Deref(Ty::Agg(a.buf)),
             Proj::Field(0),
             Proj::Deref(Ty::Agg(a.hdr)),
             Proj::Field(1),
-        ],
+        ]
+        .into(),
     }
 }
 
@@ -84,7 +85,10 @@ fn length(a: &Aggs, p: Local) -> Place {
 fn offset(a: &Aggs, p: Local) -> Place {
     let mut proj = vec![Proj::Deref(Ty::Agg(a.view)), Proj::Field(1)];
     proj.extend(a.atomic.map(|_| Proj::Field(0)));
-    Place { local: p, proj }
+    Place {
+        local: p,
+        proj: proj.into(),
+    }
 }
 
 /// The offset of the view in local `l`.
@@ -242,7 +246,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
             Extra::TypeTest | Extra::TypeTestExit | Extra::KeptTypeTest => {
                 let word = Place {
                     local: pc,
-                    proj: vec![Proj::Deref(Ty::U64)],
+                    proj: [Proj::Deref(Ty::U64)].into(),
                 };
                 fb.assign(test, g, bin(BinOp::Eq, copy_place(word), int(1, Ty::U64)));
             }
@@ -305,7 +309,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
         Extra::StoreLength => {
             let at = Place {
                 local: ph,
-                proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+                proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
             };
             fb.push(tail, Stmt::Assign(at, Rvalue::Use(copy_local(i))));
         }
@@ -323,12 +327,13 @@ fn program(extra: Extra) -> (Program, Aggs) {
         Extra::ThroughData => {
             let first = Place {
                 local: ph,
-                proj: vec![
+                proj: [
                     Proj::Deref(Ty::Agg(hdr)),
                     Proj::Field(0),
                     Proj::Deref(Ty::Agg(cell)),
                     Proj::Field(0),
-                ],
+                ]
+                .into(),
             };
             fb.assign(tail, s, bin(BinOp::Add, copy_local(s), copy_place(first)));
         }
@@ -338,7 +343,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
             let base = match extra {
                 Extra::ElementStore => Place {
                     local: ph,
-                    proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)],
+                    proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)].into(),
                 },
                 _ => Place::local(ph),
             };
@@ -350,7 +355,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
             );
             let at = Place {
                 local: e,
-                proj: vec![Proj::Deref(Ty::U64)],
+                proj: [Proj::Deref(Ty::U64)].into(),
             };
             fb.push(tail, Stmt::Assign(at, Rvalue::Use(copy_local(i))));
         }
@@ -536,7 +541,10 @@ fn only_object_fields_are_followed() {
     let func = fb.finish();
     let aggs = pb.finish().aggs;
     let kinds = Kinds::of(&aggs, &[]);
-    let place = |proj: Vec<Proj>| Place { local: p, proj };
+    let place = |proj: Vec<Proj>| Place {
+        local: p,
+        proj: proj.into(),
+    };
     let reads = |place: Place| chain(&aggs, &kinds, &func, &place);
     let holder = Proj::Deref(Ty::Agg(obj));
     let to_cell = Proj::Deref(Ty::Agg(cell));

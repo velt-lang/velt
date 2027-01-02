@@ -17,6 +17,7 @@
 //! does. Only a variable or field path is routed: reading it again has no effect.
 
 use velt_common::Span;
+use velt_syntax::ast::Few;
 
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::FnCx;
@@ -24,7 +25,7 @@ use crate::hir::{self, DefId, ExprKind as H, Intrinsic, Nothing, TyId, TyKind, U
 
 /// The union a value of a type parameter is wrapped into: its def, type arguments and the
 /// parameter's variant.
-type Member = (DefId, Vec<TyId>, u32);
+type Member = (DefId, Few<TyId>, u32);
 
 impl FnCx<'_, '_> {
     /// Argument `h`, converted for its parameter, routed by its value at a dynamic

@@ -213,3 +213,69 @@ fn edited(dir: &Path, first: (&str, &str), then: (&str, &str)) -> Vec<String> {
         .unwrap_or_else(|e| panic!("{e}"));
     dev.stderr_since(mark)
 }
+
+/// The first start in a checkout begins with what the program counted in another one, here a class that this
+/// version doesn't share. A restart after it hands its version over: that is the one the sources give.
+#[test]
+fn a_start_from_another_checkout_hands_a_right_version_over() {
+    let program = |shared: &str, text: &str| {
+        format!(
+            "class Spare {{ n: number = 0; }}
+class Node {{ v = 0; }}
+async function main() {{
+  const a = new Node();
+  const b = a;
+  const bump = () => {{ b.v += 1; }};
+  bump();
+{shared}  console.log(\"{text}\", a.v, new Spare().n);
+  while (true) await sleep(10);
+}}
+main();
+"
+        )
+    };
+    let shared = "  const s = new Spare();\n  const more = () => { s.n += 1; };\n  more();
+  console.log([s, s].length);\n";
+    let dir = test_dir::TestDir::new();
+    let cache = dir.path().join("cache").to_string_lossy().into_owned();
+    let env = [
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_PREBUILT_HOOKS", "0"),
+        ("VELT_LOWER_PROFILE", "1"),
+    ];
+    let start = |name: &str, text: &str| {
+        let at = dir.path().join(name);
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        let manifest = "export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n";
+        std::fs::write(at.join("package.velt"), manifest).unwrap();
+        std::fs::write(at.join("src/main.velt"), text).unwrap();
+        let dev = Dev::start_of(&at, "src/main.velt", &["-v"], &env);
+        let started = dev.wait_stderr(Mark::default(), "velt dev: started");
+        started.unwrap_or_else(|e| panic!("{e}"));
+        let said = dev.stderr_since(Mark::default());
+        let pass = |l: &&String| l.starts_with("velt-lower: pass ") && l.contains(" blocks, ");
+        (dev, said.iter().filter(pass).count())
+    };
+    let (first, passes) = start("first", &program(shared, "one"));
+    assert!(
+        passes >= 2,
+        "a first start finds the counted types: {passes}"
+    );
+    drop(first);
+    let (dev, passes) = start("second", &program("", "one"));
+    assert_eq!(passes, 1, "it starts from the other checkout's");
+    for text in ["two", "three"] {
+        let mark = dev.mark();
+        let main = dir.path().join("second/src/main.velt");
+        let beside = main.with_extension("tmp");
+        std::fs::write(&beside, program("", text)).unwrap();
+        std::fs::rename(&beside, &main).unwrap();
+        let checked = dev.wait_stderr(mark, "velt dev: the version handed over is checked");
+        checked.unwrap_or_else(|e| panic!("{e}"));
+        dev.wait_stdout(mark, &format!("{text} 1 0"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let said = dev.stderr_since(Mark::default());
+    let unlike = "did not match its sources";
+    assert!(!said.iter().any(|l| l.contains(unlike)), "{said:?}");
+}

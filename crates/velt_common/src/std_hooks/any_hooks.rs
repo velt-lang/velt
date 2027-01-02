@@ -19,6 +19,10 @@ macro_rules! with_any_hooks {
             /// What was built from `(src, type id)` by the conversion whose memo's word is at
             /// `memo`, else 0 with the new object `made` recorded.
             any_memo_take => lang_hooks_any_memo, "anyMemoTake", sig((usize, usize, u64, usize) -> usize), lowered, constructs(Dynamic);
+            /// How many objects the conversion whose memo's word is at `memo` has built.
+            any_memo_built => lang_hooks_any_memo, "anyMemoBuilt", sig((usize) -> usize), lowered, constructs(Dynamic);
+            /// Forgets the objects it built after so many: they were dropped.
+            any_memo_forget => lang_hooks_any_memo, "anyMemoForget", sig((usize, usize) -> void), lowered, constructs(Dynamic);
             /// Gives back the table of the memo whose word is at `memo`, if it made one.
             any_memo_free => lang_hooks_any_memo, "anyMemoFree", sig((usize) -> void), lowered, constructs(Dynamic);
             // any_text.velt: the text of an `any` (`velt_sema` `any_text.rs`); lowering keeps one
@@ -60,6 +64,8 @@ macro_rules! with_any_hooks {
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
             /// The message of a refused write through a proxy, in a program that freezes objects.
             proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
+            /// `text_type_error` of a message held as `any`, where a proxy's trap may have thrown while the value was converted.
+            any_thrown_error => lang_hooks_proxy_delete, "anyThrownError", sig((&any) -> void throws any), lowered;
             /// `proxy_innermost` for the test of a frozen mark before a typed write, `undefined` where the
             /// write runs a `set` trap (velt_sema `frozen_write.rs`).
             proxy_write_innermost => lang_hooks_proxy_delete, "proxyWriteInnermost", sig((&any) -> any), lowered;
@@ -136,6 +142,9 @@ macro_rules! with_any_hooks {
             /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
             /// of `accessors` as the text after it.
             extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, &ExtraKeys, &[string], &[string], u32) -> void), lowered, constructs(ExtraKeys);
+            /// `(buf, x, e, own, before, depth)`, of a `Map`, a `Set` or an error in `console.log`: its keys but
+            /// for `own`, if there are any, after nothing (`before` is 0), `", "` (1) or `" { "` (2).
+            extra_inspect_added => lang_hooks_extra_inspect, "extraInspectAdded", sig((&mut string, &any, &ExtraKeys, &[string], u32, u32) -> void), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`
@@ -151,6 +160,11 @@ macro_rules! with_any_hooks {
             record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
+            /// A record frozen through a view of it (`velt_vir` `frozen_mark.rs`, `any_set.rs`, `any_delete.rs`).
+            record_freeze => lang_record_frozen, "recordFreeze", sig(<A>(&mut Record(string, A)) -> void), lowered;
+            record_is_frozen => lang_record_frozen, "recordIsFrozen", sig(<A>(&Record(string, A)) -> bool), lowered;
+            /// Whether a frozen record refuses a write of a key: 1 for one it has, 2 for another, else 0.
+            record_frozen_key => lang_record_frozen, "recordFrozenKey", sig(<A>(&Record(string, A), &string) -> u8), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).
             record_inherits => lang_hooks_record, "recordInherits", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_own_get => lang_hooks_record, "recordOwnGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
@@ -177,7 +191,7 @@ macro_rules! with_any_hooks {
             /// The elements of the array, or the values of the object, a view's write is given.
             record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
-            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
+            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
             /// At a conversion to a typed view whose `TypeError` a `catch` takes: each source value
@@ -200,6 +214,8 @@ macro_rules! with_any_hooks {
             /// `delete r[k]` and `Object.assign(r, other)` where a `catch` takes the `TypeError` of a
             /// view's source (`velt_vir` `record_routed.rs`).
             record_delete_caught => lang_hooks_any_record, "recordDeleteCaught", sig(<A>(&mut Record(string, A), &string) -> bool throws TypeError), lowered;
+            /// `r[k] = v` of a plain record there, in a program that may freeze one through a view of it.
+            record_set_caught => lang_hooks_any_record, "recordSetCaught", sig(<A>(&mut Record(string, A), move string, move A) -> void throws TypeError), lowered;
             record_extend_caught => lang_hooks_any_record, "recordExtendCaught", sig(<A>(&mut Record(string, A), &Record(string, A)) -> void throws TypeError), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
@@ -256,6 +272,10 @@ macro_rules! with_any_hooks {
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
+            /// Node's `TypeError` of a message known when the program is compiled, thrown (`velt_vir` `any_not_fn.rs`).
+            text_type_error => lang_hooks_class_object, "textTypeError", sig((move string) -> any throws TypeError), lowered;
+            /// Node's `TypeError` of `key in v` where `v` is no object, thrown (`velt_vir` `any_proto_key.rs`).
+            in_type_error => lang_hooks_class_object, "inTypeError", sig((&string, &any) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
@@ -277,11 +297,11 @@ macro_rules! with_any_hooks {
             never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
-            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
+            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move Error) -> void), lowered;
             /// The text of `JSON.stringify(value, replacer)`, or what was kept thrown (`velt_sema` `json_layout.rs`).
-            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
+            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws Error);
             /// `JSON.stringify` throws what was kept (text_faults.rs).
-            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
+            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws Error);
             // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
             // record's own table of symbol keys, else the member the symbol names.
             /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).
@@ -294,7 +314,7 @@ macro_rules! with_any_hooks {
             any_set_sym_fault => lang_hooks_any_sym, "anySetSymFault", sig((&any, &string, symbol, move any) -> void throws TypeError);
             any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
             /// `delete o[KEY]`, strict code, in a program that defines properties (`dynamic_delete.rs`).
-            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
+            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string throws TypeError);
         }
     };
 }

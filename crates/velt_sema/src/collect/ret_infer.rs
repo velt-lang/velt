@@ -39,7 +39,7 @@ pub(crate) fn stmt_returns_value(s: &ast::Stmt) -> bool {
         } => {
             block(body)
                 || catch.as_ref().is_some_and(|(_, b)| block(b))
-                || finally.as_ref().is_some_and(block)
+                || finally.as_deref().is_some_and(block)
         }
         K::Var(_) | K::Expr(_) | K::Break(_) | K::Continue(_) | K::Throw(_) => false,
         K::Item(_) | K::Empty => false,
@@ -61,7 +61,6 @@ pub(super) fn override_ret(
     (have, want): (TyId, TyId),
     (span, message): (Span, String),
 ) -> bool {
-    cx.overridden.insert(base);
     if cx.fn_info(m).ret_source == RetSource::Body {
         cx.fn_info_mut(m).ret_source = RetSource::Base(base, args.to_vec());
         return true;

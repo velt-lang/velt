@@ -1,0 +1,8 @@
+// The same error with no `catch` ends the program, as before (#8084).
+type I = { n: number };
+const g: any = JSON.parse('{"n":4}');
+const c = g as I;
+function read(o: I): number { return o.n; }
+console.log(read(c));
+g.n = "x";
+console.log(read(c));

@@ -1,0 +1,13 @@
+// Inference uses only the last overload. An ordinary test can match any.
+type Result<T> = T extends { f(x: infer A): infer R } ? R : never;
+type Argument<T> = T extends { f(x: infer A): infer R } ? A : never;
+type HasNumber<T> = T extends { f(x: number): number } ? true : false;
+class O {
+  f(x: number): number;
+  f(x: string): string;
+  f(x: number | string): number | string { return x; }
+}
+const r: Result<O> = "last";
+const a: Argument<O> = "text";
+const n: HasNumber<O> = true;
+console.log(r, a, n);

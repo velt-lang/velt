@@ -54,7 +54,7 @@ pub fn describe(verdict: &Verdict) -> String {
         Verdict::CompilerCrash { message, .. } => s.push_str(&format!("{message}\n")),
         Verdict::VeltRejected { diagnostic, .. } => s.push_str(&format!("{diagnostic}\n")),
         Verdict::NodeRejected(msg) => s.push_str(&format!("{msg}\n")),
-        Verdict::Agree | Verdict::OracleTimeout => {}
+        Verdict::Agree | Verdict::Stopped | Verdict::OracleTimeout => {}
     }
     s
 }

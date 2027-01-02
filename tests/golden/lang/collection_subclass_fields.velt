@@ -1,0 +1,13 @@
+// check: no leaks
+class Store extends Map<number, string> {
+  private id = 1;
+  #code = "x";
+  label = "words";
+  get code(): string { return this.#code + this.id; }
+}
+class More extends Store { key = "hi"; }
+const m: Store = new More();
+m.set(1, "abc");
+console.log(Object.keys(m).join(","));
+console.log({ ...m });
+console.log(m.code, m.get(1));

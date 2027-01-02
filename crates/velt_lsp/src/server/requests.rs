@@ -16,7 +16,6 @@ use lsp_types::{
     SemanticTokensOptions, SemanticTokensServerCapabilities, ServerCapabilities,
     SignatureHelpOptions, TextDocumentPositionParams, TextDocumentSyncCapability,
     TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Url,
-    WorkspaceEdit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -144,7 +143,9 @@ impl Server<'_> {
                         .docs
                         .get(&pos.text_document.uri)
                         .and_then(|d| d.path.parent().map(std::path::Path::to_path_buf));
-                    let hover = manifest::hover(text, at, &self.registry, dir.as_deref());
+                    let local =
+                        manifest::is_local(&crate::documents::uri_to_path(&pos.text_document.uri));
+                    let hover = manifest::hover(text, at, &self.registry, dir.as_deref(), local);
                     return Ok(json(hover));
                 }
                 let hover = self
@@ -170,7 +171,10 @@ impl Server<'_> {
                         .docs
                         .get(&pos.text_document.uri)
                         .and_then(|d| d.path.parent().map(std::path::Path::to_path_buf));
-                    let list = manifest::completion(text, at, &self.registry, dir.as_deref());
+                    let local =
+                        manifest::is_local(&crate::documents::uri_to_path(&pos.text_document.uri));
+                    let list =
+                        manifest::completion(text, at, &self.registry, dir.as_deref(), local);
                     return Ok(json(list));
                 }
                 Ok(json(self.completion(pos, trigger)))
@@ -185,7 +189,8 @@ impl Server<'_> {
             }
             Rename::METHOD => {
                 let p: lsp_types::RenameParams = parse(params)?;
-                self.rename(&p).map(json)
+                let edit = self.rename(&p).map_err(RequestError::InvalidParams);
+                edit.map(json)
             }
             _ => self.dispatch_more(method, params),
         }
@@ -278,8 +283,7 @@ impl Server<'_> {
 
     fn references(&mut self, p: &lsp_types::ReferenceParams) -> Option<Vec<Location>> {
         let pos = &p.text_document_position;
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let spans = references::references(
             analysis,
             offset(analysis, pos),
@@ -291,29 +295,6 @@ impl Server<'_> {
                 .filter_map(|s| self.location(analysis, s))
                 .collect(),
         )
-    }
-
-    fn rename(
-        &mut self,
-        p: &lsp_types::RenameParams,
-    ) -> Result<Option<WorkspaceEdit>, RequestError> {
-        let pos = &p.text_document_position;
-        if self.analysis(&pos.text_document.uri).is_none() {
-            return Ok(None);
-        }
-        let Some(analysis) = self.analyses.get(&pos.text_document.uri) else {
-            return Ok(None);
-        };
-        let spans = references::rename(analysis, offset(analysis, pos), &p.new_name)
-            .map_err(RequestError::InvalidParams)?;
-        let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
-        for s in spans {
-            if let Some(loc) = self.location(analysis, s) {
-                let edit = TextEdit::new(loc.range, p.new_name.clone());
-                changes.entry(loc.uri).or_default().push(edit);
-            }
-        }
-        Ok(Some(WorkspaceEdit::new(changes)))
     }
 
     /// One edit replacing the whole document, or none (already formatted / does not parse).
@@ -328,8 +309,7 @@ impl Server<'_> {
     }
 
     fn definition(&mut self, pos: &TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let at = offset(analysis, pos);
         let span = match sema_query::def_at(analysis, at) {
             Some(def) => def.span,
@@ -343,7 +323,10 @@ impl Server<'_> {
     }
 }
 
-fn offset(analysis: &crate::analysis::Analysis, pos: &TextDocumentPositionParams) -> u32 {
+pub(super) fn offset(
+    analysis: &crate::analysis::Analysis,
+    pos: &TextDocumentPositionParams,
+) -> u32 {
     LineIndex::new(analysis.text()).offset(pos.position)
 }
 

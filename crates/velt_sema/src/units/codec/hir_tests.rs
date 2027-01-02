@@ -99,7 +99,7 @@ fn round_trip<T: Codec + std::fmt::Debug>(what: &str, v: &[T]) -> (usize, f64) {
 }
 
 fn check_program(p: &Program) {
-    let (size, secs) = round_trip("def", &p.defs);
+    let (size, secs) = round_trip("def", &p.defs.iter().cloned().collect::<Vec<_>>());
     eprintln!(
         "units::codec: {} defs ({} unchecked std stubs): {size} bytes, decoded in {:.2} ms",
         p.defs.len(),
@@ -171,7 +171,7 @@ fn nested_casts(levels: u32) -> (Vec<u8>, Vec<velt_common::FileId>) {
             ty: TyId(0),
             span: velt_common::Span::DUMMY,
         };
-        let mut e = expr(ExprKind::Lit(Lit::Int(1)));
+        let mut e = expr(ExprKind::Lit(Lit::Int(velt_common::U128::new(1))));
         for _ in 0..levels {
             e = expr(ExprKind::Cast(Box::new(e)));
         }
@@ -351,4 +351,9 @@ fn rest_wrapper_tags() {
             FnWrapped::HiddenFn(crate::hir::DefId(1), vec![], crate::hir::DefId(4)),
         ],
     );
+    let method = FnWrapped::Method(LocalId(3));
+    let mut w = Writer::new();
+    method.enc(&mut w);
+    assert_eq!(w.out.first(), Some(&7));
+    round_trip("methods of literals", &[method]);
 }

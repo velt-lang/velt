@@ -1,0 +1,6 @@
+export type Line = { readonly id: string; readonly json: JsonValue };
+
+/** The only comparison of objects in the program (json_value_compared_beside_copy.velt). */
+export function same(a: Line, b: Line): boolean {
+  return a.json === b.json;
+}

@@ -1,0 +1,8 @@
+closure_in_locked_and_sent_object.velt:25:5: error: this function can be called on another thread, and it changes `n`
+closure_in_locked_and_sent_object.velt:28:3: but it is stored in a `First`, which is sent on a channel here
+closure_in_locked_and_sent_object.velt:33:5: error: this function can be called on another thread, and it changes `n`
+closure_in_locked_and_sent_object.velt:35:3: but it is stored in a `Second`, which is sent on a channel here
+closure_in_locked_and_sent_object.velt:41:5: error: this function can be called on another thread, and it changes `n`
+closure_in_locked_and_sent_object.velt:45:3: but it is stored in a `Third`, which is sent on a channel here
+closure_in_locked_and_sent_object.velt:49:5: error: this function can be called on another thread, and it changes `n`
+closure_in_locked_and_sent_object.velt:52:3: but it is stored in a `Fourth[]`, which is sent on a channel here

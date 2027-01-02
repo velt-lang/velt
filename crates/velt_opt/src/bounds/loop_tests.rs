@@ -51,7 +51,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
     );
     let len_through = |p: Local| Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     // A call that knows nothing of the header, and one that empties the header it is given (or,
     // given the address of a pointer, the one that pointer points to).
@@ -127,7 +127,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
     fb.assign(grow, p, Rvalue::AddrOf(Place::local(xs)));
     let cap_through = Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(2)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(2)].into(),
     };
     fb.assign(grow, cap, Rvalue::Use(copy_place(cap_through.clone())));
     fb.assign(

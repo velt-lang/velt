@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, read_into, written, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 17] = [
+const PROGRAMS: [(&str, &str); 19] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -145,6 +145,13 @@ console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
         "json_second",
         "console.log(JSON.stringify([\"a\"]), JSON.stringify([[1, 2], [3]]));\n",
     ),
+    // `replace` gives a method a closure literal, and calls the version of the method made for it,
+    // by a name with the closure's number: the program's first number here, and a later one there.
+    ("replace", "console.log(\"a&b\".replace(/&/g, \"+\"));\n"),
+    (
+        "replace_later",
+        "function same(a: unknown, b: unknown): boolean { return a === b; }\ntype Base = { href?: string };\nconst b: Base = { href: \"x\" + 1 };\nfunction text(o: Record<string, string | undefined>): string { return Object.entries(o).join().replace(/x/g, \"+\"); }\nconsole.log(text(b as Record<string, string | undefined>), same(b, b));\n",
+    ),
 ];
 
 /// [`PROGRAMS`], lowered with question `drop` left out.
@@ -225,11 +232,62 @@ fn all_goldens() -> Vec<PathBuf> {
     files
 }
 
+/// The goldens of these names.
+fn named(names: &[&str]) -> Vec<PathBuf> {
+    let mut files = all_goldens();
+    files.retain(|f| {
+        let name = f.file_stem().unwrap_or_default().to_string_lossy();
+        names.contains(&&*name)
+    });
+    assert_eq!(files.len(), names.len(), "{files:?}");
+    files
+}
+
 /// A few of the goldens, all over the list.
 #[test]
 fn some_goldens() {
     let files: Vec<PathBuf> = all_goldens().into_iter().step_by(400).collect();
     compare(files);
+}
+
+/// Two programs whose generic function types have one text and are two types (they differ in what their
+/// type parameters extend): what is made for them has two names.
+#[test]
+fn types_of_one_text_have_names_of_their_own() {
+    compare(named(&[
+        "overload_set_casts_generic",
+        "record_view_function_plain",
+    ]));
+}
+
+/// Two programs with one closure each that changes a variable, at the same place of the same module and in files
+/// of other names: a task's report of the change names the file.
+#[test]
+fn a_file_s_name_in_a_report_is_asked_for() {
+    compare(named(&[
+        "shared_fn_panics_route_captured_array_let",
+        "shared_fn_panics_route_map_let",
+    ]));
+}
+
+/// One program has several functions of one symbol, which get a number each, and the other has one: what calls
+/// one of them has the number too.
+#[test]
+fn a_call_of_one_of_two_functions_of_one_symbol_is_the_program_s_own() {
+    compare(named(&[
+        "any_call_reads_first_reached",
+        "literal_accessor_contexts",
+    ]));
+}
+
+/// The keys an object keeps are compared with the `any` table of a type that one program holds as `any` and the
+/// other doesn't, which has only the table's mark (`Cx::table_mark`): the same code.
+#[test]
+fn a_table_s_mark_is_the_table_to_code_that_compares() {
+    compare(named(&[
+        "any_view_other_elements",
+        "can_throw_view_accessors",
+    ]));
 }
 
 #[test]
@@ -436,10 +494,10 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     ),
     (
         "what a callee throws",
-        "const o: any = { a: 1 };\nconsole.log(Reflect.has(o, \"a\"));\n",
-        "const p: any = new Proxy({ a: 1 }, { has(t: any, k: any): boolean { throw new Error(\"no\"); } });\ntry { console.log(Reflect.has(p, \"a\")); } catch (e) { console.log(String(e)); }\n",
-        "P7reflectN7ReflectM3has",
-        Some("def "),
+        "function f(n: number): number {\n  return n;\n}\nconsole.log(f(1));\n",
+        "function f(n: number): number {\n  if (n > 1) throw new Error(\"no\");\n  return n;\n}\nconsole.log(f(1));\n",
+        "_V4main",
+        Some("instance_throws (f,"),
     ),
     (
         "the program's classes an `any` may hold",
@@ -451,7 +509,7 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the generators an `any` holds",
         "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
-        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "function* h(): Generator<string> { yield \"s\"; }\nconst b: any = h();\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
         "_V4main",
         Some("held_generators std/prelude/iter::Generator"),
     ),
@@ -499,9 +557,9 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     ),
     (
         "the counted classes a task's copy of an interface value may hold",
-        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
-        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\nclass Mine { n: number = 1; }\nconst mine: any = new Mine();\nconst both: any[] = [mine, mine];\nconsole.log(both.length);\n",
-        "P5trapsN8uncaught",
+        "interface Named { name(): string; }\nclass A implements Named { constructor(private n: string) {} name(): string { return this.n; } }\nfunction later(x: Named): void { setTimeout(() => console.log(x.name()), 1); }\nlater(new A(\"a\"));\n",
+        "interface Named { name(): string; }\nclass A implements Named { constructor(private n: string) {} name(): string { return this.n; } }\nfunction later(x: Named): void { setTimeout(() => console.log(x.name()), 1); }\nlater(new A(\"a\"));\nclass Mine implements Named { n: number = 1; name(): string { return \"m\" + this.n; } }\nlater(new Mine());\n",
+        "_Genv_transfer__V5later",
         Some("own_class_roots "),
     ),
     (

@@ -8,14 +8,15 @@ use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind, TyOp};
 use crate::types::map_children;
 
-/// The entries of `Ctx::key_orders`, with those of each type's twin (`twin_of`) and of the types
+/// The entries `noted` (`Ctx::key_orders`), with those of each type's twin (`twin_of`) and of the types
 /// alike it.
 pub(crate) fn model_orders(
     cx: &Ctx,
+    noted: &[(DefId, Vec<u32>)],
     twin_of: impl Fn(DefId) -> Option<DefId>,
 ) -> Vec<(DefId, Vec<u32>)> {
-    let mut entries = cx.key_orders.clone();
-    entries.extend(crate::readonly::twin_orders(cx, twin_of));
+    let mut entries = noted.to_vec();
+    entries.extend(crate::readonly::twin_orders(cx, noted, twin_of));
     alike_as_one(cx, &mut entries);
     entries
 }

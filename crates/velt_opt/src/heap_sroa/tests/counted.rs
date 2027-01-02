@@ -487,7 +487,7 @@ fn a_counted_field_of_a_replaced_object_is_released_where_the_object_dies() {
     let holder = env.pb.agg("Holder object", 16, 8, &[(Ptr, 0), (I64, 8)]);
     let hf = |w: Local, k: u32| Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(holder)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(holder)), Proj::Field(k)].into(),
     };
     let mut fb = FuncBuilder::export("main", &[I64], I64);
     let n = copy_local(fb.param(0));
@@ -582,7 +582,7 @@ fn vt_program_with(
     let vt = env.pb.agg("Vt object", 16, 8, &[(Ptr, 0), (I64, 8)]);
     let vf = |w: Local, k: u32| Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(vt)), Proj::Field(k)].into(),
     };
     if hog {
         let mut sb = FuncBuilder::internal("small", &[I64], I64);
@@ -766,7 +766,7 @@ fn an_object_whose_vtable_word_is_stored_again_keeps_its_vtable_loads() {
     } = vt_program(|fb, b, w, vt, other| {
         let place = Place {
             local: w,
-            proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(vt)), Proj::Field(0)].into(),
         };
         let s = Operand::Const(Const::Static(other), Ptr);
         fb.push(b, Stmt::Assign(place, Rvalue::Use(s)));
@@ -824,7 +824,7 @@ fn vt_program_unfilled(read: bool) -> Program {
             Place::local(x),
             Rvalue::Use(copy_place(Place {
                 local: w,
-                proj: vec![Proj::Deref(Ty::Agg(AggId(vt))), Proj::Field(0)],
+                proj: [Proj::Deref(Ty::Agg(AggId(vt))), Proj::Field(0)].into(),
             })),
         );
     } else {
@@ -856,7 +856,7 @@ fn disposing_program(second: bool) -> VtProgram {
         let (t, slot, f) = (fb.local(Ptr), fb.local(Ptr), fb.local(Ptr));
         let first = Place {
             local: w,
-            proj: vec![Proj::Deref(Ty::Agg(vt)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(vt)), Proj::Field(0)].into(),
         };
         fb.assign(b, t, Rvalue::Use(copy_place(first)));
         fb.assign(b, slot, bin(BinOp::PtrAdd, copy_local(t), int(56, I64)));
@@ -869,7 +869,7 @@ fn disposing_program(second: bool) -> VtProgram {
     let agg = AggId(p.aggs.len() as u32 - 1);
     let vf = |w: Local, k: u32| Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(k)].into(),
     };
     let ext = |name: &str| {
         let at = p.externs.iter().position(|e| e.symbol == name);

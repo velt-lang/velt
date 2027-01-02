@@ -9,18 +9,28 @@
 //! it was built from, and zig runs again only when that changes. A Rust `crate` library goes into
 //! the same bundle, built by cargo ([`super::crate_build`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use sha2::{Digest, Sha256};
 use velt_toolchain::zig;
 
 use crate::manifest::{CLibraryConfig, Manifest, C_SOURCES_DIR};
 use crate::native::{
-    c_library_files, c_library_name, CLibraryFiles, NativeLib, NativeMeta, NativeOrigin, META_FILE,
+    c_library_files, c_library_name, together, CLibraryFiles, NativeLib, NativeMeta, NativeOrigin,
+    META_FILE,
 };
 
 mod apple_sdk;
+mod kept;
+mod runs;
+mod system_names;
+mod tool;
+mod xcode;
+
+pub use kept::Kept;
+pub use runs::{leave_cores, Stop};
+pub(super) use tool::Tool;
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
@@ -49,9 +59,6 @@ const STRIP: &str = "-s";
 /// The toolchain's header for native code that completes a `Completion<R>` (#2187 step 6).
 pub const VELT_H: &str = "velt.h";
 
-/// The most sources compiled at once, for one library, under the machine's core count.
-const MAX_JOBS: usize = 16;
-
 /// What to build.
 pub struct CBuildRequest<'a> {
     /// Package root (contains package.velt and `native/`).
@@ -72,53 +79,80 @@ pub struct CBuildRequest<'a> {
     /// Told after that when zig's cache has no C runtime of the target yet, which the first link
     /// for it builds: minutes for Windows (#6856).
     pub first_for_target: &'a dyn Fn(),
+    /// Told of a crate's library whose DLL needs DLLs of Visual C++'s redistributable, which a Windows
+    /// without it lacks, and of those.
+    pub needs_redistributable: &'a dyn Fn(&str, &[String]),
+    /// Ends the build where somebody else may: it fails then.
+    pub stop: &'a Stop,
+    /// The bundles built in other directories, to take this one from ([`kept`]); `None` for one that is to
+    /// be built here, to publish it say, also where one that was taken lies already.
+    pub kept: Option<&'a dyn Kept>,
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
 /// a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let name = &req.manifest.package.name;
+    if req.manifest.c_source_libraries(req.target).next().is_none() {
+        return Err(format!(
+            "package `{name}` has no C for {}: none of its libraries has `sources` or `platforms` for it",
+            req.target
+        ));
+    }
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
     let key = current_key(&req, &|path| std::fs::read(path))?;
-    let recorded = std::fs::read_to_string(&key_file).ok();
-    if recorded.as_deref() == Some(key.as_str()) {
+    let recorded = std::fs::read_to_string(&key_file).unwrap_or_default();
+    // One taken from the cache is none that this request built here from these sources, where it is to be.
+    if recorded == key || req.kept.is_some() && recorded == kept::taken(&key) {
         if let Ok(lib) = NativeLib::open(req.out, req.origin.clone()) {
             return Ok(lib);
         }
+    }
+    // Its own name: a compiler of a process that was ended may still write to that one's.
+    let tmp = (req.out).with_extension(format!("tmp-{}", std::process::id()));
+    clean_left(req.out)?;
+    let place = |req: CBuildRequest, key: &str| {
+        clean(req.out)?;
+        std::fs::rename(&tmp, req.out)
+            .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
+        // Best effort: without it the next build runs zig again.
+        let _ = std::fs::write(&key_file, key);
+        NativeLib::open(req.out, req.origin)
+    };
+    if kept::take(&req, &key, &tmp) {
+        return place(req, &kept::taken(&key));
     }
     (req.compiling)();
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
     let cache = home.join("cache").join("zig").join("build-cache");
-    let zig_target = zig::build_target(req.target).ok_or_else(|| {
+    let target = compiler_target(req.target).ok_or_else(|| {
         format!(
             "package `{name}`'s C sources can't be built for {}: zig has no such target",
             req.target
         )
     })?;
-    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    let xcode = xcode::Xcode::find(req.target).map_err(|e| format!("package `{name}`: {e}"))?;
+    // What zig's first link for a target takes longer for is zig's own.
+    let linked = (compiles_c(req.manifest, req.target) && xcode.is_none())
+        .then(|| linked_mark(&cache, &target));
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
-    let tmp = req.out.with_extension("tmp");
-    clean(&tmp)?;
-    let mut c = std::collections::BTreeMap::new();
     let built = (|| {
-        for (lib, config) in req.manifest.c_source_libraries() {
-            let tool = Tool {
-                zig: &zig,
-                cache: &cache,
-                target: zig_target,
-                velt_h: req.velt_h,
-            };
-            let files = match &config.crate_dir {
-                Some(dir) => super::crate_build::build_library(&req, lib, dir, &tool, &tmp),
-                None => build_library(&req, lib, config, &tool, &tmp),
-            }
-            .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
-            c.insert(lib.clone(), files);
-        }
+        let tool = Tool {
+            zig: &zig,
+            cache: &cache,
+            target: &target,
+            xcode: xcode.as_ref(),
+            velt_h: req.velt_h,
+            stop: req.stop,
+        };
+        let c = build_libraries(&req, &tool, &tmp).map_err(|(lib, e)| match lib {
+            Some(lib) => format!("package `{name}`, C library `{lib}`: {e}"),
+            None => format!("package `{name}`: {e}"),
+        })?;
         let meta = NativeMeta {
             package: name.clone(),
             version: req.manifest.package.version.clone(),
@@ -137,17 +171,27 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if let Some(mark) = linked {
         let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
     }
-    clean(req.out)?;
-    std::fs::rename(&tmp, req.out)
-        .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
-    // Best effort: without it the next build runs zig again.
-    let _ = std::fs::write(&key_file, key);
-    NativeLib::open(req.out, req.origin)
+    kept::keep(&req, &key, &tmp);
+    place(req, &key)
+}
+
+/// `target` as the compiler of its C sources names it: zig, or Xcode's clang for iOS. `None` for one
+/// that neither has.
+pub(crate) fn compiler_target(target: &str) -> Option<String> {
+    match xcode::builds(target) {
+        true => Some(xcode::target_name(target)),
+        false => zig::build_target(target).map(str::to_string),
+    }
+}
+
+/// Whether Xcode compiles the C sources for `target`, not zig.
+pub(super) fn compiled_by_xcode(target: &str) -> bool {
+    xcode::builds(target)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
-fn compiles_c(manifest: &Manifest) -> bool {
-    (manifest.c_source_libraries()).any(|(_, library)| library.crate_dir.is_none())
+fn compiles_c(manifest: &Manifest, target: &str) -> bool {
+    (manifest.c_source_libraries(target)).any(|(_, library)| library.crate_dir.is_none())
 }
 
 /// The file in zig's `cache` that says that this zig linked for `zig_target` with it, so the target's
@@ -163,6 +207,21 @@ fn clean(dir: &Path) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// Removes what builds of `out` that were ended have left. Under its lock: none is being built.
+fn clean_left(out: &Path) -> Result<(), String> {
+    let prefix = out.with_extension("tmp");
+    let (Some(dir), Some(prefix)) = (out.parent(), prefix.file_name()) else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if (name.to_string_lossy()).starts_with(&*prefix.to_string_lossy()) {
+            clean(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The [`key`] of `req` now. Beside the bundle's is kept what it was made of with each file's state
@@ -187,9 +246,7 @@ fn current_key(
             return Ok(key.to_string());
         }
     }
-    let found = key(req, &|path| {
-        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
-    })?;
+    let found = contents_key(req, read)?;
     // Not of files that changed while they were read. Not written: they are read again next time.
     if let Some(states) = states.filter(|s| of_states().as_ref() == Some(s)) {
         if let Some(dir) = states_file.parent() {
@@ -198,6 +255,16 @@ fn current_key(
         let _ = crate::json_file::write_atomic(&states_file, &format!("{states} {found}\n"));
     }
     Ok(found)
+}
+
+/// The [`key`] of the files' contents.
+fn contents_key(
+    req: &CBuildRequest,
+    read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    key(req, &|path| {
+        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+    })
 }
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
@@ -216,13 +283,17 @@ fn key(
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
     // Windows' always had it, and a crate's library is cargo's to link.
-    if !req.target.contains("windows") && compiles_c(req.manifest) {
+    if !req.target.contains("windows") && compiles_c(req.manifest, req.target) {
         add(STRIP.as_bytes());
+    }
+    // Only for several, so the key of a package with one library stays what it was.
+    if req.manifest.c_source_libraries(req.target).count() > 1 {
+        add(b"linked together");
     }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
-    for (lib, library) in req.manifest.c_source_libraries() {
+    for (lib, library) in req.manifest.c_source_libraries(req.target) {
         let config = library.for_target(req.target);
         add(lib.as_bytes());
         for source in &config.sources {
@@ -236,7 +307,7 @@ fn key(
         if let Some(dir) = &config.crate_dir {
             add(b"crate");
             add(dir.as_bytes());
-            add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
+            add(super::crate_build::tool_versions(&req.root.join(dir), req.target)?.as_bytes());
         }
         // Only when there are some, so the key of a library without them stays what it was.
         if !config.includes.is_empty() {
@@ -254,7 +325,7 @@ fn key(
         }
         if apple_sdk::needed(req.target, &config, &links) {
             let name = &req.manifest.package.name;
-            let sdk = apple_sdk::find()
+            let sdk = apple_sdk::find(req.target)
                 .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
             add(b"sdk");
             add(apple_sdk::version(&sdk).as_bytes());
@@ -282,55 +353,86 @@ pub fn native_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-pub(super) struct Tool<'a> {
-    zig: &'a Path,
-    cache: &'a Path,
-    target: &'a str,
-    /// velt.h's directory, searched for `<velt.h>` ([`CBuildRequest::velt_h`]).
-    velt_h: Option<&'a Path>,
-}
-
-impl Tool<'_> {
-    /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
-    /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
-    pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
-        // `CPATH` and `C_INCLUDE_PATH` would add this machine's directories to every include.
-        // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
-        // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
-        // read as a separator.
-        let out = Command::new(self.zig)
-            .args(args)
-            .current_dir(crate::relpath::plain(dir))
-            .env_remove("CPATH")
-            .env_remove("C_INCLUDE_PATH")
-            .env("ZIG_GLOBAL_CACHE_DIR", self.cache)
-            .env("ZIG_LOCAL_CACHE_DIR", self.cache)
-            .env("SOURCE_DATE_EPOCH", "0")
-            .output()
-            .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
-        if out.status.success() {
-            return Ok(());
+/// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
+/// the crates built, and each C library is linked after the libraries of the package it calls
+/// ([`together`]). An error has the library it is of.
+fn build_libraries(
+    req: &CBuildRequest,
+    tool: &Tool,
+    bundle: &Path,
+) -> Result<BTreeMap<String, CLibraryFiles>, (Option<String>, String)> {
+    let of = |lib: &str| {
+        let lib = lib.to_string();
+        |e: String| (Some(lib), e)
+    };
+    let mut files = BTreeMap::new();
+    let mut symbols = BTreeMap::new();
+    let mut crates = BTreeSet::new();
+    let several = req.manifest.c_source_libraries(req.target).count() > 1;
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
+        if config.crate_dir.is_some() {
+            continue;
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        Err(format!(
-            "`zig {}` failed:\n{}",
-            args.first().map(String::as_str).unwrap_or(""),
-            stderr.trim()
-        ))
+        let (made, objects) = compile_library(req, lib, config, tool, bundle).map_err(of(lib))?;
+        files.insert(lib.clone(), made);
+        if several {
+            let read = together::of_objects(objects.iter()).map_err(of(lib))?;
+            symbols.insert(lib.clone(), read);
+        }
     }
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
+        let Some(dir) = &config.crate_dir else {
+            continue;
+        };
+        let made = super::crate_build::build_library(req, lib, dir, tool, bundle)
+            .map_err(|e| together::explain_crate(&e, lib, &symbols).unwrap_or(e))
+            .map_err(of(lib))?;
+        crates.insert(lib.clone());
+        if several {
+            let shared = bundle.join(&made.shared);
+            let read = together::of_shared(&shared).map_err(of(lib))?;
+            symbols.insert(lib.clone(), read);
+        }
+        files.insert(lib.clone(), made);
+    }
+    // A name that the C library has, or a system library that the package says it links, is that one's:
+    // a neighbour with a function of its own by that name (vendored sources often bring a `strdup`)
+    // isn't called for it.
+    let given: BTreeMap<String, BTreeSet<String>> = (symbols.keys())
+        .map(|lib| (lib.clone(), together::given_by_others(&symbols, lib)))
+        .collect();
+    for (lib, names) in given {
+        if let Some(of_lib) = symbols.get_mut(&lib).filter(|_| !crates.contains(&lib)) {
+            let system = system_names::found(req, &lib, names, tool, bundle).map_err(of(&lib))?;
+            of_lib.undefined.retain(|name| !system.contains(name));
+        }
+    }
+    let order = match several {
+        true => together::order(&symbols, &crates).map_err(|e| (None, e))?,
+        false => files.keys().map(|l| (l.clone(), Vec::new())).collect(),
+    };
+    for (lib, calls) in order.iter().filter(|(lib, _)| !crates.contains(lib)) {
+        let calls: Vec<&CLibraryFiles> = calls.iter().map(|c| &files[c]).collect();
+        link_shared(req, lib, (&files[lib], &calls), tool, bundle).map_err(of(lib))?;
+    }
+    clean(&bundle.join(OBJECTS)).map_err(|e| (None, e))?;
+    Ok(files)
 }
 
-/// Compile `library`'s sources for the target, and put the libraries of `lib` in the bundle
-/// directory `bundle`.
-fn build_library(
+/// Where a library's objects are while its bundle is built.
+const OBJECTS: &str = "objects";
+
+/// Compile `library`'s sources for the target, and put the static library of `lib` in the bundle
+/// directory `bundle`: the files it is to have, and its objects.
+fn compile_library(
     req: &CBuildRequest,
     lib: &str,
     library: &CLibraryConfig,
     tool: &Tool,
     bundle: &Path,
-) -> Result<CLibraryFiles, String> {
+) -> Result<(CLibraryFiles, Vec<PathBuf>), String> {
     let config = &library.for_target(req.target);
-    let objects = bundle.join("objects").join(lib);
+    let objects = bundle.join(OBJECTS).join(lib);
     let mkdir = |d: &Path| {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot create `{}`: {e}", d.display()))
     };
@@ -342,7 +444,7 @@ fn build_library(
     }
     let links = library.links_for(req.target);
     let sdk = match apple_sdk::needed(req.target, config, &links) {
-        true => Some(apple_sdk::find()?),
+        true => Some(apple_sdk::find(req.target)?),
         false => None,
     };
     compile_all(req.root, config, (tool, sdk.as_deref()), &objects)?;
@@ -360,11 +462,8 @@ fn build_library(
         args.extend(names.iter().cloned());
         tool.run(&objects, &args)?;
     }
-    let lib_links = (lib, links.as_slice());
-    link_shared(req, lib_links, &files, &names, tool, bundle, &objects)?;
-    std::fs::remove_dir_all(bundle.join("objects"))
-        .map_err(|e| format!("cannot clean `{}`: {e}", objects.display()))?;
-    Ok(files)
+    let objects = names.iter().map(|n| objects.join(n)).collect();
+    Ok((files, objects))
 }
 
 /// `n.o`: a source's object, by its place in `sources` (two sources can share a file name).
@@ -380,7 +479,7 @@ fn absolute(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("`{}` is not valid UTF-8", path.display()))
 }
 
-/// Compile each of `config`'s sources, some at once, into `objects`. Each runs in the package's
+/// Compile each of `config`'s sources, some at once ([`runs`]), into `objects`. Each runs in the package's
 /// root with its path relative to it, so no directory of this machine's reaches the object.
 fn compile_all(
     root: &Path,
@@ -390,48 +489,25 @@ fn compile_all(
 ) -> Result<(), String> {
     let sdk_arg = sdk.map(absolute).transpose()?;
     let sdk_arg = sdk_arg.as_deref();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let jobs = cores.clamp(1, MAX_JOBS);
-    let sources: Vec<(usize, &String)> = config.sources.iter().enumerate().collect();
-    for batch in sources.chunks(jobs) {
-        let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
-            let running: Vec<_> = batch
-                .iter()
-                .map(|(n, source)| {
-                    scope.spawn(move || {
-                        let object = absolute(&objects.join(object_name(*n)))?;
-                        let deps = objects.join(format!("{n}.d"));
-                        let deps_arg = absolute(&deps)?;
-                        let lib = (config, sdk_arg);
-                        let mut args = compile_args(tool.target, lib, source, &object, &deps_arg);
-                        if let Some(dir) = tool.velt_h {
-                            args.push(format!("-isystem{}", crate::relpath::plain(dir).display()));
-                        }
-                        tool.run(root, &args)
-                            .map_err(|e| format!("compiling `{source}`: {e}"))?;
-                        let list = std::fs::read_to_string(&deps).map_err(|e| {
-                            format!(
-                                "compiling `{source}`: zig wrote no list of the files it read: {e}"
-                            )
-                        })?;
-                        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
-                    })
-                })
-                .collect();
-            running
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err("a compile's thread panicked".to_string()))
-                })
-                .collect()
-        });
-        results.into_iter().collect::<Result<(), String>>()?;
-    }
-    Ok(())
+    runs::each(config.sources.len(), |n| {
+        let source = &config.sources[n];
+        let object = absolute(&objects.join(object_name(n)))?;
+        let deps = objects.join(format!("{n}.d"));
+        let deps_arg = absolute(&deps)?;
+        let mut args = compile_args(tool.target, (config, sdk_arg), source, &object, &deps_arg);
+        if let Some(dir) = tool.velt_h {
+            args.push(format!("-isystem{}", crate::relpath::plain(dir).display()));
+        }
+        tool.run(root, &args)
+            .map_err(|e| format!("compiling `{source}`: {e}"))?;
+        let list = std::fs::read_to_string(&deps).map_err(|e| {
+            format!("compiling `{source}`: the compiler wrote no list of the files it read: {e}")
+        })?;
+        check_reads(root, (&tool.headers(), sdk, tool.velt_h), source, &list)
+    })
 }
 
-/// `zig cc`'s arguments for `source` of `config`, against the macOS SDK `sdk` if given
+/// `zig cc`'s arguments (and Xcode's clang's) for `source` of `config`, against Apple's SDK `sdk` if given
 /// ([`apple_sdk`]).
 fn compile_args(
     zig_target: &str,
@@ -448,7 +524,7 @@ fn compile_args(
     args.extend(defines_args(&config.defines));
     args.extend(includes_args(&config.includes));
     args.extend(sdk.map(apple_sdk::compile_args).unwrap_or_default());
-    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension.
+    // A `.m` (only under an Apple system's `platforms`) is Objective-C by its extension.
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -456,26 +532,26 @@ fn compile_args(
 }
 
 /// Refuse a file that compiling `source` read (`list`, clang's dependency list) outside the
-/// package's `native/` and zig's own headers: the build's key covers only `native/`, and only
+/// package's `native/` and the compiler's own headers (in `toolchain`): the build's key covers only `native/`, and only
 /// `native/` is published, so a file elsewhere (`#include "../inc/x.h"`, `-I.`'s package root)
-/// would neither rebuild the library when it changes nor reach those who rebuild it. The macOS
+/// would neither rebuild the library when it changes nor reach those who rebuild it. Apple's
 /// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are. velt.h (in `velt_h`, the
 /// toolchain's) is read too: the build's key covers it.
 fn check_reads(
     root: &Path,
-    (zig, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
+    (toolchain, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
     source: &str,
     list: &str,
 ) -> Result<(), String> {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let native = canonical(&root.join(C_SOURCES_DIR));
-    let toolchain = canonical(zig).parent().map(Path::to_path_buf);
+    let toolchain = canonical(toolchain);
     let sdk = sdk.map(canonical);
     let velt_h = velt_h.map(|d| canonical(&d.join(VELT_H)));
     for file in dependency_paths(list) {
         let path = canonical(&root.join(&file));
         let inside = path.starts_with(&native)
-            || toolchain.as_ref().is_some_and(|t| path.starts_with(t))
+            || path.starts_with(&toolchain)
             || sdk.as_ref().is_some_and(|s| path.starts_with(s))
             || velt_h.as_ref() == Some(&path);
         if !inside {
@@ -527,18 +603,21 @@ pub fn defines_args(defines: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// Link the objects `names` of `lib` into its shared library, with the system libraries it `links`
-/// on Windows. A library's name is its own on every target: the executable records it, not this
-/// machine's path.
+/// Link the objects of `lib` into its shared library, with the system libraries it `links` on
+/// Windows and the libraries of the package it `calls`, which are found beside it. A library's name
+/// is its own on every target: the executable records it, not this machine's path.
 fn link_shared(
     req: &CBuildRequest,
-    (lib, links): (&str, &[String]),
-    files: &CLibraryFiles,
-    names: &[String],
+    lib: &str,
+    (files, calls): (&CLibraryFiles, &[&CLibraryFiles]),
     tool: &Tool,
     bundle: &Path,
-    objects: &Path,
 ) -> Result<(), String> {
+    let library = (req.manifest.c_source_libraries(req.target)).find(|(name, _)| *name == lib);
+    let (_, library) = library.ok_or("ICE: a library that isn't the package's")?;
+    let links = library.links_for(req.target);
+    let sources = library.for_target(req.target).sources.len();
+    let objects = &bundle.join(OBJECTS).join(lib);
     let shared = bundle.join(&files.shared);
     let file = shared
         .file_name()
@@ -549,14 +628,24 @@ fn link_shared(
         .map(|s| s.to_string())
         .collect();
     args.extend(["-o".to_string(), absolute(&shared)?]);
-    args.extend(names.iter().cloned());
-    args.push(STRIP.to_string());
+    args.extend((0..sources).map(object_name));
+    for called in calls {
+        let file = called.import_lib.as_ref().unwrap_or(&called.shared);
+        args.push(absolute(&bundle.join(file))?);
+    }
+    // Apple's linker has no such flag any more, and strips nothing for it.
+    if tool.xcode.is_none() {
+        args.push(STRIP.to_string());
+    }
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));
         // A function the program exports (`@export("c_name")`, #2203 step 5) is the library's
         // to call: Apple's linker refuses an undefined symbol in a shared library unless told to
         // leave it to the loader, which finds it in the executable when the library loads.
         args.push("-Wl,-undefined,dynamic_lookup".to_string());
+        if !calls.is_empty() {
+            args.push("-Wl,-rpath,@loader_path".to_string());
+        }
     } else if let Some(import) = &files.import_lib {
         // Every function of the library, as elsewhere, without `__declspec(dllexport)`. clang
         // records zig's random temporary path in a Windows object whatever `-g0` says, so only
@@ -576,6 +665,9 @@ fn link_shared(
         args.extend(links.iter().map(|l| format!("-l{l}")));
     } else {
         args.extend([format!("-Wl,-soname,{file}"), "-lm".to_string()]);
+        if !calls.is_empty() {
+            args.push("-Wl,-rpath,$ORIGIN".to_string());
+        }
     }
     tool.run(objects, &args)?;
     if let Some(import) = &files.import_lib {

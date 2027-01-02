@@ -66,7 +66,6 @@ impl FnCx<'_, '_> {
             );
             return Some(self.error_expr(span));
         }
-        self.cx.note_named_class(d);
         let h = self.class_object(d, want, span)?;
         Some(self.coerce(h, exp))
     }
@@ -136,6 +135,23 @@ impl FnCx<'_, '_> {
         );
         self.pop_scope();
         Ok(self.with_lets(lets, h))
+    }
+
+    /// `x["constructor"]` of the dynamic `obj`, where `key` is what the index writes: `x.constructor`.
+    /// Not in a program with `Proxy`, where a `get` trap is asked for the key, nor in std, which reads an
+    /// own `constructor` so.
+    pub(super) fn keyed_constructor(
+        &mut self,
+        obj: hir::Expr,
+        key: Option<&str>,
+        want: Want,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let std = self.cx.scopes[self.module].is_std;
+        if key != Some("constructor") || want == Want::BorrowMut || std || self.uses_proxy() {
+            return Err(obj);
+        }
+        self.dynamic_constructor(obj, span)
     }
 
     /// Is this the body of the hook `anyConstructor`, where `x.constructor` is the
@@ -256,8 +272,8 @@ impl FnCx<'_, '_> {
         let body = call_ident("Number", vec![ident_expr("#a0", span)], span);
         let arrow = synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: ps,
+                type_params: vec![].into(),
+                params: ps.into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(body)),

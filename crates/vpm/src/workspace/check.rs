@@ -118,8 +118,10 @@ pub(super) fn members(ws: &Workspace, report: &mut Report) {
             };
             report.at(&file, &m.src, locate(&m.src, &[], field), message);
         }
-        for (name, dep) in &m.manifest.dependencies {
-            let at = || locate(&m.src, &["dependencies"], name);
+        let dev = (m.manifest.dev_dependencies.iter()).map(|(n, d)| ("devDependencies", n, d));
+        let deps = m.manifest.dependencies.iter();
+        for (field, name, dep) in deps.map(|(n, d)| ("dependencies", n, d)).chain(dev) {
+            let at = || locate(&m.src, &[field], name);
             if dep.is_workspace() {
                 if !names.contains_key(name.as_str()) && !ws.file.dependencies.contains_key(name) {
                     report.at(&file, &m.src, at(), unknown(ws, name, &names));
@@ -156,7 +158,8 @@ fn unknown(ws: &Workspace, name: &str, members: &BTreeMap<&str, &Member>) -> Str
 }
 
 /// Members that depend on each other in a cycle can't be built one after another (design step 2
-/// runs them in dependency order): the first cycle found, reported at its first dependency.
+/// runs them in dependency order): the first cycle found, reported at its first dependency. One
+/// through `devDependencies` is none: `core`'s tests may use a `testkit` that is built on `core`.
 fn cycle(ws: &Workspace, names: &BTreeMap<&str, &Member>, report: &mut Report) {
     let edges: BTreeMap<&str, Vec<&str>> = names
         .iter()

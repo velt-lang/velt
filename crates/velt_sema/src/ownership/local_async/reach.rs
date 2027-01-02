@@ -14,9 +14,11 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{in_library, Memo, Root, Roots};
+use super::deep_copies::deep_copy;
 use super::fed::field_of;
 use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
+use super::rejected::can_reject;
 use super::replies::Question;
 use super::settled::{body, give_back};
 
@@ -43,8 +45,7 @@ const FRESH: &[&str] = &[
 /// each with its root.
 pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut Memo) -> Roots {
     let mut taint = roots.clone();
-    let mut binds = vec![];
-    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
+    let binds = binds(cx, f);
     // The bindings each local is read by: a binding is looked at again only when a local it
     // reads is newly reached, so each is evaluated at most once per local it reads (linear in
     // the body, also for a long chain of assignments in a loop).
@@ -98,6 +99,13 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     taint
 }
 
+/// The bindings of `f`'s locals, each with what it is made from.
+pub(super) fn binds(cx: &Ctx, f: &FnDef) -> Vec<(Vec<LocalId>, Expr, Bind)> {
+    let mut binds = vec![];
+    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
+    binds
+}
+
 /// The locals an expression reads, or a closure made in it captures.
 struct Reads<'a, 'c>(&'a mut Vec<LocalId>, &'a Ctx<'c>);
 
@@ -137,6 +145,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     let mut found = None;
     if !roots.is_empty() {
         memo.closures += 1;
+        let apart = std::mem::take(&mut memo.apart);
         let inner = reached_locals(cx, &f, &roots, memo);
         let mut values = Values::of(&f);
         while let (None, Some(x)) = (found, values.0.pop()) {
@@ -144,6 +153,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
                 .filter(|r| r.1)
                 .map(|(r, _)| (r, false));
         }
+        memo.apart = apart;
         memo.closures -= 1;
     }
     give_back(cx, k, f, memo);
@@ -172,7 +182,7 @@ impl Visit for Values {
 
 /// How a local is bound from an expression.
 #[derive(Clone, Copy)]
-enum Bind {
+pub(super) enum Bind {
     /// To the value itself.
     Whole,
     /// To parts of the value (a loop over it, a destructuring pattern).
@@ -189,7 +199,7 @@ struct Binds<'a, 'c>(&'a mut Vec<(Vec<LocalId>, Expr, Bind)>, &'a Ctx<'c>);
 
 /// Does a call of `callee` store its other arguments in its first: a library's method, an array's
 /// `push`?
-fn stores(cx: &Ctx, callee: &Callee) -> bool {
+pub(super) fn stores(cx: &Ctx, callee: &Callee) -> bool {
     match callee {
         Callee::Def(d, _) => in_library(cx, *d),
         Callee::Intrinsic(i) => *i == Intrinsic::ArrayPush,
@@ -213,9 +223,10 @@ impl Visit for Binds<'_, '_> {
                 local,
                 init: Some(init),
             } => self.0.push((vec![*local], init.clone(), Bind::Whole)),
-            S::LetPat { pat, init } => self.0.push((bindings(pat), init.clone(), Bind::Parts)),
+            S::LetPat { pat, init } => self.0.push((bindings(pat), (**init).clone(), Bind::Parts)),
             S::ForOf { binding, iter, .. } => {
-                self.0.push((bindings(binding), iter.clone(), Bind::Parts))
+                self.0
+                    .push((bindings(binding), (**iter).clone(), Bind::Parts))
             }
             _ => {}
         }
@@ -281,7 +292,7 @@ pub(super) fn bindings(p: &Pat) -> Vec<LocalId> {
 /// The root a value computed by `e` may reach (module docs), and whether it may be the captured
 /// value itself (`true`) or is a new value that may only hold it (`false`: `new Ctx(app)`, an
 /// object literal, `list.slice()`, a call of a function returning new values). `None` for a value
-/// that holds no reference, one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
+/// that holds no reference, a deep copy where nothing is put into one ([`super::deep_copies::apart`]), one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
 /// that returns nothing it captured.
 /// A part of a new value (`ctx.app`, `copy[0]`) may be the captured value; an array or an
 /// object is no function, and only holds one that was captured (`app.routes` of `new App(f)`).
@@ -308,7 +319,7 @@ pub(super) fn reaches(
 
 /// [`reaches`], a function captured like any other value.
 fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
-    if plain(cx, e.ty) || shares(cx, e.ty, memo) {
+    if plain(cx, e.ty) || shares(cx, e.ty, memo) || memo.apart && deep_copy(cx, e) {
         return None;
     }
     if let Some(x) = viewed_buffer(cx, e).or_else(|| buffer_of(cx, e)) {
@@ -342,9 +353,12 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         // not `ctx.depth`).
         E::Index { base, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
-            match direct {
-                true => Some((r, true)),
-                false => part_holds(cx, e.ty, r.ty, memo).map(|d| (r, d)),
+            if direct {
+                return Some((r, true));
+            }
+            match part_holds(cx, e.ty, r.ty, memo) {
+                Some(d) => Some((r, d)),
+                None => can_reject(cx, e.ty, r.ty, memo).then_some((r, false)),
             }
         }
         // A field of a new value, also when its type can hold the captured value, is a new value
@@ -362,7 +376,10 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             let held = match by_key {
                 true => can_hold(cx, e.ty, r.ty, memo).then_some(true),
                 false => part_holds(cx, e.ty, r.ty, memo),
-            }?;
+            };
+            let Some(held) = held else {
+                return can_reject(cx, e.ty, r.ty, memo).then_some((r, false));
+            };
             let own = match (field, memo.fed.as_ref()) {
                 (Some(f), Some(fed)) => !fed.contains(&f),
                 _ => false,

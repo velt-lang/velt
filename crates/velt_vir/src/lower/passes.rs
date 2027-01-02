@@ -61,7 +61,10 @@ struct Handed {
     reassigned_slots: Option<super::module_state::Reassigned>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    calm: Option<Option<Box<super::can_throw::Calm>>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
+    /// In `velt dev`, whose later passes leave out code (`Cx::slot_lists`).
+    slot_lists: Vec<(super::glue::SlotKey, Vec<Vec<hir::TyId>>)>,
 }
 
 impl Handed {
@@ -77,13 +80,16 @@ impl Handed {
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
             can_throw: cx.can_throw.take(),
+            calm: cx.calm.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
+            slot_lists: cx.slot_lists(),
         }
     }
 
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
     fn give(self, cx: &mut Cx) -> Option<std::rc::Rc<srcloc::LocMap>> {
+        cx.calm = self.calm;
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
@@ -91,8 +97,7 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
-        cx.can_throw = self.can_throw;
-        cx.counted_missed = self.counted_missed;
+        cx.take_slot_lists(self.slot_lists);
         self.locs
     }
 }
@@ -182,14 +187,15 @@ fn start_after(
         }
         false => cx.start(next),
     };
-    (start.started, start.for_build) = (last.is_some() && !borrowed, true);
+    (start.started, start.for_build) = (boxing::Started(last.is_some() && !borrowed), true);
     start.asks = asks;
     start.note_glue(cx.traces.made);
     Some(start)
 }
 
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
-/// `velt dev` reload lowers edited functions into it).
+/// `velt dev` reload lowers edited functions into it). Only a reload asks for both the
+/// seed and the context, so only then can the context give up its bodies.
 pub(super) fn lower_program_kept<'h>(
     hir: &'h hir::Program,
     opts: &LowerOptions,
@@ -221,6 +227,13 @@ fn lower_passes<'h>(
     let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;
+    // Whether a pass leaves out the module constants nothing reads (module_state/unread.rs). In `velt dev`
+    // not until one has found what they count: an edit that reads one for the first time would count
+    // it then, which no running program can take in. A start from what an earlier one counted has that.
+    let known = opts
+        .counted_seed
+        .is_some_and(|s| !s.is_empty() && !s.borrowed);
+    let mut leaves_out = !opts.jit || known;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -248,16 +261,32 @@ fn lower_passes<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
-        // Before the first question of the pass: both of these ask what can throw.
+        // Before anything asks what throws: instances that share a body have one answer.
+        cx.shapes.wanted = shape::wanted(opts.shapes);
+        cx.packs_after = opts.packs_after.filter(|_| opts.asked.is_none());
+        // Types are asked for from here on, which depend on what throws.
+        cx.counted_missed = std::mem::take(&mut handed.counted_missed);
+        let seed = opts.counted_seed.filter(|_| pass == 0);
+        let standing = seed.map(|s| cx.seeded_standing(s));
+        let can_throw = handed.can_throw.take();
         let locs = std::mem::take(&mut handed).give(&mut cx);
+        // (What throws goes by which files are edited, which these say.)
+        cx.locs = locs.or_else(|| {
+            opts.source_map
+                .map(|sm| srcloc::LocMap::new(sm, opts).into())
+        });
+        cx.take_can_throw(can_throw, standing);
         cx.check_can_throw();
         cx.find_rejecting();
         cx.lay.endless = Some(endless.clone());
-        cx.find_answered_shapes(&endless);
+        cx.open_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
         cx.heap_checks = opts.heap_hooks && opts.heap_checks;
+        cx.library = opts.library;
+        // Its root always runs on the executor, in the host's calls.
+        cx.sched_tasks |= opts.library;
         cx.target = opts
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
@@ -281,19 +310,15 @@ fn lower_passes<'h>(
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
-        cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
-        cx.locs = locs.or_else(|| {
-            opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
-        });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             cx.borrowed_start = seeded && seed.borrowed;
             counted = cx.with_seed(counted, seed);
+            cx.check_tables(&counted);
             cx.boxing = counted.clone();
         }
         // Not where the pass computes which types can form cycles: what a record's glue shares while
@@ -313,8 +338,16 @@ fn lower_passes<'h>(
             None => record::off(),
         }
         // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
-        if !keep && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none() {
-            cx.find_silent_slots();
+        let leaves = (!keep || cx.jit) && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none();
+        match leaves_out {
+            _ if !leaves => {}
+            true => {
+                cx.find_silent_slots(pass > 0 || known);
+                if let Some(seed) = opts.counted_seed {
+                    cx.need_slots(&seed.slots);
+                }
+            }
+            false => cx.note_read_slots(),
         }
         cx.seed_functions();
         cx.drain(false);
@@ -329,6 +362,7 @@ fn lower_passes<'h>(
         while cx.build_iface_glues() {
             cx.drain(true);
         }
+        cx.seed_trap_flush();
         cx.traces.last = true;
         cx.drain(true);
         while cx.build_iface_glues() || cx.traces_again() {
@@ -383,6 +417,15 @@ fn lower_passes<'h>(
             keep::report(&mut cx, &asked);
             asked_before.push(cx.said_by_functions(asked));
         }
+        if next == counted && leaves && !leaves_out && cx.may_leave_out() {
+            leaves_out = true;
+            again(pass, "without the constants nothing reads");
+            record::stop();
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        leaves_out = true;
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
             may_sketch = false;
@@ -396,6 +439,13 @@ fn lower_passes<'h>(
                 pass,
                 &format!("asked before the program's closures were known: {e:?}"),
             );
+            record::stop();
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        if next == counted && cx.stands_otherwise(&next) {
+            again(pass, "a proxy may stand in for others than the seed said");
             record::stop();
             handed = Handed::take(&mut cx);
             types = cx.types;
@@ -423,6 +473,10 @@ fn lower_passes<'h>(
             let (n, t) = (cx.versioned, view_unswitch::plain::take_terms());
             eprintln!(
                 "velt-lower: pass {pass} {kind}: view loops versioned in {n} functions, {t} terms kept"
+            );
+            let steps = view_unswitch::whole::take_steps();
+            eprintln!(
+                "velt-lower: pass {pass}: {steps} steps through functions for their versions"
             );
         }
         if profile {
@@ -499,9 +553,10 @@ fn lower_passes<'h>(
                 Want::Seed => {
                     let asks = cx.asks();
                     let mut version = cx.seed(&next);
+                    version.uses_std(hir, opts.counted_seed);
                     version.outgrown =
                         last.is_some_and(|s| s.outgrown || boxing::outgrown(&s.asks, &asks));
-                    version.asks = asks;
+                    (version.asks, version.started) = (asks, boxing::Started(last.is_some()));
                     // The versions of a running program keep what one of them has left.
                     let start = (!version.outgrown).then(|| start_after(&mut cx, &next, last));
                     Seeds {
@@ -514,25 +569,27 @@ fn lower_passes<'h>(
                     start: start_after(&mut cx, &next, last),
                 },
             };
-            let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
             let wrong_guess = steps_guessed && cx.observes_steps();
+            // For the pass that one of the reasons below asks for.
+            let types_now = (wrong_guess || !no_await_steps).then(|| cx.types.clone());
+            let kept_types = || types_now.unwrap_or_else(|| ice("a pass more without its types"));
             let only_inline_all = (cx.sched_observers.iter())
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
             let entry_poll =
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
-            let (program, cx) = match keep {
-                true => (cx.finish_copy(), Some(cx)),
+            let ((program, wrong), cx) = match keep {
+                true => (cx.finish_kept(want_seed), Some(cx)),
                 false => (cx.finish(), None),
             };
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -541,7 +598,7 @@ fn lower_passes<'h>(
                 // Lower again without the steps: the program then has no step code at all.
                 again(pass, "nothing observes its await steps");
                 no_await_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -555,11 +612,12 @@ fn lower_passes<'h>(
                 // Lower again without the entry's steps.
                 again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
             }
+            diags.extend(wrong);
             return (program, diags, seeds, cx);
         }
         // The program is lowered again anyway: without the `await` steps when nothing of it so far

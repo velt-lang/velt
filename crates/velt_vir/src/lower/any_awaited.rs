@@ -38,7 +38,7 @@ impl FnLower<'_, '_> {
     /// lowering looks for its calls and makes none: it is no hook lowering demands.
     fn await_any_fn(&self) -> Option<hir::DefId> {
         let hook = &HOOKS[hook_index::await_any];
-        self.cx.std_hook_live(&hook.qualified())
+        self.cx.std_hook_live(hook.qualified())
     }
 
     /// Is `b` the block velt_sema's `await_dynamic` makes of `await f(x)` with `f: any`: `{ let t

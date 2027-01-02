@@ -3,6 +3,8 @@
 //! with it and changes only some of its functions; the running program still has the version before
 //! it, and takes in what both changed.
 
+use velt_codegen_cl::Edited;
+
 /// What the version kept last changed of the running one. By default they are the same.
 #[derive(Debug, Default)]
 pub struct Ahead(Option<Changed>);
@@ -10,10 +12,15 @@ pub struct Ahead(Option<Changed>);
 /// The functions of a version that differ from the running one's.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Changed {
-    /// By index in the program; `None`: any of them may.
-    pub functions: Option<Vec<usize>>,
-    /// Those whose own text the user edited, by name.
-    pub edited: Vec<String>,
+    /// By index in the program, with what else of it is new; `None`: any of them may.
+    pub functions: Option<velt_vir::Changed>,
+    /// What the user edited, by name.
+    pub edited: Edited,
+}
+
+fn add(all: &mut Vec<String>, more: Vec<String>) {
+    let more: Vec<_> = more.into_iter().filter(|n| !all.contains(n)).collect();
+    all.extend(more);
 }
 
 impl Ahead {
@@ -27,15 +34,18 @@ impl Ahead {
         let Some(before) = self.0.take() else {
             return next;
         };
-        next.functions = (before.functions.zip(next.functions)).map(|(mut all, more)| {
-            all.extend(more);
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
-        let new = (before.edited.into_iter()).filter(|name| !next.edited.contains(name));
-        let new: Vec<_> = new.collect();
-        next.edited.extend(new);
+        next.functions = (before.functions.zip(next.functions)).map(|(all, more)| more.and(all));
+        let Edited {
+            functions,
+            touched,
+            changed_once,
+        } = &mut next.edited;
+        add(changed_once, before.edited.changed_once);
+        add(functions, before.edited.functions);
+        match (touched, before.edited.touched) {
+            (Some(all), Some(more)) => add(all, more),
+            (all, _) => *all = None,
+        }
         next
     }
 
@@ -51,8 +61,16 @@ mod tests {
 
     fn changed(functions: Option<&[usize]>, edited: &[&str]) -> Changed {
         Changed {
-            functions: functions.map(<[usize]>::to_vec),
-            edited: edited.iter().map(|s| s.to_string()).collect(),
+            functions: functions.map(|f| velt_vir::Changed {
+                functions: f.to_vec(),
+                statics: f.iter().map(|i| i * 10).collect(),
+                ..Default::default()
+            }),
+            edited: Edited {
+                functions: edited.iter().map(|s| s.to_string()).collect(),
+                touched: Some(edited.iter().map(|s| format!("of {s}")).collect()),
+                changed_once: vec![],
+            },
         }
     }
 
@@ -69,5 +87,10 @@ mod tests {
         ahead.stays(changed(None, &["h"]));
         let all = ahead.with(changed(Some(&[1]), &["f"]));
         assert_eq!(all, changed(None, &["f", "h"]), "a whole version between");
+        let mut unknown = changed(None, &["g"]);
+        unknown.edited.touched = None;
+        ahead.stays(unknown);
+        let all = ahead.with(changed(None, &["f"]));
+        assert_eq!(all.edited.touched, None, "nor is it known of both");
     }
 }

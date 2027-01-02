@@ -530,6 +530,7 @@ fn aggregate_error_is_loaded_by_its_name_or_a_read_of_promise_any() {
         "const any = 1;\nawait Promise.all([Promise.resolve(any)]);\n",
         "// Promise.any and AggregateError\nconst x: any = new Error(\"any\");\nawait Promise.race([x]);\n",
         "const o = { any: 1 };\nawait Promise.resolve(o);\n",
+        "const s = AbortSignal.any([]);\nawait Promise.resolve(s);\n",
     ] {
         assert_eq!(of(main), Vec::<String>::new(), "{main}");
     }

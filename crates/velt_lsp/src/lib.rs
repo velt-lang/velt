@@ -36,8 +36,10 @@ mod jsx_completion;
 mod line_index;
 mod lint;
 mod manifest;
+mod names;
 mod references;
 mod registry;
+mod rename;
 mod sema_query;
 mod semantic_tokens;
 mod server;
@@ -53,7 +55,7 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{Diagnostic, Diagnostics, SourceMap};
 use velt_sema::SourceModule;
 
 pub use imports::index::{package_module_entries, std_module_entries};
@@ -149,20 +151,36 @@ pub trait ProgramLoader: Send + Sync {
         false
     }
 
+    /// What to say above the errors that the document `modules[root]` has, when something outside it may
+    /// be why: asked after each check that found some, so it must be quick. The span is in the
+    /// document. `None` (the default): nothing.
+    fn about_errors(
+        &self,
+        path: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let _ = (path, sm, modules, root);
+        None
+    }
+
     /// Diagnostics too slow to compute on every edit, for the program `modules` (`modules[root]`
     /// is the document at `path`) loaded into `sm`: those of the source generators, which may
     /// build and run a program. The loader copies what it needs into the job it returns, which
     /// the server runs on a thread of its own once the document has been analyzed, and adds
     /// what it finds to the document's diagnostics when it is done (requests never wait for
-    /// it). Spans index `sm`'s files. `None` (the default): there are none.
+    /// it). Spans index `sm`'s files. `asked`: what the program asks the generators for. `None` (the
+    /// default): they would find nothing.
     fn slow_diagnostics(
         &self,
         path: &Path,
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        asked: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
-        let _ = (path, sm, modules, root);
+        let _ = (path, sm, modules, root, asked);
         None
     }
 }
@@ -205,16 +223,22 @@ pub fn serve_stdio(loader: &dyn ProgramLoader) -> Result<(), String> {
 /// Serve LSP on `connection` (initialize handshake, then the main loop) until `exit` or until the
 /// client disconnects. Runs on a dedicated large-stack thread.
 pub fn serve(connection: Connection, loader: &dyn ProgramLoader) -> Result<(), String> {
+    // std's modules and function bodies are read back on these stacks: a thread of the parser's own
+    // for each is thousands of threads for one document.
+    let thread = |name: &str| {
+        let builder = std::thread::Builder::new().name(name.into());
+        builder.stack_size(SERVER_STACK_BYTES)
+    };
+    let (jobs, to_check) = crossbeam_channel::unbounded();
+    let (found, done) = crossbeam_channel::unbounded();
     std::thread::scope(|s| {
-        let spawned = std::thread::Builder::new()
-            .name("velt-lsp".into())
-            .stack_size(SERVER_STACK_BYTES)
-            .spawn_scoped(s, || {
-                // std's modules and function bodies are read back on this stack: a thread of the
-                // parser's own for each is thousands of threads for one document.
-                velt_syntax::with_stack_of(SERVER_STACK_BYTES, || server::run(&connection, loader))
-            });
-        match spawned {
+        let checks = move || server::check(loader, &to_check, &found);
+        let checks = move || velt_syntax::with_stack_of(SERVER_STACK_BYTES, checks);
+        (thread("velt-lsp-check").spawn_scoped(s, checks))
+            .map_err(|e| format!("cannot start the thread that checks: {e}"))?;
+        let serve = || server::run(&connection, loader, jobs, done);
+        let serve = move || velt_syntax::with_stack_of(SERVER_STACK_BYTES, serve);
+        match thread("velt-lsp").spawn_scoped(s, serve) {
             Ok(handle) => handle
                 .join()
                 .unwrap_or_else(|_| Err("the language server crashed".into())),

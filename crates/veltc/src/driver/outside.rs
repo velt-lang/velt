@@ -7,6 +7,8 @@
 
 use velt_vir::vir::Program;
 
+use super::{BuildError, Session};
+
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
@@ -29,6 +31,7 @@ const PURE_C: &[&str] = &[
     "strlen",
     "__error",
     "__errno_location",
+    "__errno",
     "_errno",
     "GetLastError",
     "SetLastError",
@@ -383,6 +386,24 @@ fn reason(symbol: &str) -> Option<String> {
     Some(format!("a runtime function `{symbol}`"))
 }
 
+/// In a source generator host ([`Session::generator_build`]): an error when the generators reach
+/// outside the program. A generator is a pure function of its request, which makes its output
+/// cacheable and running it at compile time safe (docs/internals/design/source-generators.md
+/// "Running generators").
+pub fn check_generator_host(sess: &mut Session, program: &Program) -> Result<(), BuildError> {
+    if !sess.generator_build {
+        return Ok(());
+    }
+    let reaches = generator_reaches(program);
+    if reaches == "-" {
+        return Ok(());
+    }
+    Err(BuildError::Failed(format!(
+        "a source generator cannot reach {reaches}: it runs at compile time and gets everything \
+         from its request"
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{harness_file, of_file, reaches, reason, UNKNOWN};
@@ -425,11 +446,13 @@ mod tests {
             baseline: false,
             cold: false,
             rare: false,
+            keeps_registers: false,
             inline: velt_vir::vir::Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
             called_by_name: false,
             c_abi: None,
+            packed: Default::default(),
         }
     }
 
@@ -555,6 +578,18 @@ mod tests {
         reaches(&program)
     }
 
+    fn compiled(source: String, target: &str) -> Program {
+        let opts = crate::driver::BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source),
+            target: Some(target.into()),
+            ..Default::default()
+        };
+        let mut sess = crate::driver::Session::new();
+        crate::driver::compile(&mut sess, &opts)
+            .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+    }
+
     /// A map may draw a secret (std/lang/map/spread.velt), which nothing a program computes shows.
     #[test]
     fn the_secret_of_a_map_is_no_input() {
@@ -563,15 +598,7 @@ mod tests {
                 "function main() {{\n  const m = new Map<string, number>();\n  \
                  m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
             );
-            let opts = crate::driver::BuildOptions {
-                input: "main.velt".into(),
-                root_source: Some(source),
-                target: Some(target.into()),
-                ..Default::default()
-            };
-            let mut sess = crate::driver::Session::new();
-            crate::driver::compile(&mut sess, &opts)
-                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+            compiled(source, target)
         };
         for target in [
             "aarch64-apple-darwin",
@@ -589,6 +616,25 @@ mod tests {
             let random = program("Math.random()", target);
             assert!(reaches(&random).contains("random numbers"), "{target}");
         }
+    }
+
+    /// So may a deep comparison (std/lang/equal).
+    #[test]
+    fn the_secret_of_a_comparison_is_no_input() {
+        let source = r#"import { expect } from "velt/test";
+function main() {
+  expect({ x: 1 } as unknown).toEqual({ x: 1 } as unknown);
+  expect(new Set<unknown>([1]) as unknown).toEqual(new Set<unknown>([1]) as unknown);
+}
+"#;
+        let program = compiled(source.into(), "x86_64-unknown-linux-gnu");
+        let by = |part: &str| program.funcs.iter().any(|f| f.symbol.contains(part));
+        assert!(
+            by("equalByName") && by("equalCollections"),
+            "it compares an `unknown`"
+        );
+        let found = super::generator_reaches(&program);
+        assert!(!found.contains("random numbers"), "{found}");
     }
 
     /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or

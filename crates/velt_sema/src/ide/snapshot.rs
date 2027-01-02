@@ -28,7 +28,8 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
             rec.params.push(vec![]);
             rec.params.len() - 1
         }) as u32;
-    let names = Names::capture(&cx);
+    let errors = effects::shown_errors(&mut cx, &rec);
+    let names = Names::capture(&cx, errors);
     let b = Builder {
         cx: &cx,
         names: &names,
@@ -68,8 +69,13 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
     let effects = effects::capture(&cx, &names, &rec.closures);
     let Recorder { types, params, .. } = rec;
     Analysis {
-        diagnostics: std::mem::take(&mut cx.diags),
+        diagnostics: {
+            let mut diags = std::mem::take(&mut cx.diags);
+            crate::error_arguments::merge(&mut diags);
+            diags
+        },
         late_refused: vec![],
+        asked: vec![],
         refs,
         types,
         contexts: params,
@@ -170,6 +176,8 @@ fn sorted_items<'a>(
     let mut out: Vec<(String, DefRef)> = items
         // Nor a constant the check made for a pattern (`crate::module_destructure`).
         .filter(|(n, _)| !crate::type_meanings::is_marked_key(n) && !n.starts_with('<'))
+        // Nor a signature of an overloaded function, which is listed itself.
+        .filter(|(n, _)| crate::overloads::sig_of(n).is_none())
         .filter_map(|(n, it)| Some((n.clone(), resolve(&Target::of_item(*it))?)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -236,7 +244,19 @@ fn forget_hidden(cx: &mut Ctx) {
         (Target::Def(d), Some(name)) => *name == d.0 as usize,
         (_, name) => name.is_none(),
     };
+    // One of its names in its value (`const [f, g] = [() => g(), …]`) is the module's all the same.
+    let of_module = |at: Span, t: &Target| match t {
+        Target::Local(l) if !names.contains_key(&at) => {
+            names.get(&l.decl).map(|i| Target::Def(DefId(*i as u32)))
+        }
+        _ => None,
+    };
     if let Some(r) = &mut cx.ide {
+        for (at, t) in &mut r.refs {
+            if let Some(def) = of_module(*at, t) {
+                *t = def;
+            }
+        }
         r.refs.retain(|(at, t)| shown(Some(*at), t));
         r.scopes.retain(|e| shown(None, &e.target));
     }

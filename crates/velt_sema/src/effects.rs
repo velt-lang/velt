@@ -39,7 +39,7 @@ pub fn may_change_memory(e: &hir::Expr) -> bool {
         H::Match { scrutinee, arms } => {
             may_change_memory(scrutinee)
                 || arms.iter().any(|a| {
-                    a.guard.as_ref().is_some_and(may_change_memory) || may_change_memory(&a.body)
+                    a.guard.as_deref().is_some_and(may_change_memory) || may_change_memory(&a.body)
                 })
         }
         _ => true,
@@ -134,7 +134,7 @@ mod tests {
     fn element(mode: UseMode) -> Expr {
         mk(H::Index {
             base: Box::new(local(UseMode::Borrow)),
-            index: Box::new(mk(H::Lit(Lit::Int(0)))),
+            index: Box::new(mk(H::Lit(Lit::Int(velt_common::U128::new(0))))),
             mode,
         })
     }
@@ -234,7 +234,10 @@ mod tests {
                     },
                     body,
                 ),
-                arm(PatKind::Wildcard, mk(H::Lit(Lit::Int(1)))),
+                arm(
+                    PatKind::Wildcard,
+                    mk(H::Lit(Lit::Int(velt_common::U128::new(1)))),
+                ),
             ],
         })
     }
@@ -242,7 +245,9 @@ mod tests {
     #[test]
     fn a_match_changes_what_its_parts_change() {
         // A literal union read as a `string` (#3334): a literal per arm.
-        assert!(!may_change_memory(&match_of(mk(H::Lit(Lit::Int(0))))));
+        assert!(!may_change_memory(&match_of(mk(H::Lit(Lit::Int(
+            velt_common::U128::new(0)
+        ))))));
         let call = mk(H::Call {
             callee: Callee::Def(DefId(2), vec![]),
             args: vec![],

@@ -61,6 +61,9 @@ mod call_local;
 mod call_results;
 mod kin;
 mod literal_flow;
+pub(crate) mod lost_writes;
+mod passed_on;
+mod read_at_once;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -70,9 +73,10 @@ use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
+pub(crate) use alike::Answers;
 mod derived;
 mod dynamic;
-use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
+use dynamic::{dynamic_holds, dynamic_reaches, made_dynamic, Dynamic};
 mod held_by;
 pub(crate) mod holders;
 pub(crate) mod left_out;
@@ -322,7 +326,9 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
+    cx.added_keys.proxies = proxies;
     note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
+    crate::read_first::note_written(cx, &writes);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -351,6 +357,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             at,
             into,
             after: spread_after.get(&at).cloned().unwrap_or_default(),
+            read_at_once: false,
         })
         .collect();
     spreads.extend(
@@ -359,8 +366,12 @@ pub(crate) fn check(cx: &mut Ctx) {
             at,
             into,
             after,
+            read_at_once: false,
         }),
     );
+    if !copies.is_empty() {
+        read_at_once::mark(cx, &mut spreads);
+    }
     let spans: Vec<(Span, TyId)> = copies.iter().map(|c| (c.span, c.to)).collect();
     let flow = match seen.iter().any(|s| matches!(s.2, Seen::Dynamic(_))) {
         true => {
@@ -417,6 +428,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        velt_common::give_up::point();
         // Of a literal nothing but fields may be read.
         if c.literal && read.contains(&c.span) {
             continue;
@@ -450,7 +462,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             Some(Verdict::RecordIdentity(t, span, how)) => {
                 record_widen::report_identity(cx, c, t, span, how)
             }
-            Some(Verdict::RecordSeen(t, span, how)) => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::RecordSeen(t, span, how)) => {
+                let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                report_seen(cx, c, t, span, how, (&in_keys, made))
+            }
             Some(Verdict::Write(w)) => {
                 flagged[ci] = true;
                 match views(cx, c) {
@@ -468,7 +483,10 @@ pub(crate) fn check(cx: &mut Ctx) {
                 match views(cx, c) && !shown {
                     true => viewed.push((c, Why::Seen(t, span, how))),
                     false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                    false => report_seen(cx, c, t, span, how, &in_keys),
+                    false => {
+                        let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                        report_seen(cx, c, t, span, how, (&in_keys, made))
+                    }
                 }
             }
         }
@@ -488,10 +506,14 @@ pub(crate) fn check(cx: &mut Ctx) {
     for (c, why) in told {
         match why {
             Why::Write(w) => report_write(cx, c, w),
-            Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+            Why::Seen(t, span, how) => {
+                let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                report_seen(cx, c, t, span, how, (&in_keys, made))
+            }
             Why::Viewed => {}
         }
     }
+    let mut views_made = FxHashSet::default();
     if !viewed.is_empty() {
         // Read before the copies are written as views: the reports below still ask it.
         flow.get(cx);
@@ -501,10 +523,14 @@ pub(crate) fn check(cx: &mut Ctx) {
         for (c, why) in (viewed.iter()).filter(|(c, _)| !done.contains(&(c.span, c.to))) {
             match *why {
                 Why::Write(w) => report_write(cx, c, w),
-                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+                Why::Seen(t, span, how) => {
+                    let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                    report_seen(cx, c, t, span, how, (&in_keys, made))
+                }
                 Why::Viewed => view_spreads::stays_copy(&copies, &mut flagged, c),
             }
         }
+        views_made = done;
     }
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
     for (ci, c) in copies.iter().enumerate() {
@@ -513,6 +539,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             flagged[ci] = true;
         }
     }
+    passed_on::check(cx, &copies, (&views_made, &mut flagged), (&seen, &writes));
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
@@ -663,23 +690,33 @@ fn assigned<'w>(
 /// anonymous object type and that one's twin with a `number[]` (`Ctx::array_twins`).
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
-    if a == b || one_type(cx, a, b) {
+    if a == b || one_type(cx, a, b, None) {
         return true;
     }
     let (x, y) = (laid_out(cx, a), laid_out(cx, b));
-    x == y || (x, y) != (a, b) && one_type(cx, x, y)
+    x == y || (x, y) != (a, b) && one_type(cx, x, y, None)
 }
 
 /// [`related`] of `a` and `b`, which are laid out as `x` and `y` ([`laid_out`]): for a caller that
 /// asks many pairs.
-pub(crate) fn related_as(cx: &mut Ctx, (a, x): (TyId, TyId), (b, y): (TyId, TyId)) -> bool {
+pub(crate) fn related_as(
+    cx: &mut Ctx,
+    (a, x): (TyId, TyId),
+    (b, y): (TyId, TyId),
+    answers: &mut Answers,
+) -> bool {
     crate::check_work::add_related();
-    a == b || x == y || one_type(cx, a, b) || (x, y) != (a, b) && one_type(cx, x, y)
+    a == b
+        || x == y
+        || one_type(cx, a, b, Some(answers))
+        || (x, y) != (a, b) && one_type(cx, x, y, Some(answers))
 }
 
-fn one_type(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+fn one_type(cx: &mut Ctx, a: TyId, b: TyId, answers: Option<&mut Answers>) -> bool {
     !alike::other_names(cx, a, b)
-        && (cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b))
+        && (cx.canon(a) == cx.canon(b)
+            || cx.same_layout(a, b)
+            || alike::one_but_throws(cx, a, b, answers))
 }
 
 /// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous

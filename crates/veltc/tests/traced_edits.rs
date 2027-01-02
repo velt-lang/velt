@@ -198,7 +198,7 @@ fn an_edited_server_is_lowered_once_also_by_the_unit() {
     let package = r#"import type { Package } from "velt/package";
 export const pkg: Package = {
   name: "edited", version: "0.0.0",
-  dependencies: { "http-server": { path: "./http-server" } },
+  dependencies: { "velt/net/http/server": { path: "./http-server" } },
 };
 "#;
     for units in ["off", "always"] {

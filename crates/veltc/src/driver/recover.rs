@@ -108,7 +108,9 @@ fn check_recovering_once(
         units: scope.units,
         std_key: None,
         wasm32: super::wasm32(opts),
+        library: opts.emit.library(),
         jit: scope.jit,
+        supervised: scope.jit || opts.supervised,
         std_stubs: false,
         check_only: scope.check_only,
         make_std_known: false,
@@ -151,6 +153,7 @@ fn check_recovering_once(
         entry_facts,
         known: None,
         same: None,
+        std_before: &[],
     });
     // The recovered trees can hold shapes no clean parse produces: a type checker failure on
     // them costs these findings only, never the syntax errors already reported.
@@ -180,6 +183,8 @@ fn check_recovering_once(
         let found = (diags.into_iter())
             .filter(|d| primary_span(d).is_none_or(|span| !broken.contains(&span.file)));
         sess.diagnostics.extend(found);
+        super::jsx_runtime::settle(sess, opts, scope, &loaded);
+        super::error_arguments::settle(sess, opts);
     }
     sess.record("sema", t);
     Ok((loaded, Err(BuildError::Diagnostics), vec![]))

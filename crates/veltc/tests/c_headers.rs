@@ -16,6 +16,8 @@ mod zig_env;
 mod fn_pointers;
 #[path = "c_headers/tests_aside.rs"]
 mod tests_aside;
+#[path = "c_headers/unrecorded.rs"]
+mod unrecorded;
 
 /// A package `bind` (manifest fields `native` after its version; `lib`, its source; `files`,
 /// more files) and a program `app` that depends on it and allows its native code.
@@ -453,11 +455,11 @@ fn a_changed_header_checks_the_next_build_again() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
     let home = dir.path().join("home");
-    let header = "unsigned long long strlen(const char *s);\n";
+    let header = "#include <stddef.h>\nsize_t strlen(const char *s);\n";
     let files = [("native/own.h", header)];
     let native = ", native: { c: { c: { headers: [\"native/own.h\"] } } }";
-    let lib = "import { CString } from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): u64;\n\nexport function len(s: string): u64 {\n  // SAFETY: a CString is NUL-terminated.\n  return unsafe { strlen(new CString(s)) };\n}\n";
-    project(dir.path(), native, lib, &files, ALLOW);
+    let lib = format!("import {{ CString }} from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): usize;\n\n{LEN}");
+    project(dir.path(), native, &lib, &files, ALLOW);
     for _ in 0..2 {
         let o = velt(dir.path(), &home, &["run"]);
         assert!(o.status.success(), "{}", output(&o));
@@ -511,7 +513,8 @@ fn an_unchanged_build_with_a_registry_package_is_not_compiled_again() {
     .unwrap();
     // Built outside `app`, whose listing the stamp records.
     std::fs::create_dir(dir.path().join("out")).unwrap();
-    let stamp = dir.path().join("out/app.build-stamp");
+    let exe = format!("out/app{}", std::env::consts::EXE_SUFFIX);
+    let stamp = dir.path().join(format!("{exe}.build-stamp"));
     let mut seen = Vec::new();
     for _ in 0..2 {
         let o = velt(dir.path(), &home, &["build", "-o", "../out/app"]);
@@ -619,6 +622,11 @@ fn git(dir: &Path, args: &[&str]) {
 /// latest commit is fetched), with a `VELT_ZIG` that doesn't exist: a fetched package's
 /// declarations are compared with its record, and clang never runs.
 fn check_from_git(dir: &Path, home: &Path) -> Output {
+    check_from_git_with(dir, home, &dir.join("no-zig"))
+}
+
+/// [`check_from_git`] with the zig `zig`.
+fn check_from_git_with(dir: &Path, home: &Path, zig: &Path) -> Output {
     let _ = std::fs::remove_file(dir.join("app/velt.lock.json"));
     velt_cli::command()
         .args(["check", "--target", "x86_64-unknown-linux-gnu"])
@@ -626,7 +634,7 @@ fn check_from_git(dir: &Path, home: &Path) -> Output {
         .env("NO_COLOR", "1")
         .env("VELT_HOME", home)
         .env("VELT_REGISTRY", home.join("registry"))
-        .env("VELT_ZIG", dir.join("no-zig"))
+        .env("VELT_ZIG", zig)
         .output()
         .unwrap()
 }
@@ -679,14 +687,6 @@ fn a_fetched_package_s_declarations_are_compared_with_its_record() {
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{out}");
-    // No record.
-    git(&bind, &["rm", "-q", "c-headers.json"]);
-    git(&bind, &["commit", "-q", "-m", "unrecorded"]);
-    let out = output(&check_from_git(dir.path(), &home));
-    assert!(
-        out.contains("package `bind` declares C functions, but was published without a record"),
-        "{out}"
-    );
 }
 
 /// Make `app`'s dependency on `bind` a git dependency, on `bind`'s branch `main`.

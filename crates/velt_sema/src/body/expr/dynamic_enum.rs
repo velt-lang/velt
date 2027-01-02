@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
             let member = self.mk(
                 H::Variant {
                     def,
-                    type_args: type_args.clone(),
+                    type_args: type_args.clone().into(),
                     variant: i as u32,
                     args: vec![],
                 },

@@ -60,6 +60,10 @@ pub(crate) struct KeptFns {
     /// (`evidence::closure_locals`). Neither the inference nor a pass after it adds a closure to a
     /// body, so those that look for one pass these bodies over ([`creates_no_closure`]).
     pub closure_free: FxHashSet<DefId>,
+    /// The function whose body is visited.
+    pub visited: Option<DefId>,
+    /// The functions whose modes a caller was told as if nobody had checked them (`super::patch::told_modes`).
+    pub unsaid: FxHashSet<DefId>,
 }
 
 /// Does the body of function `d` create no closure? Known from the mode inference on
@@ -145,10 +149,13 @@ pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
     if cx.has_fixed_modes(rd) || cx.kept_fns.forced.contains(&(rd, rl)) {
         return true;
     }
-    let params = match (rd == d, &cx.defs[rd.0 as usize]) {
-        (true, _) => &f.params,
-        (false, Some(Def::Fn(p))) => &p.params,
-        _ => return false,
+    // (`f` itself is out of the table while its body is read, `DefTable::lend`.)
+    let params = match rd == d {
+        true => &f.params,
+        false => match &cx.defs[rd.0 as usize] {
+            Some(Def::Fn(p)) => &p.params,
+            _ => return false,
+        },
     };
     params
         .iter()
@@ -391,6 +398,6 @@ pub(super) fn generic_param_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Ve
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     KeptFns {
-        on, forced, parents, closure_free,
+        on, forced, parents, closure_free, visited, unsaid,
     }
 }

@@ -110,7 +110,7 @@ impl Builder<'_, '_> {
                 {
                     self.labelled_switch(l, dispatch)
                 }
-                _ => self.while_loop(label.clone(), cond, body, step.as_ref()),
+                _ => self.while_loop(label.clone(), cond, body, step.as_deref()),
             },
             S::ForOf {
                 label,
@@ -618,7 +618,7 @@ impl Builder<'_, '_> {
         let mut seen: Vec<Lit> = vec![];
         for arm in arms {
             let mut values = vec![];
-            let is_default = self.case_values(&arm.pat, arm.guard.as_ref(), x.ty, &mut values)?;
+            let is_default = self.case_values(&arm.pat, arm.guard.as_deref(), x.ty, &mut values)?;
             let (body, ()) = self.apart(|s| s.value_stmt(&arm.body))?;
             // The first `case` of a value takes it.
             values.retain(|v| !seen.contains(v));
@@ -649,7 +649,7 @@ impl Builder<'_, '_> {
         match (&pat.kind, guard) {
             (PatKind::Wildcard, None) => Ok(true),
             (PatKind::Lit(hir::Lit::Int(n)), None) => {
-                let n = *n as i128;
+                let n = n.get() as i128;
                 out.push(match ty {
                     Ty::I32 => Lit::I32(n as i32),
                     _ => Lit::U32(n as u32),

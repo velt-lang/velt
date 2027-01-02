@@ -311,7 +311,7 @@ impl FnCx<'_, '_> {
             ),
         };
         if e != self.cx.ty.never {
-            self.throw_src(ThrowSrc::Direct(e, p.iter_span));
+            self.throw_by_value(e, p.iter_span);
         }
         let value_i = match is_async {
             true => Intrinsic::AsyncGeneratorValue,
@@ -340,7 +340,10 @@ impl FnCx<'_, '_> {
         let body = hir::Block {
             stmts: vec![
                 hir::Stmt {
-                    kind: S::LetPat { pat, init: value },
+                    kind: S::LetPat {
+                        pat: Box::new(pat),
+                        init: Box::new(value),
+                    },
                     span: names.at,
                 },
                 hir::Stmt {
@@ -353,8 +356,8 @@ impl FnCx<'_, '_> {
         };
         let lp = S::While {
             label,
-            cond: resume,
-            body,
+            cond: Box::new(resume),
+            body: Box::new(body),
             step: None,
         };
         let lp = hir::Stmt { kind: lp, span };
@@ -462,7 +465,11 @@ impl FnCx<'_, '_> {
     pub(super) fn delegate_closing(&mut self, lp: hir::Stmt, g: hir::Expr, at: Span) -> hir::Stmt {
         let u32_ = self.cx.ty.intern(TyKind::Int(IntTy::U32));
         let code = self.intrinsic_hir(Intrinsic::GeneratorReturn, vec![g], u32_, at);
-        let one = self.mk(H::Lit(hir::Lit::Int(GENERATOR_RETURNED)), u32_, at);
+        let one = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(GENERATOR_RETURNED))),
+            u32_,
+            at,
+        );
         let kind = H::Binary {
             op: hir::BinOp::Eq,
             lhs: Box::new(code),
@@ -471,7 +478,12 @@ impl FnCx<'_, '_> {
         let returned = self.mk(kind, self.cx.ty.bool_, at);
         let close = self.return_if(returned, at);
         let kind = S::If {
-            cond: self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![], self.cx.ty.bool_, at),
+            cond: Box::new(self.intrinsic_hir(
+                Intrinsic::GeneratorClosing,
+                vec![],
+                self.cx.ty.bool_,
+                at,
+            )),
             then: hir::Block {
                 stmts: vec![close],
                 value: None,
@@ -493,7 +505,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond,
+                cond: Box::new(cond),
                 then: hir::Block {
                     stmts: vec![ret],
                     value: None,
@@ -515,9 +527,9 @@ impl FnCx<'_, '_> {
         let span = lp.span;
         hir::Stmt {
             kind: S::Try {
-                body: block(vec![lp]),
+                body: Box::new(block(vec![lp])),
                 catch: None,
-                finally: Some(block(vec![fin])),
+                finally: Some(Box::new(block(vec![fin]))),
             },
             span,
         }
@@ -599,7 +611,7 @@ impl Hidden {
         let result = self.var(ast::VarKind::Const, self.ident_pat(&self.result), next);
         let done = self.member(self.name(&self.result), "done");
         let stop = self.stmt(ast::StmtKind::If {
-            cond: done,
+            cond: Box::new(done),
             then: self.block(vec![self.stmt(ast::StmtKind::Break(None))]),
             els: None,
         });
@@ -618,7 +630,7 @@ impl Hidden {
             body,
         ];
         let mut lp = self.stmt(ast::StmtKind::While {
-            cond: self.bool_lit(true),
+            cond: Box::new(self.bool_lit(true)),
             body: self.block(steps),
         });
         if let Some(l) = p.label {
@@ -628,16 +640,16 @@ impl Hidden {
             });
         }
         let close = self.stmt(ast::StmtKind::If {
-            cond: self.name(&self.open),
+            cond: Box::new(self.name(&self.open)),
             then: self.block(vec![
                 self.expr_stmt(self.awaited(self.call(&self.iterator, "return"), is_async))
             ]),
             els: None,
         });
         let guarded = self.stmt(ast::StmtKind::Try {
-            body: self.block(vec![lp]),
+            body: Box::new(self.block(vec![lp])),
             catch: None,
-            finally: Some(self.block(vec![close])),
+            finally: Some(Box::new(self.block(vec![close]))),
         });
         vec![open, guarded]
     }
@@ -718,7 +730,7 @@ impl Hidden {
     }
 
     fn var(&self, kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr) -> ast::Stmt {
-        self.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -726,7 +738,7 @@ impl Hidden {
             span: self.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     /// `<open> = b;`

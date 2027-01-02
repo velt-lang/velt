@@ -12,6 +12,9 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, ExprKind as H, TyId, TyKind};
 
+#[path = "object_assign_kept.rs"]
+mod kept;
+
 impl FnCx<'_, '_> {
     /// Is `callee` the built-in `Object.assign`?
     pub(super) fn object_assign_callee(&mut self, callee: &ast::Expr) -> bool {
@@ -163,9 +166,12 @@ impl FnCx<'_, '_> {
         let checked: Vec<hir::Expr> = (sources.iter())
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
-        for s in &checked {
-            // A source's keys copied (`Ctx::assigned_at`).
-            self.cx.note_assigned(s.ty);
+        for (src, s) in sources.iter().zip(&checked) {
+            // A source's keys copied (`Ctx::assigned_at`): not those of an object written here, which
+            // is no view of another and has the keys its type says.
+            if !matches!(src.kind, ast::ExprKind::Object(_)) {
+                self.cx.note_assigned(s.ty);
+            }
         }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {
@@ -354,7 +360,7 @@ impl FnCx<'_, '_> {
                     },
                     true => ast::Stmt {
                         kind: ast::StmtKind::If {
-                            cond,
+                            cond: Box::new(cond),
                             then: ast::Block {
                                 stmts: vec![ast::Stmt {
                                     kind: ast::StmtKind::Expr(assign),
@@ -369,7 +375,25 @@ impl FnCx<'_, '_> {
                 };
                 copies.push((key, stmt));
             }
-            self.copy_in_order(&sname, sty, tty, record, copies, span, &mut lets);
+            if !(record && self.keeps_more(sty)) {
+                self.copy_in_order(&sname, sty, tty, record, copies, span, &mut lets);
+                continue;
+            }
+            let errors = self.cx.diags.len();
+            let symbols = (copies.iter())
+                .filter(|(k, _)| crate::property_order::symbol_key(k).is_some())
+                .map(|(_, s)| s.clone())
+                .collect();
+            let mut plain = vec![];
+            self.push_scope();
+            self.copy_in_order(&sname, sty, tty, record, copies, span, &mut plain);
+            self.pop_scope();
+            match self.cx.diags.len() == errors {
+                true => {
+                    lets.push(self.copy_kept((&t_read, &tname), &sname, (plain, symbols), span))
+                }
+                false => lets.extend(plain),
+            }
         }
         // The place itself, read after the writes, as the consumer wants it.
         let t_read = match &in_place {
@@ -430,7 +454,7 @@ impl FnCx<'_, '_> {
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond: present,
+                cond: Box::new(present),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Expr(copy),

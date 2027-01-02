@@ -1,7 +1,7 @@
 # `serveHttp`: the server's lower-level API
 
 `import { serveHttp, HttpRequest, HttpResponse, HttpServer, HttpStream, EventStream } from
-"http-server"`. The HTTP/1.1 and [HTTP/2](#http2) server [`serve`](../README.md) runs on, written in
+"velt/net/http/server"`. The HTTP/1.1 and [HTTP/2](#http2) server [`serve`](../README.md) runs on, written in
 Velt on [velt/net](https://veltlang.com/docs/std/net/), built to be fast: keep-alive and pipelining, each
 request parsed in place in its connection's read buffer (nothing is copied or allocated for a
 request unless the handler asks for a string), and every response to the requests one read brought
@@ -20,7 +20,7 @@ A handler reads the request through `HttpRequest` and writes the response throug
 protocol's request and response extend.
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
@@ -50,8 +50,8 @@ async function main() {
 ## `serveHttp(opts, handler)`
 
 ```text
-serveHttp<E>(opts: HttpServeOptions,
-             handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
+serveHttp(opts: HttpServeOptions,
+          handler: (req: HttpRequest, res: HttpResponse) => Promise<void>)
   : Promise<HttpServer>
 HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; maxConnections?; idleTimeout?;
                    tls?; headersTimeout?; requestTimeout?; writeTimeout?; http2?; maxConcurrentStreams?;
@@ -99,8 +99,10 @@ serves each connection; requests on one connection are answered in order.
   for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
-- With `maxConnections` connections open, idle ones and WebSockets too, one more is closed as it is
-  accepted (Node's `server.maxConnections`; 0 lets none in). The default sets no limit.
+- `maxConnections` counts open connections, including idle ones and WebSockets. At the limit
+  the server can close a connection that has sent its last bytes and is waiting for the peer
+  to close. If it finds no room, it closes the new connection on acceptance. Zero lets none in.
+  The default sets no limit.
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)
   for its next request is closed.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
@@ -123,7 +125,8 @@ serves each connection; requests on one connection are answered in order.
   server waits (5 ms, doubling up to 1 s) and accepts again.
 - With several workers, the connections are spread over them. On Linux a plain (not TLS) server
   listens once per worker on its port (`listen`'s `reusePort`), the kernel gives each listener
-  its share of the connections, and each worker serves the ones it accepted. Until its first
+  its share of the connections, and each worker starts serving the ones it accepted. A connection
+  whose worker is busy with a long computation for some 2 ms moves to another one. Until its first
   connection only the first worker listens: the other workers' threads start, and their
   listeners are bound, when it comes, so an idle server runs one worker. Elsewhere, with
   TLS, and under `velt dev`, one task accepts and hands the connections to the workers in turn.
@@ -230,7 +233,7 @@ either (and 204 no `Content-Length` or default `Content-Type`).
 A proxy streams a body through without collecting it:
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
@@ -262,7 +265,7 @@ speak no HTTP/2 is built without it, faster and smaller. `maxConcurrentStreams` 
 connection whose handlers run at once.
 
 ```ts
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 0, maxConcurrentStreams: 256 }, async (
@@ -291,7 +294,7 @@ write. What differs from HTTP/1.1, for a handler:
   announces SETTINGS_ENABLE_CONNECT_PROTOCOL), and `upgrade(protocol)` answers it 200 and
   returns a `TcpStream` that carries the protocol over that one stream (one end of a
   `streamPair`, velt/net), within the stream's flow control both ways. `acceptWebSocket` of
-  [`http-server/websocket`](websocket.md) does this by itself, so a WebSocket server works over
+  [`velt/net/http/server/websocket`](websocket.md) does this by itself, so a WebSocket server works over
   HTTP/1.1 and HTTP/2 alike.
 - Bodies have flow control: a request body arrives as fast as the handler reads it (up to
   256 KiB a stream may send ahead), and a response body is sent as fast as the client's
@@ -320,9 +323,11 @@ port do not have, a `host` field with the same, a `content-length` that does not
 the handler, and a connection that resets or opens streams it may not, sends empty DATA frames,
 or floods CONTINUATION frames is closed with `ENHANCE_YOUR_CALM` (rapid reset, CVE-2023-44487,
 and its relatives). `close()` sends GOAWAY: streams in flight finish, then each connection
-closes. Every connection closes lingering: it stops sending, then reads and drops what the
-client still sends, until the client closes or pauses for 2 s (within 1 MiB and 10 s), so a
-client still sending is not reset before it has read the GOAWAY and its last responses. The design and
+closes. To give the client time to read GOAWAY and the last responses, the server stops sending
+and reads and drops incoming data until the client closes, pauses for 2 s or reaches a limit
+of 10 s or 1 MiB. Over TLS with `maxConnections` set, the server first waits for the last writes
+under `writeTimeout`. It then allows up to 16 MiB with the same time limits and can end that
+wait early to admit a new client. The design and
 its benchmarks are in
 [docs/internals/design/http2.md](../../../docs/internals/design/http2.md).
 

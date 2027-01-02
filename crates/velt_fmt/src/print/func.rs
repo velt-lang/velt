@@ -84,11 +84,11 @@ impl<'a> Printer<'a> {
         let params_end = sig
             .ret
             .as_ref()
-            .or(sig.throws.as_ref())
+            .or(sig.throws.as_deref())
             .map_or(end, |r| r.span.lo);
         let params = self.params(&sig.params, params_end);
         let ret = self.return_type(sig.ret.as_ref());
-        let throws = self.throws_clause(sig.throws.as_ref());
+        let throws = self.throws_clause(sig.throws.as_deref());
         // `function* name` / `*name` for generators.
         let keyword = match (sig.is_generator, keyword) {
             (false, k) => k.to_string(),
@@ -157,7 +157,7 @@ impl<'a> Printer<'a> {
                     .unwrap_or(""),
                 );
                 let mods = cat![decorators, mods];
-                let name = p.param_binding(&param.name, param.pattern.as_ref());
+                let name = p.param_binding(&param.name, param.pattern.as_deref());
                 if param.optional {
                     return cat![mods, name, "?: ", p.ty_optional(&param.ty)];
                 }
@@ -252,7 +252,7 @@ impl<'a> Printer<'a> {
                 (p.name.span.lo, hi)
             },
             |p, param| {
-                let name = p.param_binding(&param.name, param.pattern.as_ref());
+                let name = p.param_binding(&param.name, param.pattern.as_deref());
                 if param.optional {
                     let ty = match &param.ty {
                         Some(ty) => cat![": ", p.ty_optional(ty)],

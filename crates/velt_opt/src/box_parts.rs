@@ -453,7 +453,7 @@ fn reaches(f: &Function, from: usize, to: &[usize]) -> bool {
 fn behind(l: Local, ty: Ty) -> Place {
     Place {
         local: l,
-        proj: vec![Proj::Deref(ty)],
+        proj: [Proj::Deref(ty)].into(),
     }
 }
 

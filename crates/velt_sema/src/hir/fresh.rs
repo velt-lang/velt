@@ -46,6 +46,10 @@ pub enum FnWrapped {
     /// A `Fn` wrapper of a function taking parameters its type doesn't list, with rest entry `.2`
     /// (#4681).
     HiddenFn(DefId, Vec<TyId>, DefId),
+    /// Not a wrapper: the method of an object literal made of the `any` in this local, which it
+    /// captures (`super::METHOD_VIEW`). What reads or calls the method through `any` takes that
+    /// `any`, the function the program wrote (velt_vir `literal_method.rs`).
+    Method(LocalId),
 }
 
 /// What lowering is told about a closure for the comparison of function values.

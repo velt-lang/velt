@@ -244,7 +244,7 @@ impl FnLower<'_, '_> {
                 cond,
                 then,
                 els: None,
-            } if then.value.is_none() && then.stmts.len() == 1 => (Some(cond), &then.stmts[0]),
+            } if then.value.is_none() && then.stmts.len() == 1 => (Some(&**cond), &then.stmts[0]),
             _ => (None, s),
         };
         let S::Expr(e) = &s.kind else {
@@ -491,7 +491,7 @@ impl FnLower<'_, '_> {
         let way = if takes { Way::Takes } else { Way::Shares };
         self.copy_present([&made, &from], way, ty);
         if takes && self.cx.boxed(ty) && self.take_frees(ty) {
-            self.counted_free(block, payload);
+            self.boxed_free(block, ty);
         }
         self.pop_scope();
         self.terminate(vir::Terminator::Return(super::unit()));

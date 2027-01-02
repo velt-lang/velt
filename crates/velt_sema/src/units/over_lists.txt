@@ -21,6 +21,7 @@ field_only
 field_only_of
 fn_defs
 fn_shapes
+fn_sites.any_bound
 fn_sites.any_now.dead?
 fn_sites.by_file
 fn_sites.closure_rets
@@ -49,6 +50,7 @@ fn_sites.var_sets.members
 fn_sites.var_sets.mentions
 fn_sites.var_sets.parent
 fn_sites.var_sets.plain
+fn_sites.var_sets.unsupported?
 fn_sites.vars
 fn_sites.wraps.asked
 fn_values
@@ -63,6 +65,7 @@ generic_recursive
 getter_only_setters
 glue_bodies
 held_borrows_used?
+hidden_throws
 hook_adapters
 iface_writes.fields
 iface_writes.sources
@@ -92,6 +95,7 @@ object_impls.seen
 object_impls.sources
 object_impls.views.ifaces
 object_impls.views.spreads
+object_impls.views.untested
 objects.brands.direct
 objects.class_values
 objects.kept_literals.candidates
@@ -108,6 +112,7 @@ symbol_keys.spelled
 symbol_keys.taken
 synth_ifaces.flattened?
 synth_ifaces.upcasts
+tested_reads
 throwing_ops
 type_defaults.resolved
 union_views.by_def
@@ -119,10 +124,12 @@ unit_sums.any_seen
 unit_sums.any_types
 unit_sums.asked
 unit_sums.called
+unit_sums.catch_any_calls
 unit_sums.closures
 unit_sums.converted.impls
 unit_sums.copies_lens
 unit_sums.ctor_calls
+unit_sums.declared
 unit_sums.declared_modes
 unit_sums.demand.adding
 unit_sums.dispatches

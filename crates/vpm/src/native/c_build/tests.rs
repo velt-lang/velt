@@ -45,6 +45,9 @@ fn unchanged_sources_are_read_once() {
         velt_h: None,
         compiling: &|| {},
         first_for_target: &|| {},
+        needs_redistributable: &|_, _| {},
+        stop: &Default::default(),
+        kept: None,
     };
     let read = std::cell::Cell::new(0);
     // The files read for the key, which is always the one by their contents.
@@ -99,6 +102,9 @@ fn the_key_covers_what_a_library_is_built_from() {
             velt_h: None,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
+            stop: &Default::default(),
+            kept: None,
         })
         .unwrap()
     };
@@ -151,7 +157,7 @@ fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> Stri
     add(target.as_bytes());
     add(manifest.package.name.as_bytes());
     add(manifest.package.version.as_bytes());
-    for (lib, config) in manifest.c_source_libraries() {
+    for (lib, config) in manifest.c_source_libraries(target) {
         add(lib.as_bytes());
         config.sources.iter().for_each(|s| add(s.as_bytes()));
         for (name, value) in &config.defines {
@@ -185,6 +191,9 @@ fn the_key_covers_the_target_s_platforms() {
             velt_h: None,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
+            stop: &Default::default(),
+            kept: None,
         };
         full_key(&req).unwrap()
     };
@@ -316,7 +325,13 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
         string_h.display()
     );
-    check_reads(&root, (&zig, None, None), "native/a.c", &ok).unwrap();
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &ok,
+    )
+    .unwrap();
     for read in [
         "inc/more.h",
         "native/../inc/more.h",
@@ -325,7 +340,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     ] {
         let e = check_reads(
             &root,
-            (&zig, None, None),
+            (zig.parent().unwrap(), None, None),
             "native/a.c",
             &format!("deps: native/a.c {read}\n"),
         )
@@ -337,7 +352,13 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     }
     let absolute = tmp.path().join("outside.h");
     let list = format!("deps: native/a.c {}\n", absolute.display());
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &list
+    )
+    .is_err());
     // The macOS SDK's headers, where the library compiles against it.
     let sdk = tmp.path().join("MacOSX.sdk");
     std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
@@ -346,8 +367,20 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c {}\n",
         sdk.join("usr/include/objc.h").display()
     );
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
-    check_reads(&root, (&zig, Some(&sdk), None), "native/a.c", &list).unwrap();
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &list
+    )
+    .is_err());
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), Some(&sdk), None),
+        "native/a.c",
+        &list,
+    )
+    .unwrap();
 }
 
 /// Only an Apple target's library with Objective-C or a framework compiles against the SDK,
@@ -424,9 +457,27 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
     std::fs::write(&zig, "").unwrap();
     let reads = |file: &str| format!("deps: native/a.c {}\n", include.join(file).display());
     let with = Some(include.as_path());
-    check_reads(&root, (&zig, None, with), "native/a.c", &reads(VELT_H)).unwrap();
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &reads(VELT_H)).is_err());
-    assert!(check_reads(&root, (&zig, None, with), "native/a.c", &reads("other.h")).is_err());
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), None, with),
+        "native/a.c",
+        &reads(VELT_H),
+    )
+    .unwrap();
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &reads(VELT_H)
+    )
+    .is_err());
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, with),
+        "native/a.c",
+        &reads("other.h")
+    )
+    .is_err());
     let manifest = Manifest::parse(MANIFEST).unwrap();
     let key_with = |velt_h: Option<&Path>| {
         full_key(&CBuildRequest {
@@ -438,6 +489,9 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             velt_h,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
+            stop: &Default::default(),
+            kept: None,
         })
         .unwrap()
     };
@@ -445,4 +499,141 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
     assert_ne!(first, key_with(None));
     std::fs::write(include.join(VELT_H), "/* 2 */\n").unwrap();
     assert_ne!(first, key_with(Some(&include)));
+}
+
+/// Bundles by their key, in memory.
+#[derive(Default)]
+struct InMemory(std::cell::RefCell<BTreeMap<String, Vec<u8>>>);
+
+impl Kept for InMemory {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    fn put(&self, key: &str, packed: &[u8]) {
+        self.0.borrow_mut().insert(key.to_string(), packed.to_vec());
+    }
+}
+
+/// A checkout takes the bundle another one built of the same sources, and only that. One whose sources
+/// changed while it was built is of nobody else's, nor is a crate's.
+#[test]
+fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let store = InMemory::default();
+    let checkout = |name: &str, manifest: &str, source: &str| {
+        let root = tmp.path().join(name);
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        std::fs::write(root.join("package.velt"), manifest).unwrap();
+        std::fs::write(root.join("native/a.c"), source).unwrap();
+        (root, Manifest::parse(manifest).unwrap())
+    };
+    let with = |(root, manifest): &(PathBuf, Manifest), f: &dyn Fn(&CBuildRequest, &Path)| {
+        let out = root.join("target/bundle");
+        let req = CBuildRequest {
+            root,
+            manifest,
+            target,
+            out: &out,
+            origin: NativeOrigin::BuiltFromSource,
+            velt_h: None,
+            compiling: &|| {},
+            first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
+            stop: &Default::default(),
+            kept: Some(&store),
+        };
+        f(&req, &root.join("tmp"));
+    };
+    // What zig would leave in `dir`.
+    let made = |req: &CBuildRequest, dir: &Path| {
+        let files = c_library_files("p", "tiny", target);
+        for file in [Some(&files.shared), files.static_lib.as_ref()] {
+            let file = dir.join(file.unwrap());
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "library").unwrap();
+        }
+        let meta = NativeMeta {
+            package: "p".into(),
+            version: req.manifest.package.version.clone(),
+            target: target.into(),
+            abi: 0,
+            exports: BTreeMap::new(),
+            c: BTreeMap::from([("tiny".to_string(), files)]),
+        };
+        std::fs::write(dir.join(META_FILE), meta.to_json()).unwrap();
+    };
+    let first = checkout("first", MANIFEST, "int a;\n");
+    with(&first, &|req, dir| {
+        let key = full_key(req).unwrap();
+        assert!(!kept::take(req, &key, dir), "nothing is kept yet");
+        made(req, dir);
+        kept::keep(req, &key, dir);
+    });
+    assert_eq!(store.0.borrow().len(), 1);
+    with(&checkout("second", MANIFEST, "int a;\n"), &|req, dir| {
+        assert!(kept::take(req, &full_key(req).unwrap(), dir));
+        let library = dir.join(c_library_files("p", "tiny", target).shared);
+        assert_eq!(std::fs::read(library).unwrap(), b"library");
+    });
+    // Another text, and a bundle under a key that isn't its own.
+    with(&checkout("third", MANIFEST, "int b;\n"), &|req, dir| {
+        assert!(!kept::take(req, &full_key(req).unwrap(), dir));
+    });
+    let newer = MANIFEST.replace("1.0.0", "1.0.1");
+    with(&checkout("newer", &newer, "int a;\n"), &|req, dir| {
+        let key = store.0.borrow().keys().next().unwrap().clone();
+        assert!(!kept::take(req, &key, dir) && !dir.exists());
+    });
+    // Changed while zig read it.
+    with(&checkout("edited", MANIFEST, "int c;\n"), &|req, dir| {
+        let key = full_key(req).unwrap();
+        made(req, dir);
+        std::fs::write(req.root.join("native/a.c"), "int d;\n").unwrap();
+        kept::keep(req, &key, dir);
+    });
+    let of_crate = MANIFEST.replace(
+        "sources: [\"native/a.c\"], defines: { X: \"1\" }",
+        "crate: \"native/k\", headers: [\"native/k.h\"]",
+    );
+    // Also where one is there: whether its DLL needs the redistributable is told by the build alone.
+    let one = store.0.borrow().values().next().unwrap().clone();
+    let crate_checkout = checkout("crate", &of_crate, "int a;\n");
+    with(&crate_checkout, &|req, dir| {
+        made(req, dir);
+        kept::keep(req, "key", dir);
+        assert_eq!(store.0.borrow().len(), 1, "one bundle was kept");
+        store.put("key", &one);
+        assert!(!kept::take(req, "key", &dir.join("other")));
+    });
+    // The same bundle serves the package without the crate.
+    with(&first, &|req, dir| {
+        assert!(kept::take(req, "key", &dir.join("other")));
+    });
+}
+
+#[test]
+fn what_steers_zig_is_kept_from_it() {
+    let steers = |name: &str| super::tool::steers(name.as_ref());
+    for name in [
+        "CPATH",
+        "Include",
+        "CCC_OVERRIDE_OPTIONS",
+        "ZIG_LIBC",
+        "SDKROOT",
+    ] {
+        assert!(steers(name), "{name}");
+    }
+    for name in [
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "SystemRoot",
+        "ZIG_LIB_DIR",
+        "LIBRARY",
+        "CLASS",
+    ] {
+        assert!(!steers(name), "{name}");
+    }
 }

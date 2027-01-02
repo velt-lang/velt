@@ -73,14 +73,20 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// The object types whose objects are on such a cycle: tracked as classes are.
+    pub(in crate::lower) objects: FxHashSet<TyId>,
+    /// The types of the captured variables whose cells are on a cycle that none of the above is on: such
+    /// a cell is tracked itself (`FnLower::release_cell_ptr`).
+    pub(in crate::lower) cells: FxHashSet<TyId>,
     /// Those of `walked` whose objects a captured variable's cell holds on a cycle (`Cx::cells_hold`).
     pub(in crate::lower) in_cells: CellHeld,
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
     /// Those of `walked`, and whether `any_walked`, only as the version before had them (seed.rs):
-    /// its objects are on the collector's lists, and only code that knows takes them off.
-    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool),
+    /// its objects are on the collector's lists, and only code that knows takes them off. And the object
+    /// types of `objects` that it had.
+    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool, FxHashSet<TyId>, FxHashSet<TyId>),
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -118,10 +124,10 @@ impl Cx<'_> {
     /// release it had before the collector, and a cycle stays allocated.
     pub(in crate::lower) fn collects_cycles(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::cycle_adopt;
-        self.hir.hooks_demanded().contains(index)
+        self.demands(index)
     }
 
-    /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
+    /// Is `ty` a cycle-capable class, or object type, that the collector tracks from its allocation (std's cycles.velt):
     /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
     /// (their count words carry other marks), nor one of a hierarchy a collection leaves out
     /// ([`Self::collected`]), nor a generator object, whose block holds its function's state and has no
@@ -184,19 +190,40 @@ impl Cx<'_> {
     }
 
     /// Is `ty` a class whose hierarchy the last pass closed as on a cycle the collector can walk
-    /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
-    /// program that has it.
+    /// (cycles_walked.rs), or such an object type? Its release then goes through the cycle collector's
+    /// sequence, in a program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
+            TyKind::Adt(..) | TyKind::Array(_) => self.boxed(ty) && self.cycle_object(ty),
             _ => false,
         }
+    }
+
+    /// Is the cell of a captured variable of type `ty` tracked as an object of its own? Never one that
+    /// the weak core may come to (`Boxing::weak_cells`, left out by `walked_roots`).
+    pub(in crate::lower) fn cycle_cell(&self, ty: TyId) -> bool {
+        crate::lower::record::answer("cycle_cell", ty, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.cells.contains(&ty))
+        })
+    }
+
+    /// [`Self::cycle_class`] of the object type `ty`.
+    pub(in crate::lower) fn cycle_object(&self, ty: TyId) -> bool {
+        crate::lower::record::answer("cycle_object", ty, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.objects.contains(&ty))
+        })
     }
 
     /// Does a captured variable's cell hold an object of the tracked class `ty` on a cycle, and
     /// (`true`) nothing else on one?
     pub(in crate::lower) fn cells_hold(&self, ty: TyId) -> Option<bool> {
-        let root = self.root_of(ty)?;
+        let Some(root) = self.root_of(ty) else {
+            // An object type: not told apart.
+            return Some(false);
+        };
         crate::lower::record::answer("cells_hold", root, |_| {
             let held = &self.boxing.cycles.0.as_ref()?.in_cells;
             (held.any.contains(&root)).then(|| held.only.contains(&root))
@@ -517,7 +544,7 @@ impl Cx<'_> {
     /// The interface type implementation `index` gives the concrete type `t`: its interface with
     /// its arguments, bound by matching the implementation's type against `t` or a base of it
     /// (callee.rs `impl_method`).
-    fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
+    pub(in crate::lower) fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
         let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
         let Some((_, targs)) = self.implementor(index, t) else {

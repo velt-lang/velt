@@ -450,7 +450,7 @@ impl FnCx<'_, '_> {
             self.note_dyn_members();
             let new = synth(
                 ast::ExprKind::New {
-                    class,
+                    class: Box::new(class),
                     args: vec![],
                 },
                 span,
@@ -554,7 +554,7 @@ fn prototype_new(p: &Proto, span: Span) -> ast::Expr {
     };
     synth(
         ast::ExprKind::New {
-            class: ast::TypeExpr {
+            class: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![ast::Ident {
                         name: "ObjectPrototype".to_string(),
@@ -563,7 +563,7 @@ fn prototype_new(p: &Proto, span: Span) -> ast::Expr {
                     args: vec![],
                 },
                 span,
-            },
+            }),
             args: vec![
                 lit(&p.tag),
                 lit(&p.shown),

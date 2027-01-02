@@ -23,8 +23,7 @@ pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
             let mut w = Walk::default();
             let leaves = Leaves {
                 sets: Some(cx),
-                noted: &none,
-                every: false,
+                noted: [&none, &none],
             };
             let walked = walk_code(cx, DefId(i as u32), leaves, &mut w);
             w.last_type = None;
@@ -96,6 +95,7 @@ impl Walk {
             host_text,
             constructs,
             tasks,
+            jobs,
             module_state,
             stub_calls,
             std_noted,
@@ -110,6 +110,7 @@ impl Walk {
             asked_records: _,
             fn_address: _,
             last_type: _,
+            asserts: _,
         } = one;
         self.promises |= promises;
         self.refs.extend(refs);
@@ -131,6 +132,7 @@ impl Walk {
         self.host_text |= host_text;
         self.constructs |= constructs;
         self.tasks |= tasks;
+        self.jobs |= jobs;
         self.module_state |= module_state;
         self.stub_calls.extend(stub_calls);
         self.std_noted.extend(std_noted.iter().cloned());

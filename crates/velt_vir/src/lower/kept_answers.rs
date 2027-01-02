@@ -24,9 +24,11 @@
 //!   A function that stores something else is the one difference that doesn't lower the program
 //!   whole: the functions that read its answer, or were built with one made of it, are lowered
 //!   again (`readers`).
-//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
-//!   every body.
+//!   every body. Who was built with another answer is lowered again too.
+//! - `boxing.interior`: the types borrowed inside a counted object. One question goes by it
+//!   (`Cx::unique_refs`), and who asked it of a type that is among them now is lowered again.
+//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
 //!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
@@ -62,17 +64,18 @@
 //! `assigned_fields`, `field_writes` and `value_params` keep what each definition says, and
 //! `callee_nodes` what each callee does by itself, of which `callee_stores` are made.
 //!
+//! **Made of the implementations** (`hir::Program::impls`): `iface_impls`, `impl_indexes`, `lay.adapters`,
+//! `dyn_modes_memo`. A save may add some, of types that are new with them: kept_impls.rs forgets the first two
+//! of their interfaces, compares the others, and who asked for all of an interface's is lowered again.
+//!
 //! **Depends only on declarations, the types, std or the options**, which a body edit leaves
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
 //! - `tracked`, `tracked_size`: caller-tracking is decided for std functions only.
 //! - `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
-//! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
-//!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
-//!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
+//!   `anon`, `answered_shapes`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
@@ -86,7 +89,7 @@
 //!   `adopt_boxes`, `vtables`, `slot_tables`, `generic_slots`, `drop_memo`, `fields_of`, `foreign`).
 //! - `prelude_proxy`, `view_fn`, `std_fns`, `prelude_error`, `prelude_type_error`,
 //!   `tla_marks`, `ffi_hooks`: std's definitions. (`prelude_defs`, the prelude's definitions by
-//!   name, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
+//!   name, `name_numbers`, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
@@ -100,23 +103,28 @@
 //!
 //! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
 //!
+//! **Brought up to date in the splice**: `was_unique` (`Cx::reached_otherwise`).
+//!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
 //! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry
-//! is forgotten, and written again when it is made again), `debug`, `map_fields`, `unwinding`.
+//! is forgotten, and written again when it is made again), `debug`, `map_fields`, `unwinding`, `forms`.
 //! And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{self, DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
 use super::super::record::between;
-use super::super::{async_fn, clone_ring, key_order, quiet, replaceable, write_effects, Cx};
+use super::super::{
+    async_fn, clone_ring, index_order, key_order, quiet, replaceable, write_effects, Cx,
+};
+use super::Edited;
 use crate::vir;
 
 /// What [`Cx::forget_answers`] took out.
@@ -133,13 +141,10 @@ pub(super) struct Asked {
     observers: usize,
     /// `None`: kept, as only literals changed.
     whole: Option<Whole>,
-    /// The files edited (`edited`).
-    files: Vec<velt_common::FileId>,
-}
-
-/// Is `d` a function defined in one of `files`?
-fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId) -> bool {
-    matches!(hir.def(d), velt_sema::hir::Def::Fn(f) if files.contains(&f.span.file))
+    /// What was edited.
+    files: Edited,
+    /// The interfaces that have more implementations (kept_impls.rs).
+    more: Vec<DefId>,
 }
 
 /// The whole-program answers, as they were.
@@ -147,7 +152,11 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
+    /// Where they are others.
     fn_writes: Option<write_effects::FnWrites>,
+    fields_named: Option<index_order::Named>,
+    reached: Vec<(About, u64)>,
+    field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
     refs: RefsMemo,
 }
@@ -171,6 +180,20 @@ pub(in crate::lower) enum About {
     Stores(u32),
     /// `Cx::fn_writes_of` this function.
     Writes(DefId, bool),
+    /// `Cx::place_names_field` of this field.
+    Assigned(DefId, u32),
+    /// `Cx::value_param_bits_of` a call of this function with so many arguments.
+    Reaches(DefId, u32),
+    /// `Cx::field_written_as` of a field of this type.
+    Written(TyId, u32, bool),
+    /// `Cx::referring_closures` of this function type.
+    Traced(TyId),
+    /// `Cx::loose_may_write` of one.
+    LooseWrites(TyId, u32),
+    /// `Cx::unique_refs` of this type, where it said yes.
+    Unique(TyId),
+    /// `Cx::impls_of` this interface.
+    Impls(DefId),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
 }
@@ -183,6 +206,22 @@ impl Cx<'_> {
         if self.glue_slots.keep_all {
             let reader = self.glue_slots.being_built();
             self.readers.entry(about).or_default().insert(reader);
+        }
+    }
+
+    /// [`Self::note_reader`] of an answer that others are made of, which any function may read later.
+    pub(in crate::lower) fn note_read_by_all(&mut self, about: About) {
+        if self.glue_slots.keep_all {
+            self.readers.entry(about).or_default().insert(None);
+        }
+    }
+
+    /// The answer `about` a field's writes, by those there are now.
+    fn writes_answer(&mut self, about: About) -> Option<bool> {
+        match about {
+            About::Written(t, i, moves) => Some(self.find_field_written(t, i, moves)),
+            About::LooseWrites(t, i) => Some(self.find_loose_write(t, i)),
+            _ => None,
         }
     }
 
@@ -217,12 +256,13 @@ impl Cx<'_> {
     /// callees store stays when each does the same by itself (`same_callees`).
     pub(super) fn forget_answers(
         &mut self,
-        files: &[velt_common::FileId],
+        files: &Edited,
         literals: bool,
         same_callees: bool,
+        more: Vec<DefId>,
     ) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir.program(between()), files, d);
+        let edited = |d: DefId| files.has(hir.program(between()), d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
@@ -264,7 +304,10 @@ impl Cx<'_> {
         let whole = (!literals).then(|| Whole {
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
-            fn_writes: self.fn_writes.take(),
+            fn_writes: self.fn_writes_were.take(),
+            fields_named: self.fields_named.take(),
+            reached: std::mem::take(&mut self.reached_were),
+            field_writes: self.writes_were.take(),
             callee_stores: match same_callees {
                 true => FxHashMap::default(),
                 false => std::mem::take(&mut self.callee_stores),
@@ -282,7 +325,8 @@ impl Cx<'_> {
             plain_returns,
             observers,
             whole,
-            files: files.to_vec(),
+            files: files.clone(),
+            more,
         }
     }
 
@@ -290,13 +334,17 @@ impl Cx<'_> {
     /// Gives the functions of other files to lower again for an answer they were built with alone.
     pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
-        for ((d, level), was) in asked.quiet {
+        // The last call of a function of std's can go with the edit, and the function with it: nothing
+        // asks about it any more, and nobody can say what it is called.
+        let hir = self.hir;
+        let there = |d: DefId| !matches!(hir.def(d), hir::Def::Absent);
+        for ((d, level), was) in asked.quiet.into_iter().filter(|((d, _), _)| there(*d)) {
             if self.quiet_as(d, level) != was {
                 let name = name(self, d);
                 return Err(format!("the edit changes whether `{name}` runs user code"));
             }
         }
-        for (d, was) in asked.lazy_returns {
+        for (d, was) in asked.lazy_returns.into_iter().filter(|(d, _)| there(*d)) {
             if self.returns_lazy(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -304,7 +352,7 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (d, was) in asked.lazy_hands {
+        for (d, was) in asked.lazy_hands.into_iter().filter(|(d, _)| there(*d)) {
             if self.lazy_hands(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -312,14 +360,14 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (key, was) in asked.states {
+        for (key, was) in asked.states.into_iter().filter(|(key, _)| there(key.0)) {
             let now = self.asyncs.get(&key).map(|info| self.state_shape(info));
             if now.as_ref() != Some(&was) {
                 let name = name(self, key.0);
                 return Err(format!("the edit changes the state of async `{name}`"));
             }
         }
-        for (key, was) in asked.envs {
+        for (key, was) in asked.envs.into_iter().filter(|(key, _)| there(key.0)) {
             // An environment not built again belongs to a closure the edit removed.
             let now = self.lay.envs.get(&key).map(|a| self.shape(*a));
             if now.is_some_and(|now| now != was) {
@@ -327,15 +375,14 @@ impl Cx<'_> {
                 return Err(format!("the edit changes the captures of `{name}`"));
             }
         }
-        let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
+            .filter(|(d, _)| asked.files.has(hir.program(between()), *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
             return Err("the edit changes which closures take their params by pointer".into());
         }
-        for (d, was) in asked.cpu_checks {
+        for (d, was) in asked.cpu_checks.into_iter().filter(|(d, _)| there(*d)) {
             if self.cpu_check(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -343,7 +390,7 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (d, was) in asked.plain_returns {
+        for (d, was) in asked.plain_returns.into_iter().filter(|(d, _)| there(*d)) {
             if self.returns_plain_tuples(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -355,7 +402,7 @@ impl Cx<'_> {
             return Err("the edit makes `await` steps observable".into());
         }
         match asked.whole {
-            Some(was) => self.same_whole(was, &asked.files),
+            Some(was) => self.same_whole(was, &asked.files, &asked.more),
             None => Ok(vec![]),
         }
     }
@@ -375,11 +422,14 @@ impl Cx<'_> {
     fn same_whole(
         &mut self,
         was: Whole,
-        files: &[velt_common::FileId],
+        files: &Edited,
+        more: &[DefId],
     ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
-        if was.refs.differs(&self.refs) {
+        let mut refs = was.refs;
+        refs.forget(|d| matches!(hir.def(d), velt_sema::hir::Def::Absent));
+        if refs.differs(&self.refs) {
             return differs("whether a value refers to counted objects");
         }
         if let Some(was) = was.captured_types {
@@ -398,15 +448,12 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
-        let mut changed = vec![];
-        if let Some(was) = was.fn_writes {
-            let now =
-                (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
+        let mut changed: Vec<About> = more.iter().map(|d| About::Impls(*d)).collect();
+        if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
             let Some(others) = now.changed(&was, hir) else {
                 return differs("what the program stores");
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
-            self.fn_writes = Some(now);
         }
         for (callee, was) in was.callee_stores {
             let now = self.find_summary_of(replaceable::CalleeId::of(callee));
@@ -414,8 +461,32 @@ impl Cx<'_> {
                 changed.push(About::Stores(callee));
             }
         }
+        if let (Some(was), Some(now)) = (was.fields_named, &self.assigned_fields) {
+            let asked = self.readers.keys().copied();
+            changed.extend(asked.filter(|about| match about {
+                About::Assigned(d, i) => was.names((*d, *i)) != now.names((*d, *i)),
+                _ => false,
+            }));
+        }
+        if let Some(now) = &self.value_params {
+            changed.extend(was.reached.iter().filter_map(|(about, was)| match about {
+                About::Reaches(d, args) if now.of_args(*d, *args as usize) != *was => Some(*about),
+                _ => None,
+            }));
+        }
+        if let Some(was) = was.field_writes {
+            let asked: Vec<About> = self.readers.keys().copied().collect();
+            let now = self.field_writes.replace(was);
+            let before: Vec<_> = asked.iter().map(|a| self.writes_answer(*a)).collect();
+            self.field_writes = now;
+            for (about, was) in asked.into_iter().zip(before) {
+                if self.writes_answer(about) != was {
+                    changed.push(about);
+                }
+            }
+        }
         let bodies = self.readers.keys().filter(|about| match about {
-            About::Body(d) => edited(hir.program(between()), files, *d),
+            About::Body(d) => files.has(hir.program(between()), *d),
             _ => false,
         });
         changed.extend(bodies);
@@ -426,9 +497,20 @@ impl Cx<'_> {
                     let d = match about {
                         About::Stores(callee) => self.callees[callee as usize].0,
                         About::Writes(d, _) | About::Body(d) => d,
+                        // Asked apart (kept.rs `trace_again`).
+                        About::Traced(_) | About::Unique(_) => continue,
+                        About::Reaches(..) => {
+                            return differs("which params may reach a function value");
+                        }
+                        About::Impls(_) => return differs("which types implement an interface"),
+                        About::Assigned(..) | About::Written(..) | About::LooseWrites(..) => {
+                            return differs("which fields code writes");
+                        }
                     };
-                    let name = self.fn_def(d).name.clone();
-                    return differs(&format!("what `{name}` stores"));
+                    return match self.hir.def(d) {
+                        hir::Def::Fn(f) => differs(&format!("what `{}` stores", f.name)),
+                        _ => differs("what a function stores that is gone"),
+                    };
                 };
                 readers.insert(*f);
             }

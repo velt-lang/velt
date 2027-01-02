@@ -118,7 +118,7 @@ fn the_table_s_prebuilt_entries() {
         assert!(scalar(&h.sig), "{}", h.name);
         assert_eq!(of_symbol(&symbol(h)), Some(i));
         assert!(
-            super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
+            super::super::ON_DEMAND_MODULES.contains(&h.module())
                 || object_of(h.module_entry, true) == EXECUTOR
                 || TLS_MODULES.contains(&h.module_entry)
                 || h.module_entry == REGEX,
@@ -146,7 +146,7 @@ fn calls_out_are_always_live_hooks_that_cross() {
             h.name
         );
         assert!(
-            !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+            !super::super::ON_DEMAND_MODULES.contains(&h.module()),
             "{}: {} is loaded on demand",
             h.name,
             h.module()
@@ -266,8 +266,9 @@ fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
 /// `std_cache/prebuilt_entries.rs` `FACTS`); `isolates`, on there too, only by
 /// `installOnWorkers` (std/task/install.velt), whose module imports the executor's private
 /// sched_isolate_pin.velt, so a WebAssembly program that notes it compiles the executor and calls
-/// none of its object (module docs of `prebuilt.rs`, "State").
-const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates"])];
+/// none of its object (module docs of `prebuilt.rs`, "State"); [`LIBRARY`] only by a library, which
+/// links no such object.
+const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates", LIBRARY])];
 
 /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
 /// there too (`noteStdUse("name")`), on in its world ([`facts_on`]) or noted by no program
@@ -326,7 +327,7 @@ fn an_object_is_compiled_with_every_fact_it_reads() {
 fn private_modules_name_their_module() {
     for (entry, list) in PRIVATE {
         let (_, h) = of_module(entry).next().expect("a prebuilt module");
-        assert!(list.contains(&h.module().as_str()), "{entry}");
+        assert!(list.contains(&h.module()), "{entry}");
     }
 }
 
@@ -341,7 +342,7 @@ fn process_statics_have_symbols() {
         match h.sig {
             Sig::ProcessStatic => {
                 assert_eq!(named, Some(i), "{}", h.name);
-                assert!(process_static(&h.qualified()).is_some_and(|p| p.name == h.name));
+                assert!(process_static(h.qualified()).is_some_and(|p| p.name == h.name));
             }
             _ => assert_eq!(named, None, "{}", h.name),
         }

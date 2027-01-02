@@ -169,8 +169,8 @@ impl FnCx<'_, '_> {
             rest: false,
         };
         let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![param],
+            type_params: vec![].into(),
+            params: vec![param].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(synth(call, span))),

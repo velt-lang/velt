@@ -1,0 +1,19 @@
+// The two objects have a field of the same name but the callbacks have
+// disjoint argument types. Only the string callback crosses.
+import { channel } from "velt/sync";
+
+type Zed = { cb: (n: number) => void; z: number };
+type Abc = { cb: (s: string) => void; a: string };
+
+function use(z: Zed): void {
+  z.cb(1);
+}
+
+function main() {
+  let n = 0;
+  use({ cb: (x) => { n += x; }, z: 1 });
+  const c = channel<Abc>(1);
+  c.trySend({ cb: (s) => { console.log(s); }, a: "x" });
+  console.log(n);
+}
+main();

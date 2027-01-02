@@ -110,6 +110,12 @@ pub(super) struct Layouts {
     /// The `any` tables code has only compared an address with (`Cx::table_mark`): empty statics,
     /// which become the tables where a value of the type is held as `any` after all.
     pub(super) marks: FxHashMap<TyId, crate::vir::StaticId>,
+    /// The classes code of this pass allocates an object of, with their bases; the definitions of
+    /// those shared code allocates, at whatever type arguments; and the classes of the program whose
+    /// `any` table was asked for while none was allocated (`Cx::note_made`).
+    pub(super) made: FxHashSet<TyId>,
+    pub(super) made_defs: FxHashSet<DefId>,
+    pub(super) unmade_held: FxHashSet<TyId>,
     /// Instantiation tables of generic interface methods, per (impl, concrete type, slot), and
     /// the type argument lists of each slot (glue/generic_slots.rs).
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
@@ -260,12 +266,20 @@ impl Cx<'_> {
                 a
             }
             TyKind::Tuple(es) => {
+                let state = es
+                    .last()
+                    .is_some_and(|&t| *self.raw_kind(t) == TyKind::Never);
                 let mut tys = self.stored_tys(es);
                 // A tuple view type's word before the elements (tuple_view.rs).
                 if self.tuple_view(t) {
                     tys.insert(0, Ty::Ptr);
                 }
-                self.new_agg("tuple".into(), &tys)
+                let name = if state {
+                    crate::STATE_AGG_NAME
+                } else {
+                    "tuple"
+                };
+                self.new_agg(name.into(), &tys)
             }
             TyKind::Option(e, _) => {
                 let vt = self.ty(e);
@@ -405,6 +419,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             ice("object layout of a non-class type")
         };
+        if self.hir.is_head(d) {
+            let class = self.type_name(t);
+            ice(format_args!("class `{class}` is in the program by its name alone, and a value of it is laid out"));
+        }
         let mut tys = vec![];
         if self.has_header(d) {
             tys.push(Ty::Ptr);
@@ -418,8 +436,15 @@ impl Cx<'_> {
             tys.extend((0..rec.words).map(|_| Ty::U64));
             fields = rest;
         }
-        // The keys the type of an object literal lacks, after them (extra_keys.rs).
-        fields.extend(self.extras_part(t));
+        // The keys the type of an object literal lacks, after them (extra_keys.rs). An object of a class may
+        // be written to as one of its base, which has room for them then.
+        let extras = self.extras_part(t);
+        debug_assert!(
+            extras.is_some() || !self.base_keeps_extras(d),
+            "ICE: `{}` has no room for the keys its base class keeps",
+            self.type_name(t)
+        );
+        fields.extend(extras);
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
         self.lay.laying.push(t);

@@ -1,0 +1,38 @@
+// `typeof` of a value of a generic union with a union in it, compared with what no member
+// is, as for the type written out: what a function returns, and a field (#6799). A warning, as
+// TypeScript accepts it. Compared with what a member inside the inner union is, it holds.
+type Or<A, B> = A | B;
+
+function load(n: number): Or<string | number, boolean> {
+  return n === 0 ? "a" : n === 1 ? n : true;
+}
+
+const w = load(0);
+console.log(typeof w === "object");
+
+class Holds {
+  constructor(public v: Or<string | number, boolean>) {}
+}
+
+const o = new Holds(load(1));
+console.log(typeof o.v === "object");
+
+class Both {
+  constructor(public v: Or<string | number, number | boolean>) {}
+}
+
+function kept(n: number): boolean {
+  const o = new Holds(load(n));
+  return typeof o.v === "number";
+}
+
+function tag(v: Or<string | number, boolean>): string {
+  if (typeof v === "number") {
+    return "n" + (v + 1);
+  }
+  return typeof v;
+}
+
+const both = new Both(1);
+console.log(kept(0), kept(1), kept(2), tag("a"), tag(1), tag(true));
+console.log(typeof both.v === "number", typeof both.v === "string", typeof both.v !== "boolean");

@@ -10,6 +10,7 @@ use crate::SourceModule;
 /// Something of everything.
 pub(super) fn all() -> Look {
     Look {
+        own_name: true,
         asserted_target: true,
         bodiless_default: true,
         fn_constant: true,
@@ -20,6 +21,7 @@ pub(super) fn all() -> Look {
         init_this: true,
         assigned_param: true,
         nested_fn: true,
+        nested_item: true,
     }
 }
 
@@ -43,6 +45,7 @@ fn module(src: &str) -> SourceModule {
 /// The names of what `l` says may be there.
 fn yes(l: &Look) -> Vec<&'static str> {
     let Look {
+        own_name,
         asserted_target,
         bodiless_default,
         fn_constant,
@@ -53,8 +56,10 @@ fn yes(l: &Look) -> Vec<&'static str> {
         init_this,
         assigned_param,
         nested_fn,
+        nested_item,
     } = l;
     [
+        (*own_name, "own_name"),
         (*asserted_target, "asserted_target"),
         (*bodiless_default, "bodiless_default"),
         (*fn_constant, "fn_constant"),
@@ -65,6 +70,7 @@ fn yes(l: &Look) -> Vec<&'static str> {
         (*init_this, "init_this"),
         (*assigned_param, "assigned_param"),
         (*nested_fn, "nested_fn"),
+        (*nested_item, "nested_item"),
     ]
     .into_iter()
     .filter_map(|(is, name)| is.then_some(name))
@@ -96,8 +102,9 @@ fn each_form_a_rewrite_acts_on_is_found() {
         ("function f(k: string) { return { [k]: 1 }; }", &["defined_prop"]),
         ("class A { a = 1; b = this.a; }", &["init_this"]),
         ("function f() { return [1].map((n) => { n += 1; return n; }); }", &["assigned_param"]),
-        ("function f() { function g() { return 1; } return g(); }", &["nested_fn"]),
-        ("const f = () => { function g() { return 1; } return g(); };", &["fn_constant", "nested_fn"]),
+        ("function f() { function g() { return 1; } return g(); }", &["nested_fn", "nested_item"]),
+        ("const f = () => { function g() { return 1; } return g(); };", &["fn_constant", "nested_fn", "nested_item"]),
+        ("function f() { class C {} return new C(); }", &["nested_item"]),
     ];
     for (src, want) in cases {
         let found = Looks::default().of("look: test", &[module(src)]);

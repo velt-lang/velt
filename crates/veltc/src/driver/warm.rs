@@ -1,6 +1,11 @@
 //! `velt dev`'s warm front end (docs/internals/design/dev-warm-front-end.md step 3): a reload of
 //! an edit of function bodies alone, checked from the running version's kept check.
 
+mod before;
+
+pub(super) use before::summarize;
+use before::{align_numbers, is_small, other_interfaces, stand_for};
+
 use std::path::{Path, PathBuf};
 
 use std::collections::HashMap as FxHashMap;
@@ -14,8 +19,14 @@ use super::{
     VirFor,
 };
 
+/// The "function" of a file whose code is what it was: only its lines are others (comments, blank lines).
+pub const PLACES: &str = "";
+
+/// Before the name of a function that wasn't there.
+pub const MORE: &str = velt_sema::MORE;
+
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
-/// function with its file, or why the edit needs the cold front end.
+/// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
 type Located<'a> = dyn Fn(&Session) -> Result<Vec<(PathBuf, String)>, String> + 'a;
 
 /// A `velt dev` reload of an edit of function bodies alone (`edited`, named as sema names them),
@@ -33,14 +44,12 @@ pub fn compile_for_jit_warm(
         sess.warm_refused = Some("no kept check".into());
         return Ok(None);
     };
-    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the
-    // warm path (an internal error) takes the cold front end instead, without the kept check,
-    // which the panic may have left half-changed: the cold build keeps a new one.
+    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the warm path
+    // takes the cold front end, without the kept check, which may be half-changed: that build keeps a new one.
     let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
-            // A body the kept check's unit left out, read by the reload: a released compiler goes on
-            // with an empty one, and the program is built cold.
+            // A body the kept check's unit left out: a released compiler takes an empty one, and builds cold.
             Ok(_) if velt_sema::left_out_read() => {
                 s.warm_refused = Some("a function's body that std's unit left out was read".into());
                 Ok((Ok(None), None))
@@ -83,16 +92,11 @@ fn warm_inner(
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
-            eager_std: scope.eager_std,
-            units: scope.units,
-            std_key: None,
             wasm32: super::wasm32(opts),
+            library: opts.emit.library(),
             jit: scope.jit,
-            std_stubs: false,
-            check_only: false,
-            make_std_known: false,
-            entry_world: false,
-            ends: false,
+            supervised: scope.jit || opts.supervised,
+            ..Default::default()
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());
@@ -112,23 +116,29 @@ fn warm_inner(
         let literals =
             sess.kept_lowering.is_some() && sess.dev_program.is_some() && sess.debug_kept.is_some();
         let said = sess.diagnostics.len();
-        let mut found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, literals);
+        let how = (sema_opts, &scope);
+        let mut found = reparsed(sess, opts, kept, cold_files, &edited, how, literals);
         if let Fast::Literals(edit, files) = &found {
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
                 .and_then(|l| l.edited(|p| edit.apply(p)));
-            if let Ok(program) = program {
-                sess.record("sema (warm)", t);
-                sess.literals_only = true;
-                // No interface changed with the literals.
-                if sess.interfaces.is_some() && sess.running.is_some() {
-                    sess.interfaces = sess.running.clone();
+            let why = match program {
+                Ok(program) => {
+                    sess.record("sema (warm)", t);
+                    sess.literals_only = true;
+                    // No interface changed with the literals.
+                    if sess.interfaces.is_some() && sess.running.is_some() {
+                        sess.interfaces = sess.running.clone();
+                    }
+                    sess.splice_values = Some(edit.values().to_vec());
+                    return lower_warm(sess, opts, kept, *program, (files.clone(), None));
                 }
-                return lower_warm(sess, opts, kept, *program, (files.clone(), None));
-            }
+                Err(why) => why,
+            };
             // The finished program holds a literal otherwise: made again.
             sess.diagnostics.truncate(said);
-            found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
+            found = reparsed(sess, opts, kept, cold_files, &edited, how, false);
+            kept.not_as_literals(why);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
@@ -187,7 +197,10 @@ fn warm_inner(
                 sess.warm_refused = Some(format!("{} is not a module", file.display()));
                 return Ok(None);
             };
-            named.push((m.path.clone(), name));
+            // (None: only the lines of the file are others.)
+            if name != PLACES {
+                named.push((m.path.clone(), name));
+            }
             if !edited_files.contains(&m.file) {
                 edited_files.push(m.file);
             }
@@ -201,11 +214,13 @@ fn warm_inner(
             sess.warm_refused = Some(UNSAFE_CODE.into());
             return Ok(None);
         }
-        let checked = match kept.reload(&loaded.modules, loaded.root, &edited, sema_opts) {
+        let with = (sema_opts, &sess.std_before()[..]);
+        let checked = match kept.reload(&loaded.modules, loaded.root, &edited, with) {
             Ok((p, diags)) => {
                 // What the cold front end would report: the warnings of the code the edit left
                 // alone, printed again on every reload.
                 sess.diagnostics.extend(diags);
+                super::error_arguments::settle(sess, opts);
                 *p
             }
             Err(why) => {
@@ -231,41 +246,9 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
                 .renumber(checked, &sess.sm, sess.closures_in_place)
                 .into(),
         );
+        sess.stand_for = stand_for(checked);
         sess.record("closures", t);
     }
-}
-
-/// The interface summary of `checked`, where the session asks for one and has none yet.
-pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
-    if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
-        let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(checked).into());
-        sess.record("interfaces", t);
-    }
-}
-
-/// Does the warm check of an edit of the bodies `edited` (module and name) differ from the running
-/// version in more than those functions: a fact of the whole program, or the interface of another
-/// function? Then the save is checked cold (`sess.warm_refused`). An edit seldom does that, and the
-/// warm check, whose passes read what the bodies' checks left them, seldom is wrong; where it was,
-/// such a fact had changed.
-fn other_interfaces(
-    sess: &mut Session,
-    checked: &hir::Program,
-    edited: &[(String, String)],
-) -> bool {
-    summarize(sess, checked);
-    let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
-        return false;
-    };
-    let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
-    let mut left = running.changes(now);
-    left.retain(|c| !c.is_in(&edited));
-    let Some(first) = left.first() else {
-        return false;
-    };
-    sess.warm_refused = Some(format!("the edit changes {first}"));
-    true
 }
 
 /// Lowers the program `checked` of a warm reload that edited the bodies `edited` of `files` (`None`:
@@ -288,7 +271,12 @@ fn lower_warm(
             };
             sess.closures = Some(names.into());
         }
-        _ => number_closures(sess, &mut checked),
+        _ => {
+            number_closures(sess, &mut checked);
+            if edited.is_some() {
+                align_numbers(sess, kept, &mut checked, &files);
+            }
+        }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
@@ -329,15 +317,6 @@ fn warm_lowered(
     Ok(None)
 }
 
-/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
-/// of an edit that could be checked warm, once, for what only a cold check looks for
-/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
-fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
-    const SMALL: usize = 100_000;
-    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
-    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
-}
-
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).
 pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
     let mut copy = velt_common::SourceMap::new();
@@ -347,22 +326,37 @@ pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
     copy
 }
 
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
+}
+
 /// What a lowering for `velt dev` ([`lower_kept`]) leaves to the optimizer.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum DevOpt {
     /// The whole program, for the debug pipeline to optimize and keep
     /// (`velt_opt::optimize_debug_kept`, `Session::debug_kept`).
     Whole,
-    /// Nothing: the last version's program with the spliced functions (these) optimized.
-    Done(Vec<usize>),
+    /// Nothing: the last version's program with the spliced functions optimized, and what of it is new.
+    Done(velt_vir::Changed),
 }
 
 /// What a reload leaves for after its answer, when nobody waits: the copy of the kept check for the
-/// next one, and the checked programs it is done with to drop. On a thread with the compiler's
+/// next one, the checked programs it is done with to drop, and the compiled program's bodies to put
+/// away (`velt_vir::vir::Packed`). On a thread with the compiler's
 /// stack: copying and dropping go down a program's expressions as deep as they nest.
 pub fn between_saves(
     kept: Option<&mut velt_sema::KeptCheck>,
     lowering: Option<&mut velt_vir::KeptLowering>,
+    program: Option<&mut (vir::Program, velt_opt::DebugKept)>,
     waiting: &velt_sema::Waiting,
 ) {
     let work = || {
@@ -372,8 +366,13 @@ pub fn between_saves(
         if let Some(kept) = kept {
             kept.prepare(waiting);
         }
+        if let Some((program, kept)) = program {
+            kept.pack(program, waiting);
+        }
         // What the reload and the making of these freed: the process keeps running.
-        super::memory::give_back();
+        if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            super::memory::give_back();
+        }
     };
     // Without a thread the next reload does it.
     let _ = std::thread::scope(|s| {
@@ -396,9 +395,15 @@ pub(super) fn lower_kept(
     seeded: bool,
 ) -> Result<Option<(vir::Program, DevOpt)>, Vec<velt_common::Diagnostic>> {
     let ready = sess.dev_program.is_some() && sess.debug_kept.is_some();
+    let values = sess.splice_values.take();
     if let Some((files, kept)) = (sess.splice_files.take()).zip(sess.kept_lowering.take()) {
         if let Some(program) = hir.take_if(|_| ready) {
-            match kept.splice(program, sess.interfaces.clone(), &files, lower_opts) {
+            match kept.splice(
+                program,
+                sess.interfaces.clone(),
+                (&files, values.as_deref()),
+                lower_opts,
+            ) {
                 Ok((delta, kept)) => match apply(sess, delta) {
                     Ok((p, changed)) => {
                         sess.counted_seed = Some(kept.seed().clone());
@@ -429,23 +434,40 @@ pub(super) fn lower_kept(
     let Some(program) = hir.take() else {
         return Ok(None);
     };
-    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, lower_opts)?;
+    let lower_opts = velt_vir::LowerOptions {
+        packs_after: Some(sess.packs_after.unwrap_or(PACKS_AFTER)),
+        ..*lower_opts
+    };
+    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, &lower_opts)?;
     sess.counted_seed = Some(seed);
     sess.kept_lowering = Some(kept.with_interfaces(sess.interfaces.clone()));
     Ok(Some((p, DevOpt::Whole)))
 }
 
+/// The functions of a program for `velt dev` whose bodies stay as they are built, before the others'
+/// are put away: a small program is spared the work.
+const PACKS_AFTER: usize = 256;
+
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.
-fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Vec<usize>), String> {
+fn apply(
+    sess: &mut Session,
+    delta: velt_vir::Delta,
+) -> Result<(vir::Program, velt_vir::Changed), String> {
     let (Some(mut program), Some(mut kept)) = (sess.dev_program.take(), sess.debug_kept.take())
     else {
         return Err("no program kept".into());
     };
-    let changed = delta.apply(&mut program);
+    let changed = delta.apply(&mut program)?;
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_debug_delta(&mut program, &mut kept, &changed, &mut passes)?;
+    velt_opt::optimize_debug_delta(
+        &mut program,
+        &mut kept,
+        &changed,
+        &mut passes,
+        &mut sess.dev_params,
+    )?;
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
     sess.debug_kept = Some(kept);
@@ -453,16 +475,30 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
 }
 
 /// The debug pipeline over a program lowered and kept for `velt dev`, keeping what it learns
-/// (`Session::debug_kept`), then verification.
+/// (`Session::debug_kept`). A velt with debug assertions checks what the passes made here, where an
+/// error is theirs; every other leaves that to the session that takes the program
+/// (`DevSession::load_timed` and `reload_timed` check all of it).
 pub(super) fn optimize_kept(
     sess: &mut Session,
+    opts: &BuildOptions,
     program: &mut vir::Program,
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    sess.debug_kept = Some(velt_opt::optimize_debug_kept(program, &mut passes));
+    let kept = velt_opt::optimize_debug_kept(
+        program,
+        &mut passes,
+        &mut sess.dev_params,
+        &libraries(opts),
+        velt_codegen_cl::reader,
+    );
+    let (kept, read) = kept.map_err(|errs| super::verify_stage::wrong(&errs))?;
+    (sess.debug_kept, sess.dev_read) = (Some(kept), read);
     let verify_start = Instant::now();
-    let verified = velt_vir::verify(program);
+    let verified = match cfg!(debug_assertions) {
+        true => velt_vir::verify(program),
+        false => Ok(()),
+    };
     let mut steps = passes.entries().to_vec();
     steps.push(("verify", verify_start.elapsed()));
     sess.record("optimize", t);
@@ -473,6 +509,31 @@ pub(super) fn optimize_kept(
             errs.join("\n  ")
         ))
     })
+}
+
+/// What a reload goes on loading std's modules with (`KeptCheck::later`): the first check's load, and the
+/// files of the modules that reloads were the first to need, after those of the first check.
+pub(super) struct Later {
+    state: velt_loader::LoadState,
+    files: velt_common::SourceMap,
+}
+
+impl Later {
+    pub(super) fn of(state: velt_loader::LoadState) -> Later {
+        Later {
+            state,
+            files: velt_common::SourceMap::new(),
+        }
+    }
+}
+
+/// The packages `opts`' program is built with, but for the one its input is a file of.
+fn libraries(opts: &BuildOptions) -> velt_opt::Libraries {
+    let packages = opts.packages.as_ref();
+    let own = packages.and_then(|p| p.package_of(&opts.input));
+    let used = packages.map_or(&[][..], |p| p.packages()).iter();
+    let used = used.filter(|p| own.is_none_or(|own| own.root != p.root));
+    velt_opt::Libraries::new(std::iter::once("std").chain(used.map(|p| p.name.as_str())))
 }
 
 /// The edit breaks a rule of unsafe code (`native::check_trust`): the cold front end reports it.
@@ -487,11 +548,24 @@ enum Fast {
         Vec<(String, String)>,
     ),
     /// An edit of literals alone, and the files it is in.
-    Literals(velt_sema::LiteralEdit, Vec<velt_common::FileId>),
+    Literals(Box<velt_sema::LiteralEdit>, Vec<velt_common::FileId>),
     /// Not a reload the kept check takes: why.
     Refused(String),
     /// The program is to be loaded again (a file this way cannot parse as the load would).
     Load,
+}
+
+/// The globals the modules of files `edited`, parsed again, are the first of the program to name.
+fn globals_used(
+    sess: &Session,
+    state: &velt_loader::LoadState,
+    modules: &[velt_sema::SourceModule],
+    edited: &[(velt_common::FileId, &velt_syntax::ast::Module)],
+) -> Vec<String> {
+    let texts: Vec<_> = (edited.iter())
+        .map(|&(id, ast)| (sess.sm.get(id).text(), ast))
+        .collect();
+    state.globals_used(modules, &texts, &sess.sm)
 }
 
 /// A warm reload without loading the program again: the kept build's files (`cold_files`), the
@@ -504,7 +578,7 @@ fn reparsed(
     kept: &velt_sema::KeptCheck,
     cold_files: &velt_common::SourceMap,
     edited: &Located<'_>,
-    sema_opts: velt_sema::CheckOptions,
+    (sema_opts, scope): (velt_sema::CheckOptions, &CheckScope),
     literals: bool,
 ) -> Fast {
     let (paths, files) = (kept.module_paths(), kept.module_files());
@@ -539,8 +613,14 @@ fn reparsed(
         // A body that outgrew its room moves what follows it, which the kept check refuses.
         room.add(&mut sm, &f.path, now);
     }
-    sess.sm = sm;
+    // Those that reloads before this one loaded stand after the first check's, as they did then.
+    let mut kept_later = kept.later.borrow_mut();
+    let mut later = kept_later.as_mut().and_then(|l| l.downcast_mut::<Later>());
     sess.std_files.clone_from(&kept.std_files);
+    for (_, f) in later.iter().flat_map(|l| l.files.files()) {
+        sess.std_files.push(sm.add_file(f));
+    }
+    sess.sm = sm;
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
@@ -556,12 +636,16 @@ fn reparsed(
         let Some((id, &m)) = found.and_then(|&id| Some((id, module_of.get(&id)?))) else {
             return Fast::Load;
         };
-        named.push((paths[m].to_string(), name));
+        // (None: only the lines of the file are others.)
+        if name != PLACES {
+            named.push((paths[m].to_string(), name));
+        }
         if !edited_files.contains(&id) {
             edited_files.push(id);
         }
     }
     let mut replaced = vec![];
+    let written = changed.clone();
     // The load's warnings, those of the files parsed again as they are now.
     let mut said = kept.load_said.clone();
     for id in changed {
@@ -593,10 +677,83 @@ fn reparsed(
     if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
         return Fast::Refused(UNSAFE_CODE.into());
     }
-    match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
+    let globals = match &later {
+        Some(later) => {
+            let texts: Vec<_> = (again.iter()).map(|&(m, ast)| (files[m].0, ast)).collect();
+            globals_used(sess, &later.state, modules, &texts)
+        }
+        None => vec![],
+    };
+    let had = sess.sm.files().count();
+    let own = super::std_cache::prebuilt_library_files(&kept.library_files);
+    let std_before = sess.std_before();
+    let out = {
+        let shared = later.as_mut().map(|l| {
+            let base = (&mut l.state, modules);
+            let more = super::StdLoad::new(base, false, (opts, scope), (None, None));
+            std::sync::Mutex::new((&mut *sess, more))
+        });
+        let serve = |demanded: &[String]| {
+            let mut guard = shared.as_ref()?.lock().ok()?;
+            let (sess, more) = &mut *guard;
+            let batch = more.serve(sess, demanded);
+            // The library `velt dev` runs has the module, and its state, already.
+            let runs = |m: &velt_sema::SourceModule| own.contains(&sess.sm.get(m.file).path);
+            Some(match batch.modules.iter().any(runs) {
+                true => velt_sema::StdBatch {
+                    refused: demanded.to_vec(),
+                    ..Default::default()
+                },
+                false => batch,
+            })
+        };
+        let load = (shared.is_some()).then_some(velt_sema::Late {
+            run: &serve,
+            globals: &globals,
+        });
+        let with = (sema_opts, load, &std_before[..]);
+        kept.reload_reparsed(replaced, root, &named, with, literals)
+    };
+    // The kept check has them from here on, whatever came of this reload.
+    let new: Vec<_> = sess.sm.files().skip(had).collect();
+    if let Some(later) = later {
+        let more = !new.is_empty();
+        for (id, f) in new {
+            later.files.add_file(f);
+            sess.std_files.push(id);
+        }
+        // One of them may bring a conditional global with it, which the code was checked without.
+        let parsed = |id: &velt_common::FileId| {
+            let (file, main) = (
+                sess.sm.get(*id),
+                module_of.get(id).map(|&m| paths[m] == "main"),
+            );
+            let parsed = velt_loader::reparse(&file.path, *id, file.text(), main?);
+            Some((*id, parsed?.0))
+        };
+        let again: Vec<_> = match more {
+            true => written.iter().filter_map(parsed).collect(),
+            false => vec![],
+        };
+        let again: Vec<_> = again.iter().map(|(id, ast)| (*id, ast)).collect();
+        if more && globals_used(sess, &later.state, modules, &again) != globals {
+            drop(kept_later);
+            return reparsed(
+                sess,
+                opts,
+                kept,
+                cold_files,
+                edited,
+                (sema_opts, scope),
+                literals,
+            );
+        }
+    }
+    match out {
         Ok(velt_sema::Reloaded::Literals(edit, diags)) => {
             sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
+            super::error_arguments::settle(sess, opts);
             Fast::Literals(edit, edited_files)
         }
         Ok(velt_sema::Reloaded::Program(checked, diags)) => {
@@ -604,6 +761,7 @@ fn reparsed(
             // reports them.
             sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
+            super::error_arguments::settle(sess, opts);
             Fast::Checked(checked, edited_files, named)
         }
         Err(why) => Fast::Refused(why),

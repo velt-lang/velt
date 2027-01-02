@@ -14,6 +14,7 @@ const fs: any[] = [
 ];
 fs[0].label = \"first\";
 console.log(\"label\" in fs[0], Object.keys(fs[1]).length, fs[1](\"ab\", 2), fs[3](new A(4)).n);
+console.log(fs[1].call(undefined, \"cd\", 1));
 console.log(fs, fs[0] === fs[1], fs[2].name);
 ";
 
@@ -26,6 +27,22 @@ weak.set(key, 2);
 seen.push(weak, (x: any): any => [x, key], (): void => {}, (s: string): any => s + key.id);
 seen.push((n: number): number => n);
 console.log(seen.length, seen[1](3), seen[3](\"a\"), seen[4](5), weak.get(key));
+";
+
+/// Functions that captured what the trace visits, and throw: where every error is an `Error` the
+/// type of each says so, and so does that of the one whose glue all share.
+const WEAK_THROWS: &str = "const seen: any[] = [];
+const key = { id: 1 };
+const weak = new WeakMap<object, any>();
+function check(n: number): number {
+  if (n === 9) throw new Error(\"nine\");
+  return n;
+}
+weak.set(key, 2);
+seen.push(weak, (): void => { check(key.id); }, (n: number): any => [check(n), key]);
+seen.push((s: string): number => check(s.length + key.id), (n: number): number => check(n));
+seen[1]();
+console.log(seen.length, seen[2](3).length, seen[3](\"a\"), seen[4](5), weak.get(key));
 ";
 
 /// Each class holds closures of a function type of its own, one of them optional, and may be on a
@@ -111,6 +128,12 @@ fn function_types_share_their_glue() {
 #[test]
 fn functions_a_weak_map_s_trace_visits_share_apart() {
     assert_eq!(glue(&vir(WEAK), "dyndrop"), 2);
+}
+
+#[test]
+fn functions_that_throw_share_their_glue() {
+    assert_eq!(glue(&vir(WEAK_THROWS), "dyndrop"), 2);
+    assert_eq!(glue(&vir(WEAK_THROWS), "anyget"), 2);
 }
 
 #[test]

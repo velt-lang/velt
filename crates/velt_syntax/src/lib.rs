@@ -22,6 +22,7 @@ pub mod operators;
 mod parser;
 pub mod scope;
 pub mod unsafe_sites;
+mod value_catches;
 pub mod visit;
 mod work;
 
@@ -35,7 +36,8 @@ pub use ast_names::{
 };
 /// A parsed module in a compact binary form, for caches of parsed modules (`codec`).
 pub use codec::{
-    decode_fragment, decode_module, encode_fragment, encode_module, Fragment, FORMAT as AST_FORMAT,
+    alike, decode_fragment, decode_module, encode_fragment, encode_module, Alike, Fragment, Value,
+    FORMAT as AST_FORMAT,
 };
 pub use js_number::js_number;
 pub use parser::default_types::{destructured_default_type, typed_by_defaults};
@@ -206,6 +208,13 @@ pub struct ParseOptions<'a> {
     /// expression of one of these names that nothing in its scope declares parses as the
     /// literal ([`scope::free_values`]).
     pub defines: Option<&'a std::collections::HashMap<String, ast::Lit>>,
+    /// The module is only written as JavaScript (`velt_js`), never compiled: what JavaScript has
+    /// and Velt hasn't is read too. `import(x)` is a call of the name `import`, `10n` a number with
+    /// the suffix `n`, a class expression an arrow without parameters whose block, with the
+    /// expression's own span, holds the class; `new (x).y(v)`
+    /// a call of `(x).y`; `typeof import("m")` is an empty query, and a first
+    /// line `#!…` a comment.
+    pub for_js: bool,
 }
 
 /// An ambient variable declaration: `declare const NAME: T;`, or `var NAME: T;` in
@@ -244,6 +253,9 @@ pub fn parse_with(file: FileId, src: &str, opts: &ParseOptions) -> Parsed {
                 let mut parser = parser::Parser::new(file, src);
                 parser.plain_ts = opts.plain_ts;
                 parser.typescript = opts.plain_ts || opts.tsx;
+                if opts.for_js {
+                    parser.read_for_js();
+                }
                 parser.define_at = Some(define_at);
                 parser.ambient = Some(vec![]);
                 parser.global_this_keys = keys;
@@ -375,6 +387,14 @@ pub fn comment_ranges(src: &str) -> Vec<std::ops::Range<u32>> {
     on_parser_thread(|| parse_with_comments(FileId(0), src).2)
 }
 
+/// [`parse_file`], with the [`comment_ranges`] of `src`.
+pub fn parse_file_and_comments(
+    file: FileId,
+    src: &str,
+) -> (ast::Module, Diagnostics, Vec<std::ops::Range<u32>>) {
+    on_parser_thread(|| parse_with_comments(file, src))
+}
+
 /// Byte ranges of the tokens of `src`, in source order, lexing it as code throughout: where JSX
 /// starts is decided by the parser, so inside JSX they are approximate. For tests that cut a file
 /// where a token starts or ends (the parser's robustness sweep).
@@ -383,6 +403,24 @@ pub fn token_ranges(src: &str) -> Vec<std::ops::Range<u32>> {
     let mut lexer = lexer::Lexer::new(FileId(0), src);
     lexer.fill(usize::MAX);
     lexer.toks.iter().map(|t| t.lo..t.hi).collect()
+}
+
+/// Byte ranges of the tokens of `src`, in source order, as [`parse_with`] reads it with `opts`:
+/// a text, each part of a template between its values, a regular expression and a run of JSX
+/// text are one token each, and what lies between two tokens is white space and comments. For
+/// tools that write the source again without those (`velt_js`). This parses the file.
+pub fn token_ranges_as(src: &str, opts: &ParseOptions) -> Vec<std::ops::Range<u32>> {
+    on_parser_thread(|| {
+        let mut parser = parser::Parser::new(FileId(0), src);
+        parser.plain_ts = opts.plain_ts;
+        parser.typescript = opts.plain_ts || opts.tsx;
+        if opts.for_js {
+            parser.read_for_js();
+        }
+        parser.ambient = Some(vec![]);
+        let _ = parser.parse_module();
+        parser.token_ranges()
+    })
 }
 
 /// The first `this: T` parameter of `src` (`function f(this: T, x: A)`, `(this: void) => R`),

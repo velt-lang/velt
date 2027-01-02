@@ -1,0 +1,35 @@
+// A function written to a method that uses `this` (#7925) is the one a call or read through `any`
+// takes: with the object it is called on and with every argument.
+const t: any = { n: 1, m(): number { return this.n; } };
+const p: any = new Proxy(t, {});
+t.m = () => 0;
+console.log("first", t.m(), p.m());
+const f: any = function (this: any): number { return this === t ? 7 : 9; };
+t.m = f;
+console.log("receiver", t.m(), t.m === f, p.m === f);
+
+// More arguments than the first one took.
+const a: any = { n: 1, m(k: number): number { return this.n + k; } };
+const count = (...xs: number[]) => xs.length;
+a.m = count;
+console.log("arguments", a.m(3, 4, 5), a.m(), a.m === count);
+const copy: any = { ...a };
+console.log("copy", copy.m(1, 2), copy.m === count);
+
+// What it throws reaches the `catch` around the call.
+const o: any = { n: 1, f(k: number): number { return this.n + k; } };
+o.f = (k: number) => { if (k > 2) throw new Error("no " + k); return k; };
+try { o.f(3); } catch (e) { console.log("caught", (e as Error).message); }
+console.log("then", o.f(2));
+
+// One that captured a value and a number, never replaced.
+const held: any = "held";
+const count2 = a.n + 41;
+const own: any = { n: 1, m(): string { return `${this.n} ${held} ${count2}`; } };
+if (a.n > 5) own.m = () => "replaced";
+console.log("own", own.m());
+
+// The function itself goes on elsewhere, and the literal drops it.
+let g: any = a.m;
+a.m = () => "gone";
+console.log("read before", g(1, 2), a.m());

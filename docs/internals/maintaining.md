@@ -224,7 +224,8 @@ not a reason for another round.
   suite stay nightly-only (a randomized soak of 20 minutes per OS).
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
-  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`, `db`).
+  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `browsers`, `flake`, `cache`, `headers`,
+  `units`, `db`).
 - macOS has its own rule (`macos_reason`, `MACOS_PATHS` in `crates/xtask/src/os.rs`), for the queue
   and for the pull request's `lint (macos-latest)`: the runtime, linking and the toolchain, code
   generation, the parts of the standard library that talk to the OS, and the few other files with
@@ -241,8 +242,9 @@ not a reason for another round.
   (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
   (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
   test from it without building. The counts (`TEST_SHARDS` in
-  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are a job of their own
-  (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are jobs of their own
+  (`unit tests <i>/<n>`: two on Windows, one on macOS; `UNIT_APART` there), because building them
+  doubles the build. Each builds them all and runs every n-th. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its
   tests the same way on Linux: one build, then the shards of `crates/xtask/src/pr_shards.rs`
@@ -253,9 +255,9 @@ not a reason for another round.
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
   commits since the last run that passed; fix it first. The gate after a push and in the scheduled
-  run is parallel jobs per OS (`main (<os>)`, `.github/workflows/main-gate.yml`): test shards, each
-  building and running every n-th test (shard 1 also lints and runs the doctests, `velt fmt`,
-  std-lint and the smoke test), and the goldens' build and shards (`queue-goldens.yml`, with the
+  run is parallel jobs per OS (`main (<os>)`, `.github/workflows/main-gate.yml`): a `check` job
+  (lints, the doctests, `velt fmt`, std-lint and the smoke test), the tests' build and shards as a
+  merge train has them (`queue-tests.yml`), and the goldens' (`queue-goldens.yml`, with the
   VIR identity); together they run what `cargo xtask check --full` runs, each step once. A tag
   runs the whole gate before the release publishes (`release.yml`). A push to `main` refreshes the
   build cache: on Linux every time (`main (ubuntu-latest)`), on Windows and macOS with the gate.

@@ -44,6 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ret_ty: None,
             throws: None,
             never_throws: None,
+            quiet: false,
             asked_from: velt_common::Span::DUMMY,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
@@ -59,6 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_stores: None,
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
+            made_here: FxHashMap::default(),
             frozen_binds: false,
             checked_lent: false,
             read_target: false,
@@ -110,6 +112,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_widen: false,
             spread_last: false,
             retain_hops: false,
+            in_view_glue: false,
             pending_borrows: vec![],
             held_atomics: vec![],
             share_binds: false,
@@ -174,6 +177,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            holds: None,
             copied_members: false,
             string_site: false,
             string_fill: false,
@@ -196,12 +200,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        let put_away = cx.puts_away();
         let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
         );
-        f.trim();
+        if !put_away {
+            f.trim();
+        }
         f
     }
 
@@ -265,8 +272,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::GenNew(def, targs) => Self::build_gen_new(cx, *def, targs),
             Work::GenFree(def, targs) => Self::build_gen_free(cx, *def, targs),
             Work::GenTrace(def, targs) => Self::build_gen_trace(cx, *def, targs),
-            Work::ModuleInit(from, to) => Self::build_module_init(cx, *from, *to),
+            Work::ModuleInit(slots) => Self::build_module_init(cx, *slots),
             Work::ModuleSlot(slot) => Self::build_module_slot(cx, *slot),
+            Work::ModuleSlotDrop(slot) => Self::build_module_slot_drop(cx, *slot),
             Work::Constant(d) => Self::build_constant(cx, *d),
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
@@ -331,6 +339,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        cx.note_list_writes(def, targs);
         let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;
@@ -395,6 +404,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
         lw.call_same_fn(def, f);
         lw.ask.passes = lw.cx.passes_asked(def);
+        lw.share_lent_params(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -547,6 +557,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .cx
             .ret_abi(self.ret_ty.unwrap_or_else(|| ice("ret")), self.throws);
         if let Some(out) = abi.out {
+            self.cx.note_out(out);
             self.out_ptr = Some(self.new_local(Ty::Ptr, Some("ret.out".into())));
             params.push(Ty::Ptr);
             attrs.push(self.cx.out_ptr_attrs(out));
@@ -652,17 +663,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {
         self.user_body = !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        let in_module = |ms: &[&str]| {
-            ms.iter().any(|m| {
-                f.name
-                    .strip_prefix(m)
-                    .is_some_and(|rest| rest.starts_with("::"))
-            })
-        };
-        self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
-        self.any_call_routes =
-            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
-        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        self.set_routes(f);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
             self.cancel_before_start(f);
@@ -678,7 +679,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.register_local_drop(p.local);
             }
         }
-        self.push_scope(ScopeKind::Block);
+        // One called as a function that throws nothing has no one to hand an error to.
+        let plain = self.cx.cur_def.is_some_and(|d| self.cx.plain_fn(d));
+        self.push_scope(match plain {
+            true => ScopeKind::Uncaught,
+            false => ScopeKind::Block,
+        });
         self.enter_span(f.span);
         self.refuse_proxied_slots(f);
         self.note_scope_ends(&f.body.block, true);
@@ -762,14 +768,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let view = self.cx.view(r, 0);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)],
+                    proj: [Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)].into(),
                 }
             }
             None => {
                 let rv = self.cx.ty(ret);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv)],
+                    proj: [Proj::Deref(rv)].into(),
                 }
             }
         }

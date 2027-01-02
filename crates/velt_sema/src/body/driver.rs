@@ -15,6 +15,7 @@ use crate::resolve::TyEnv;
 mod fields;
 #[path = "self_typed.rs"]
 mod self_typed;
+use self_typed::set_global_state;
 
 pub(super) use fields::{check_field_defaults, field_init};
 
@@ -136,11 +137,13 @@ pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
 /// Check a module-level constant (on first use or in declaration order).
 pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let Some(g) = cx.global(d) else { return };
-    match g.state {
-        BodyState::Done => return,
+    let (state, unknown) = (g.state, g.ty == cx.ty.error);
+    match state {
+        BodyState::Unchecked if !self_typed::stays_unknown(cx, d) => {}
+        BodyState::Done | BodyState::Unchecked => return,
         BodyState::InProgress => {
-            if g.ty == cx.ty.error {
-                recheck::read_open(cx, 0);
+            if unknown || cx.rec.typing_in_part.contains(&d) {
+                recheck::read_global(cx, d);
             }
             let Some(g) = cx.global(d) else { return };
             // Read in a function value of its own initializer (`const r: R = { m() { return r; } }`):
@@ -166,13 +169,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             if cx.fn_value_depth > 0 {
                 let (name, how) = (g.name.clone(), if chain.is_empty() { "" } else { &through });
                 let keyword = if g.mutable { "let" } else { "const" };
-                cx.error(
-                    Diagnostic::error(
-                        format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
-                        span,
-                    )
-                    .with_note(format!("write its type, e.g. `{keyword} {name}: T = …`")),
-                );
+                cx.error(self_typed::needs_type(&name, keyword, how, span));
                 cx.global_cycles += 1;
                 return;
             }
@@ -188,8 +185,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             cx.global_cycles += 1;
             return;
         }
-        BodyState::Unchecked => {}
     }
+    let Some(g) = cx.global(d) else { return };
     let (module, qual, owner, mutable) = (g.module, g.qual_name.clone(), g.src.owner, g.mutable);
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
@@ -241,7 +238,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
             fcx.note_key_use(e, super::expr::KeyUse::Inferred);
-            Some(fcx.untyped_global_init(e, mutable))
+            let h = fcx.untyped_global_init(e, mutable);
+            self_typed::report_unknown(&mut fcx, d, h.ty);
+            Some(h)
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
         // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
@@ -290,6 +289,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         return ensure_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
+    if let (Some(i), false) = (&init, cx.scopes[module].is_std) {
+        cx.note_made_of(crate::extra_keys::named::Constant::Global(d), i, None);
+    }
     // Kept as well when a function value in the initializer reads the constant.
     let mut stored = mutable || kept || cx.global(d).is_some_and(|g| g.stored);
     // A top-level constant that reads a module `let` (or a property of `globalThis`) holds
@@ -368,12 +370,6 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::expr::finish_class_objects(cx);
 }
 
-fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
-    if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
-        g.state = s;
-    }
-}
-
 /// Check `def`'s body now unless it is already checked or being checked. A body whose
 /// inferred return type was needed before it was known is checked again (`body::recursion`).
 pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
@@ -382,6 +378,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if f.state != BodyState::Unchecked {
         return;
     }
+    velt_common::stop::here();
     let Some(src) = f.source.get() else {
         cx.fn_info_mut(def).state = BodyState::Done;
         return;
@@ -434,10 +431,10 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
 /// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
 /// it: the body of a recursive function (`recursion`; whether it is), and a generator's, which is
 /// then checked as if the result had been written (`yield_infer`). `mark`: the body's start.
-fn check_inferring(
-    cx: &mut Ctx,
+fn check_inferring<'m>(
+    cx: &mut Ctx<'m>,
     def: DefId,
-    src: FnSource,
+    src: FnSource<'m>,
     mark: &recheck::Mark,
 ) -> (hir::FnDef, bool) {
     let f = cx.fn_info(def);
@@ -454,12 +451,44 @@ fn check_inferring(
     (check_body(cx, def, src), recursive)
 }
 
-/// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
-/// encoded (`crate::lazy_bodies`).
-pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
+/// The body of `d`, a function of module `m`: decoded when the loader kept it encoded
+/// (`crate::lazy_bodies`).
+pub(super) fn decl_body<'a>(m: &crate::SourceModule, d: &'a ast::FnDecl) -> DeclBody<'a> {
     match m.lazy_bodies.at(d.body.span.lo) {
-        Some(lazy) if d.body.stmts.is_empty() => lazy.block(m.file),
-        _ => &d.body,
+        Some(lazy) if d.body.stmts.is_empty() => DeclBody::Decoded(lazy.block(m.file)),
+        _ => DeclBody::Read(&d.body),
+    }
+}
+
+impl<'m> FnCx<'_, 'm> {
+    /// The body of the function being checked ([`FnCx::body_def`]); `None` without a source.
+    pub(super) fn own_body(&self) -> Option<&ast::Block> {
+        let f = self.cx.fn_info(self.body_def?);
+        let source = f.source.get()?;
+        Some(self.held_body.get_or_init(|| match source {
+            FnSource::Decl(d) => decl_body(self.cx.modules[f.module], d),
+            FnSource::Default(_, b) => DeclBody::Read(b),
+        }))
+    }
+}
+
+/// A function's body ([`decl_body`]).
+#[derive(Clone)]
+pub(crate) enum DeclBody<'a> {
+    /// In its module's tree.
+    Read(&'a ast::Block),
+    /// Held by who asked for it.
+    Decoded(std::sync::Arc<ast::Block>),
+}
+
+impl std::ops::Deref for DeclBody<'_> {
+    type Target = ast::Block;
+
+    fn deref(&self) -> &ast::Block {
+        match self {
+            DeclBody::Read(b) => b,
+            DeclBody::Decoded(b) => b,
+        }
     }
 }
 
@@ -480,10 +509,10 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
     }
 }
 
-fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+fn check_body<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
     let m = &cx.modules[cx.fn_info(def).module];
     let origin = if m.is_std {
-        crate::timings::note_std_body();
+        crate::timings::note_std_body(&cx.fn_info(def).name);
         "bodies: std"
     } else if m.is_dependency() {
         "bodies: packages"
@@ -493,7 +522,8 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     crate::timings::own(origin, || check_body_timed(cx, def, src))
 }
 
-fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+fn check_body_timed<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
+    velt_common::give_up::point();
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
@@ -515,7 +545,7 @@ fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fndef
 }
 
-fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+fn check_fn<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
     // An unannotated override takes the result of the method it overrides.
     let declared = match cx.fn_info(def).ret_source {
         RetSource::Body => None,
@@ -527,6 +557,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let mut env = TyEnv::new(f.module, &f.generics.names);
     env.this_ty = f.this_type();
+    if let FnSource::Decl(d) = src {
+        cx.error_params(&d.sig, &mut env, None);
+    }
     // An async body returns the promise's payload, which is also the HIR `ret` (the signature,
     // `FnInfo::ret`, and the type of a call stay `Promise<T>`); `None` while it is inferred.
     let body_ret = declared.map(|r| if f.is_async { cx.ty.async_result(r) } else { r });
@@ -562,17 +595,19 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         .or_else(|| f.owner.and_then(|o| cx.nested_locals.get(&o)))
         .cloned()
         .unwrap_or_default();
-    let body = match src {
+    // Held to the end of the check, which asks for it again ([`FnCx::own_body`]).
+    let held = match src {
         FnSource::Decl(d) => decl_body(cx.modules[f.module], d),
-        FnSource::Default(_, b) => b,
+        FnSource::Default(_, b) => DeclBody::Read(b),
     };
+    let body = &*held;
     frame.scopes[0].hi = body.span.hi;
     let defaults = match src {
         FnSource::Decl(d) => d
             .sig
             .params
             .iter()
-            .filter_map(|p| p.default.as_ref())
+            .filter_map(|p| p.default.as_deref())
             .collect(),
         FnSource::Default(..) => vec![],
     };
@@ -595,6 +630,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.fn_name = f.name.clone();
     fcx.owner = f.owner;
     fcx.body_def = Some(def);
+    _ = fcx.held_body.set(held.clone());
     fcx.gated_body(def);
     fcx.static_this = fcx.cx.static_this.get(&def).map(|&this| {
         let method = fcx.cx.static_copy_of.get(&def).copied().unwrap_or(def);
@@ -615,19 +651,19 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             sig_params
                 .iter()
                 .zip(&f.params)
-                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, Some(&p.ty), q.ty)),
+                .map(|(p, q)| (&p.name, p.default.as_deref(), p.optional, Some(&p.ty), q.ty)),
             &mut stmts,
         );
     }
     fcx.flat_names(
         sig_params.iter().map(|p| p.name.name.as_str()),
-        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_ref()), body),
+        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_deref()), body),
         &mut stmts,
     );
     fcx.destructure_params(
         sig_params
             .iter()
-            .map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+            .map(|p| (&p.name, p.pattern.as_deref(), p.optional)),
         &mut stmts,
     );
     fcx.stmts_into(&body.stmts, &mut stmts);
@@ -733,6 +769,9 @@ impl FnCx<'_, '_> {
                 ty: p.ty,
                 mode: p.mode,
             });
+        }
+        if let Some(crate::defs::FnSource::Decl(d)) = f.source.get() {
+            self.rec_predicate(d.sig.ret.as_ref());
         }
         params
     }

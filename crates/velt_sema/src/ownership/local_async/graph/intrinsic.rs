@@ -36,6 +36,11 @@ impl Walk<'_, '_> {
         if matches!(i, Intrinsic::AnySet) {
             return self.any_store(e, args, to);
         }
+        if let (Intrinsic::RecordViewSet, [_, _, v]) = (i, args) {
+            let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), v.ty);
+            self.value(v, To::Node(n, None));
+            self.g.view_stores.push(n);
+        }
         if let Some(fixed) = untyped::fixed_args(i) {
             return self.untyped_call(e, i, args, fixed, to);
         }
@@ -64,6 +69,9 @@ impl Walk<'_, '_> {
                 let why = self.why(e.span, Boundary::Spawn);
                 // The promise; `spawn(p, { worker })`'s worker index is a plain value.
                 if let Some((p, rest)) = args.split_first() {
+                    if !self.std && matches!(p.kind, E::Closure(_)) {
+                        self.g.spawn_parents.push(self.d);
+                    }
                     self.spawned(p, why);
                     rest.iter().for_each(|a| self.value(a, To::Drop));
                 }

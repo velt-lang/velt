@@ -7,7 +7,7 @@ use std::ops::Range;
 use velt_common::{Diagnostics, FileId};
 
 use super::{read_data, Reader, Shape, Value, ValueKind};
-use crate::manifest::{check_registry, check_toolchain, schema, Dependency};
+use crate::manifest::{check_registry, check_toolchain, check_version, schema, Dependency};
 use crate::workspace::{WorkspaceFile, WORKSPACE_FILE};
 
 const WORKSPACE_SHAPE: Shape = Shape {
@@ -27,6 +27,7 @@ impl Reader<'_> {
         let mut ws = WorkspaceFile {
             members: vec![],
             member_spans: vec![],
+            version: None,
             toolchain: None,
             registry: None,
             registries: Default::default(),
@@ -41,6 +42,12 @@ impl Reader<'_> {
                 "members" => {
                     members = true;
                     (ws.members, ws.member_spans) = self.members(v);
+                }
+                "version" => {
+                    if let Some(s) = self.string(v, "version") {
+                        self.check(check_version(s).map_err(|e| format!("version {e}")), v.span);
+                        ws.version = Some(s.to_string());
+                    }
                 }
                 "velt" => {
                     if let Some(s) = self.string(v, "velt") {
@@ -97,7 +104,7 @@ impl Reader<'_> {
 
     /// The workspace's `dependencies`: a package's, where `"workspace"` has nothing to refer to.
     fn workspace_dependencies(&mut self, value: &Value) -> BTreeMap<String, Dependency> {
-        let deps = self.dependencies(value);
+        let deps = self.dependencies(value, "dependencies");
         if let ValueKind::Object(fields) = &value.kind {
             for (key, v) in fields {
                 if deps.get(&key.name).is_some_and(Dependency::is_workspace) {

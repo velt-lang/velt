@@ -54,6 +54,7 @@
 //! (`Program::closure_changes`, record.rs) is reported where it crosses, when the task that made it
 //! still holds it or the variable (glue/closure_left.rs).
 
+mod all_calls;
 mod as_error;
 mod body_parts;
 mod call_sites;
@@ -64,9 +65,11 @@ mod changes;
 mod confined;
 mod containers;
 mod converts;
+mod deep_copies;
 mod dyn_fields;
 mod dynamic_classes;
-pub(crate) use dynamic_classes::find_dynamic_classes;
+pub(crate) use dynamic_classes::{dynamic_classes, made_with, MadeWith};
+mod elements;
 mod events;
 mod fed;
 mod fn_names;
@@ -74,13 +77,16 @@ mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
+pub(crate) use graph::{libraries_left, Libraries};
 mod held_types;
 mod hits;
 mod holds;
+mod installed_may;
 mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
+mod lits;
 mod memo;
 mod module_installs;
 mod named;
@@ -88,6 +94,8 @@ mod passed;
 mod reach;
 mod readers;
 mod record;
+mod record_views;
+mod rejected;
 mod replies;
 mod reports;
 mod rest_branches;
@@ -109,6 +117,7 @@ mod worker_callbacks;
 mod worker_caught;
 mod worker_held;
 mod worker_implicit;
+mod worker_kept;
 mod worker_late;
 mod worker_line;
 mod worker_nested;
@@ -131,12 +140,13 @@ use graph::{Boundary, Graph, Home, Node, Why, CROSSES, STORED};
 use hits::resolve_hits;
 use instances::instances;
 pub(in crate::ownership::local_async) use labels::{reaches, with_why};
+use lits::{lit_matches, outermost};
 use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use memo::WholeProgram;
-pub(crate) use record::record_changed_captures;
+pub(crate) use record::{captures_left, record_changed_captures, KeptCaptures};
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes, literals_tell};
 pub(crate) use worker_roots::app_props;
 
@@ -183,17 +193,26 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
+    let before = cx.diags.len();
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
+    record_views::count_writes(cx, &mut g);
+    // Where a cause may come out of an `any`, it may be any value made one.
+    if let Some(p) = g.cause_param {
+        if crate::names_cause::gives_cause(cx) && crate::names_cause::takes_any_options(cx) {
+            g.counted.remove(&p);
+        }
+    }
     graph::finish_fn_fields(cx, &mut g, &below);
-    let g = g;
+
     if cx.objects.static_tables.asks() {
-        let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
-        cx.note_dynamic_classes(held);
+        cx.find_static_tables(|cx| dynamic_classes::classes(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
+    g.elements = elements::find(cx, &g, &below, &mut p.containers);
+
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -201,7 +220,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     p.settlers = settles::literals(&openers);
-    let mut settled = vec![false; g.settles.len()];
+    let mut settled = vec![settles::Opened::No; g.settles.len()];
     let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
@@ -216,6 +235,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
         let mut dynamic = types::Dynamic::with_fn_fields();
+        dynamic.by_store = (!g.elements.is_empty()).then_some(&g.elements);
         let roots = &p.roots[rooted..];
         types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
@@ -274,7 +294,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
                 p.by_type = true;
-                p.set(n, CROSSES, Some(w));
+                p.set(n, CROSSES, Some(w.kept()));
                 p.by_type = false;
                 changed = true;
             }
@@ -312,7 +332,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     }
     let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
     record::record_closure_changes(cx, &g, &p.flags, leaves);
-    let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
+    let reported = callbacks::check_crossing_callbacks(cx, &g, &p);
+    spawned::check_sent(cx, &g, &p, &reported);
     for &c in &g.skipped {
         finish(cx, c, true, None);
     }
@@ -393,33 +414,14 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
-}
-
-/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
-/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
-/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
-/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
-/// stores).
-fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
-    match wrapped {
-        Some(inner) => {
-            types::may_be(cx, inner, t)
-                || (!types::mentions_param(cx, t) && types::may_be(cx, l, t))
+    if let Some(f) = g.recursive_limit.get() {
+        let name = &cx.fn_info(f).name;
+        let limit = instances::RECURSIVE_LIMIT;
+        let note = format!("reached the limit of {limit} growing recursive instantiations of `{name}` when checking what crosses between tasks; its type parameters may carry any closure");
+        for d in &mut cx.diags[before..] {
+            d.notes.push(note.clone());
         }
-        None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
-        None => types::may_be(cx, l, t),
     }
-}
-
-/// The function that closure `c` is written in, outside every closure (`c` itself if it is no
-/// closure).
-fn outermost(g: &Graph, mut c: DefId) -> DefId {
-    let mut hops = 0;
-    while let (Some(&p), true) = (g.parent.get(&c), hops < 64) {
-        c = p;
-        hops += 1;
-    }
-    c
 }
 
 /// A sync closure handed to a standard-library function that runs it on other threads (a
@@ -499,6 +501,9 @@ struct Propagation {
     /// function, the type and why, to resolve through the function's instantiations
     /// ([`resolve_hits`]).
     hits: Vec<(DefId, TyId, Why)>,
+    /// The type of each crossing local of a generic type, by its function ([`hits`]).
+    generic: Vec<(DefId, TyId, Why)>,
+    all_calls: all_calls::AllCalls,
     /// The class `Error`, in a program that has it (`as_error`).
     error_ty: Option<TyId>,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
@@ -510,8 +515,8 @@ struct Propagation {
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
-    /// How many times a node started to cross or got a shallower reason, and how many when
-    /// `call_sites::crossing_params` last looked: it has nothing new to match while that stays.
+    /// How many times a node started to cross, got a shallower reason or settled more types,
+    /// and how many when `call_sites::crossing_params` last looked.
     crossing: usize,
     params_seen: Option<usize>,
     /// For `call_sites::crossing_results`: the results and flags handled, each call's `Ret`
@@ -565,6 +570,8 @@ impl Propagation {
             roots: g.roots.clone(),
             wild: vec![],
             hits: g.generic_roots.clone(),
+            generic: vec![],
+            all_calls: Default::default(),
             error_ty: None,
             dynamic,
             thrown,
@@ -606,10 +613,7 @@ impl Propagation {
         if f == CROSSES && !self.carries[n] {
             return;
         }
-        let why = why.map(|w| Why {
-            std: w.std && !self.packages[n],
-            ..w
-        });
+        let why = why.map(|w| w.on_node(self.packages[n]));
         if let (CROSSES, false, Some(at)) = (f, self.by_type, self.settlers.get_mut(&n)) {
             // Along the graph, which has one node for all promises.
             if *at != settles::As::Any {
@@ -642,10 +646,12 @@ impl Propagation {
                 // And so does one with a package's part in it: it reaches packages' closures by
                 // their types too (`heap_reaches`).
                 let package = old.std && !new.std;
-                if whole || handed || shallower || package {
+                // And one that may leave std one that is kept there (`Why::kept`).
+                let free = old.kept && !new.kept;
+                if whole || handed || shallower || package || free {
                     self.why[n] = Some(Why {
                         std: old.std && new.std,
-                        ..if whole || handed || shallower {
+                        ..if whole || handed || shallower || free {
                             new
                         } else {
                             old
@@ -737,19 +743,8 @@ impl Propagation {
                 }
             }
         }
-        // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):
-        // one the program's own flow feeds, such as a parameter of a function it calls, crosses
-        // where its values come from instead.
-        if let (true, Node::Local(d, _) | Node::Ret(d)) = (
-            rooted
-                && (g.unknown[n] || g.std_fed.binary_search(&n).is_ok())
-                && g.wild.binary_search(&n).is_ok(),
-            g.nodes[n],
-        ) {
-            self.hits.push((d, ty, w));
-        }
-        if rooted && !matches!(g.nodes[n], Node::Lit(_)) {
-            self.roots.push((ty, w));
+        if rooted {
+            self.cross_type(cx, g, n, w);
         }
         if let (CROSSES, Node::Dyn(k)) = (f, g.nodes[n]) {
             let d = g.dynamic[k as usize];

@@ -107,9 +107,13 @@ impl Root {
 }
 
 impl Unit {
-    /// The unit of `program`.
-    pub(crate) fn of(program: &vir::Program) -> Unit {
+    /// The unit of `program`. An `optimized` one is to give away: it doesn't say where it was built,
+    /// and a debugger looks for its files from the directory it is started in.
+    pub(crate) fn of(program: &vir::Program, optimized: bool) -> Unit {
         let mut unit = Unit::default();
+        if optimized {
+            unit.root.dir = ".".into();
+        }
         if let Some(name) = program.files.first() {
             unit.root.name.clone_from(name);
         }

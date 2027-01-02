@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Until the unit is saved (#2943 M2).
 
 pub(crate) mod ast_refs;
+pub(crate) mod away;
 pub(crate) mod content;
 mod def_table;
 mod defs;
@@ -53,6 +54,7 @@ mod unit_tests;
 mod values;
 pub(crate) mod words;
 
+pub(crate) use defs::{adt_head, AdtHead};
 use std::rc::Rc;
 
 use crate::units::disk::bytes::Bytes;
@@ -62,6 +64,8 @@ use velt_common::FileId;
 /// How deeply decoded values may nest (boxes and containers), whatever stack there is: far more
 /// than a checked program's. A chain of a thousand operands (`a + b + ...`) nests a thousand
 /// levels, so the stack is what stops a decode first ([`with_decode_stack`]).
+///
+/// A `Box` counts as a level: each `else if` of a chain and each loop in a loop takes two.
 const MAX_DEPTH: u32 = 1 << 14;
 
 /// The stack a decode may use when its thread has not said how much there is
@@ -138,6 +142,8 @@ pub(crate) struct Writer {
     pub(crate) ast_bytes: usize,
     /// The program's own numbers, kept out of the bytes ([`content`]).
     aside: Option<content::Asides>,
+    /// No place is written ([`shape_of`]).
+    placeless: bool,
 }
 
 impl Writer {
@@ -153,6 +159,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: false,
         }
     }
 
@@ -174,6 +181,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: w.placeless,
         }
     }
 
@@ -741,11 +749,12 @@ pub(crate) use {enums, is_fielded, no_more, structs, tuples};
 
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use ast_refs::{Arena, AstNode};
+pub(crate) use content::names_types_from;
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{
-    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, unit_module_paths,
-    Opened, FORMAT,
+    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, shape_of,
+    unit_module_paths, Opened, FORMAT,
 };
 
 impl Reader<'_> {

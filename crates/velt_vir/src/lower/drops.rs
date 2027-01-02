@@ -185,7 +185,8 @@ impl FnLower<'_, '_> {
             Place::local(t)
         });
         let before = self.carrying_exits;
-        self.finally_body(b);
+        let quiet = c.error && self.closes_iterator(b);
+        self.losing_errors(quiet, |lw| lw.finally_body(b));
         let written = self.carrying_exits != before;
         if !self.dead() {
             if let Some(t) = held {
@@ -644,7 +645,7 @@ impl FnLower<'_, '_> {
             return p;
         }
         if self.cx.counted(ty) {
-            self.counted_alloc_of(oa, ty)
+            self.counted_alloc_copy(oa, ty)
         } else {
             self.alloc(oa)
         }
@@ -657,12 +658,7 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            // Out of its owner's set, when it joined one: its slot emptied, in a debug build by a
-            // call, as every class has this code.
-            match self.cx.shapes.wanted {
-                true => self.untrack_sent(ptr.clone()),
-                false => self.untrack(ptr.clone()),
-            }
+            self.leave_set(ptr.clone());
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

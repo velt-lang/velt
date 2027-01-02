@@ -71,7 +71,12 @@ impl Walk<'_> {
             };
             els = Some(Box::new(ast::Stmt {
                 kind: S::If {
-                    cond: is_key(&k, &key, (i == 0).then_some((&all[..], &t, true)), span),
+                    cond: Box::new(is_key(
+                        &k,
+                        &key,
+                        (i == 0).then_some((&all[..], &t, true)),
+                        span,
+                    )),
                     then,
                     els,
                 },
@@ -125,7 +130,7 @@ impl Walk<'_> {
                         E::Paren(Box::new(synth(
                             E::Cast {
                                 expr: Box::new(ident(GLOBAL_THIS, span)),
-                                ty: t.clone(),
+                                ty: Box::new(t.clone()),
                             },
                             span,
                         ))),
@@ -149,7 +154,7 @@ impl Walk<'_> {
                 E::Update { op, .. } if asserted => {
                     let one = synth(
                         E::Lit(ast::Lit::Int {
-                            value: 1,
+                            value: velt_common::U128::new(1),
                             suffix: None,
                         }),
                         span,
@@ -189,7 +194,12 @@ impl Walk<'_> {
             };
             els = Some(Box::new(ast::Stmt {
                 kind: S::If {
-                    cond: is_key(&k, &key, (i == 0).then_some((&all[..], &t, false)), span),
+                    cond: Box::new(is_key(
+                        &k,
+                        &key,
+                        (i == 0).then_some((&all[..], &t, false)),
+                        span,
+                    )),
                     then,
                     els,
                 },
@@ -323,7 +333,7 @@ pub(super) fn is_key(
     let k = synth(
         E::Cast {
             expr: Box::new(read),
-            ty: string,
+            ty: Box::new(string),
         },
         k.span,
     );

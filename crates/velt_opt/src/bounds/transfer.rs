@@ -1,7 +1,7 @@
 //! How statements, branches and the terms besides locals change a state of `bounds`.
 
 use velt_vir::vir::{
-    BinOp, Callee, Const, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    BinOp, Callee, Const, Function, Operand, Place, Proj, ProjPath, Rvalue, Stmt, Terminator, Ty,
 };
 
 use super::domain::*;
@@ -19,8 +19,8 @@ use super::domain::*;
 ///   about `s` that copies of `s` carry (`ra` and `rb` checked, then `big = sa <= sb ? ra : rb`).
 pub(super) struct Cx<'a> {
     pub(super) func: &'a Function,
-    pub(super) frozen: Vec<(u32, Vec<Proj>)>,
-    pub(super) reads: Vec<(u32, Vec<Proj>)>,
+    pub(super) frozen: Vec<(u32, ProjPath)>,
+    pub(super) reads: Vec<(u32, ProjPath)>,
     /// Per local: whether a read term is read through it.
     pub(super) through: Vec<bool>,
     /// Per local: whether it is an element pointer (`invariant_reads::elements`).
@@ -75,7 +75,7 @@ impl Cx<'_> {
     /// The term of a read of a frozen param's scalar field, or of a field read through a pointer.
     pub(super) fn place_term(&self, pl: &Place) -> Option<u32> {
         let base = self.func.locals.len() as u32;
-        let same = |(l, proj): &(u32, Vec<Proj>)| *l == pl.local.0 && *proj == pl.proj;
+        let same = |(l, proj): &(u32, ProjPath)| *l == pl.local.0 && *proj == pl.proj;
         if let Some(i) = self.frozen.iter().position(same) {
             return Some(base + i as u32);
         }
@@ -298,7 +298,7 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         for (f, op) in ops.iter().enumerate() {
             let field = Place {
                 local: place.local,
-                proj: vec![Proj::Field(f as u32)],
+                proj: [Proj::Field(f as u32)].into(),
             };
             let Some(t) = cx.place_term(&field) else {
                 continue;

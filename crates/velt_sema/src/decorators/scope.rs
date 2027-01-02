@@ -359,8 +359,8 @@ impl Walk {
                     }
                     self.stmt(i);
                 }
-                self.opt_expr(cond.as_ref());
-                self.opt_expr(update.as_ref());
+                self.opt_expr(cond.as_deref());
+                self.opt_expr(update.as_deref());
                 self.block(body);
             }
             S::ForOf {
@@ -437,7 +437,7 @@ impl Walk {
                     }
                 }
                 for p in params {
-                    self.opt_expr(p.default.as_ref());
+                    self.opt_expr(p.default.as_deref());
                     p.pattern.iter().for_each(|q| self.pattern_exprs(q, None));
                 }
                 match body {

@@ -29,7 +29,7 @@ pub(crate) fn of(program: &Program, defined: &[usize]) -> Part {
     });
     let mut funcs: Vec<Function> = (defined.iter())
         .map(|&i| {
-            let mut f = program.funcs[i].clone();
+            let mut f = program.funcs[i].whole().into_owned();
             for_each_id(&mut f, &mut |id| part.renumber(id));
             f
         })
@@ -73,6 +73,7 @@ fn signature(f: &Function) -> Function {
     out.target = f.target;
     out.cold = f.cold;
     out.rare = f.rare;
+    out.keeps_registers = f.keeps_registers;
     out.stops_unwind = f.stops_unwind;
     out.called_by_name = f.called_by_name;
     out.c_abi = f.c_abi.clone();

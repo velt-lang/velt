@@ -170,6 +170,83 @@ fn an_object_that_a_package_makes_an_any_of_has_its_members() {
     over(dir, app, "7 d 2\n");
 }
 
+/// A write of the package's to an object that can't hold the value throws. A unit has every write that may be
+/// one (`Views::untested`), as one made whole has, and none is one there: what tells is a cast to another type,
+/// the program's (`put`, `tried`) or the package's own (`own`), and either has the package checked with the program.
+#[test]
+fn a_package_s_write_of_a_value_that_the_object_can_t_hold_throws() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n", "");
+    let lib = r#"export interface Wide {
+  u: number | string;
+}
+
+export function put(w: Wide, v: number | string): void {
+  w.u = v;
+}
+
+export function tried(w: Wide): string {
+  try {
+    w.u = "text";
+    return "written";
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+class Own {
+  n = 1;
+}
+
+export function own(): string {
+  const o = new Own();
+  const held: any = o;
+  try {
+    (held as { n: number | string }).n = "text";
+    return "written";
+  } catch (e) {
+    return `${(e as Error).name} ${o.n}`;
+  }
+}
+"#;
+    std::fs::write(dir.join("lib/src/lib.velt"), lib).unwrap();
+    let owned = "import { own } from \"lib\";\n\nconsole.log(own());\n";
+    let app = r#"import { own, put, tried, Wide } from "lib";
+
+class Count {
+  u = 1;
+}
+const c = new Count();
+const held: any = c;
+const w = held as Wide;
+put(w, 2);
+console.log(c.u, tried(w), own());
+try {
+  put(w, "text");
+} catch (e) {
+  console.log((e as Error).name, c.u);
+}
+"#;
+    let programs = [
+        (owned, "TypeError 1\n"),
+        (app, "2 TypeError TypeError 1\nTypeError 2\n"),
+    ];
+    for (program, prints) in programs {
+        std::fs::write(dir.join("app/main.velt"), program).unwrap();
+        for _ in ["made", "loaded"] {
+            let ran = same(dir, How::Over);
+            assert_eq!(ran.out, prints, "{}", ran.said);
+            let why = left_out(&ran);
+            assert!(
+                why.concat().ends_with("sees objects as other types"),
+                "{}",
+                ran.said
+            );
+        }
+    }
+}
+
 /// The package alone calls a property as a method (`Summaries::called`): the program stores a method there that
 /// uses `this`, which is refused as in a whole check.
 #[test]
@@ -213,7 +290,7 @@ fn the_server_s_unit_is_made_so() {
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/http-server");
     let server = server.canonicalize().unwrap().display().to_string();
     let server = server.trim_start_matches(r"\\?\").replace('\\', "/");
-    let app = format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"app\", version: \"0.1.0\", dependencies: {{ \"http-server\": {{ path: \"{server}\" }} }} }};\n");
+    let app = format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"app\", version: \"0.1.0\", dependencies: {{ \"velt/net/http/server\": {{ path: \"{server}\" }} }} }};\n");
     std::fs::write(dir.join("app/package.velt"), app).unwrap();
     let units = dir.join("units");
     let velt = |args: &[&str]| {
@@ -237,7 +314,14 @@ fn the_server_s_unit_is_made_so() {
     velt(&["check", "main.velt"]);
     std::fs::create_dir_all(dir.join("made")).unwrap();
     let at = dir.join("made").display().to_string();
-    let said = velt(&["cache", "warm-package", ".", "http-server", &at, "unit"]);
+    let said = velt(&[
+        "cache",
+        "warm-package",
+        ".",
+        "velt/net/http/server",
+        &at,
+        "unit",
+    ]);
     assert!(said.contains("made over std's unit"), "{said}");
     assert!(!said.contains("made whole"), "{said}");
 }

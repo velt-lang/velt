@@ -1,0 +1,6 @@
+start
+TypeError: type assertion failed: the value is not of type `Square`
+TypeError: type assertion failed: the value is not of type `Dot`
+6
+7
+disposed

@@ -43,6 +43,9 @@ static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static VIEW_PAIRS: AtomicU64 = AtomicU64::new(0);
+static GENERIC_CAST_WALKS: AtomicU64 = AtomicU64::new(0);
+static VIEW_LOOKS: AtomicU64 = AtomicU64::new(0);
+static LOOK_HELD_WALKS: AtomicU64 = AtomicU64::new(0);
 static TAG_WALKS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
@@ -61,8 +64,11 @@ static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static PRINTED_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
+static RERUN_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_SETUPS: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_DEFS: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_RECORDS: AtomicU64 = AtomicU64::new(0);
 static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -134,6 +140,12 @@ pub(crate) fn add_crossing_check() {
     add(&CROSSING_CHECKS, 1);
 }
 
+/// So many definitions, and records of them, were written after the modes.
+pub(crate) fn add_written(defs: usize, records: usize) {
+    add(&WRITTEN_DEFS, defs as u64);
+    add(&WRITTEN_RECORDS, records as u64);
+}
+
 /// The function values and stores for a walk of changed captures were asked for.
 pub(crate) fn add_capture_setup() {
     add(&CAPTURE_SETUPS, 1);
@@ -142,6 +154,12 @@ pub(crate) fn add_capture_setup() {
 /// The flow of object values in one more body was worked out (`copy_flow`).
 pub(crate) fn add_flow_body() {
     add(&FLOW_BODIES, 1);
+}
+
+/// One more body was read for what it runs, to tell whether a closure may be called again while it
+/// runs (`ownership::exclusive::reentrant`).
+pub(crate) fn add_rerun_body() {
+    add(&RERUN_BODIES, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -229,6 +247,21 @@ pub(crate) fn add_boxed_type() {
 /// A list of the types of the objects held as `any` was made.
 pub(crate) fn add_source_list() {
     add(&SOURCE_LISTS, 1);
+}
+
+/// The program was walked for the types its generic code casts to (`Ctx::instantiated_view_targets`).
+pub(crate) fn add_generic_cast_walk() {
+    add(&GENERIC_CAST_WALKS, 1);
+}
+
+/// A look at the program's views (`Ctx::with_types_kept`).
+pub(crate) fn add_view_look() {
+    add(&VIEW_LOOKS, 1);
+}
+
+/// The program was walked in such a look for the types held as `any`.
+pub(crate) fn add_look_held_walk() {
+    add(&LOOK_HELD_WALKS, 1);
 }
 
 /// Adds `n` pairs of an object type and a type it may be a view at that were looked at
@@ -398,6 +431,13 @@ pub struct CheckWork {
     /// Pairs of an object type and a type it may be a view at that were looked at
     /// (`view_refusal`).
     pub view_pairs: u64,
+    /// Walks over the program for the types its generic code casts to
+    /// (`Ctx::instantiated_view_targets`).
+    pub generic_cast_walks: u64,
+    /// Looks at the program's views (`Ctx::with_types_kept`).
+    pub view_looks: u64,
+    /// Walks over the program for the types held as `any`, made in those looks.
+    pub look_held_walks: u64,
     /// Modules looked through for a `[Symbol.toStringTag]` (`Ctx::writes_string_tag`).
     pub tag_walks: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
@@ -460,11 +500,18 @@ pub struct CheckWork {
     pub lock_steps: u64,
     /// Bodies whose flow of object values was worked out, as a copy got there (`copy_flow`).
     pub flow_bodies: u64,
+    /// Bodies read for what they run, to tell whether a closure may be called again while it runs
+    /// (`ownership::exclusive::reentrant`).
+    pub rerun_bodies: u64,
     /// Rounds in which the closures that cross to other threads were checked for what they change
     /// (`ownership::check_crossing_changes`).
     pub crossing_checks: u64,
     /// Times recording changed captures asked for function values and stores.
     pub capture_setups: u64,
+    /// Definitions, and their records, that the passes after the modes wrote in a kept check's reload
+    /// (`kept_checks`).
+    pub written_defs: u64,
+    pub written_records: u64,
 }
 
 /// See [`CheckWork`].
@@ -487,6 +534,9 @@ pub fn check_work() -> CheckWork {
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         view_pairs: VIEW_PAIRS.load(Ordering::Relaxed),
+        generic_cast_walks: GENERIC_CAST_WALKS.load(Ordering::Relaxed),
+        view_looks: VIEW_LOOKS.load(Ordering::Relaxed),
+        look_held_walks: LOOK_HELD_WALKS.load(Ordering::Relaxed),
         tag_walks: TAG_WALKS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
@@ -515,8 +565,11 @@ pub fn check_work() -> CheckWork {
         printed_steps: PRINTED_STEPS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
+        rerun_bodies: RERUN_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
         capture_setups: CAPTURE_SETUPS.load(Ordering::Relaxed),
+        written_defs: WRITTEN_DEFS.load(Ordering::Relaxed),
+        written_records: WRITTEN_RECORDS.load(Ordering::Relaxed),
     }
 }
 

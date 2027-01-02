@@ -2,7 +2,7 @@
 // connections over the workers: those properties are module state, which any worker's task reaches
 // under the module lock (#3174's review: once only worker 0 could hold it). Every connection is
 // answered, one after another, as many as there are workers.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { connect, spreadsConnections, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
 

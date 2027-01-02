@@ -139,11 +139,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             &[Format],
         ),
         (
-            "a class thrown and not caught",
-            "class P { x = 1; }\nfunction main() { throw new P(); }",
-            &[Format],
-        ),
-        (
             "a class printed",
             "class P { x = 1; }\nfunction main() { console.log(new P()); }",
             &[Format],
@@ -170,31 +165,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             "function t<T extends { x: i64 }>(v: T[\"x\"]): string { return `${v}`; }\n\
              function main() { const s = t<{ x: i64 }>(1); if (s == \"\") { return; } }",
             &[TextInt, TextUint, Format],
-        ),
-        (
-            "a promise that may reject with an integer, with no `throws` written on a function",
-            "function f(p: Promise<string, i32>) { }\nfunction main() { }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught",
-            "function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught, in an async function",
-            "async function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "a function declared to throw an integer, whose body doesn't",
-            "function f(): void throws i32 {}\nfunction main() { f(); }",
-            &[Format],
-        ),
-        (
-            "main declared to throw an integer, whose body doesn't",
-            "function main(): void throws i32 {}",
-            &[Format],
         ),
     ] {
         let present = after_check(src, || BEFORE_HOOKS.get());
@@ -356,6 +326,49 @@ fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
     }
 }
 
+/// Calling toString on an ordinary array through any doesn't bring in Buffer's encoders.
+#[test]
+fn buffer_methods_wait_for_bytes_in_an_any() {
+    for (expr, bytes) in [
+        ("[104, 105]", false),
+        ("Buffer.from(\"hi\")", true),
+        ("[Buffer.from(\"hi\")]", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "const b: any = {expr};\nconsole.log(b.toString(\"hex\"));\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
+fn assert_bytes_methods(names: &[String], bytes: bool, src: &str) {
+    for name in [
+        velt_common::std_hook!(any_bytes_to_string),
+        velt_common::std_hook!(any_bytes_write),
+        velt_common::std_hook!(any_bytes_equals),
+    ] {
+        assert_eq!(names.iter().any(|n| n == name), bytes, "{name}: {src}");
+    }
+}
+
+#[test]
+fn an_array_compared_with_an_any_has_its_methods_too() {
+    for (expr, bytes) in [
+        ("(a as number[]).length", false),
+        ("(a as u8[]).length", true),
+        ("(a as u8[][]).length", true),
+        ("(a as string | u8[]) == null", true),
+        ("first<number>(a)", false),
+        ("first<u8>(a)", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "function first<T>(x: any): T {{ return (x as T[])[0]; }}\n\
+             const a: any = [104, 105];\nconsole.log({expr}, a.toString());\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
 /// The `any` operators call into any_bigint.velt only behind `stdUsed("anyBigint")`, which lowering
 /// notes: it is live with velt/math's `BigInt`, whatever way one gets into an `any`, and not
 /// without (#4233).
@@ -396,6 +409,20 @@ const o: any = box(BigInt(3));",
             assert!(live, "{name} is not live: {o}");
         }
     }
+}
+
+/// An error's `message`, read, is tested for a thrown value that is no `Error` only behind
+/// `stdUsed("thrownValue") && e instanceof ThrownValue`: the class is live, with what its methods
+/// call, in a program that may throw such a value.
+#[test]
+fn the_class_of_a_thrown_value_is_live_where_one_is_thrown_only() {
+    let read = "try { throw new Error(\"x\"); } catch (e) { console.log((e as Error).message); }\n";
+    let live = |src: &str| {
+        let (_, names) = checked(src);
+        names.iter().any(|n| n.ends_with("::ThrownValue.toString"))
+    };
+    assert!(!live(read));
+    assert!(live(&format!("{read}const v: any = 1;\nthrow v;\n")));
 }
 
 #[test]
@@ -608,7 +635,7 @@ fn a_check_nothing_lowers_has_no_cycle_collector() {
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
 /// hold each other, through a struct, a union, a type argument, a base class or an interface, a
 /// callback where a closure captures what leads back, or a class with an `any` that one of its own
-/// objects is put into. A program whose classes hold one another in one direction, or hold only
+/// objects is put into. Object types as classes. A program whose classes hold one another in one direction, or hold only
 /// callbacks that capture none of them and dynamic values that lead nowhere, never loads it.
 #[test]
 fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
@@ -645,6 +672,25 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Bus { on: () => void = () => {}; n = 0; }\nfunction main() { const b = new Bus(); const add = (): void => { b.n += 2; }; b.on = add.bind(null); b.on(); console.log(b.n); }",
         "class Bus { on: () => string = () => \"\"; n = 0; }\nfunction main() { const b = new Bus(); const add = (n: number, by: number): number => b.n + n + by; b.on = (add as any) as () => string; console.log(typeof b.on); }",
         "class Bus { on: any = null; n = 0; }\nfunction main() { const b = new Bus(); b.on = () => { b.n++; }; b.on(); console.log(b.n); }",
+        // A generic function, and one that another function holds.
+        "class Bus { same: (<T>(v: T) => T) | null = null; n = 0; }\nfunction main() { const b = new Bus(); b.same = <T>(v: T): T => { b.n++; return v; }; console.log(b.same(1)); }",
+        "class Bus { on: (() => number) | null = null; n = 0; }\nfunction main() { const b = new Bus(); const same = <T>(v: T): T => (b.n > 0 ? v : v); b.on = () => same(1); console.log(b.on()); }",
+        // Objects of object types and interfaces, without a class.
+        "type Props = { n: number; cb?: () => number };\nfunction main() { const p: Props = { n: 1 }; p.cb = () => p.n; console.log(p.cb()); }",
+        "interface Node { n: number; next?: Node; }\nfunction main() { const a: Node = { n: 1 }; a.next = a; console.log(a.n); }",
+        "type Left = { right?: Right };\ntype Right = { left: Left };\nfunction main() { const a: Left = {}; a.right = { left: a }; console.log(a.right.left === a); }",
+        "type Gen<T> = { v: T; get?: () => T };\nfunction make<T>(v: T): Gen<T> { const g: Gen<T> = { v }; g.get = () => g.v; return g; }\nfunction main() { console.log(make(1).get!()); }",
+        "type Box<T> = { v: T };\nfunction main() { let out = 0; const b: Box<(() => void) | null> = { v: null }; b.v = () => { out += b.v === null ? 1 : 2; }; b.v(); console.log(out); }",
+        "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
+        // An array, a map or a set of functions that read it.
+        "function main() { const fs: (() => number)[] = []; fs.push(() => fs.length); console.log(fs[0]()); }",
+        "function main() { const m = new Map<string, () => number>(); m.set(\"a\", () => m.size); console.log(m.size); }",
+        "function main() { const s = new Set<() => number>(); s.add(() => s.size); console.log(s.size); }",
+        "type One = { n: number; cb?: () => number };\nfunction main() { const all: One[] = [{ n: 1 }]; all[0].cb = () => all.length; console.log(all[0].cb()); }",
+        // A variable that closures share and that may come to hold one of them.
+        "function main() { let f: (() => number) | null = null; f = () => (f == null ? 1 : 2); console.log(f()); }",
+        "function main() { const even = (n: number): number => (n < 1 ? 0 : odd(n - 1)); const odd = (n: number): number => (n < 1 ? 1 : even(n - 1)); const run = () => even(3); console.log(run()); }",
+        "function main() { let fs: (() => number)[] = []; fs = [() => fs.length]; console.log(fs[0]()); }",
         // What an `any` holds is a class whose type argument is one: a record is a `Map`.
         "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
         "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
@@ -660,6 +706,7 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
         "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
         "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; console.log(v.read()); }",
+        "class Leaf { n = 1; }\nclass View { same: (<T>(v: T) => T) | null = null; }\nfunction main() { const l = new Leaf(); const v = new View(); v.same = <T>(x: T): T => (l.n > 0 ? x : x); console.log(v.same(1)); }",
         // A callback captures what holds callbacks, of a type it is no value of.
         "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nclass Router { routes: ((path: string) => string)[] = []; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; const r = new Router(); r.routes.push((path) => `${path} ${v.read()}`); for (const f of r.routes) console.log(f(\"a\")); }",
         "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
@@ -670,10 +717,19 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Cfg { v: any = 1; }\nfunction main() { console.log(new Cfg().v); }",
         "class Leaf { n = 1; }\nclass Cfg { v: any = null; }\nfunction main() { const c = new Cfg(); c.v = new Leaf(); console.log(c.v.n); }",
         "class Fail extends Error { why = 1; }\nfunction main() { try { throw new Fail(\"x\"); } catch (e) { console.log((e as any).message); } }",
-        // No collection starts from an array or an object alone, so the collector would free neither.
+        // No collection starts from an array alone, so the collector would not free it.
         "function main() { const a: unknown[] = []; a.push(a); console.log(a.length); }",
-        "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
+        // Options with a callback that captures none of them, and objects that hold one another in one direction.
+        "type Opts = { n: number; map: (x: number) => number };\nfunction run(o: Opts): number { return o.map(o.n); }\nfunction main() { const k = 2; console.log(run({ n: 1, map: (x) => x + k })); }",
+        "type Item = { n: number };\ntype Page = { items: Item[]; first?: Item };\nfunction main() { const p: Page = { items: [{ n: 1 }] }; p.first = p.items[0]; console.log(p.first?.n); }",
         "function main() { const m: Record<string, number> = { a: 1 }; const v: any = m; console.log(v.a); }",
+        // Handlers that read nothing of the list they are in, and a map of them.
+        "function main() { const k = 2; const fs: ((n: number) => number)[] = [(n) => n + k]; console.log(fs[0](1)); }",
+        "function main() { const k = 2; const m = new Map<string, () => number>(); m.set(\"a\", () => k); console.log(m.size); }",
+        // Variables that closures share and that hold no function, and a function in a constant whose
+        // value is there before any closure.
+        "function main() { let n = 0; let s = \"a\"; const up = () => { n++; s += \"b\"; return n + s.length; }; const get = () => n; console.log(up(), get()); }",
+        "function main() { const k = 2; const add = (n: number) => n + k; const twice = (n: number) => add(add(n)); const run = () => twice(1); console.log(run()); }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");

@@ -7,6 +7,7 @@ use crate::body::expr::any_text::TEXT_FNS;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::throws::common::{thrown_error, unwrapped};
 
 use super::converts::{
     any_call_args, called_with, dynamic_from_packages, in_library_module, Converts,
@@ -81,46 +82,67 @@ pub(super) struct Named {
     pub(super) extracted: Vec<TyId>,
 }
 
-pub(super) fn named(cx: &Ctx) -> Named {
-    #[derive(Default)]
-    struct Types {
-        all: TySet,
-        thrown: Vec<TyId>,
-        converted: Converts,
-        calls: Vec<(DefId, Vec<TyId>)>,
-        extracted: Vec<TyId>,
-        any_args: Vec<TyId>,
-        /// std's code, of which neither what it throws nor what it gives dynamic calls is asked.
-        std: bool,
-    }
-    impl Visit for Types {
-        fn expr(&mut self, e: &Expr) {
-            self.all.insert(e.ty);
-            match &e.kind {
-                E::Downcast(_)
-                | E::Call {
-                    callee: Callee::Intrinsic(I::AnyTo | I::AnyToExact),
-                    ..
-                } => self.extracted.push(e.ty),
-                _ if self.std => {}
-                _ => any_call_args(e, &mut |t| self.any_args.push(t)),
-            }
-            match &e.kind {
-                E::Throw(_) if self.std => {}
-                E::Throw(x) => parts(x, &mut |x| self.thrown.push(x.ty)),
-                E::Call {
-                    callee: Callee::Def(d, args),
-                    ..
-                } if !args.is_empty() => self.calls.push((*d, args.clone())),
-                _ => self.converted.expr(e),
-            }
+/// What a body names, as it is written.
+#[derive(Default)]
+pub(super) struct Types {
+    all: TySet,
+    pub(super) thrown: Vec<TyId>,
+    pub(super) converted: Converts,
+    pub(super) calls: Vec<(DefId, Vec<TyId>)>,
+    pub(super) extracted: Vec<TyId>,
+    pub(super) any_args: Vec<TyId>,
+    /// std's code, of which neither what it throws nor what it gives dynamic calls is asked.
+    pub(super) std: bool,
+    /// `thrownError`.
+    wrap: Option<DefId>,
+}
+impl Visit for Types {
+    fn expr(&mut self, e: &Expr) {
+        self.all.insert(e.ty);
+        match &e.kind {
+            E::Downcast(_)
+            | E::Call {
+                callee: Callee::Intrinsic(I::AnyTo | I::AnyToExact),
+                ..
+            } => self.extracted.push(e.ty),
+            _ if self.std => {}
+            _ => any_call_args(e, &mut |t| self.any_args.push(t)),
+        }
+        match &e.kind {
+            E::Throw(_) if self.std => {}
+            E::Throw(x) => parts(x, &mut |x| self.thrown.push(unwrapped(x, self.wrap).ty)),
+            E::Call {
+                callee: Callee::Def(d, args),
+                ..
+            } if !args.is_empty() => self.calls.push((*d, args.clone())),
+            _ => self.converted.expr(e),
         }
     }
-    let texts: Vec<DefId> = (TEXT_FNS.iter()).filter_map(|f| cx.prelude_fn(f)).collect();
-    let new = || Types {
-        converted: Converts::new(&texts),
-        ..Types::default()
-    };
+}
+
+impl Types {
+    pub(super) fn new(cx: &Ctx, texts: &[DefId]) -> Types {
+        Types {
+            converted: Converts::new(texts),
+            wrap: thrown_error(cx),
+            ..Types::default()
+        }
+    }
+
+    /// The types of its expressions, each once.
+    pub(super) fn all(&self) -> &[TyId] {
+        &self.all.list
+    }
+}
+
+/// std's functions that write the text of an `any`.
+pub(super) fn texts(cx: &Ctx) -> Vec<DefId> {
+    (TEXT_FNS.iter()).filter_map(|f| cx.prelude_fn(f)).collect()
+}
+
+pub(super) fn named(cx: &Ctx) -> Named {
+    let texts = texts(cx);
+    let new = || Types::new(cx, &texts);
     let (mut own, mut std) = (new(), new());
     std.std = true;
     // std's functions that convert a value of a type parameter of theirs, and the calls that

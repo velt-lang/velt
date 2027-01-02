@@ -581,8 +581,12 @@ impl Ctx<'_> {
         };
         let added = (self.added_defs.iter()).any(|&(from, to)| (from..to).contains(&d.0));
         let std = module.map(|m| &self.modules[m]).filter(|m| m.is_std);
-        if let (true, Some(m), Some(l)) = (added, std, self.loads) {
-            l.kept.refuse_served(&m.path);
+        if let (true, Some(m)) = (added, std) {
+            match self.loads {
+                Some(l) => l.kept.refuse_served(&m.path),
+                // A reload has no next check: the whole path has.
+                None => self.std_missed = true,
+            }
         }
         Some(name)
     }

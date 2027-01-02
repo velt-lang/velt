@@ -53,7 +53,7 @@ impl super::Cx<'_> {
         let used: Vec<usize> = (0..iargs.len())
             .filter(|&k| (def.fields.iter()).any(|f| self.mentions_param(f.ty, k as u32)))
             .collect();
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
                 let Some(mut binds) = self.impl_shape(i, None, cand) else {
@@ -79,7 +79,7 @@ impl super::Cx<'_> {
         if !matches!(self.kind(ty), TyKind::Dyn(..)) {
             return false;
         }
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         (impls.iter()).any(|&i| {
             let imp = self.hir.imp(i);
             imp.generics == 0
@@ -90,7 +90,7 @@ impl super::Cx<'_> {
 
     /// The impl of `iface` (with arguments `iargs`, or any) for `ty` (module docs).
     fn impl_for(&mut self, iface: DefId, iargs: Option<&[TyId]>, ty: TyId) -> Option<Fit> {
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         let ext = !self.hir.extension_impls().is_empty();
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
@@ -130,7 +130,7 @@ impl super::Cx<'_> {
         if let Some(found) = self.ext_memo.get(&key) {
             return found.clone();
         }
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         let mut best: Option<Fit> = None;
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
@@ -306,7 +306,7 @@ impl super::Cx<'_> {
     /// The first impl of `iface` (any arguments) of `ty` or its nearest base class implementing
     /// it, not an `extend` block's: sema's `Ctx::own_impl`.
     pub(super) fn own_impl(&mut self, iface: DefId, ty: TyId) -> Option<(u32, TyId)> {
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
                 if self.hir.extension_impls().contains_key(&i) {

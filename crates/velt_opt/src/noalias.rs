@@ -196,7 +196,10 @@ fn leaf_path(aggs: &[AggLayout], place: &Place) -> Option<(Ty, Vec<u32>, Ty, usi
 fn field_place(p: Local, pointee: Ty, path: &[u32]) -> Place {
     let mut proj = vec![Proj::Deref(pointee)];
     proj.extend(path.iter().map(|n| Proj::Field(*n)));
-    Place { local: p, proj }
+    Place {
+        local: p,
+        proj: proj.into(),
+    }
 }
 
 fn promote(

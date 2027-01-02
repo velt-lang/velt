@@ -617,7 +617,7 @@ impl FnCx<'_, '_> {
         let probe = |s: &mut Self, from: TyId, to: TyId| {
             let mut d = s.error_expr(span);
             d.ty = from;
-            s.try_coerce(d, to).is_ok()
+            s.would_convert(d, to)
         };
         probe(self, a, b) || probe(self, b, a)
     }

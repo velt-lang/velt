@@ -1,0 +1,47 @@
+// Calls, including getters and proxy traps, can replace the last owner.
+interface Shape {
+  value(): number;
+}
+
+class Tile implements Shape {
+  constructor(public width: number, public height: number) {}
+  value(): number {
+    return this.width;
+  }
+  get measured(): number {
+    return this.height;
+  }
+}
+
+class Draw {
+  constructor(public geometry: Shape) {}
+}
+
+class Special extends Tile {
+  constructor(public change: () => void) {
+    super(30, 31);
+  }
+  override get measured(): number {
+    this.change();
+    return this.height;
+  }
+}
+
+function main() {
+  const d = new Draw(new Tile(1, 2));
+  d.geometry = new Special(() => { d.geometry = new Tile(3, 4); });
+  console.log((d.geometry as Tile).width, (d.geometry as Tile).measured, (d.geometry as Tile).height);
+
+  const proxy: any = new Proxy(new Tile(5, 6), {
+    get(target: any, name: string | symbol, _receiver: any): any {
+      if (name === "width") {
+        d.geometry = new Tile(7, 8);
+        return target.width;
+      }
+      return target.height;
+    },
+  });
+  d.geometry = proxy as Tile;
+  console.log((d.geometry as Tile).width, (d.geometry as Tile).height);
+}
+main();

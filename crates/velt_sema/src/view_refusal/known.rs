@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::elsewhere::Elsewhere;
 use super::tested::Tested;
+use super::walked::Walked;
 use super::Uses;
 use crate::ctx::Ctx;
 use crate::hir::TyId;
@@ -38,6 +39,14 @@ pub(super) struct Known {
     pub(super) below: FxHashSet<TyId>,
     pub(super) within: Vec<(TyId, TyId)>,
     pub(super) tested: Tested,
+    pub(super) walked: Walked,
+    /// The pairs found to be no view ([`Ctx::views_as`]), each with whether it may have fields of
+    /// wider types and writes that are tested as they are made.
+    pub(super) unfit: FxHashSet<(TyId, TyId, bool, bool)>,
+    /// [`Ctx::wide_fit`] of a field that holds anything: the types it has and is seen at.
+    pub(super) held_parts: FxHashMap<(TyId, TyId), Option<Pairs>>,
+    /// The pairs it took to fit, in order, for a part that turns out to be no view.
+    pub(super) taken: Vec<(TyId, TyId)>,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
     /// to types.
     pub(super) fields: FxHashMap<TyId, Option<Rc<Fields>>>,
@@ -48,6 +57,9 @@ pub(super) struct Known {
     /// The object types that a view gives what an object holds as `any` ([`Ctx::held_as_any`]).
     pub(super) held_as_any: FxHashSet<TyId>,
 }
+
+/// Pairs of an object's type and a view's.
+pub(super) type Pairs = Vec<(TyId, TyId)>;
 
 /// The fields of an object type as a view sees them: name, type, whether optional.
 pub(super) type Fields = Vec<(String, TyId, bool)>;
@@ -68,6 +80,10 @@ impl Known {
             below: FxHashSet::default(),
             within: vec![],
             tested: Tested::default(),
+            walked: Walked::default(),
+            unfit: FxHashSet::default(),
+            taken: vec![],
+            held_parts: FxHashMap::default(),
             fields: FxHashMap::default(),
             written: FxHashMap::default(),
             elsewhere: Elsewhere::default(),

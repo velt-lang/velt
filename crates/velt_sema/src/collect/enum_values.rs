@@ -35,7 +35,7 @@ fn value(x: &ast::Expr, e: &ast::EnumDecl, before: &[Option<i64>]) -> Option<i64
     };
     let of = |x: &ast::Expr| value(x, e, before);
     match &x.kind {
-        E::Lit(ast::Lit::Int { value, .. }) => i64::try_from(*value).ok(),
+        E::Lit(ast::Lit::Int { value, .. }) => i64::try_from(value.get()).ok(),
         E::Paren(x) => of(x),
         E::Ident(id) => member(&id.name),
         E::Member { object, prop, .. } => match &object.kind {

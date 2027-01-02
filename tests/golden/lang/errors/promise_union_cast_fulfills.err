@@ -1,2 +1,2 @@
-promise_union_cast_fulfills.velt:11:13: error: cannot cast `Promise<never, Error> | Promise<f64, Error>` as `Promise<never>`
-promise_union_cast_fulfills.velt:16:13: error: cannot cast `Promise<f64, Error>` as `Promise<never, Error>`
+promise_union_cast_fulfills.velt:17:13: error: cannot cast `Promise<f64>` as `Promise<never>`
+a promise keeps the type of the value it settles with, so a `Promise<f64>` can't be read as a `Promise<never>`; convert the value where it is awaited (`(await p) as …`)

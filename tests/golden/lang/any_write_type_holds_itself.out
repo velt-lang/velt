@@ -1,0 +1,17 @@
+node ok
+node of another type ok
+2 3
+bad node the number written through `any` doesn't fit the type i32
+bad node within the number written through `any` doesn't fit the type i32
+left ok
+right ok
+bad left the number written through `any` doesn't fit the type i32
+bad within the number written through `any` doesn't fit the type i32
+1 0
+tree ok
+tree of strings ok
+bad tree the number written through `any` doesn't fit the type i32
+5 2 t
+record ok
+6 a
+bad record the number written through `any` doesn't fit the type i32

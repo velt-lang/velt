@@ -1,6 +1,6 @@
-# http-server
+# velt/net/http/server
 
-`import { serve, ServeInfo, HttpServer } from "http-server"`. An HTTP server written in Velt on
+`import { serve, ServeInfo, HttpServer } from "velt/net/http/server"`. An HTTP server written in Velt on
 [velt/net](https://veltlang.com/docs/std/net/)'s TCP and TLS streams: HTTP/1.1 keep-alive and pipelining,
 [HTTP/2](docs/serve-http.md#http2) (ALPN over TLS, or h2c with prior knowledge with `http2: true`), HTTPS, response
 streaming with backpressure, graceful stops (also under `velt dev`, through
@@ -8,12 +8,15 @@ streaming with backpressure, graceful stops (also under `velt dev`, through
 [`Request`](https://veltlang.com/docs/std/net/http/#request) and return the global
 [`Response`](https://veltlang.com/docs/std/net/http/#response), the classes `fetch` uses, as in Deno and Bun;
 they run concurrently. With several workers (`workerCount()`: `VELT_THREADS`, else one per
-core) each connection is served on a task of its own, which gets the next worker in turn and
-stays there, as in thread-per-core servers, so a handler that computes for a long time holds
-back the other connections on its worker. A program with module state (a module-level `let`, or
-a module constant computed at startup) spreads its connections too, but its handlers that touch
-module state take the process-wide lock that guards it for each poll, so they wait for each
-other on it; pass such state to the handler as a captured value to use every core. The
+core) each connection is served on a task of its own. It starts on one of the workers and stays
+there while that worker keeps up, but it isn't tied to it: while a handler computes for a long time,
+the connections that wait behind it move to a worker that has time. So `currentWorker()` may give
+another number after an `await` in a handler, and what a program keeps for each worker needs a lock
+or an `Atomic`. (All requests of an HTTP/2 connection are on its one task, and move together.) A
+program with module state (a module-level `let`, or a module constant computed at startup) spreads
+its connections too, but its handlers that touch module state take the process-wide lock that
+guards it for each poll, so they wait for each other on it; pass such state to the handler as a
+captured value to use every core. The
 properties a program gives a function through `any` are module state too. A listening server keeps
 the process alive after `main` returns, like Node, until `server.close()`; dropping the
 `HttpServer` value does not stop it. A `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
@@ -30,19 +33,19 @@ straight into it), is in [docs/serve-http.md](docs/serve-http.md).
 // package.velt
 dependencies: {
   // From the Velt repository (`velt new --template api` writes this):
-  "http-server": {
+  "velt/net/http/server": {
     git: "https://github.com/velt-lang/velt",
     branch: "main",
     path: "packages/http-server",
   },
-  // Or a checkout: "http-server": { path: "../velt/packages/http-server" },
+  // Or a checkout: "velt/net/http/server": { path: "../velt/packages/http-server" },
 },
 ```
 
 It is written in Velt, with no native code. The full guide: https://veltlang.com/docs/packages/http-server/.
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
@@ -65,8 +68,8 @@ async function main() {
 
 ## `serve(opts, handler)`
 
-`serve<E, F>(opts: HttpServeOptions, handler: (req: Request, info: ServeInfo) => Response |
-Promise<Response, E> throws F): Promise<HttpServer, IoError>`. `HttpServeOptions` holds `port`
+`serve(opts: HttpServeOptions, handler: (req: Request, info: ServeInfo) => Response |
+Promise<Response>): Promise<HttpServer>`. `HttpServeOptions` holds `port`
 (0 picks a free port), `host` (default 127.0.0.1; `"0.0.0.0"` listens on every interface), `tls`
 (`{ cert, key }` in PEM: the server speaks HTTPS and offers HTTP/2 with ALPN), `http2` (default
 true with `tls`, else false; a program whose calls show that they speak no HTTP/2 is built without
@@ -155,7 +158,7 @@ key that does not parse) throws `IoError`.
   shows; the program then runs as in Node.
 
   ```ts
-  import { serve } from "http-server";
+  import { serve } from "velt/net/http/server";
 
   class Input {
     onChange: (v: string) => void = (v) => {};
@@ -274,7 +277,7 @@ decoded, and with the fetched values the response is cut off.
   status sends none.
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { BodyStream } from "velt/net/http";
 import { utf8Encode } from "velt/encoding";
 
@@ -331,7 +334,7 @@ a missing file and for what it refuses:
   a dot or a space, which Windows reads as the name without them (`/f.txt.` is `f.txt`).
 
 ```ts
-import { resolveUnder, serve, serveFile } from "http-server";
+import { resolveUnder, serve, serveFile } from "velt/net/http/server";
 
 async function main() {
   await serve({ port: 8080 }, async (req: Request): Promise<Response> => {
@@ -355,7 +358,7 @@ then on the connection is `stream`, a [`velt/net`](https://veltlang.com/docs/std
 the server is), released with `close()`.
 
 ```ts
-import { isUpgradeRequest, serve, upgradeConnection } from "http-server";
+import { isUpgradeRequest, serve, upgradeConnection } from "velt/net/http/server";
 import { TcpStream } from "velt/net";
 
 async function session(conn: TcpStream): Promise<void> {
@@ -384,7 +387,7 @@ before it sends anything in the new protocol. `upgradeConnection` throws `IoErro
 `req` is not an upgrade request or its connection was taken already. Only HTTP/1.1 connections
 can be upgraded (HTTP/2 has no `Upgrade`; WebSockets over HTTP/2 use the extended CONNECT of
 RFC 8441, [docs/websocket.md](docs/websocket.md)). `head` holds what the client sent after its
-request, already in the new protocol (Node's `head`). [`http-server/websocket`](docs/websocket.md)
+request, already in the new protocol (Node's `head`). [`velt/net/http/server/websocket`](docs/websocket.md)
 is built on this.
 
 ## On a JS host (`velt build --host`)
@@ -405,7 +408,7 @@ it serves on every host package's platform. The handler, its `Request` and
   limits only `maxBodySize` applies (413 when the request's `content-length` is larger, before the
   handler runs; `IoError` "EMSGSIZE" from the body's readers when it turns out larger), the rest
   and TLS are the platform's. `info.remoteAddr` is what the host package's entry gives
-  (host-cloudflare: `cf-connecting-ip`, port 0).
+  (velt/cloudflare/host: `cf-connecting-ip`, port 0).
 - Headers are checked as natively (a line break in a value answers 500), and a body without a
   `content-type` gets `text/plain; charset=utf-8` (text) or `application/octet-stream` (bytes,
   streams).

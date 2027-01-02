@@ -8,7 +8,7 @@ A Velt program that serves HTTP with `packages/http-server` builds to a Cloudfla
 runs there unchanged:
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   await serve({ port: 8080 }, async (req: Request): Promise<Response> => {
@@ -18,8 +18,8 @@ async function main() {
 ```
 
 ```sh
-velt add host-cloudflare
-velt build --release --host host-cloudflare   # writes target/velt/<name>-workers/
+velt add velt/cloudflare/host
+velt build --release --host velt/cloudflare/host   # writes target/velt/<name>-workers/
 cd target/velt/<name>-workers && npx wrangler deploy
 ```
 
@@ -27,7 +27,7 @@ The design rests on two language mechanisms, host functions (typed calls from Ve
 JavaScript host) and conditional imports (code chosen per platform), plus a runtime that runs in
 turns the host drives. Everything else, the Worker's request loop, `fetch` over the host's own
 `fetch`, and the Cloudflare bindings (R2, D1, KV, the cache, Durable Object stubs), is ordinary
-Velt code in std and packages. Cloudflare itself is a package, `host-cloudflare`; the compiler
+Velt code in std and packages. Cloudflare itself is a package, `velt/cloudflare/host`; the compiler
 names no platform.
 
 ## Motivation
@@ -140,7 +140,7 @@ std (`std/imports.velt`) and packages alike:
 
 A build's conditions come from its target (`native` with the OS and architecture, `wasm` with
 `wasi` or `js`) and, for a `--host` build, the host package's condition (`workers` for
-host-cloudflare), then `default` (`vpm::imports::conditions`). The first variant written whose
+velt/cloudflare/host), then `default` (`vpm::imports::conditions`). The first variant written whose
 condition the build has is used. The variants of one name must export the same names with the
 same signatures; `velt check`, `velt test` and the language server compare them
 (`crates/velt_loader/src/variants.rs`), so a program cannot compile for one target and not for
@@ -205,7 +205,7 @@ the program imports), the host modules of packages, the host package's entry (`w
 written by every build) and its scaffolded files (`wrangler.toml`, written once and kept when
 edited). Packages ship the JavaScript of their host modules through `hostModules` in
 `package.velt`: a file whose default export makes the functions, given the request's context as
-the entry passes it (host-cloudflare's `env` and `ctx`). The build checks that every module the
+the entry passes it (velt/cloudflare/host's `env` and `ctx`). The build checks that every module the
 program calls has its JavaScript, either from the glue (`velt:…`) or from the one package that
 declares and provides it (`crates/veltc/src/driver/host_modules.rs`).
 
@@ -249,7 +249,7 @@ A package, not std: R2 (`get`, `head`, `put` with `onlyIf`, `delete`, `list`), D
 `bind`, `first`/`all`/`run`, `batch`), KV, the cache, and Durable Object stubs
 (`stub.fetch(req)`). It is Velt over one host module, `cloudflare`
 (`packages/cloudflare/src/cloudflare.mjs`, shipped through `hostModules`; its functions are
-declared in `src/host.velt`), and needs no compiler or runtime support.
+declared in `src/host_functions.velt`), and needs no compiler or runtime support.
 
 - **Bindings by name.** `r2Bucket("BUCKET")`, `d1Database("DB")`, `kvNamespace("KV")`,
   `durableObjectNamespace("NS")` and `caches.default` / `caches.open(name)` make wrappers holding

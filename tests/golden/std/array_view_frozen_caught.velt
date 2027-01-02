@@ -1,0 +1,17 @@
+// A write into a frozen array through a view of another type is refused with an error that the `catch`
+// around the call takes, as in Node: what is done with a view of an array may throw, whether or not a
+// proxy is behind it (velt_vir lower/can_throw/array_views.rs `view_errors`).
+const held: any = Object.freeze([1, 2] as any[]);
+const seen = held as u32[];
+
+function set(xs: u32[]): void {
+  xs[0] = 5;
+}
+
+try {
+  console.log(seen.length);
+  set(seen);
+  console.log("went on");
+} catch (e) {
+  console.log("caught", String(e));
+}

@@ -42,7 +42,7 @@ impl FnCx<'_, '_> {
         }
         let kind = H::AdtLit {
             def: d,
-            type_args: vec![t],
+            type_args: vec![t].into(),
             fields: ck.args,
             converted: Conversion::No,
             spread: None,

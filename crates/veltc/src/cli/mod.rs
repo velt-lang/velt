@@ -57,9 +57,20 @@ pub enum Emit {
     Llvm,
     /// Object file only.
     Obj,
+    /// Shared library, which a host starts and calls.
+    Lib,
+    /// The same as an archive, which the host links into itself.
+    StaticLib,
     /// Linked executable.
     #[default]
     Exe,
+}
+
+impl Emit {
+    /// A library, of either kind: a host starts the program.
+    pub fn library(self) -> bool {
+        matches!(self, Emit::Lib | Emit::StaticLib)
+    }
 }
 
 /// Arguments shared by `build` and `run`.
@@ -67,6 +78,9 @@ pub enum Emit {
 pub struct BuildArgs {
     /// Root file; `None` → the package around the current directory.
     pub input: Option<PathBuf>,
+    /// The root file belongs to a package that the one around the current directory depends on, and is
+    /// built as that one's program ([`internal::Question::Tool`]).
+    pub tool: bool,
     /// `-o`.
     pub output: Option<PathBuf>,
     /// `--release`.
@@ -80,6 +94,8 @@ pub struct BuildArgs {
     pub host: Option<String>,
     /// `--cpu`.
     pub cpu: Option<String>,
+    /// `--threads`: a browser build for several threads (`commands::wasm::thread_target`).
+    pub threads: bool,
     /// `--emit`.
     pub emit: Emit,
     /// `--backend`; `None` → chosen by [`Backend::resolve`].
@@ -97,6 +113,9 @@ pub struct BuildArgs {
     pub json: bool,
     /// `--no-generators`: run no source generator; code that needs one is an error.
     pub no_generators: bool,
+    /// `velt build --js`: write the file and what it imports as JavaScript modules for a page
+    /// (`commands::js`).
+    pub js: bool,
 }
 
 /// How `velt dev` runs each version of the program.
@@ -122,6 +141,8 @@ pub struct DevArgs {
     /// `--control`: builds when a line of its input says so, and says what happened in lines of its
     /// output.
     pub control: bool,
+    /// `--js <file>`: the first file of a page whose script is kept as it is now (`dev/script.rs`).
+    pub js: Option<PathBuf>,
 }
 
 /// A parsed command line.
@@ -208,18 +229,19 @@ pub enum Command {
     },
     /// `velt cache warm-package …` (internal): one of those packages, for one CPU.
     WarmPackage(crate::commands::warm_packages::PackageArgs),
-    /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
+    /// `velt cache hook-library --target <t> --key <hex> [--say <name>] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
-    /// `--say`: say how the link ended on the standard error (the host's `-v`). An input that is
-    /// a `velt_tls_*` symbol names a thread-local value the library defines; the others are
-    /// objects.
+    /// `--say`: say how the link of the library called `name` ended on the standard error (the host's `-v`). An input that is
+    /// a `velt_tls_*` symbol names a thread-local value the library defines, one that is a symbol, `=` and
+    /// bytes a word of state it does; the others are objects.
     CacheHookLibrary {
         target: String,
         key: String,
-        say: bool,
+        say: Option<String>,
         objects: Vec<PathBuf>,
         thread_locals: Vec<String>,
+        words: Vec<String>,
     },
     /// `velt native build [--target <triple>]`: build the package's native library bundle.
     NativeBuild { target: Option<String> },
@@ -382,25 +404,29 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
             [t, target, k, key, rest @ ..] if t == "--target" && k == "--key" => {
-                let say = rest
-                    .first()
-                    .is_some_and(|a| a == crate::driver::PREBUILT_SAY);
-                let inputs = &rest[usize::from(say)..];
+                let (say, inputs) = match rest {
+                    [say, name, rest @ ..] if say == crate::driver::PREBUILT_SAY => {
+                        (Some(name.clone()), rest)
+                    }
+                    rest => (None, rest),
+                };
                 let tls = |a: &&String| velt_vir::tls::TlsCall::of_symbol(a).is_some();
+                let word = |a: &&String| a.starts_with("velt_") && a.contains('=');
                 Ok(Command::CacheHookLibrary {
                     target: target.clone(),
                     key: key.clone(),
                     say,
                     objects: inputs
                         .iter()
-                        .filter(|a| !tls(a))
+                        .filter(|a| !tls(a) && !word(a))
                         .map(PathBuf::from)
                         .collect(),
                     thread_locals: inputs.iter().filter(tls).cloned().collect(),
+                    words: inputs.iter().filter(word).cloned().collect(),
                 })
             }
             _ => Err(
-                "usage: velt cache hook-library --target <t> --key <hex> [--say] <object>..."
+                "usage: velt cache hook-library --target <t> --key <hex> [--say <name>] <object>..."
                     .into(),
             ),
         },
@@ -592,9 +618,10 @@ mod tests {
             Command::CacheHookLibrary {
                 target: "t".into(),
                 key: "k".into(),
-                say: false,
+                say: None,
                 objects: vec![PathBuf::from("a.o"), PathBuf::from("b.o")],
                 thread_locals: vec![],
+                words: vec![],
             }
         );
         assert_eq!(
@@ -606,6 +633,7 @@ mod tests {
                 "--key",
                 "k",
                 "--say",
+                "the library",
                 "a.o",
                 "velt_tls_get_7_64_0"
             ])
@@ -613,9 +641,10 @@ mod tests {
             Command::CacheHookLibrary {
                 target: "t".into(),
                 key: "k".into(),
-                say: true,
+                say: Some("the library".into()),
                 objects: vec![PathBuf::from("a.o")],
                 thread_locals: vec!["velt_tls_get_7_64_0".into()],
+                words: vec![],
             }
         );
         assert!(p(&["frobnicate"])

@@ -12,22 +12,23 @@
 //! empty body tells them what the whole one would.
 
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use velt_common::FileId;
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_block, Visit};
 
-/// One kept body: where it starts and its encoding (a range of `all`), decoded once.
+/// One kept body: where it starts and its encoding (a range of `all`), decoded when it is asked for.
 pub struct LazyBody {
     lo: u32,
     all: Arc<Vec<u8>>,
     at: Range<usize>,
-    block: OnceLock<ast::Block>,
+    /// The decoded body, as long as somebody holds it.
+    block: Mutex<Weak<ast::Block>>,
 }
 
 /// A module's kept bodies, by where they start. A copy (the source rewrites rebuild modules)
-/// shares them, each decoded once.
+/// shares them.
 #[derive(Clone, Default)]
 pub struct LazyBodies {
     bodies: Arc<Vec<LazyBody>>,
@@ -43,6 +44,15 @@ impl LazyBodies {
     /// How many bodies are kept.
     pub fn len(&self) -> usize {
         self.bodies.len()
+    }
+
+    /// How many of them are decoded now: somebody holds them.
+    pub fn decoded(&self) -> usize {
+        let held = |b: &&LazyBody| {
+            let block = b.block.lock().unwrap_or_else(PoisonError::into_inner);
+            block.strong_count() > 0
+        };
+        self.bodies.iter().filter(held).count()
     }
 
     /// No body is kept.
@@ -90,7 +100,7 @@ impl LazyBodies {
                 lo,
                 all: all.clone(),
                 at,
-                block: OnceLock::new(),
+                block: Mutex::default(),
             })
             .collect();
         let bodies = LazyBodies {
@@ -116,19 +126,25 @@ impl LazyBodies {
 }
 
 impl LazyBody {
-    /// The body, decoded the first time it is asked for (with its spans in `file`).
+    /// The body, decoded unless somebody holds it still (with its spans in `file`). The check of the
+    /// function holds it, for all that ask meanwhile; afterwards it goes: a program's check would
+    /// otherwise hold the trees of all std code it reaches to its end, and `velt dev` for good.
     ///
     /// Decoded right here, on the checking thread's stack (sema's, `SEMA_STACK_BYTES`, as the
     /// units' fragments are): the check recurses over the body on this stack next, deeper per
     /// level than the decoder, and a thread of the parser's own for each body (what a decode
     /// does elsewhere) cost a program's check more wall time than the decoding.
-    pub fn block(&self, file: FileId) -> &ast::Block {
-        self.block.get_or_init(|| {
-            velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
-                velt_syntax::decode_fragment::<ast::Block>(&self.all[self.at.clone()], file, &[])
-            })
-            .expect("ICE: a std function body kept encoded does not decode")
-        })
+    pub fn block(&self, file: FileId) -> Arc<ast::Block> {
+        let mut held = self.block.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(block) = held.upgrade() {
+            return block;
+        }
+        let block = velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
+            velt_syntax::decode_fragment::<ast::Block>(&self.all[self.at.clone()], file, &[])
+        });
+        let block = Arc::new(block.expect("ICE: a std function body kept encoded does not decode"));
+        *held = Arc::downgrade(&block);
+        block
     }
 }
 
@@ -157,7 +173,7 @@ pub fn keep_lazy(module: &mut ast::Module, file: FileId) -> LazyBodies {
             lo: span.lo,
             at: 0..bytes.len(),
             all: Arc::new(bytes),
-            block: OnceLock::new(),
+            block: Mutex::default(),
         });
     }
     bodies.sort_by_key(|b| b.lo);

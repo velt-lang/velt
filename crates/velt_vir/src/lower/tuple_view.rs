@@ -42,7 +42,7 @@ use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
-const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
+pub(super) const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
 
 impl Cx<'_> {
     /// May a value of the tuple type `t` be a view?
@@ -116,8 +116,7 @@ impl Cx<'_> {
         // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
         // count.
         let glue_for_std = self.cur_def.is_none()
-            && !(self.hir.hooks_demanded())
-                .contains(velt_common::std_hooks::hook_index::tuple_view_new);
+            && !self.demands(velt_common::std_hooks::hook_index::tuple_view_new);
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
 
@@ -129,8 +128,7 @@ impl Cx<'_> {
         }
         // Sema demands the hooks where the program's code may make a view (velt_sema
         // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
-        let demanded = (self.hir.hooks_demanded())
-            .contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        let demanded = self.demands(velt_common::std_hooks::hook_index::tuple_view_new);
         if !demanded {
             ice("a tuple view type in a program sema demanded no tuple view hooks for");
         }
@@ -262,6 +260,9 @@ impl FnLower<'_, '_> {
         let (hit, miss, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(has, hit, miss);
         self.switch_to(hit);
+        if self.keeps_members && !lazy && self.builds_integers(ty) {
+            self.tuple_parts_fit(&live, ty);
+        }
         let kept = self.share_value(Operand::Copy(live), ty);
         let any = self.cx.any_ty();
         self.drop_glue(p.clone(), any);
@@ -284,8 +285,6 @@ impl FnLower<'_, '_> {
         let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
         let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
         let class = self.tuple_view_class();
-        // Converted as a cast's: what a write keeps is noted after (any_kept.rs), read again then.
-        let members = std::mem::take(&mut self.keeps_members);
         let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
@@ -299,12 +298,16 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let cur = self.tuple_view_at(&v, i);
-            let x = self.any_unbox_view(&cur, any, e);
+            // An object is built as the write's, which its numbers stop here. The others are
+            // converted as a cast's: they are noted after (any_kept.rs), read again then.
+            let x = match self.keeps_members && self.builds_integers(e) {
+                true => self.any_unbox_view_kept(&cur, e),
+                false => self.any_unbox_cut(&cur, e),
+            };
             if !self.cx.is_unit(e) {
                 parts.push(self.owe_value(x, e, &mut owed));
             }
         }
-        self.keeps_members = members;
         if !lazy {
             self.note_all_read(&v);
         }
@@ -325,6 +328,37 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(out)
+    }
+
+    /// Where a write passes a value that has a live view, the box at `live`: one a cast made may have
+    /// cut the numbers of its objects. Each is built once more, as the write's, unless a write did so
+    /// before. (A tuple held by one of its own objects: that is met once, any_memo.velt.)
+    fn tuple_parts_fit(&mut self, live: &Place, ty: TyId) {
+        let elems = self.tuple_elems(ty);
+        let hdr = proj(live, Proj::Deref(self.cx.payload_ty(ty)));
+        let (_, v) = self.tuple_view_word(&hdr);
+        let kept = self.tuple_view_kept(&v);
+        let (first, done) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(kept), done, first);
+        self.switch_to(first);
+        for (i, e) in elems.into_iter().enumerate() {
+            if !self.builds_integers(e) {
+                continue;
+            }
+            let cur = self.tuple_view_at(&v, i);
+            self.converted_and_dropped(e, |lw| lw.any_unbox_view_kept(&cur, e));
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The element at `p`, an `any`, as its type `e`, as a cast converts it.
+    fn any_unbox_cut(&mut self, p: &Place, e: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        let members = std::mem::take(&mut self.keeps_members);
+        let x = self.any_unbox_view(p, any, e);
+        self.keeps_members = members;
+        x
     }
 
     /// Element `i` of the original of the view object `v` (untagged), an owned `any`.
@@ -568,7 +602,7 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(t);
         let hdr = Place {
             local: p,
-            proj: vec![Proj::Deref(payload)],
+            proj: [Proj::Deref(payload)].into(),
         };
         let (_, v) = self.tuple_view_word(&hdr);
         let target = self.tuple_view_target(&v);

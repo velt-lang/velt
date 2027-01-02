@@ -15,6 +15,7 @@ import { areExtensions, isFieldLine } from "./chunk_line";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { Parser } from "./parser";
 import { setBytes } from "../bytes";
+import { ReadDeadline } from "../read_deadline";
 
 const CR: u8 = 13;
 
@@ -37,6 +38,8 @@ export class BodyReader {
   private parser: Parser;
   private conn: TcpStream;
   private idle: i64;
+  // The connection's waits, whose timer the body's share.
+  private waits: ReadDeadline;
   // The body: bytes of the current chunk (or of the whole body) still to read, the chunked
   // decoding's state, whether it was read to its end.
   private left: i64 = 0;
@@ -58,12 +61,20 @@ export class BodyReader {
   /// Counts the requests, and their ends (`over`).
   turn: i64 = 0;
 
-  constructor(head: Head, parser: Parser, conn: TcpStream, idle: i64, requestMs: i64) {
+  constructor(
+    head: Head,
+    parser: Parser,
+    conn: TcpStream,
+    idle: i64,
+    requestMs: i64,
+    waits: ReadDeadline,
+  ) {
     this.head = head;
     this.parser = parser;
     this.conn = conn;
     this.idle = idle;
     this.requestMs = requestMs;
+    this.waits = waits;
   }
 
   /// The request is over: a read that still waits takes nothing more from the connection, which may
@@ -322,9 +333,9 @@ export class BodyReader {
           return;
         }
         // The idle timeout, but no later than the request's deadline.
-        const left = this.deadline - Date.now();
-        const wait = left < this.idle ? left : this.idle;
-        const input = wait > 0 && (await this.conn.readableWithin(wait as number));
+        const idle = (Date.now() as i64) + this.idle;
+        const by = idle < this.deadline ? idle : this.deadline;
+        const input = await this.waits.readableBy(this.conn, by);
         this.still(turn);
         if (!input) {
           this.late = true;

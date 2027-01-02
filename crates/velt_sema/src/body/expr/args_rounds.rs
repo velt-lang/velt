@@ -5,6 +5,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::{as_arrow, want_of, Callable};
+use super::iface_adapt::wider;
 use super::native_handle_args::CCall;
 use super::ops::untyped;
 use super::tuple_rest_lit::{holds_literal, tuple_shaped};
@@ -121,12 +122,13 @@ impl FnCx<'_, '_> {
                 }
                 None => self.constraint_expected(c, &args[i], p.ty, expected, (&known, slots)),
             };
-            let expected = self
+            let mut expected = self
                 .literal_key_array(c, p.ty, &args[i], slots, expected)
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
             let arrow = as_arrow(&args[i]);
-            let named = super::callback::is_name(&args[i]);
+            let named =
+                super::callback::is_name(&args[i]) || crate::own_names::made(&args[i]).is_some();
             // An arrow (or a function's adapter) passed to the JS API (also where `cmp | null` is
             // expected): what its parameters and result are in user code (`closure`,
             // `returns::returned`).
@@ -147,6 +149,20 @@ impl FnCx<'_, '_> {
                 }
                 _ => None,
             };
+            let bound_arg = self.callback_bound(c, p.ty, &given);
+            let mut site_arg = None;
+            if let Some((_, _, hint)) = bound_arg {
+                if arrow.is_some() {
+                    expected = hint;
+                }
+            } else if let Some(elem) = self.cx.ty.array_elem(p.ty) {
+                let a = super::method_value::strip_parens(&args[i]);
+                if matches!(a.kind, ast::ExprKind::Array(_)) {
+                    if let Some((_, bound, _)) = self.callback_bound(c, elem, &given) {
+                        site_arg = Some((a.span, bound));
+                    }
+                }
+            }
             let adapted = self.callback_adapter(&args[i], expected, mode);
             // `xs.forEach(o.log)`: checked as the arrow it stands for.
             let bound = match adapted {
@@ -167,6 +183,7 @@ impl FnCx<'_, '_> {
             // This call's again, after an earlier argument's calls (read by `system_args.rs`).
             self.c_args = c_fn;
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
+            let outer_bound = std::mem::replace(&mut self.void_bound_arg, site_arg);
             let h = match (view.flatten(), adapted, bound, arrow) {
                 (Some(h), ..) => h,
                 (None, Some(h), _, _) => h,
@@ -187,6 +204,12 @@ impl FnCx<'_, '_> {
                     }
                 },
             };
+            self.void_bound_arg = outer_bound;
+            if let Some((k, bound, _)) = bound_arg {
+                if slots[k].is_some_and(|t| self.callback_results_differ(t, h.ty)) {
+                    slots[k] = Some(self.common_callback(bound));
+                }
+            }
             self.c_handle_arg = outer_handle;
             self.cx.type_level.open_rest = shut;
             self.set_target(outer_target);
@@ -250,7 +273,9 @@ impl FnCx<'_, '_> {
 
     /// Slots the arguments fixed to a type narrower than the expected result's take the expected
     /// type when the result would not convert otherwise and every argument converts to it:
-    /// `const ns: Named[] = wrap(new C())` instantiates `T = Named` (#268).
+    /// `const ns: Named[] = wrap(new C())` instantiates `T = Named` (#268). So do those an argument
+    /// fixed to a wider one: `page((out: Base) => "x")` as a `Page<Sub>` has `Sub`, which the
+    /// function takes too (#8404).
     pub(super) fn prefer_context(
         &mut self,
         c: &Callable,
@@ -272,10 +297,61 @@ impl FnCx<'_, '_> {
             // An integer slot may become a float one: the arguments are checked below.
             let converts =
                 self.converts_to(at, ct) || (self.cx.ty.is_int(at) && self.float_core(ct));
-            if at != ct && unbounded && !self.cx.ty.has_error(ct) && converts {
+            let takes = converts && unbounded || self.converts_to(ct, at);
+            if at != ct && !self.cx.ty.has_error(ct) && takes {
                 wider[k] = Some(ct);
             }
         }
+        self.take_slots(c, slots, wider, args);
+    }
+
+    /// Slots the arguments fixed to a type that is no subtype of the parameter's bound take the
+    /// bound, as in TypeScript, when that is a subtype of theirs and every argument converts to it:
+    /// of `page<O extends Sub>(f: (out: O) => void)` and a function taking a `Base`, `O` is `Sub`.
+    /// `explicit`: the slots whose type argument is written.
+    pub(super) fn prefer_bounds(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        explicit: &[(usize, Span)],
+        args: &[hir::Expr],
+    ) {
+        let mut bounded = slots.to_vec();
+        for (k, at) in slots.iter().enumerate() {
+            let Some(at) = at.filter(|_| !explicit.iter().any(|(e, _)| *e == k)) else {
+                continue;
+            };
+            let class = c.constraints.get(k).copied().flatten();
+            let bound = match (class, c.bounds.get(k).map(Vec::as_slice)) {
+                (Some(b), None | Some([])) => b,
+                (None, Some([b])) => {
+                    let (iface, args) = (b.iface, b.args.clone());
+                    self.cx.ty.intern(TyKind::Dyn(iface, args))
+                }
+                _ => continue,
+            };
+            let bound = self.cx.subst_known(bound, slots);
+            if bound != at
+                && !self.cx.ty.mentions_param(bound)
+                && !self.cx.ty.has_error(bound)
+                && self.cx.dynamic(at).is_none()
+                && self.is_narrower(bound, at)
+                && !self.is_narrower(at, bound)
+            {
+                bounded[k] = Some(bound);
+            }
+        }
+        self.take_slots(c, slots, bounded, args);
+    }
+
+    /// `slots` become `wider` when every argument converts to what the call takes then.
+    fn take_slots(
+        &mut self,
+        c: &Callable,
+        slots: &mut [Option<TyId>],
+        wider: Vec<Option<TyId>>,
+        args: &[hir::Expr],
+    ) {
         if wider == slots {
             return;
         }
@@ -283,6 +359,7 @@ impl FnCx<'_, '_> {
             let target = self.cx.subst_known(p.ty, &wider);
             let number = self.exact_in_number(h.ty) && self.float_core(target);
             if !self.converts_to(h.ty, target)
+                && !self.fn_takes(h.ty, target)
                 && !number
                 && !(is_fresh(h) && self.widens(h.ty, target))
             {
@@ -290,6 +367,30 @@ impl FnCx<'_, '_> {
             }
         }
         slots.copy_from_slice(&wider);
+    }
+
+    /// Does a value of type `from` convert to `to` as an argument does, an interface value to one of
+    /// an interface it has too?
+    fn is_narrower(&mut self, from: TyId, to: TyId) -> bool {
+        self.converts_to(from, to) || wider(self.cx, from, to)
+    }
+
+    /// Is `from` a function that takes what the function type `to` passes, and gives what it gives?
+    fn fn_takes(&mut self, from: TyId, to: TyId) -> bool {
+        let (
+            TyKind::FnPtr {
+                params: a, ret: r, ..
+            },
+            TyKind::FnPtr {
+                params: b, ret: s, ..
+            },
+        ) = (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to).clone())
+        else {
+            return false;
+        };
+        self.fn_widens(from, to, true)
+            && b.iter().zip(&a).all(|(b, a)| self.is_narrower(*b, *a))
+            && (s == self.cx.ty.unit || self.is_narrower(r, s))
     }
 
     /// Is `t` a float type, or one with `null` (`(number | null)[]` expected from `wrap(1)`: a

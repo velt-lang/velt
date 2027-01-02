@@ -62,6 +62,12 @@ const IMPORT_WEIGHT: usize = 40;
 /// (a generated `main`) made its unit slower than the whole program in one unit (long_main_4000:
 /// 218 s against 138 s; without imports 106 s), and buys little at run time.
 const IMPORT_CALLER_WEIGHT: usize = 5_000;
+/// One copy per unit can serve many calls in the same function. A short arithmetic
+/// helper can pass the usual limit just from argument checks that LLVM folds away.
+/// Keep this to numeric leaves: extending it to the code that copies objects grew
+/// the sigx page by 1.1% (manyPush alone was inlined at over 500 more sites).
+const REPEATED_IMPORT_WEIGHT: usize = 64;
+const REPEATED_SITES: usize = 4;
 /// Callees of at most this weight are imported whatever the caller's weight: glue such as
 /// `_Ganynumber_f64` (one load) and `_Gdyndrop_f64` (a decrement and a free), which a large
 /// `main` calls around every `any` value it boxes. Left as calls once the program is split by
@@ -424,8 +430,8 @@ fn owners_apart(
         calls: r
             .calls
             .iter()
-            .filter(|&&f| !own[f])
-            .map(|&f| index[f])
+            .filter(|&(&f, _)| !own[f])
+            .map(|(&f, &sites)| (index[f], sites))
             .collect(),
         addresses: (r.addresses.iter())
             .filter(|&&f| !own[f])
@@ -523,9 +529,15 @@ fn assemble(
         };
         for &f in &unit.defines {
             let small_caller = weights[f] <= IMPORT_CALLER_WEIGHT;
-            for &callee in &refs[f].calls {
+            for (&callee, &sites) in &refs[f].calls {
                 let limit = if split.get(callee).copied().flatten() == Some(u) {
                     SPLIT_IMPORT_WEIGHT
+                } else if small_caller
+                    && sites >= REPEATED_SITES
+                    && (IMPORT_WEIGHT + 1..=REPEATED_IMPORT_WEIGHT).contains(&weights[callee])
+                    && numeric_leaf(&program.funcs[callee])
+                {
+                    REPEATED_IMPORT_WEIGHT
                 } else {
                     IMPORT_WEIGHT
                 };
@@ -543,7 +555,7 @@ fn assemble(
         // #3097: race_select +4.4% instructions as two units).
         let mut todo: Vec<usize> = imports.iter().copied().collect();
         while let Some(f) = todo.pop() {
-            for &callee in &refs[f].calls {
+            for &callee in refs[f].calls.keys() {
                 if always_inline(program, callee) && importable(f, callee) && imports.insert(callee)
                 {
                     todo.push(callee);
@@ -677,6 +689,40 @@ fn own_exported_statics(
         }
     }
     unit.declares = declares.into_iter().collect();
+}
+
+/// A helper on numbers or vectors. A failed check can still assemble a diagnostic
+/// and stop. Accept only straight chains of calls ending in Unreachable for that.
+fn numeric_leaf(f: &vir::Function) -> bool {
+    use vir::Terminator::{Call, Unreachable};
+    let number = |t: &vir::Ty| t.is_int() || t.is_float() || *t == vir::Ty::V128;
+    if !number(&f.ret) || !f.params.iter().all(number) {
+        return false;
+    }
+    for block in &f.blocks {
+        if !matches!(block.term, Call { .. }) {
+            continue;
+        }
+        let mut term = &block.term;
+        // A cycle of calls never reaches Unreachable. This walk is bounded by the
+        // import weight even on a function full of calls.
+        for _ in 0..f.blocks.len() {
+            let Call {
+                next, unwind: None, ..
+            } = term
+            else {
+                break;
+            };
+            let Some(successor) = f.blocks.get(next.0 as usize) else {
+                return false;
+            };
+            term = &successor.term;
+        }
+        if !matches!(term, Unreachable) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether function `f` of `program` is marked `@inline` (`vir::Inline::Always`).

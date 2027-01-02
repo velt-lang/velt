@@ -24,6 +24,8 @@ pub(super) const DECLARES_C: &str = "platform:c";
 pub(super) struct Checked {
     /// The packages already reported as not allowed (one error each, at its first declaration).
     refused: HashSet<String>,
+    /// The packages' libraries already reported as without C for the target (the same).
+    without_c: HashSet<(String, String)>,
 }
 
 /// Check C declaration `f` (with `c`): where it is, that the program allows its package's
@@ -136,6 +138,28 @@ fn check_in_library(
         );
         return;
     };
+    if lib.is_built() && !lib.is_built_for(target) {
+        // Each declaration would say it again.
+        if checked
+            .without_c
+            .insert((package.name.clone(), library.to_string()))
+        {
+            let has: Vec<String> = (lib.platforms.iter().filter(|(_, p)| !p.sources.is_empty()))
+                .map(|(condition, _)| format!("`{condition}`"))
+                .collect();
+            diags.push(
+                Diagnostic::error(
+                    format!(
+                        "package `{}` has no C for target `{target}`: its C library `{library}` has `sources` for {} only, so `{name}` can't be {} there",
+                        package.name, has.join(", "), what.verb
+                    ),
+                    span,
+                )
+                .with_note("the package needs C files for that target in the library's `platforms` (or in its own `sources`, for every target); a program without it there imports another module for the target (`imports` in package.velt)"),
+            );
+        }
+        return;
+    }
     if !lib.is_built() && lib.system_for(target).is_none() {
         diags.push(
             Diagnostic::error(
@@ -319,7 +343,7 @@ fn library_links(
 }
 
 /// The C library `def` declares a function or a variable of, and where.
-fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
+pub(super) fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
     match def {
         hir::Def::ExternFn(f) => f.c.as_ref().map(|c| (c.library.as_str(), f.span)),
         hir::Def::Global(g) => g.c_global.as_ref().map(|c| (c.library.as_str(), g.span)),
@@ -328,7 +352,7 @@ fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
 }
 
 /// Whether `defs` declare a function or a variable of the platform's C library.
-fn declares_c(defs: &[hir::Def]) -> bool {
+fn declares_c(defs: &hir::Defs) -> bool {
     (defs.iter().filter_map(c_library_of)).any(|(library, _)| library == C_LIBRARY)
 }
 
@@ -418,13 +442,16 @@ mod tests {
     /// loads no library for it (a static library, no DLL).
     #[test]
     fn the_c_library_brings_the_out_of_line_stdio_with_msvc() {
-        let links = |defs: &[hir::Def]| -> Vec<String> {
-            (declares_c(defs).then(|| DECLARES_C.to_string()).into_iter()).collect()
+        let links = |defs: Vec<hir::Def>| -> Vec<String> {
+            (declares_c(&defs.into())
+                .then(|| DECLARES_C.to_string())
+                .into_iter())
+            .collect()
         };
-        let c = links(&[snprintf_from("c")]);
-        let other_library = links(&[snprintf_from("sqlite3")]);
+        let c = links(vec![snprintf_from("c")]);
+        let other_library = links(vec![snprintf_from("sqlite3")]);
         assert_eq!(c, [DECLARES_C]);
-        assert!(other_library.is_empty() && links(&[]).is_empty());
+        assert!(other_library.is_empty() && links(vec![]).is_empty());
         assert!(c_system_libraries(&c).is_empty(), "velt dev would load it");
         for msvc in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
             assert_eq!(link_args(&c, msvc), ["legacy_stdio_definitions.lib"]);

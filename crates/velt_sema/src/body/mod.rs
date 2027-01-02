@@ -83,6 +83,7 @@ mod for_map;
 mod for_map_held;
 mod for_start;
 mod for_tuple;
+mod for_union;
 mod forward_consts;
 mod forward_trials;
 mod fractions;
@@ -138,6 +139,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 pub(crate) mod never_params;
+mod new_fn_cx;
 mod notes;
 mod object_rest;
 mod once_errors;
@@ -182,9 +184,12 @@ pub(crate) mod using;
 mod void_local;
 mod want;
 mod written_type;
+mod written_values;
 mod yield_infer;
 
-use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
+use self::expr::{
+    arrow_result_core::WiderCall, open_union_args::UntoldCall, trial_memo::NamedLocal,
+};
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
@@ -194,7 +199,7 @@ use crate::defs::{Bound, FnKind, ThrowSrc};
 use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
-pub(crate) use added_bodies::check_added;
+pub(crate) use added_bodies::{before_more, check_added};
 pub(crate) use defaults::{
     gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
 };
@@ -231,6 +236,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Its body, once it is asked for ([`Self::own_body`]).
+    pub held_body: std::cell::OnceCell<driver::DeclBody<'m>>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
     /// The variables and field paths it hands to code that may do so (`moved_elements`).
@@ -271,6 +278,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The arrow checked next is a `then` / `catch` / `finally` callback: its result type is
     /// its own (`FnState::never_end`).
     pub promise_callback: bool,
+    /// In an object literal that is checked as one member of the union expected, which its fields
+    /// told (`expr/object.rs`): another round may tell another.
+    pub picked_member: bool,
+    /// It is the handler of a rejection: a parameter without a type is a caught error.
+    pub rejection_handler: bool,
     /// The value being checked fills slot `.1` of interface `.0` in an object literal implementing
     /// it, and is written at `.2` (`expr/iface_object.rs`): a closure written there records
     /// what it throws for the slot before its error type is computed.
@@ -347,6 +359,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The calls whose expected union its order didn't fit, and whether leaving its type
     /// parameters open did (`expr/open_union_args.rs`).
     pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
+    /// Calls an arrow among whose arguments had to give nothing too, or did not fit either way
+    /// (`expr/arrow_result_core.rs`).
+    pub wider_calls: FxHashMap<Span, Vec<(WiderCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -391,9 +406,14 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of an async function: its defaults that may throw
     /// reject the call's promise (`expr/async_defaults.rs`).
     pub guard_async_defaults: bool,
+    /// The call about to be checked can hold its arguments before its defaults run
+    /// (`expr/async_defaults.rs`, "The order").
+    pub order_defaults: bool,
     /// The span of the operand of the `await` being checked, and of a guarded call there whose
     /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
     pub awaited_call: Option<Span>,
+    /// The array argument for a type parameter with a void function bound.
+    pub void_bound_arg: Option<(Span, TyId)>,
     pub split_await: Option<Span>,
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
@@ -434,6 +454,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// implementation (`overload_call::signature_value`), taken by that call
     /// (`signature_slots`): it fixes the implementation's type parameters nothing else fixes.
     pub signature_result_hint: Option<TyId>,
+    /// The call about to be checked is awaited where this promise is expected, whose value may be `null` or
+    /// `undefined`; the call's own expected type leaves that out.
+    pub awaited_whole: Option<(Span, TyId)>,
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
@@ -576,6 +599,13 @@ pub(crate) struct FnCx<'a, 'm> {
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
     pub jsx_list_folded: bool,
+    /// The function of the list being written: it writes its rows (`expr/jsx/write.rs`).
+    pub jsx_row: Option<Span>,
+    /// The children of a JSX tag are only held against its props (`expr/jsx/tag_children.rs`).
+    pub jsx_children_tried: bool,
+    /// What the function about to be checked writes, for an element that is a value
+    /// (`expr/jsx/write_later.rs`).
+    pub jsx_later: Option<Vec<expr::jsx::Later>>,
     /// A list is being checked for a fold: lists inside it are not tried (each try may check
     /// its rows twice).
     pub jsx_list_trial: bool,
@@ -625,175 +655,4 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `typeof`): it stays the choice of places the test sees an unset field through, and no code
     /// runs while it is read (`never_null.rs`).
     pub tested_nullish: Option<Span>,
-}
-
-impl<'a, 'm> FnCx<'a, 'm> {
-    pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
-        let any_uses = any_fallback::AnyUses::of(cx, module);
-        FnCx {
-            cx,
-            module,
-            env,
-            bounds: vec![],
-            constraints: vec![],
-            fn_name: String::new(),
-            undefined_args: vec![],
-            value_context: FxHashMap::default(),
-            owner: None,
-            body_def: None,
-            moves: Default::default(),
-            handed_over: Default::default(),
-            fractions: Default::default(),
-            inside: Default::default(),
-            static_this: None,
-            this_primitive: None,
-            enclosing_locals: vec![],
-            generic_arrow: false,
-            this_fn_forwarding: vec![],
-            program_valued_ifaces: vec![],
-            asserted_fn: None,
-            framed_cast: false,
-            asserted_lit: None,
-            early_reads: vec![],
-            kept_option_casts: vec![],
-            open_promise_cast: false,
-            kept_arms: None,
-            kept_plain_arms: false,
-            soft_cond: None,
-            returned_cond: None,
-            dead: 0,
-            in_as_const: false,
-            fresh_call: false,
-            logical_lhs: vec![],
-            falsy_unused: vec![],
-            logical_lhs_tys: Default::default(),
-            forwarding_items: Default::default(),
-            dyn_fn: Default::default(),
-            forward_unbounded: Default::default(),
-            dynamic_raw: None,
-            forward: Default::default(),
-            f: frame,
-            outer: vec![],
-            std_callback: None,
-            executor_params: Default::default(),
-            any_callback: None,
-            instance_args: Default::default(),
-            promise_callback: false,
-            literal_slot: None,
-            method_this: None,
-            receiver_copy: false,
-            call_temps: vec![],
-            array_form_trial: None,
-            defining: false,
-            held_recheck: Vec::new(),
-            callee_effects: None,
-            void_task: None,
-            open_executor: None,
-            packed_rest: None,
-            rest_entry: None,
-            wrap_entry: None,
-            entry_made: false,
-            method_hide: None,
-            task_callback: None,
-            member_choices: FxHashMap::default(),
-            wrapper_calls: FxHashMap::default(),
-            dropped_promise: None,
-            memo_trials: 0,
-            object_trial: None,
-            null_set: vec![],
-            null_flags: false,
-            null_ok: vec![],
-            null_kept_by_and: false,
-            null_flag_read: false,
-            trial_answers: FxHashMap::default(),
-            untold_calls: FxHashMap::default(),
-            trial_closures: FxHashMap::default(),
-            arrow_trials: FxHashMap::default(),
-            tuple_trials: FxHashMap::default(),
-            concat_choices: FxHashMap::default(),
-            concat_depth: 0,
-            concat_trials: 0,
-            concat_marks: Default::default(),
-            catch_choices: FxHashMap::default(),
-            rethrow_types: FxHashMap::default(),
-            rethrow_spans: Default::default(),
-            key_uses: Default::default(),
-            key_body: Default::default(),
-            proxy_field_spans: Default::default(),
-            object_elems: Default::default(),
-            arrow_scans: Default::default(),
-            detached: false,
-            immediate_hint: None,
-            collect_iterable_args: false,
-            guard_async_defaults: false,
-            awaited_call: None,
-            split_await: None,
-            weak_key_args: false,
-            species_ctor: false,
-            asserted_target: false,
-            known_keys: vec![],
-            system_args: false,
-            c_args: expr::CCall::No,
-            c_handle_arg: None,
-            proxy_keys_inner: false,
-            typed_proxy_branch: false,
-            literal_view: false,
-            spread_read: Default::default(),
-            unsafe_depth: 0,
-            explicit_type_spans: None,
-            signature_result_hint: None,
-            signature_unfixed: vec![],
-            overload_any: Default::default(),
-            in_signature_call: false,
-            optional_slots: vec![],
-            refused_reads: vec![],
-            raw_read: None,
-            widened_loops: Default::default(),
-            asks_exits: false,
-            loop_exits: None,
-            checked_alone: Default::default(),
-            chain_nothing: false,
-            index_reads: Default::default(),
-            test_span: None,
-            chain_span: None,
-            flow_spans: vec![],
-            link_span: None,
-            cast_member_test: None,
-            cast_member_numbers: vec![],
-            cast_literal_reads: vec![],
-            payload_spans: vec![],
-            shared_receivers: vec![],
-            as_is_spans: vec![],
-            field_test: None,
-            field_retag: false,
-            view_receiver: false,
-            open_fns: vec![],
-            literal: Default::default(),
-            f32_receiver: vec![],
-            f32_beside: vec![],
-            any_uses,
-            late_returns: Default::default(),
-            flat: Default::default(),
-            jsx_list_fold: None,
-            jsx_list_folded: false,
-            jsx_list_trial: false,
-            this_calls: Default::default(),
-            handed_back: Default::default(),
-            this_aliases: Default::default(),
-            this_closures: Default::default(),
-            this_asserted: Default::default(),
-            this_cast_spans: Default::default(),
-            this_cast_consts: Default::default(),
-            this_casts: Default::default(),
-            this_defaulted: Default::default(),
-            discard_at: None,
-            void_pushes: Default::default(),
-            pending_member: None,
-            adapting: false,
-            rest_packs: Default::default(),
-            tdz_thrown: Default::default(),
-            printed_arg: None,
-            tested_nullish: None,
-        }
-    }
 }

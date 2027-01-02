@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
             return Err(obj);
         };
         let k = match &index.kind {
-            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(*value as usize),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.get() as usize),
             _ => None,
         };
         let Some((k, ety)) = k.and_then(|k| before.get(k).map(|t| (k, *t))) else {

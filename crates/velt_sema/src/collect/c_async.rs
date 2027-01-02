@@ -157,8 +157,8 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
     }
     let closure = synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(c_call)),
@@ -392,15 +392,16 @@ fn completed(
     );
     let closure = synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: vec![ast::ArrowParam {
                 name: done.name.clone(),
                 pattern: None,
-                ty: Some(done.ty.clone()),
+                ty: Some(Box::new(done.ty.clone())),
                 default: None,
                 optional: false,
                 rest: false,
-            }],
+            }]
+            .into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(c_call)),
@@ -422,7 +423,7 @@ fn completed(
                 synth(ast::ExprKind::Lit(ast::Lit::Str(sig.name.name.clone())), at),
                 synth(
                     ast::ExprKind::Lit(ast::Lit::Int {
-                        value: owned_kind(&result).into(),
+                        value: velt_common::U128::new(owned_kind(&result).into()),
                         suffix: None,
                     }),
                     at,
@@ -484,7 +485,7 @@ fn borrowed(p: &ast::Param) -> bool {
 fn const_stmt(name: &ast::Ident, init: ast::Expr) -> ast::Stmt {
     let span = init.span;
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: ast::Pattern {
                 id: ast::NodeId(u32::MAX),
@@ -496,7 +497,7 @@ fn const_stmt(name: &ast::Ident, init: ast::Expr) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

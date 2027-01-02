@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use velt_common::Diagnostic;
 use vpm::graph::GraphPackage;
-use vpm::with_std::{Now, DATABASES};
+use vpm::other_release::{Now, DATABASES};
 
 use super::{BuildOptions, Session};
 
@@ -23,7 +23,7 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
     let packages = opts.packages.as_ref().map_or(&[][..], |g| g.packages());
     (packages.iter())
         .filter_map(|p| {
-            let vpm::with_std::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
+            let vpm::other_release::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
             let name = &p.name;
             let file = written_in(packages, name);
             // By its `velt` field the project may be an older velt's, which a plain `velt update` is then.
@@ -33,6 +33,10 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
                 (None, Now::Released) => {
                     format!("`{name}` {of}: write `tag: \"{velt}\"` for it in {file}, or run `{update}`")
                 }
+                (None, Now::Renamed(to)) => format!(
+                    "`{name}` of velt {tag} is now `{to}`: write that name for it in {file} and in \
+                     the imports, then run `{update}`"
+                ),
                 (None, Now::Moved(to)) => format!(
                     "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
                      entry out of {file}, run `{update}`, then `velt add {to}`, and import from \"{to}\""
@@ -54,7 +58,7 @@ fn written_in(packages: &[GraphPackage], name: &str) -> &'static str {
         let root = &packages.first()?.root;
         let workspace = vpm::workspace::Workspace::find(root).ok()??;
         let member = workspace.member_at(root)?;
-        let dependency = member.manifest.dependencies.get(name)?;
+        let (_, dependency) = (member.manifest.own_dependencies()).find(|(n, _)| *n == name)?;
         Some(dependency.is_workspace())
     };
     match of_workspace() {

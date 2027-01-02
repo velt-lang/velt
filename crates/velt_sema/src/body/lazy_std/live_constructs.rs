@@ -10,7 +10,7 @@ use crate::hir::{self, DefId, TyId, TyKind};
 
 #[path = "live_circular.rs"]
 mod circular;
-use circular::{held, live_insts, may_cycle};
+use circular::may_cycle;
 #[path = "live_demanded.rs"]
 mod demanded;
 pub(super) use demanded::demanded_for;
@@ -119,6 +119,20 @@ fn float_bit(cx: &mut Ctx, t: TyId, present: ConstructSet) -> ConstructSet {
     }
 }
 
+/// Start this check with what an earlier round learned too late ([`too_late`]).
+pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
+    cx.lazy.live.present = assumed.constructs;
+    cx.lazy.live.assumed = assumed.defs.clone();
+    cx.lazy.record_conversion = assumed.record_conversion;
+    cx.lazy.live.tasks = assumed.tasks;
+    cx.lazy.live.jobs = assumed.jobs;
+    cx.lazy.live.module_state = assumed.module_state;
+    cx.lazy.live.promises = assumed.promises;
+    cx.lazy.live.host_text = assumed.host_text;
+    cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
+}
+
 /// What a round starts with, for what the round before learned too late to act on: what only
 /// the passes after the bodies' check tell ([`too_late`], [`super::finish`]).
 #[derive(Clone, Default)]
@@ -160,6 +174,8 @@ pub(crate) struct Assumed {
     pub(in super::super) record_conversion: bool,
     /// Code running on the executor, and module state, that those passes reached.
     pub(in super::super) tasks: bool,
+    /// The jobs they ask the executor for by name ([`super::Walk::jobs`]).
+    pub(in super::super) jobs: u32,
     pub(in super::super) module_state: bool,
     /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
     pub(in super::super) promises: bool,
@@ -178,6 +194,9 @@ pub(crate) struct Assumed {
     /// One of them adds a field to its object (`Views::extended`), or a write that names an
     /// interface's object does (`extra_keys::named::grown`).
     pub(crate) view_extends: bool,
+    /// What `Object.values` and `Object.entries` list of an object of a type without fields is of any
+    /// type: the program gives such an object keys (`extra_keys::named::grown`).
+    pub(crate) lists_any: bool,
     /// The classes one of them adds a field to an instance of, and theirs that extend them, by name
     /// (`Views::added_classes`).
     pub(crate) added_classes: Vec<String>,
@@ -194,6 +213,9 @@ pub(crate) struct Assumed {
     pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
+    /// And of those that hold anything, as the program writes what another type than the value's
+    /// (`crate::deleted_props`), sorted.
+    pub(crate) widened: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
     /// (`Ctx::record_views_late`): the writes such a view refuses count from the start.
     pub(crate) record_refusals: bool,
@@ -241,6 +263,7 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         || assumed.constructs | late.constructs != assumed.constructs
         || late.record_conversion && !assumed.record_conversion
         || late.tasks && !assumed.tasks
+        || late.jobs & !assumed.jobs != 0
         || late.module_state && !assumed.module_state
         || late.promises && !assumed.promises
         || late.host_text && !assumed.host_text;
@@ -248,6 +271,7 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
     assumed.host_text |= late.host_text;
     assumed.record_conversion |= late.record_conversion;
     assumed.tasks |= late.tasks;
+    assumed.jobs |= late.jobs;
     assumed.module_state |= late.module_state;
     assumed.promises |= late.promises;
     assumed.defs.extend(new_defs);
@@ -285,7 +309,12 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             }
         }
     }
-    let thrown: Vec<TyId> = thrown.into_iter().filter(|&t| !is_param(cx, t)).collect();
+    // The one error type (`TyTable::one_error`) says that a call through a value may throw: whatever
+    // makes the error it throws is live code, which has the error's class.
+    let one = cx.ty.table.one_error;
+    let thrown: Vec<TyId> = (thrown.into_iter())
+        .filter(|&t| !is_param(cx, t) && one != Some(t))
+        .collect();
     let bit = Construct::Format.bit();
     let format = !demanded_for(cx.lazy.live.present) & bit != 0
         && thrown.iter().any(|&t| format_bit(cx, t) != 0);
@@ -379,6 +408,9 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
     use velt_common::std_hooks::{hook_index, HookSet};
     let demanded = HookSet::demanded_by(demanded_for(cx.lazy.live.present));
     let mut marked = false;
+    if !cx.lazy.live.finishing && cx.lazy.stubs.assumed(hook_index::assertion_failed) {
+        marked |= mark_hook(cx, hook_index::assertion_failed);
+    }
     let arrays = cx.lazy.live.kinds & super::kind_bit(&TyKind::Array(TyId(0))) != 0;
     if arrays && demanded.contains(hook_index::inspect_array) && !cx.lazy.live.finishing {
         marked |= mark_hook(cx, hook_index::inspect_array);
@@ -430,7 +462,7 @@ pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
 
 /// The class of hook `index` of the table, when the program has it.
 pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
-    match cx.std_def(&velt_common::std_hooks::HOOKS[index].qualified()) {
+    match cx.std_def(velt_common::std_hooks::HOOKS[index].qualified()) {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
@@ -453,8 +485,8 @@ pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
         return false;
     }
     let h = &velt_common::std_hooks::HOOKS[index];
-    cx.demand_std(&h.module());
-    match cx.std_def(&h.qualified()) {
+    cx.demand_std(h.module());
+    match cx.std_def(h.qualified()) {
         Some(crate::ctx::Item::Def(d)) => super::mark(cx, d),
         _ => false,
     }
@@ -518,6 +550,7 @@ pub(super) fn note_program_code(
         cx.lazy.live.present |= Construct::View.bit();
     }
     let converted = &w.conversions[conversions..];
+    cx.lazy.live.held.given.extend(&w.targs[targs..]);
     super::extra_keys::note_targets(cx, converted);
     super::counted::note_conversions(cx, converted);
     let to_any = &w.into_any[into_any..];
@@ -525,6 +558,7 @@ pub(super) fn note_program_code(
     let given = std::mem::take(&mut w.given);
     let types_here = &w.types[types..];
     super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
+    super::super::list_conversions::note_generic_lists(cx, types_here, &given, converted);
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
@@ -566,7 +600,7 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
-        no_fills, fills_late, literal_views, deleted, record_refusals,
+        constructs, defs, record_conversion, tasks, jobs, hooks, own, module_state, promises, host_text, views, view_extends, lists_any, added_classes, view_tests, no_views,
+        no_fills, fills_late, literal_views, deleted, widened, record_refusals,
     }
 }

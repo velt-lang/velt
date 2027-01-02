@@ -40,6 +40,10 @@ impl FnCx<'_, '_> {
     ) -> bool {
         // `(o["t"])(x)`: parentheses keep the reference, as in JavaScript.
         let callee = super::object_builtins::strip_parens(callee);
+        // What a method of an object literal is replaced by.
+        if super::dynamic_fn_views::method::is_call(callee) {
+            return true;
+        }
         if !type_args.is_empty()
             || self.cx.scopes[self.module].is_std
             || !self.calls_pass_this()
@@ -73,6 +77,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let callee = super::object_builtins::strip_parens(callee);
+        if super::dynamic_fn_views::method::is_call(callee) {
+            return self.call_as_method(callee, args, span);
+        }
         let (object, object_optional) = match &callee.kind {
             ast::ExprKind::Index {
                 object,
@@ -92,7 +99,11 @@ impl FnCx<'_, '_> {
             && self.trial_type(object).is_some_and(|t| {
                 self.cx.dynamic(t).is_some() || self.cx.ty.nothing_of(t).is_some()
             });
-        self.call_on(callee, object, args, (object_optional, optional), span)
+        // The property called gets the object as `this`, as in a call that doesn't come here.
+        let names = self.method_call_names(callee);
+        let h = self.call_on(callee, object, args, (object_optional, optional), span);
+        self.note_method_call(names, &h);
+        h
     }
 
     /// The object of `callee` when its call goes through `callOn`.
@@ -228,6 +239,10 @@ impl FnCx<'_, '_> {
             // The member read is held in a temporary of its own: an argument of the call must
             // not reach into another (`arr[0]` and `arr`).
             let f = lw.expr(&read, None, crate::body::Want::Borrow);
+            // (`o[k]?.(x)` counts nowhere: not in `FnCx::call` either.)
+            if !optional {
+                lw.note_computed_call(callee, &f);
+            }
             let text = lw.callee_text(&f);
             lw.with_temp("<method>", f, callee.span, span, |lw, f| {
                 if let Some(l) = lw.f.scopes.last().and_then(|s| s.names.get("<method>")) {
@@ -303,7 +318,7 @@ impl FnCx<'_, '_> {
     /// is not a function`) to the program's own `catch`, or stops the program, as any call
     /// through `any` does (velt_vir `any_not_fn.rs`). The arguments are evaluated at the call,
     /// after the object and the member (`f` names the member read, `o` the object, each held).
-    fn call_on_function(
+    pub(super) fn call_on_function(
         &mut self,
         f: &ast::Expr,
         o: &ast::Expr,

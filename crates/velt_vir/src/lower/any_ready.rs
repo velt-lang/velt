@@ -8,7 +8,7 @@ use velt_sema::hir::{DefId, DynMember, LitValue, Nothing, PassMode, TyId, TyKind
 
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deeply the result of a member called from glue may nest types when that is deeper than
 /// its receiver's type ([`FnLower::grows_past_bound`]).
@@ -72,8 +72,14 @@ impl FnLower<'_, '_> {
             return None;
         }
         let throws = self.cx.fn_throws(m.def, &targs).filter(|_| !f.is_async);
-        (throws.is_none() || throwing || self.literal_accessor(owner, m) || self.is_proxy(owner))
-            .then_some(())?;
+        // With one error type for all, std's own (a record's, which may read a view) may throw it.
+        let std = !throwing && self.cx.hir.types().one_error.is_some();
+        (throws.is_none()
+            || throwing
+            || std
+            || self.literal_accessor(owner, m)
+            || self.is_proxy(owner))
+        .then_some(())?;
         let (ret, _) = self.cx.call_sig(m.def, &targs);
         if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;
@@ -242,11 +248,11 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
     ) -> Operand {
         let f = self.cx.fn_def(r.def);
-        let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
+        let modes = self.cx.passed_modes(r.def);
         let owned_this = f
             .params
             .first()
-            .filter(|p| p.mode == PassMode::Owned && self.cx.is_class(p.ty))
+            .filter(|p| modes[0] == PassMode::Owned && self.cx.is_class(p.ty))
             .map(|p| p.ty);
         // Glue has no source location: a standard-library method it calls (a proxy's `__keys`)
         // reports none either, rather than its own line in the prelude.
@@ -503,8 +509,7 @@ impl FnLower<'_, '_> {
                 match self.cast_fail.args.is_some() {
                     true => self.cast_failed(&msg),
                     false => {
-                        self.panic_msg(&format!("TypeError: {msg}"));
-                        self.terminate(Terminator::Unreachable);
+                        self.uncaught_type_error(&msg);
                     }
                 }
                 let dead = self.new_block();

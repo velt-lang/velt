@@ -374,7 +374,7 @@ impl FnCx<'_, '_> {
             sources: vec![hir::LocalId(at.local)],
             finished_later: false,
             copied: Some(at.path.iter().map(|&[d, i]| (DefId(d), i)).collect()),
-            kept,
+            kept: hir::spread_lit::Plan(kept),
             // Its fields are read or converted alone.
             quiet: true,
         }))

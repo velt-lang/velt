@@ -1,11 +1,11 @@
 //! HIR literals and operators (moved out of `hir/mod.rs`, unchanged).
 
-use super::{FloatTy, IntTy};
+use super::{FloatTy, IntTy, U128};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
     /// Value already range-checked against `Expr::ty`; negative numbers are `Unary(Neg, ..)`.
-    Int(u128),
+    Int(U128),
     Float(f64),
     Str(String),
     Bool(bool),

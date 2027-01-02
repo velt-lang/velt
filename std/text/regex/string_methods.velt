@@ -18,10 +18,10 @@ export function replaceRegExp(s: string, re: RegExp, replacement: string): strin
 }
 
 /** `s.replace(re, (match, p1, …, offset, s) => …)` (the compiler adapts the function). */
-export function replaceRegExpCalling<E>(
+export function replaceRegExpCalling(
   s: string,
   re: RegExp,
-  f: (m: RegExpMatch, s: string) => string throws E,
+  f: (m: RegExpMatch, s: string) => string,
 ): string {
   return re[REPLACE_CALLING](s, f);
 }
@@ -35,10 +35,10 @@ export function replaceAllRegExp(s: string, re: RegExp, replacement: string): st
 }
 
 /** `s.replaceAll(re, (match, …) => …)`: `re` must have the `g` flag. */
-export function replaceAllRegExpCalling<E>(
+export function replaceAllRegExpCalling(
   s: string,
   re: RegExp,
-  f: (m: RegExpMatch, s: string) => string throws E,
+  f: (m: RegExpMatch, s: string) => string,
 ): string {
   if (!re.global) {
     panic("TypeError: String.prototype.replaceAll called with a non-global RegExp argument");

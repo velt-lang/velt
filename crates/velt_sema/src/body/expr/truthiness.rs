@@ -19,6 +19,7 @@ use velt_syntax::ast;
 use super::and_value::{lit_truthy, renullable_object};
 use super::never_null::is_nullish;
 use crate::body::narrow::Fact;
+use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
     self, BinOp, DefId, ExprKind as H, Intrinsic, LogicOp, PatKind as P, TyId, TyKind, UseMode,
@@ -70,11 +71,12 @@ impl FnCx<'_, '_> {
     /// `h` tested for truthiness, as a `bool` (an error if its type cannot be tested).
     pub(crate) fn truthy(&mut self, h: hir::Expr) -> hir::Expr {
         let (b, span) = (self.cx.ty.bool_, h.span);
+        let h = self.value_of_caught(h, "this condition", span);
         match self.test_of(h.ty) {
             Test::Bool => self.coerce(h, b),
             Test::Int => {
                 let h = self.unbrand(h);
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), h.ty, span);
+                let zero = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), h.ty, span);
                 self.compare(BinOp::NotEq, h, zero)
             }
             // An `f16`/`bf16` tests the `f32` it widens to (#2049).
@@ -86,12 +88,22 @@ impl FnCx<'_, '_> {
                 let h = self.unbrand(h);
                 let usize_ = self.cx.ty.usize;
                 let len = self.intrinsic(Intrinsic::StrLen, vec![h], usize_, span);
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), usize_, span);
+                let zero = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+                    usize_,
+                    span,
+                );
                 self.compare(BinOp::NotEq, len, zero)
             }
             Test::Option(p) => self.option_truthy(h, p),
             Test::Union => self
-                .map_members(h, b, &mut |s, v| Some(s.truthy(v)))
+                .map_members(h, b, &mut |s, mut v| {
+                    // A moved-in member is owned by the binding, which the test only reads.
+                    if matches!(v.kind, H::Local(_, UseMode::Move)) {
+                        set_place_mode(&mut v, UseMode::Borrow);
+                    }
+                    Some(s.truthy(v))
+                })
                 .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
@@ -382,6 +394,8 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let is_and = op == ast::BinaryOp::And;
+        let caught = self.decided_by_caught(lhs, if is_and { "&&" } else { "||" }, lhs.span);
+        let lhs = caught.as_ref().unwrap_or(lhs);
         // `a || b || c` is `a || (b || c)`, the same value: the inner chain gets the expected
         // type, and each left side is one operand, narrowed as it is tested (#3370).
         if let ast::ExprKind::Binary {
@@ -434,7 +448,7 @@ impl FnCx<'_, '_> {
         if exp == Some(b) {
             self.array_used_in_place(&l);
             let l = self.truthy(l);
-            let r = self.scoped(&facts, |s| s.cond(rhs));
+            let r = self.after_and(is_and, &l, |s| s.scoped(&facts, |s| s.cond(rhs)));
             return self.logic_op(is_and, l, r, span);
         }
         let l = match left {
@@ -493,7 +507,9 @@ impl FnCx<'_, '_> {
                 false => e,
             };
         }
-        let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
+        let r = self.after_and(is_and, &l, |s| {
+            s.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move))
+        });
         if test == Test::Object {
             // `a && b` on an object is `b`, after `a`, which is only tested.
             self.array_used_in_place(&l);
@@ -506,6 +522,23 @@ impl FnCx<'_, '_> {
             return self.logic_op(is_and, l, r, span);
         }
         self.operand_value(is_and, (lhs, l), (rhs, r), exp, span)
+    }
+
+    /// `check`, for what follows `l` in `l && …` (`is_and`) or `l || …`: after std's
+    /// `stdUsed(name) &&` as in its block (`lazy_std::enter_unnoted`).
+    fn after_and<T>(
+        &mut self,
+        is_and: bool,
+        l: &hir::Expr,
+        check: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if !is_and {
+            return check(self);
+        }
+        let before = crate::body::lazy_std::enter_unnoted(self.cx, l);
+        let r = check(self);
+        crate::body::lazy_std::leave_unnoted(self.cx, before);
+        r
     }
 
     pub(super) fn logic_op(
@@ -601,7 +634,7 @@ impl FnCx<'_, '_> {
         // An `any` on the right makes the value an `any`, as for a conditional (`any_arms`): `s ||
         // o.name` with `s: string` is `o.name` as it is, a number or `undefined` too (#5458).
         let r = self.any_right(left.ty, r, rhs);
-        let (left, r, any) = self.any_logical_join(is_and, left, r);
+        let (left, r, any) = self.any_logical_join(is_and, left, r, exp);
         let (then, els) = if is_and { (r, left) } else { (left, r) };
         let (then, els, ty) = match any {
             Some(any) => (then, els, any),

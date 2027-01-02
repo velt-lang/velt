@@ -1,0 +1,24 @@
+2 2.5 far
+near 9 3 true
+far 1 7.5
+3 0.125 {"places":[0.5,0.25,0.125],"name":"far"}
+f32 21
+f64 21
+i8 21
+i16 21
+i32 21
+i64 21
+u8 21
+u16 21
+u32 21
+u64 21
+usize 21
+2.5 3 7 4 5
+3.5 seen
+4.5 unknown
+5.5 changed
+6.5 changed
+1.5
+4
+2 8
+1

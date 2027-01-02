@@ -305,7 +305,7 @@ impl Build<'_, '_> {
                 self.looped(
                     label,
                     |b| b.expr(cond),
-                    (None, body, step.as_ref()),
+                    (None, body, step.as_deref()),
                     forever,
                 );
             }
@@ -336,7 +336,7 @@ impl Build<'_, '_> {
                 body,
                 catch,
                 finally,
-            } => self.attempt(body, catch.as_ref(), finally.as_ref()),
+            } => self.attempt(body, catch.as_ref(), finally.as_deref()),
         }
     }
 

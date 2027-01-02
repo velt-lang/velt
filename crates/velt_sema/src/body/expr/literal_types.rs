@@ -90,7 +90,10 @@ impl FnCx<'_, '_> {
         let (lit, negative) = match v {
             LitValue::Str(s) => (hir::Lit::Str(s.clone()), false),
             LitValue::Bool(b) => (hir::Lit::Bool(*b), false),
-            LitValue::Int(_, n) => (hir::Lit::Int(n.unsigned_abs()), *n < 0),
+            LitValue::Int(_, n) => (
+                hir::Lit::Int(velt_common::U128::new(n.unsigned_abs())),
+                *n < 0,
+            ),
             LitValue::Float(_, bits) => {
                 let f = f64::from_bits(*bits);
                 (hir::Lit::Float(f.abs()), f.is_sign_negative())

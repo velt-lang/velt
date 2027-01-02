@@ -76,6 +76,8 @@
 //!   <file>` writes the keys of the runs of every golden that passed. CI keeps the keys of the
 //!   run that tested `main`'s newest commit (maintaining.md "Merging").
 //!
+//! `VELT_GOLDEN_CHECK=1` also compares the errors of `velt check` with those of the build for
+//! every .err in lang/errors. Two programs with callbacks always run both ways.
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
 //! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. The goldens `VELT_CHANGED_TESTS` lists are checked
@@ -451,6 +453,7 @@ fn check_runs(
             ));
             return failures;
         }
+        failures.extend(golden_checks::compare_check(velt, f, rel, work, &stderr));
         // An expected path is written with `/`, and Windows prints `\` in a diagnostic.
         let same_slashes = |s: &str| {
             if cfg!(windows) {
@@ -764,16 +767,19 @@ fn a_heap_budget_runs_on_a_fixed_worker_count() {
         run_env(Some(&tz), true),
         vars(&[("VELT_THREADS", "4"), ("TZ", "Europe/Berlin")])
     );
-    // The golden's own worker count is kept.
+    // The golden's own worker count is kept, and whether it is checked (one may measure its memory).
     let one = vars(&[("VELT_THREADS", "1"), ("VELT_RESCUE", "1")]);
     assert_eq!(run_env(Some(&one), true), one);
+    let unchecked = vars(&[("VELT_DEBUG_ALLOC", "0")]);
+    assert_eq!(program_env(Some(&unchecked), false, true, false), unchecked);
 }
 
 /// The variables a program runs with: [`run_env`]'s, the debug run's checking allocator (unless
-/// the caller chose, `VELT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
+/// the caller or the golden chose, `VELT_DEBUG_ALLOC=0`) and the block counts a `counted` golden checks.
 fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool) -> EnvVar {
     let mut vars = run_env(env, budgeted);
-    if debug && std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
+    let chosen = vars.iter().any(|(name, _)| name == "VELT_DEBUG_ALLOC");
+    if debug && !chosen && std::env::var_os("VELT_DEBUG_ALLOC").is_none() {
         vars.push(("VELT_DEBUG_ALLOC".into(), "1".into()));
     }
     if counted {

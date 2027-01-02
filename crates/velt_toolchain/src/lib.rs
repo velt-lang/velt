@@ -9,6 +9,7 @@
 pub mod cli;
 pub mod members;
 pub mod requirement;
+mod tree;
 pub mod zig;
 
 pub use requirement::Requirement;

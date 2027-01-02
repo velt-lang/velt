@@ -101,7 +101,7 @@ impl Gen {
         let k = k + u32::from(self.vtable.is_some());
         Place {
             local: w,
-            proj: vec![Proj::Deref(Ty::Agg(self.obj)), Proj::Field(k)],
+            proj: [Proj::Deref(Ty::Agg(self.obj)), Proj::Field(k)].into(),
         }
     }
 
@@ -169,7 +169,7 @@ impl Gen {
             self.fill(b, w);
             let first = Place {
                 local: w,
-                proj: vec![Proj::Deref(Ty::Agg(self.obj)), Proj::Field(0)],
+                proj: [Proj::Deref(Ty::Agg(self.obj)), Proj::Field(0)].into(),
             };
             let store = Rvalue::Use(Operand::Const(Const::Static(vt), Ptr));
             self.fb.push(b, Stmt::Assign(first, store));
@@ -225,7 +225,7 @@ impl Gen {
                 let (t, slot, f) = (self.fb.local(Ptr), self.fb.local(Ptr), self.fb.local(Ptr));
                 let first = Place {
                     local: w,
-                    proj: vec![Proj::Deref(Ty::Agg(self.obj)), Proj::Field(0)],
+                    proj: [Proj::Deref(Ty::Agg(self.obj)), Proj::Field(0)].into(),
                 };
                 self.fb.assign(last, t, Rvalue::Use(copy_place(first)));
                 self.fb
@@ -445,7 +445,7 @@ fn random_program(seed: u64, escapes: bool, counted: bool, vtable: bool) -> Prog
         let b = db.block();
         let second = Place {
             local: w,
-            proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(2)],
+            proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(2)].into(),
         };
         db.assign(b, y, Rvalue::Use(copy_place(second)));
         let args = vec![int(0, Ptr), copy_local(y)];

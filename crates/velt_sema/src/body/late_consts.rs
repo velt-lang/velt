@@ -56,18 +56,12 @@ fn flag_name(name: &str) -> String {
 
 /// Does a closure (arrow, function expression, object literal method) in `e` name `name`?
 pub(super) fn closure_uses(e: &ast::Expr, name: &str) -> bool {
-    use crate::nested_closures::scan::{scan_expr, scan_fn};
+    use crate::nested_closures::scan::{expr_takes, fn_takes};
     let found = match &e.kind {
-        ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => {
-            let s = scan_expr(e);
-            s.refs.contains(name) && !s.binds.contains(name)
-        }
+        ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => expr_takes(e, name),
         ast::ExprKind::Object(props) | ast::ExprKind::StructLit { props, .. } => {
             props.iter().any(|p| match p {
-                ast::ObjectProp::Method(d) => {
-                    let s = scan_fn(d);
-                    s.refs.contains(name) && !s.binds.contains(name)
-                }
+                ast::ObjectProp::Method(d) => fn_takes(d, name),
                 _ => false,
             })
         }
@@ -236,7 +230,7 @@ impl FnCx<'_, '_> {
     fn late_trial_ty(&mut self, v: &ast::VarDecl, name: &ast::Ident, e: &ast::Expr) -> TyId {
         let mark = super::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let err = self.cx.ty.error;
+        let (err, defs) = (self.cx.ty.error, self.cx.info.len());
         self.push_scope();
         self.declare_local(name, err, LocalKind::Const);
         let h = match v.kind {
@@ -245,7 +239,7 @@ impl FnCx<'_, '_> {
             _ => self.expr(e, None, Want::Move),
         };
         // Before the rollback: the methods of an object literal are the trial's definitions.
-        let incomplete = self.incomplete_ty(h.ty, 0);
+        let incomplete = self.incomplete_ty(h.ty, defs, 0);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         if incomplete {
@@ -268,8 +262,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `t` mention the error type, also in the fields and methods of the object types
-    /// it names (an object literal method returning the constant without a result type)?
-    pub(super) fn incomplete_ty(&self, t: TyId, depth: u32) -> bool {
+    /// it names (an object literal method returning the constant without a result type)? Not in those
+    /// of a class the trial didn't make, one before `defs`: a result there that isn't worked out yet is
+    /// the class's own, and is when it is asked for.
+    pub(super) fn incomplete_ty(&self, t: TyId, defs: usize, depth: u32) -> bool {
         if self.cx.ty.has_error(t) {
             return true;
         }
@@ -286,12 +282,15 @@ impl FnCx<'_, '_> {
             let Some(a) = self.cx.adt(d) else {
                 return false;
             };
-            let field = a.fields.iter().any(|f| self.incomplete_ty(f.ty, depth + 1));
+            if a.kind == hir::AdtKind::Class && (d.0 as usize) < defs {
+                return false;
+            }
+            let field = (a.fields.iter()).any(|f| self.incomplete_ty(f.ty, defs, depth + 1));
             field
                 || a.methods.values().any(|m| {
                     self.cx.try_fn(m.def).is_some_and(|f| {
-                        self.incomplete_ty(f.ret, depth + 1)
-                            || f.params.iter().any(|p| self.incomplete_ty(p.ty, depth + 1))
+                        self.incomplete_ty(f.ret, defs, depth + 1)
+                            || (f.params.iter()).any(|p| self.incomplete_ty(p.ty, defs, depth + 1))
                     })
                 })
         })
@@ -459,7 +458,7 @@ impl FnCx<'_, '_> {
                 };
                 hir::Stmt {
                     kind: S::If {
-                        cond,
+                        cond: Box::new(cond),
                         then,
                         els: None,
                     },

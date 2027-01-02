@@ -180,7 +180,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
         "object_view_refused_getter",
@@ -189,7 +188,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_readonly",
         "object_view_refused_record",
         "object_view_refused_record_delete",
-        "object_view_refused_throws",
         "object_view_refused_wider",
     ] {
         let (with, without) = (vir_of(name, true), vir_of(name, false));
@@ -198,17 +196,46 @@ fn a_refused_program_is_the_program_without_views() {
     }
 }
 
-/// The functions called by the glue converting an `any` to the type `R` of the other conversions,
-/// in a program that makes a view elsewhere, are those without views; the glue of the view's own
+/// Conversions to the type `R` of values an array, a record, a call through `any` and a promise hold,
+/// beside a view, which the program only reads.
+const ONLY_READ: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper }
+interface R { x?: number; q: number }
+async function main(): Promise<void> {
+  const o = { h: { isServer: true, ctx: { url: \"/\" } }, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  c.h.isServer = false;
+  console.log(o.h.isServer);
+  const l: unknown = [{ x: 1, q: 2 }];
+  console.log((l as R[])[0].x);
+  const byKey: unknown = { a: { x: 1, q: 2 } };
+  console.log((byKey as Record<string, R>)[\"a\"].x);
+  const f: any = (a: R) => console.log(a.x);
+  f({ x: 1, q: 2 });
+  const p: any = Promise.resolve({ x: 1, q: 2 });
+  const a: R = await p;
+  console.log(a.x);
+}
+main();
+";
+
+/// The functions called by the glue converting an `any` to the type `R` of a program that makes a view
+/// elsewhere and only reads its `R`s are those without views; the glue of the view's own
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
 /// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
 /// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
-/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them. And std's code for
+/// views may throw at a read of a member, so each such read has a way out for that.
+///
+/// Where the program writes to an `R` that came out of an array or a record, each is the object there
+/// (#7852): the same glue makes views (`object_view_sites`, whose writes were lost in a copy before).
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
     let ordered = |f: &str| {
         f.contains("arrayViewSync")
             || f.starts_with("_Gdrop_12string_5b_5d")
+            || f.starts_with("_Guncaught_")
             || f.ends_with("strEquals")
     };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
@@ -227,8 +254,8 @@ fn other_conversions_are_those_of_a_program_without_views() {
             .collect()
     };
     let (with, without) = (
-        vir_of("object_view_sites", true),
-        vir_of("object_view_sites", false),
+        vir_of_source("only read", ONLY_READ, true),
+        vir_of_source("only read", ONLY_READ, false),
     );
     assert!(with.contains("proxyView") && !without.contains("proxyView"));
     let other = |head: &str| head.contains("x_3f") && !head.contains("isServer");
@@ -241,6 +268,12 @@ fn other_conversions_are_those_of_a_program_without_views() {
     );
     let viewed = |head: &str| head.contains("isServer");
     assert_ne!(glue(&with, viewed), glue(&without, viewed));
+    let written = |views: bool| glue(&vir_of("object_view_sites", views), other);
+    assert_ne!(
+        written(true),
+        written(false),
+        "a copy of an `R` that is written to"
+    );
 }
 
 /// Plain objects written as text beside a view (#4795): only a view goes through `any`, after a
@@ -534,4 +567,274 @@ fn a_view_alone_compiles_no_trap() {
     for t in traps {
         assert!(vir.contains(t), "{t} not in a program that makes a proxy");
     }
+}
+
+/// A cast of an object made as the very type, with an array of `f32`s, is that object: no array of the
+/// program may be a view for it, which each read of one would ask (velt_sema
+/// `view_refusal/early_fills`). One of a literal's `number`s is.
+#[test]
+fn a_cast_to_an_objects_own_type_makes_no_view_of_its_arrays() {
+    let program = |made: &str| {
+        format!(
+            "interface Held {{ places: f32[]; name: string }}
+{made}
+const held = parsed as Held;
+held.name = \"near\";
+console.log(held.places.length, held.name);
+"
+        )
+    };
+    let own = "const own: Held = { places: [1.5], name: \"far\" };\nconst parsed: any = own;";
+    let other = "const parsed: any = { places: [1.5], name: \"far\" };";
+    let views = |made: &str| vir_of_source(made, &program(made), true).contains("arrayView");
+    assert!(!views(own) && views(other));
+}
+
+/// What the programs of [`DELETED_THEN_SEEN`] begin with.
+const DELETES: &str = "interface Q {
+  h: { on: boolean; at?: { url: string } };
+  x?: number;
+}
+type O = { h: { on: boolean; at: { url: string } }; x: number };
+const made = (): O => ({ h: { on: true, at: { url: \"/\" } }, x: 1 });
+class Inner { on = true; }
+class Other { on = true; off(): void { this.on = false; } }
+interface Whole { h: Inner; x?: number }
+interface Part { h: { on: boolean }; x?: number }
+const kept: O[] = [];
+function keep(o: O): void {
+  kept.push(o);
+}
+function shown(o: O): string {
+  return JSON.stringify(o);
+}
+";
+
+/// A field that an object always has, deleted through a cast, or an inner object written to, and then a
+/// look at the object: its name, what JavaScript says, and the code.
+const DELETED_THEN_SEEN: &[(&str, &str, &str)] = &[
+    (
+        "another name",
+        "undefined true",
+        "const o = made(); const other = o; const c = o as unknown as Q; delete c.x; return `${other.x} ${o.h.on}`;",
+    ),
+    (
+        "the same name",
+        "undefined true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${o.x} ${o.h.on}`;",
+    ),
+    (
+        "given before",
+        "undefined true",
+        "const o = made(); keep(o); const c = o as unknown as Q; delete c.x; return `${kept[0]!.x} ${o.h.on}`;",
+    ),
+    (
+        "a closure",
+        "undefined true",
+        "const o = made(); const read = () => `${o.x} ${o.h.on}`; const c = o as unknown as Q; delete c.x; return read();",
+    ),
+    (
+        "as text",
+        "{\"h\":{\"on\":true,\"at\":{\"url\":\"/\"}}} /",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${JSON.stringify(o)} ${o.h.at.url}`;",
+    ),
+    (
+        "as text, elsewhere",
+        "{\"h\":{\"on\":true,\"at\":{\"url\":\"/\"}}} /",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${shown(o)} ${o.h.at.url}`;",
+    ),
+    (
+        "its keys",
+        "h true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${Object.keys(o).join()} ${o.h.on}`;",
+    ),
+    (
+        "a parameter",
+        "undefined true",
+        "const o = made(); const off = (p: unknown) => { const c = p as Q; delete c.x; }; off(o); return `${o.x} ${o.h.on}`;",
+    ),
+    (
+        "an inner object",
+        "false false",
+        "const o = made(); const c = o as unknown as Q; c.h.on = false; return `${o.h.on} ${c.h.on}`;",
+    ),
+    (
+        "an inner object by another name",
+        "false true",
+        "const o = made(); const h = o.h; const c = o as unknown as Q; c.h.on = false; return `${h.on} ${o.h.at.url === \"/\"}`;",
+    ),
+    (
+        "an inner object replaced",
+        "false false",
+        "const o = made(); const c = o as unknown as Q; c.h = { on: false }; return `${o.h.on} ${c.h.on}`;",
+    ),
+    (
+        "only the cast",
+        "undefined true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${c.x} ${o.h.on}`;",
+    ),
+    (
+        "an instance within, beside another class",
+        "false false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Whole; \
+         const other = new Other(); other.off(); c.h.on = false; delete c.x; \
+         return `${o.h.on} ${c.h.on} ${other.on}`;",
+    ),
+    (
+        "an instance within, written to by its own name",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; delete c.x; \
+         o.h.on = false; return `${c.h.on} ${o.h.on}`;",
+    ),
+    (
+        "an instance within, seen as an object",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; c.h.on = false; \
+         delete c.x; return `${o.h.on} ${c.h.on}`;",
+    ),
+];
+
+/// Such a cast is a copy only where no later look tells: else it is the object, which either says what
+/// JavaScript says or ends the program, as it can't lose the field. Never another answer.
+#[test]
+fn a_look_after_a_delete_through_a_cast_says_what_javascript_says_or_stops() {
+    let run = |body: &str| {
+        let dir = test_dir::TestDir::new();
+        let src = format!("{DELETES}function run(): string {{ {body} }}\nconsole.log(run());\n");
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["run", "main.velt"]).current_dir(dir.path());
+        let out = cmd.output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim().replace("\r\n", "\n");
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    for (name, right, body) in DELETED_THEN_SEEN {
+        let (ran, out, err) = run(body);
+        let stopped = !ran && out.is_empty() && err.contains("TypeError: ");
+        assert!(stopped || ran && out == *right, "{name}: {out:?} {err}");
+        // Nothing else has these.
+        let must = matches!(
+            *name,
+            "only the cast" | "an inner object" | "an instance within, beside another class"
+        );
+        assert!(!must || ran, "{name} stopped: {err}");
+    }
+}
+
+/// A program whose write reads an object as a part (`raw.rows[0]`) that the program could tell a copy
+/// of, so that it stops there.
+const UNKEPT: &str = r#"interface Name { text: string }
+interface Row { name: Name; note: string | null }
+interface Table { rows: Row[]; label: string }
+class Holder { table: Table | undefined = undefined; }
+const raw: any = JSON.parse('{"rows":[],"label":"l"}');
+const table = raw as Table;
+const own: any = [{ name: { text: "own" }, note: null }];
+console.log((own as Row[])[0].name.text, table.rows.length);
+raw.rows = [{ name: { text: "a" }, note: null }];
+console.log(table.rows.length);
+const h = new Holder();
+const o: any = h;
+try {
+  o.table = { rows: raw.rows, label: "x" };
+  console.log((table.rows[0].name as unknown) === raw.rows[0].name);
+} catch (e) {
+  console.log(String(e));
+}
+"#;
+
+/// That a write stops at such a part is a reason for a glue of its own beside the cast's
+/// (`Glue::AnyUnboxTryWritten`). Not in a program that makes proxies, where nothing stops at one: each
+/// made twice was 118 pairs in a page of components.
+#[test]
+fn a_part_that_is_not_copied_is_no_reason_for_a_second_glue_beside_proxies() {
+    let glues = |src: &str| {
+        let vir = vir_with("unkept_part", src, &[]);
+        ["trywritten", "trylazy"].map(|kind| {
+            let glue = format!("_Ganyunbox{kind}_");
+            let of_rows =
+                |l: &&str| l.starts_with("fn#") && l.contains(&glue) && l.contains("rows");
+            vir.lines().filter(of_rows).count()
+        })
+    };
+    assert_eq!(glues(UNKEPT), [1, 1], "the write stops at the part");
+    let proxied = format!("{UNKEPT}console.log(new Proxy({{ a: 1 }}, {{}}).a);\n");
+    assert_eq!(glues(&proxied), [0, 1]);
+}
+
+/// Object types that all name each other, as those of a database's tables do: what a write looks at in
+/// an object of one is a function per type. Laid out in place it was code for each way through the types,
+/// 1.3 million lines for six of them, and no end of it for seven.
+#[test]
+fn what_a_write_looks_at_grows_with_the_types_not_with_the_ways_through_them() {
+    let program = |n: usize| {
+        let mut src = String::new();
+        for i in 0..n {
+            src += &format!("type E{i} = {{ id: i32; name: string");
+            let others = (0..n).filter(|&j| j != i);
+            others.for_each(|j| src += &format!("; e{j}: E{j} | null"));
+            src += " };\n";
+        }
+        src += "class H { row: E0 | null = null }\nconst h = new H();\nconst w: any = h;\n";
+        for i in 0..n {
+            src += &format!("const o{i}: any = {{ id: {i}, name: \"n\"");
+            for j in (0..n).filter(|&j| j != i) {
+                let held = if j < i {
+                    format!("o{j}")
+                } else {
+                    "null".to_string()
+                };
+                src += &format!(", e{j}: {held}");
+            }
+            src += " };\n";
+        }
+        src += "w.row = o0;\nconst c = o0 as E0;\nc.id = 5;\nconsole.log(h.row!.id, c.name);\n";
+        src
+    };
+    let mut lines = vec![];
+    for n in [4, 6, 8] {
+        let vir = vir_with("ring", &program(n), &[]);
+        let looks = |l: &&str| l.starts_with("fn#") && l.contains("_Ganywrittenin_");
+        assert_eq!(vir.lines().filter(looks).count(), n, "of {n} types");
+        lines.push(vir.lines().count());
+        // (Before a program of more types, which has no end where this one is too long.)
+        assert!(lines[lines.len() - 1] < 2 * lines[0], "{lines:?}");
+    }
+    let (first, second) = (lines[1] - lines[0], lines[2] - lines[1]);
+    assert!(second < 2 * first, "two types more: {lines:?}");
+}
+
+/// A write in a function that is passed to one with a `catch`, of a list: its view looks through each
+/// object as it is made. The look that a write starts with leaves those to it: where each of them started
+/// one of its own, of 100 objects, the write of a long list took 300 times as long.
+#[test]
+fn a_view_that_looks_through_its_object_leaves_what_it_looks_at_to_it() {
+    const LIST: &str = "type List = { v: i32; next: List | null };
+class H { list: List | null = null }
+const h = new H();
+const w: any = h;
+function attempt(f: () => void): void {
+  try { f(); } catch (e) { console.log((e as Error).message); }
+}
+function listOf(n: number, last: number): any {
+  let l: any = { v: last, next: null };
+  for (let i = 1; i < n; i++) l = { v: i, next: l };
+  return l;
+}
+const l = listOf(3, 5);
+attempt(() => { w.list = l; });
+console.log(h.list!.next!.v);
+";
+    let vir = vir_with("list", LIST, &[]);
+    let (mut of, mut walks, mut asks) = (String::new(), 0, vec![]);
+    for line in vir.lines() {
+        if line.starts_with("fn#") {
+            of = line.to_string();
+            walks += usize::from(of.contains("_Ganywalk"));
+        } else if of.contains("_Ganywalk") && line.contains("_Ganywritten") {
+            asks.push(line);
+        }
+    }
+    assert!(walks > 0, "no view looks through its object:\n{vir}");
+    assert!(asks.is_empty(), "{asks:?}");
 }

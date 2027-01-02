@@ -106,10 +106,10 @@ impl FnLower<'_, '_> {
         if versions.is_empty() {
             return None;
         }
-        // A loop versioned for a box or a tuple view calls `viewCold` (view_unswitch/mod.rs
+        // A run of accesses and a loop versioned for a box or a tuple view call `viewCold` (view_unswitch/mod.rs
         // `version`): asked for here, it has the id it would have had.
         let tuples = versions.iter().any(|v| !v.tests.tuples.is_empty());
-        if tuples || versions.iter().any(|v| !v.boxes.is_empty()) {
+        if tuples || versions.iter().any(|v| v.run || !v.boxes.is_empty()) {
             self.declare_view_cold();
         }
         // A loop versioned for tuple views calls `tupleViewsLive` before it and after its calls
@@ -212,12 +212,13 @@ impl Cx<'_> {
             f.locals = locals;
             f.blocks = blocks;
             f.locs = locs;
+            f.packed = Default::default();
+            let slot = &mut self.funcs[fid.0 as usize];
+            let mut func = slot.take().unwrap_or_else(|| ice("a deferred body taken"));
             if self.is_shared_inst(fid) {
-                let slot = &mut self.funcs[fid.0 as usize];
-                let mut func = slot.take().unwrap_or_else(|| ice("a shared body taken"));
                 self.shape_rewrite(fid, &mut func);
-                self.funcs[fid.0 as usize] = Some(func);
             }
+            self.built(fid, func);
             super::record::leave(fid);
         }
     }

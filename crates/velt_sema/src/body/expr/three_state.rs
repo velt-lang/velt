@@ -288,6 +288,15 @@ impl FnCx<'_, '_> {
             });
             return self.expr(&cond, None, crate::body::Want::Move);
         }
+        // The temporary of an array literal taken apart holds a group of a match or an `s[i]`, as a
+        // variable of the program may (`const [a = "d"] = [m[1]]`).
+        if s.ty == self.cx.ty.str_ && self.missing_untested(&s, value) {
+            let s = match self.group_or(s, default, span) {
+                Ok(either) => return either,
+                Err(s) => self.missing_option(s),
+            };
+            return self.nullish_checked(s, default, exp, span);
+        }
         if !self.is_three_state(s.ty) {
             return self.nullish_checked(s, default, exp, span);
         }
@@ -402,6 +411,32 @@ impl FnCx<'_, '_> {
         self.mk(kind, exp, span)
     }
 
+    /// A `T | null | undefined` value `h` as the `T | null` in it, its `undefined` as `null`: for places where both
+    /// mean "no value" and the target keeps only one (a JSX attribute of `n?: number | null`).
+    pub(crate) fn undefined_as_null(&mut self, mut h: hir::Expr) -> hir::Expr {
+        let (span, hty) = (h.span, h.ty);
+        let mid = (self.cx.ty.opt_payload(hty)).expect("ICE: an option without a payload");
+        let (l, mode) = self.option_binding(&h, mid, "<nothing>", true);
+        if mode == hir::UseMode::Move {
+            self.force_move(&mut h);
+        }
+        let bind = self.pat(P::Binding(l, mode), mid, span);
+        let arms = vec![
+            hir::Arm {
+                pat: self.pat(P::Some(Box::new(bind)), hty, span),
+                guard: None,
+                body: self.mk(H::Local(l, mode), mid, span),
+            },
+            hir::Arm {
+                pat: self.pat(P::None, hty, span),
+                guard: None,
+                body: self.mk(H::Lit(hir::Lit::Null), mid, span),
+            },
+        ];
+        let scrutinee = Box::new(h);
+        self.mk(H::Match { scrutinee, arms }, mid, span)
+    }
+
     /// `null` / `undefined` (`which`) as a value of type `t` that allows it only through a
     /// member of its union: `T | string | undefined` at `T = number | null` holds `null` as its
     /// `T` member (#1268). The instance keeps the generic union's layout (velt_vir
@@ -448,7 +483,7 @@ impl FnCx<'_, '_> {
         };
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant: v as u32,
             args: vec![inner],
         };

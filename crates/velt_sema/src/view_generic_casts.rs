@@ -23,6 +23,97 @@ use crate::object_copies::holders::{value_parts, Holders};
 use crate::object_copies::{holds_by, Seen};
 
 impl Ctx<'_> {
+    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
+    /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
+    /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
+    pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
+        if !self.object_impls.views.generic
+            || self.object_impls.sources.is_empty()
+                && !self.holds_lists_as_any()
+                && self.held_records().is_empty()
+        {
+            return vec![];
+        }
+        let mut keep = |cx: &mut Ctx, t: TyId| {
+            let t = cx.present(t);
+            let list = matches!(
+                cx.ty.kind(t),
+                TyKind::Param(_) | TyKind::Array(_) | TyKind::Tuple(_)
+            );
+            list || cx.is_object_type(t) || cx.record_type_args(t).is_some()
+        };
+        crate::check_work::add_generic_cast_walk();
+        let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
+        // (`cast<A | B>`: the object converted is one of a member.)
+        let mut objects = vec![];
+        for of in out {
+            let t = self.present(of);
+            for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
+                let m = self.present(m);
+                if self.view_object(m) && !objects.contains(&m) {
+                    self.note_new_target(of, m);
+                    objects.push(m);
+                }
+                // (`cast<Row[]>`: the objects converted are its elements, as in `u as Row[]`.)
+                for row in self.row_types(m) {
+                    self.note_element_target(row);
+                }
+            }
+        }
+        objects
+    }
+
+    /// The types of the elements of `t` ([`Self::element_types`]), or of the unions they are.
+    fn row_types(&mut self, t: TyId) -> Vec<TyId> {
+        let mut rows = vec![];
+        self.element_types(t, &mut rows);
+        let members = |cx: &mut Self, r: TyId| cx.union_members(r).unwrap_or_else(|| vec![r]);
+        rows.into_iter().flat_map(|r| members(self, r)).collect()
+    }
+
+    /// The types of the objects in the lists that generic code makes dynamic (`v as any` of a `v: S`
+    /// that is a `Row[]`), where the program casts dynamic lists to others: its own code says only `S`.
+    pub(crate) fn rows_held(&mut self) -> Vec<TyId> {
+        let views = &self.object_impls.views;
+        if !views.generic || views.elements.is_empty() {
+            return vec![];
+        }
+        let mut out = vec![];
+        for t in crate::any_iface_sites::held_types(self) {
+            for row in self.row_types(t) {
+                let row = self.present(row);
+                if self.is_object_type(row) || self.class_of(row).is_some() {
+                    out.push(row);
+                }
+            }
+        }
+        out
+    }
+
+    /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
+    /// of those of its elements that are one themselves; none for another type.
+    pub(crate) fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
+        let core = |t: TyId| self.present(t);
+        let mut work = vec![core(t)];
+        // A type may hold itself (`interface Tree { [k: string]: Tree }`).
+        let mut seen: Vec<TyId> = vec![];
+        while let Some(t) = work.pop() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            match self.ty.kind(t) {
+                TyKind::Array(e) => work.push(core(*e)),
+                TyKind::Tuple(es) => work.extend(es.iter().map(|&e| core(e))),
+                _ => match crate::body::lazy_std::record_args(self, t) {
+                    Some((_, v)) => work.push(core(v)),
+                    None if seen.len() > 1 => out.push(t),
+                    None => {}
+                },
+            }
+        }
+    }
+
     /// The pairs (value's type, target) of the generic casts of typed values the program could
     /// tell a copy at (module docs).
     pub(crate) fn generic_cast_views(&mut self) -> Vec<(TyId, TyId)> {
@@ -154,24 +245,27 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key, or writes one
-    /// the object lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
-    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
+    /// none at a type with functions in it no field of which is written (#6877), and none where the program deletes a key that the object always
+    /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
+    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view
+    /// (`Views::casts`): `placed`, those types.
     pub(crate) fn given_pairs(
         &mut self,
         sources: &[TyId],
         may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
         held: &mut dyn FnMut(&mut Self, TyId) -> bool,
+        placed: &mut Vec<TyId>,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         if views.given.is_empty() {
             return vec![];
         }
-        let (sites, looked) = (views.given.clone(), views.looked.clone());
-        let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
+        let looked = views.looked.clone();
+        let mut given: Vec<TyId> = views.given.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
-        let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
+        let unknown_keys = views.unknown_keys;
+        let deletes = views.deletes;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
@@ -181,10 +275,12 @@ impl Ctx<'_> {
             .cloned()
             .collect();
         let (mut own, mut told) = (Holders::default(), Holders::default());
+        let mut classes = Holders::default();
         // Of each object: could the program tell a copy of it, and has it each key written through
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
         // (Not of a record type of std's.)
+        let mut lacking = rustc_hash::FxHashSet::default();
         let of: Vec<Option<(TyId, bool, bool)>> = (sources.iter())
             .map(|&s| {
                 if self.declared_by_std(s) {
@@ -192,36 +288,58 @@ impl Ctx<'_> {
                 }
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps =
+                let has =
                     self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
-                Some((s, tells, keeps))
+                if !has {
+                    lacking.insert(s);
+                }
+                Some((s, tells, has || self.keeps_added(s)))
             })
             .collect();
         let mut out = vec![];
         for t in given {
-            if self.declared_by_std(t) || self.runs_own_code(t, &mut own) {
+            let written = self.holds_written(t, &writes, &mut told);
+            // One with code of its own only where the program writes a field of it: a view of such an
+            // object costs more than the copy, which nobody tells from it otherwise.
+            // Nor one that holds an instance of a class of the program: the instance is read as itself
+            // wherever it is, and a view of all that can be given there made counted arrays of a program's
+            // lists (a type of options with a pair in it, under 50 sources).
+            if self.declared_by_std(t)
+                || self.runs_own_code(t, &mut own)
+                    && (!written || self.holds_own_class(t, &mut classes))
+            {
                 continue;
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
-                continue;
-            }
-            let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
+            let looked = looked.contains(&t) || written;
             let taken = |of: &Option<(TyId, bool, bool)>| {
                 let (s, tells, keeps) = (*of)?;
                 (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
             };
-            let pairs = may(self, t).into_iter().filter_map(|i| taken(&of[i]));
-            out.extend(pairs);
+            let first = out.len();
+            out.extend(may(self, t).into_iter().filter_map(|i| taken(&of[i])));
+            // (`view_refusal/walked.rs`.)
+            let any = deletes || dynamic.iter().any(|n| n.is_empty());
+            for &(s, t) in out[first..].iter().filter(|_| held) {
+                if any || lacking.contains(&s) {
+                    self.object_impls.views.newly.push((Some(s), t));
+                }
+            }
             // (Also where none of them may be a view: the place is one of a conversion all the same.)
             if of.iter().any(|of| taken(of).is_some()) {
-                let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
-                let places = places.filter(|&at| at != Span::DUMMY);
-                self.object_impls.views.casts.extend(places);
+                self.place_given(t);
+                placed.push(t);
             }
         }
         out
+    }
+
+    /// The places where a dynamic value is given as `t` without a cast are places of a view.
+    pub(crate) fn place_given(&mut self, t: TyId) {
+        let views = &mut self.object_impls.views;
+        let places = views.given.iter().filter(|s| s.0 == t).map(|s| s.1);
+        (views.casts).extend(places.filter(|&at| at != Span::DUMMY));
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?
@@ -235,6 +353,13 @@ impl Ctx<'_> {
     /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
     fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
         own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
+    }
+
+    /// Does an object of type `t`, or one within it, hold an instance of a class that std doesn't declare?
+    fn holds_own_class(&mut self, t: TyId, classes: &mut Holders) -> bool {
+        classes.holds(self, t, &mut |cx, x| {
+            cx.class_of(x).is_some() && !cx.declared_by_std(x)
+        })
     }
 
     /// [`Self::runs_own_code`] of an object of type `x` itself.
@@ -300,7 +425,7 @@ impl Ctx<'_> {
 
     /// `t` out of its option.
     fn core_of(&self, t: TyId) -> TyId {
-        self.ty.opt_payload(t).unwrap_or(t)
+        self.present(t)
     }
 
     /// The types an identity test of a `t` compares: `t` out of its option, or its union's

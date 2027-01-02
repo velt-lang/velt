@@ -248,6 +248,10 @@ impl FnCx<'_, '_> {
     /// }
     /// ```
     ///
+    /// In a std module the cleanup stands in the `catch` as it is (what it throws is then the
+    /// error, as in a `finally`): naming `SuppressedError` there would load it into every program
+    /// ([`SUPPRESSED_ERROR`]).
+    ///
     /// The `catch` types its error by what `rest` throws and the rethrow keeps that type, so
     /// the function's errors stay precise; a `try` whose body throws nothing gets no `catch`
     /// (`using_tries`), so a hook that cannot throw adds no `SuppressedError`. The names cannot
@@ -273,28 +277,10 @@ impl FnCx<'_, '_> {
             c_const: false,
             c_global: None,
         };
-        self.stmt(&b.stmt(ast::StmtKind::Var(flag)), out);
-        let suppressed = b.expr(ast::ExprKind::New {
-            class: ast::TypeExpr {
-                kind: ast::TypeExprKind::Named {
-                    path: vec![b.ident(SUPPRESSED_ERROR)],
-                    args: vec![],
-                },
-                span,
-            },
-            args: vec![
-                b.read(&disposed),
-                b.read(&error),
-                b.expr(ast::ExprKind::Lit(ast::Lit::Str(SUPPRESSED_MESSAGE.into()))),
-            ],
-        });
-        let inner = ast::StmtKind::Try {
-            body: b.block(vec![cleanup()]),
-            catch: Some((
-                Some(b.pat(&disposed)),
-                b.block(vec![b.stmt(ast::StmtKind::Throw(suppressed))]),
-            )),
-            finally: None,
+        self.stmt(&b.stmt(ast::StmtKind::Var(Box::new(flag))), out);
+        let inner = match self.cx.scopes[self.module].is_std {
+            true => cleanup(),
+            false => b.stmt(b.or_suppressed(cleanup(), &disposed, &error)),
         };
         let set = b.expr(ast::ExprKind::Assign {
             op: None,
@@ -303,7 +289,7 @@ impl FnCx<'_, '_> {
         });
         let handler = b.block(vec![
             b.stmt(ast::StmtKind::Expr(set)),
-            b.stmt(inner),
+            inner,
             b.stmt(ast::StmtKind::Throw(b.read(&error))),
         ]);
         let not_thrown = b.expr(ast::ExprKind::Unary {
@@ -311,7 +297,7 @@ impl FnCx<'_, '_> {
             expr: Box::new(b.read(&thrown)),
         });
         let finally = b.block(vec![b.stmt(ast::StmtKind::If {
-            cond: not_thrown,
+            cond: Box::new(not_thrown),
             then: b.block(vec![cleanup()]),
             els: None,
         })]);
@@ -319,15 +305,14 @@ impl FnCx<'_, '_> {
             stmts: rest.to_vec(),
             span: rest_span(rest, span),
         };
-        let catch = (Some(b.pat(&error)), handler);
+        let catch = (Some(Box::new(b.pat(&error))), handler);
         self.try_stmt(&body, Some(&catch), Some(&finally), span, out);
     }
 }
 
 /// The class a `using` declaration's cleanup throws when the block it leaves threw too
 /// (std/lang/suppressed_error), under the name the parser imports it as into a module with a
-/// `using` declaration. std's modules don't get it: their hooks don't throw, so the `catch` that
-/// names it is never checked (`using_tries`).
+/// `using` declaration. std's modules don't get it (velt_loader `no_suppressed_error`).
 const SUPPRESSED_ERROR: &str = ast::SUPPRESSED_ERROR_CLASS;
 
 /// Its message there, TS's (`__disposeResources`).
@@ -347,6 +332,38 @@ struct Build {
 }
 
 impl Build {
+    /// `cleanup`, after `error` was thrown: what it throws itself goes on as
+    /// `new SuppressedError(<it>, error, "An error was …")`.
+    fn or_suppressed(
+        &self,
+        cleanup: ast::Stmt,
+        disposed: &ast::Ident,
+        error: &ast::Ident,
+    ) -> ast::StmtKind {
+        let suppressed = self.expr(ast::ExprKind::New {
+            class: Box::new(ast::TypeExpr {
+                kind: ast::TypeExprKind::Named {
+                    path: vec![self.ident(SUPPRESSED_ERROR)],
+                    args: vec![],
+                },
+                span: self.span,
+            }),
+            args: vec![
+                self.read(disposed),
+                self.read(error),
+                self.expr(ast::ExprKind::Lit(ast::Lit::Str(SUPPRESSED_MESSAGE.into()))),
+            ],
+        });
+        ast::StmtKind::Try {
+            body: Box::new(self.block(vec![cleanup])),
+            catch: Some((
+                Some(Box::new(self.pat(disposed))),
+                self.block(vec![self.stmt(ast::StmtKind::Throw(suppressed))]),
+            )),
+            finally: None,
+        }
+    }
+
     fn expr(&self, kind: ast::ExprKind) -> ast::Expr {
         ast::Expr {
             id: ast::NodeId(u32::MAX),
@@ -425,7 +442,7 @@ fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -
         rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
     });
     b.stmt(ast::StmtKind::If {
-        cond,
+        cond: Box::new(cond),
         then: b.block(vec![stmt]),
         els: None,
     })
@@ -438,9 +455,11 @@ fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -
 fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Span) -> ast::Stmt {
     let b = Build { span };
     let guarded = b.stmt(ast::StmtKind::Try {
-        body: b.block(vec![dispose_stmt(name, false, true, span)]),
+        body: Box::new(b.block(vec![dispose_stmt(name, false, true, span)])),
         catch: None,
-        finally: Some(b.block(vec![dispose_stmt(name, false, false, drop_span)])),
+        finally: Some(Box::new(
+            b.block(vec![dispose_stmt(name, false, false, drop_span)]),
+        )),
     });
     if !nullable {
         return guarded;
@@ -456,7 +475,7 @@ fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Spa
         rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
     });
     b.stmt(ast::StmtKind::If {
-        cond,
+        cond: Box::new(cond),
         then: b.block(vec![guarded]),
         els: None,
     })

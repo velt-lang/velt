@@ -3,7 +3,7 @@
 // operand (`ToString` after `ToPrimitive`), and `xs.join(sep)` of an array held. Each takes the
 // call site its `TypeError`s name (`at`), which velt_vir's `track_caller` fills in.
 
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsBuffer, anyIsPromise, noInline } from "velt/lang/intrinsics";
 import { anyNullProto } from "./class_object";
 
 /**
@@ -15,7 +15,8 @@ import { anyNullProto } from "./class_object";
  * `anyText`.
  *
  * `at` (and the `at` of the helpers below) is the `path:line:col` of the user's call site, which
- * these helpers' stops report (one instance each, velt_vir `track_caller.rs`).
+ * these helpers' stops report (one instance each, velt_vir `track_caller.rs`); it is empty for a
+ * thrown value's text, which must not stop the program.
  */
 export function anyString(v: any, at: string): string {
   return String(v);
@@ -88,6 +89,12 @@ export function anyOwnFn(v: any, k: string): boolean {
   return Object.keys(v).includes(k) && typeof v[k] === "function";
 }
 
+/** BigInt and Buffer have a string result. Share the dynamic call and its error paths. */
+@noInline
+export function anyBuiltinText(v: any): string {
+  return v.toString();
+}
+
 /**
  * `String(v)` of an `any` (or `unknown`, `object`) `v` that holds no class instance with a
  * `[Symbol.toPrimitive]` or `toString()` (`anyString` calls those): an array as JavaScript's
@@ -113,8 +120,7 @@ export function anyText(v: any, at: string): string {
   }
   if (t === "bigint") {
     // velt/math's `BigInt`, its digits (its own `toString()`, through the `any`).
-    const digits: string = v.toString();
-    return digits;
+    return anyBuiltinText(v);
   }
   if (v === null) {
     return "null";
@@ -123,12 +129,19 @@ export function anyText(v: any, at: string): string {
     return "undefined";
   }
   if (t === "function") {
+    if (at == "") {
+      // The text of a thrown value (thrown.velt), which reports no call site.
+      return "a function";
+    }
     // JavaScript writes the function's source text, which a compiled function doesn't keep.
-    panic(
-      `TypeError: \`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
+    throw new TypeError(
+      `\`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
     );
   }
   if (Array.isArray(v)) {
+    if (anyIsBuffer(v)) {
+      return anyBuiltinText(v);
+    }
     return anyJoin(v, ",", at);
   }
   // A promise has no own `toString`: `Object.prototype.toString`'s text (#924).
@@ -232,6 +245,11 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
       continue;
     }
     if (Array.isArray(x)) {
+      // The element's text uses Buffer.toString, but buf.join itself joins the numbers.
+      if (anyIsBuffer(x)) {
+        out += anyBuiltinText(x);
+        continue;
+      }
       if (!nested) {
         nested = true;
         seen.push(v);

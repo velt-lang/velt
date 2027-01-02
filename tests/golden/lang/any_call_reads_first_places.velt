@@ -1,0 +1,33 @@
+// `any_call_reads_first` where the call is made: in an `async` function and a generator, with a spread, inside
+// another, by `?.`, in a loop, and where an argument or the method throws.
+const log: string[] = [];
+const o: any = { m: (k: any) => "a" + k, r: (...xs: any[]) => "r" + xs.length, n: null };
+function swap(k: any): any { o.m = (x: any) => "b" + x; o.r = (...xs: any[]) => "s" + xs.length; log.push("swap"); return k; }
+function back(): void { o.m = (k: any) => "a" + k; o.r = (...xs: any[]) => "r" + xs.length; }
+async function later(k: any): Promise<any> { await sleep(1); return swap(k); }
+async function run(): Promise<void> {
+  console.log("await", o.m(await later(1)), o.m(2)); back();
+  console.log("awaited", await o.m(await later(1))); back();
+  console.log("spread", o.r(...swap([1, 2])), o.r(1)); back();
+  console.log("mixed", o.r(0, ...swap([1, 2]), 3)); back();
+  console.log("nested", o.m(o.m(swap(1)))); back();
+  console.log("optional", o.m?.(swap(1)), o.n?.(swap(2))); back();
+  console.log("chain", o?.m(swap(1))); back();
+  for (let i = 0; i < 3; i++) { console.log("loop", o.m(i === 1 ? swap(i) : i)); }
+  back();
+  try { o.m(fail()); } catch (e) { console.log("arg throws", (e as Error).message); }
+  const t: any = { m: (k: any): any => { throw new Error("t" + k); } };
+  function st(k: any): any { t.m = (x: any): any => x; return k; }
+  try { t.m(st(1)); } catch (e) { console.log("caught", (e as Error).message); }
+  console.log("then", t.m(st(1)));
+}
+function fail(): any { throw new Error("arg"); }
+function* gen(): Generator<any, void, any> { yield o.m(yield 1); }
+const g = gen(); g.next(); swap(0); console.log("yield", g.next(5).value); back();
+run().then(() => {
+  let made = 0;
+  const big: any = { m: (k: any) => k.length };
+  function build(i: number): any { if (i % 3 === 0) { big.m = (k: any) => k.length + 1; } else if (i % 3 === 1) { big.m = (k: any) => k.length; } return "x".repeat(i % 7); }
+  for (let i = 0; i < 20000; i++) made += big.m(build(i));
+  console.log(made, log.length);
+});

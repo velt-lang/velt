@@ -205,7 +205,7 @@ impl Ctx<'_> {
             out.extend(own.map(|f| f.name.clone()));
         }
         // A method of a class's instance meets a field of a function type (`Ctx::replaces_method`).
-        if self.view_class(t) {
+        if self.object_class(t) {
             out.extend(self.class_members(t).into_iter().map(|m| m.0));
         }
         out

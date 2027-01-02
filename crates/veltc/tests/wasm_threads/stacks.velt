@@ -1,0 +1,86 @@
+import { currentWorker } from "velt/task";
+
+// Calls until the stack of a worker is out, with a frame of about a kilobyte each. Below every
+// worker's stack lie blocks of the heap, which must stay as they are: the program ends.
+
+/** The worker; 100 more in a browser, whose engine allows fewer nested calls than node. */
+declare host("page") function asked(): f64;
+
+struct Row {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+  e: f64;
+  f: f64;
+  g: f64;
+  h: f64;
+}
+
+struct Page {
+  a: Row;
+  b: Row;
+  c: Row;
+  d: Row;
+  e: Row;
+  f: Row;
+  g: Row;
+  h: Row;
+}
+
+function row(x: f64): Row {
+  return { a: x, b: x, c: x, d: x, e: x, f: x, g: x, h: x };
+}
+
+function page(x: f64): Page {
+  return { a: row(x), b: row(x), c: row(x), d: row(x), e: row(x), f: row(x), g: row(x), h: row(x) };
+}
+
+function down(n: i64, w: Page): Page {
+  if (n === 0) {
+    return w;
+  }
+  const r = down(n - 1, page(w.a.b + 1.0));
+  return { a: r.b, b: r.a, c: w.c, d: r.e, e: w.d, f: r.g, g: w.f, h: r.h };
+}
+
+async function run(n: i64): Promise<bool> {
+  return down(n, page(1.0)).a.a > 0.0;
+}
+
+/** A walk of std's as deep: it comes to its end, or stops with the one error for that. */
+async function writes(levels: i64): Promise<string> {
+  let deep: any = { end: true };
+  for (let i: i64 = 0; i < levels; i++) {
+    deep = { next: deep };
+  }
+  try {
+    const text = JSON.stringify(deep, (k: string, v: any): any => v);
+    return (text.length as i64) > levels ? "written" : "short";
+  } catch (e) {
+    const out = e instanceof RangeError && e.message.startsWith("Maximum call stack size exceeded");
+    return out ? "written" : `failed: ${e}`;
+  }
+}
+
+// Print on the worker that runs out of stack. No turn back to the host is needed.
+// With an already due timer there need not be a turn back even at an await.
+async function finish(ok: bool, text: string, timer: bool): Promise<bool> {
+  console.log(ok, text);
+  if (timer) {
+    const s = sleep(20);
+    const until = performance.now() + 30;
+    while (performance.now() < until) {}
+    await s;
+  }
+  return down(1000000, page(1.0)).a.a > 0.0;
+}
+
+async function main() {
+  const asks = asked() as i64;
+  const worker = asks % 100;
+  const levels: i64 = asks < 100 ? 3000 : 200;
+  const ok = await spawn(run(100), { worker });
+  const text = await spawn(writes(levels), { worker });
+  console.log(await spawn(finish(ok, text, asks === 200), { worker }));
+}

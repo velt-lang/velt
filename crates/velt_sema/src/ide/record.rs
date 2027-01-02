@@ -136,7 +136,12 @@ impl FnCx<'_, '_> {
     /// The declaring identifier of local `l` of the current frame (following captures out to
     /// the enclosing function that declared it).
     fn local_origin(&self, l: LocalId) -> (Span, bool, bool) {
-        let mut depth = self.outer.len();
+        self.local_origin_in(self.outer.len(), l)
+    }
+
+    /// [`Self::local_origin`] of local `l` of the frame at `depth`: an enclosing function's, or the current one
+    /// after those.
+    fn local_origin_in(&self, mut depth: usize, l: LocalId) -> (Span, bool, bool) {
         let mut l = l;
         loop {
             let frame = if depth == self.outer.len() {
@@ -153,7 +158,8 @@ impl FnCx<'_, '_> {
                 }
             }
             let def = &frame.locals[l.0 as usize];
-            let is_param = matches!(kind, LocalKind::Param | LocalKind::This);
+            let is_param = matches!(kind, LocalKind::Param | LocalKind::This)
+                || frame.param_names.contains(&def.span);
             return (def.span, is_param, def.mutable);
         }
     }
@@ -192,8 +198,12 @@ impl FnCx<'_, '_> {
     }
 
     pub(crate) fn local_target(&mut self, l: LocalId) -> Target {
-        let (decl, is_param, mutable) = self.local_origin(l);
-        let def = &self.f.locals[l.0 as usize];
+        self.local_target_in(self.outer.len(), l)
+    }
+
+    fn local_target_in(&mut self, depth: usize, l: LocalId) -> Target {
+        let (decl, is_param, mutable) = self.local_origin_in(depth, l);
+        let def = &self.outer.get(depth).unwrap_or(&self.f).locals[l.0 as usize];
         let (name, ty) = (def.name.clone(), def.ty);
         let ty = self.shown_local_ty(decl, ty);
         let ctx = self.cx.display_ctx();
@@ -215,14 +225,57 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `id` names the local of that name where nothing reads it: in a type (`typeof id`, `id is T`), or in a
+    /// write that is part of its value (`crate::body::expr::callable_writes`).
+    pub(crate) fn rec_queried_local(&mut self, id: &velt_syntax::ast::Ident) {
+        if !self.cx.recording() {
+            return;
+        }
+        let Some((frame, l)) = self.peek_local(&id.name) else {
+            return;
+        };
+        let depth = self.outer.iter().position(|f| std::ptr::eq(f, frame));
+        let target = self.local_target_in(depth.unwrap_or(self.outer.len()), l);
+        self.cx.rec_ref(id.span, target);
+    }
+
+    /// The result type `ret` of the function whose parameters are declared: `x` of `x is T` is one of them.
+    pub(crate) fn rec_predicate(&mut self, ret: Option<&velt_syntax::ast::TypeExpr>) {
+        if let Some(velt_syntax::ast::TypeExprKind::Predicate { param, .. }) = ret.map(|t| &t.kind)
+        {
+            self.rec_queried_local(param);
+        }
+    }
+
     /// Local `l` was declared by the identifier at its span.
     pub(crate) fn rec_local_decl(&mut self, l: LocalId) {
         if self.cx.recording() && !is_made(&self.f.locals[l.0 as usize].name) {
             let def = &self.f.locals[l.0 as usize];
             let (span, ty) = (def.span, def.ty);
+            if self.f.kinds[l.0 as usize] == LocalKind::Param {
+                self.f.param_names.push(span);
+            }
             self.rec_local(span, l);
             let ty = self.shown_local_ty(span, ty);
             self.cx.rec_ty(span, ty);
+        }
+    }
+
+    /// The body sees local `l`, recorded at its declaration, as `shadow`: that is what is declared there.
+    pub(crate) fn rec_shadow(&mut self, l: LocalId, shadow: LocalId) {
+        if !self.cx.recording() || is_made(&self.f.locals[l.0 as usize].name) {
+            return;
+        }
+        let span = self.f.locals[l.0 as usize].span;
+        let target = self.local_target(shadow);
+        let ty = self.f.locals[shadow.0 as usize].ty;
+        if let Some(r) = &mut self.cx.ide {
+            if let Some((_, t)) = r.refs.iter_mut().rev().find(|(s, _)| *s == span) {
+                *t = target;
+            }
+            if let Some((_, t, _)) = r.types.iter_mut().rev().find(|(s, ..)| *s == span) {
+                *t = ty;
+            }
         }
     }
 

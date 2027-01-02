@@ -108,15 +108,15 @@ pub(super) fn let_cell(name: &str, f: ast::TypeExpr, span: Span) -> ast::Stmt {
         span,
     };
     stmt(
-        S::Var(ast::VarDecl {
+        S::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Let,
             pattern: ident_pattern(name, span),
-            ty: Some(ty),
+            ty: Some(Box::new(ty)),
             init: Some(expr(E::Lit(ast::Lit::Undefined), span)),
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     )
 }
@@ -138,7 +138,7 @@ pub(super) fn assign(name: &str, value: ast::Expr, span: Span) -> ast::Stmt {
 pub(super) fn typed_setter(mut f: ast::Expr, member: &ast::TypeExpr) -> ast::Expr {
     if let E::Arrow { params, .. } = &mut f.kind {
         for p in params.iter_mut().filter(|p| p.ty.is_none()) {
-            p.ty = Some(member.clone());
+            p.ty = Some(Box::new(member.clone()));
         }
     }
     f
@@ -172,7 +172,7 @@ pub(super) fn set_forward(cell: &str, f: &ast::Expr, member: &ast::TypeExpr) -> 
     let param = ast::ArrowParam {
         name: name.clone(),
         pattern: None,
-        ty: Some(member.clone()),
+        ty: Some(Box::new(member.clone())),
         default: None,
         optional: false,
         rest: false,
@@ -192,8 +192,8 @@ pub(super) fn set_forward(cell: &str, f: &ast::Expr, member: &ast::TypeExpr) -> 
 pub(super) fn arrow(params: Vec<ast::ArrowParam>, body: ast::Expr, span: Span) -> ast::Expr {
     expr(
         E::Arrow {
-            type_params: vec![],
-            params,
+            type_params: vec![].into(),
+            params: params.into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),

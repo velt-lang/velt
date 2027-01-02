@@ -15,6 +15,18 @@ impl Cx<'_> {
         record::answer("end_is_seen", t, |o| self.find_end_is_seen(t, o))
     }
 
+    /// May the program see the end of an object of the classes `roots` or the object types `objects`, or of
+    /// what one holds? A generic class says it of no type argument: one counts as an `any` does.
+    pub(super) fn end_of_any_is_seen(&mut self, roots: &[DefId], objects: &[TyId]) -> bool {
+        objects.iter().any(|&t| self.end_is_seen(t))
+            || record::answer("end_of_any_is_seen", (), |o| {
+                roots.iter().any(|&d| match self.adt_def(d).generics {
+                    0 => self.def_ends(d, o, &mut vec![]),
+                    _ => self.program_has_ends(o),
+                })
+            })
+    }
+
     fn find_end_is_seen(&mut self, t: TyId, o: Overview<'_>) -> bool {
         let rep = self.ph_rep(t);
         let hidden = self.program_has_ends(o);
@@ -39,6 +51,12 @@ impl Cx<'_> {
             TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => {
                 self.ends_in(x, in_adt, o, seen)
             }
+            // With one error type for all, that a promise may be rejected with an `Error` says nothing
+            // of it: the class has subclasses that hold an `any` (`SuppressedError`). What the program's
+            // own hold is asked.
+            TyKind::Promise(a, e) if self.hir.types().one_error == Some(e) => {
+                self.ends_in(a, in_adt, o, seen) || self.own_errors_end(e, o, seen)
+            }
             TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
                 self.ends_in(a, in_adt, o, seen) || self.ends_in(b, in_adt, o, seen)
             }
@@ -54,6 +72,24 @@ impl Cx<'_> {
         }
     }
 
+    /// Does an error class of the program, below `error`, have an end that is seen, or hold a value of one?
+    fn own_errors_end(
+        &mut self,
+        error: TyId,
+        o: Overview<'_>,
+        seen: &mut Vec<(TyId, bool)>,
+    ) -> bool {
+        let TyKind::Adt(error, _) = *self.raw_kind(error) else {
+            return false;
+        };
+        self.subclasses(error).into_iter().any(|c| {
+            let a = self.adt_def(c);
+            !a.name.starts_with("std/")
+                && (a.dispose.is_some()
+                    || (a.fields.iter()).any(|f| self.ends_in(f.ty, false, o, seen)))
+        })
+    }
+
     /// [`ends_in`](Self::ends_in) for what definition `d` holds: for a class, also those below it.
     fn def_ends(&mut self, d: DefId, o: Overview<'_>, seen: &mut Vec<(TyId, bool)>) -> bool {
         if self.no_cause(d) {
@@ -65,8 +101,9 @@ impl Cx<'_> {
                 let below = self.subclasses(d);
                 std::iter::once(d).chain(below).any(|c| {
                     let a = self.adt_def(c);
-                    a.dispose.is_some()
-                        || (a.fields.iter()).any(|f| self.ends_in(f.ty, c == d, o, seen))
+                    !self.never_thrown(a)
+                        && (a.dispose.is_some()
+                            || (a.fields.iter()).any(|f| self.ends_in(f.ty, c == d, o, seen)))
                 })
             }
             hir::Def::Enum(e) => (e.variants.iter())

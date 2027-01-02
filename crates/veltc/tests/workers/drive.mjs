@@ -1,4 +1,4 @@
-// Drives a `velt build --host host-cloudflare` directory under node as Workers run it
+// Drives a `velt build --host velt/cloudflare/host` directory under node as Workers run it
 // (crates/veltc/tests/workers.rs): `node drive.mjs <worker dir> <scenario>` imports the
 // directory's `worker.mjs` (its `.wasm` import is the compiled module, as on Workers), sends the
 // scenario's `Request`s to its `fetch` with a fake `env` and a `ctx` that records `waitUntil`,
@@ -249,6 +249,8 @@ const scenarios = {
     const twice = send("twice");
     await send("nothing");
     await twice;
+    // One long turn, which goes on after the answer: nothing is left for `waitUntil` to wait for.
+    await send("busy");
   },
   // served/: packages/http-server's `serve`. `main` awaits a gate first, then returns after
   // `serve`; Workers give the client's IP in `cf-connecting-ip`.

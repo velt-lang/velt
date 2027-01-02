@@ -61,9 +61,9 @@ impl FnCx<'_, '_> {
         let (i64_, bool_) = (self.cx.ty.i64, self.cx.ty.bool_);
         let callee = Callee::ParamMethod {
             iface: b.iface,
-            iface_args: b.args,
+            iface_args: b.args.into(),
             slot,
-            method_type_args: vec![],
+            method_type_args: vec![].into(),
         };
         let call = self.mk(
             H::Call {
@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
             i64_,
             span,
         );
-        let zero = self.mk(H::Lit(Lit::Int(0)), i64_, span);
+        let zero = self.mk(H::Lit(Lit::Int(velt_common::U128::new(0))), i64_, span);
         let cmp = H::Binary {
             op,
             lhs: Box::new(call),

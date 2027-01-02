@@ -68,7 +68,13 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    `constfold`, `copyprop`, `addr_forward`, `heap_sroa`, `enum_sroa` (an enum local such as a
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
-   block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   block just set goes where the tag sends it) and `simplify_cfg`. In the first round of a large
+   program a function is put away in a compact form (`vir::Packer`) from the end of the inliner's
+   visit to those passes over it (`velt_opt::away`; `VELT_PUT_AWAY=1` or `0`: for every program, or
+   none), as inlining nearly doubles the program and the passes halve it again. The rest of such a
+   program is put away before those passes as well, and all of it for a moment after the rounds and
+   before the last steps (`away::rewrite`): the lists of functions no pass changed lie spread over the
+   allocator's pages otherwise, and keep them. Then `dead_funcs`,
    `box_parts` (a function that is left and returns a counted object it has just made, such as a
    tuple of a type the program changes in place, gives its parts to a caller that only reads them:
    the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
@@ -159,6 +165,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    chains grouped up to a fixed size, each group in the unit a hash of its first function's
    symbol picks, so a release build after an edit recompiles the units of the functions the edit
    changed (and of those that import their bodies) and takes the others from the build cache.
+   Once the units are planned the program's functions are put away in a compact form
+   (`vir::Function::pack`), and each unit takes out those it prints, so the optimized program isn't
+   kept beside the clang processes.
    Past the inliner's knee (64,000) an edit also changes what library functions inline, so more
    units are compiled again. Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's
@@ -198,6 +207,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `velt_lsp` | language server |
 | `velt_doc` | API docs (`velt doc`: HTML pages and JSON) |
 | `velt_tscompat` | `velt check --ts-compat`: the lint for code shared with TypeScript |
+| `velt_js` | a TypeScript or TSX module as JavaScript, with its source map, for the modules a browser runs too |
 | `velt_lint` | lint profiles, levels, `velt-allow` comments and fixes; the `perf/…` rules of `velt check --perf` |
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
@@ -268,8 +278,9 @@ whether it is implemented, partly implemented, accepted or proposed.
   `keyof T`, `T[K]` and `T & U` in generic code.
 - [`Record<K, V>`](design/record.md): TypeScript object syntax over an insertion-ordered
   dictionary.
-- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol with typed
-  errors.
+- [Errors](design/errors.md): every error is an `Error`, thrown values that are none, and which
+  functions can throw.
+- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol.
 - [Operator overloading](design/operators.md): operators as methods with well-known symbol keys.
 - [TSX for server-side rendering](design/tsx.md) and
   [typed causes of render errors](design/jsx-render-errors.md).
@@ -289,6 +300,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
   first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
+- [Threads in WebAssembly](design/wasm-threads.md): a program on several Web Workers over one shared
+  memory.
 
 **Standard library and engines**
 
@@ -304,6 +317,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   background, so that a first build finds the unit, the functions and the counted types.
 - [Call variants](design/call-variants.md): `@variant`, a call whose literal argument shows it
   needs less taking a plainer function (`fetch("http://…")` without the TLS client).
+- [A program as a library](design/library.md): `velt build --emit lib`, started and driven by a host.
 - [Compiling std's Velt code once](design/std-object.md).
 - [Printing typed values](design/inspect-shapes.md).
 - [Source generators](design/source-generators.md): Velt code that generates Velt code at
@@ -341,7 +355,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   from std's unit in `VELT_UNITS_DISK`, and none may differ. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
-  README, the docs of `packages/http-server` and `packages/web`) is compiled
+  README, the docs of `packages/http-server` and `packages/http-router`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
 - **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
   HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).

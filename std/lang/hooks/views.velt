@@ -29,7 +29,7 @@ import { cold } from "velt/lang/intrinsics/decorators";
 import { mapGet, mapRemove, mapSet } from "./fn_props_map";
 import { viewsGet, viewsRemove, viewsSet } from "./views_map";
 import { ld } from "./weak_mem";
-import * as os from "#views-os";
+import { yieldThread } from "#thread-yield";
 
 /** The table's lock: 0 free, 1 held. */
 const LOCK = new Atomic<u32>(0);
@@ -42,9 +42,9 @@ const COLD = new Atomic<u32>(0);
 
 /**
  * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
- * finds it held spins a while, then gives its core away until it is free (`#views-os`: the C
- * library's `sched_yield` or `SwitchToThread`; nothing on a JS host, which has one thread and no
- * C library, and so never finds it held).
+ * finds it held spins a while, then gives its core away until it is free (`#thread-yield`: the C
+ * library's `sched_yield` or `SwitchToThread`; a short sleep in a WebAssembly program of several
+ * threads; nothing in one of one thread on a JS host, which never finds it held).
  */
 @inline("always")
 function lock(): void {
@@ -69,7 +69,7 @@ function lockSlow(a: usize): void {
       spins += 1;
       atomicSpinHint();
     } else {
-      os.yieldCore();
+      yieldThread();
     }
   }
 }

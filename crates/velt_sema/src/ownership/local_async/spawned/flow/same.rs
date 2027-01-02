@@ -36,7 +36,7 @@ pub(super) struct Literals {
 /// The literal `e` is, as text.
 fn literal(e: &Expr) -> Option<String> {
     match &unshared(e).kind {
-        E::Lit(Lit::Int(n)) => Some(format!("{}", *n as f64)),
+        E::Lit(Lit::Int(n)) => Some(format!("{}", n.get() as f64)),
         E::Lit(Lit::Float(x)) => Some(format!("{x}")),
         E::Lit(l) => Some(format!("{l:?}")),
         E::Unary {

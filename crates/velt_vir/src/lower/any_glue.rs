@@ -305,26 +305,26 @@ impl FnLower<'_, '_> {
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
                         lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
-                        lw.ret_status(ST_OK);
+                        lw.ret_found();
                     });
                     let v = match self.cx.weak_field(ty, i as u32) {
                         Some(_) => self.weak_value(fp, fty), // the target (weak_fields.rs)
                         None => self.share_value(Operand::Copy(fp), fty),
                     };
                     self.any_box_with(v, fty, &outp, optional);
-                    self.ret_status(ST_OK);
+                    self.ret_read(fty, |lw| lw.field_there(data, (ty, d), i as u32));
                 } else if self.union_like(fty) {
                     // A literal, union or interface field (`kind: "ok"`): the value it holds.
                     let fp = self.field_place(&vp, ty, i as u32);
                     // An interface field a constructor let escape unset reads `undefined`.
                     self.when_unset(&fp, ty, i as u32, |lw| {
                         lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
-                        lw.ret_status(ST_OK);
+                        lw.ret_found();
                     });
                     let v = self.share_value(Operand::Copy(fp), fty);
                     let any = self.cx.any_ty();
                     self.any_into(v, fty, any, &outp);
-                    self.ret_status(ST_OK);
+                    self.ret_read(fty, |lw| lw.field_there(data, (ty, d), i as u32));
                 } else {
                     self.ret_status(ST_UNSUPPORTED);
                 }
@@ -349,8 +349,8 @@ impl FnLower<'_, '_> {
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
-                        self.any_invoke(&r, this, vec![], &outp);
-                        self.ret_status(ST_OK);
+                        self.any_invoke_handing(&r, this, vec![], &outp, &outp);
+                        self.ret_read(r.ret, |_| None);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
                     // (proxy_method.rs); a bound function comes later. Not one of a function held as
@@ -581,6 +581,17 @@ impl FnLower<'_, '_> {
                 self.any_unsafe_member(&m.name);
                 self.switch_to(next);
                 continue;
+            }
+            if m.kind == DynMemberKind::Method && this_methods.contains(&m.name) {
+                // What the program wrote there, called as an `any` field's function is.
+                let i = fields.iter().position(|f| *f == m.name).unwrap_or(0) as u32;
+                self.when_replaced((&vp, ty), i, |lw, written| {
+                    let any = lw.cx.any_ty();
+                    let v = lw.share_value(Operand::Copy(written), any);
+                    let vt = lw.cx.ty(any);
+                    let held = Place::local(lw.copy_to_temp(v, vt));
+                    lw.call_held((held, any), (data, argv, argc, out), ty);
+                });
             }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);

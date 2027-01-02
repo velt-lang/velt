@@ -504,7 +504,7 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
 /// object itself, so it is written, and keeps its frozen mark, as that member. Also a union in an
 /// option (`A | B | null`). Without one, `f`.
 fn union_member(cx: &mut Ctx, f: &Frozen) -> Frozen {
-    let union = cx.ty.opt_payload(f.to).unwrap_or(f.to);
+    let union = cx.present(f.to);
     let held = (cx.union_members(union).into_iter().flatten()).find(|&m| related(cx, m, f.from));
     Frozen {
         to: held.unwrap_or(f.to),
@@ -694,7 +694,9 @@ pub(crate) fn check_frozen(
                 && w.ty
                     .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
-                    || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen))
+                    || *dynamic.get_or_insert_with(|| {
+                        made_dynamic(cx, f, seen) || (freezable && crate::freezable::made_of_dynamic(cx, f, seen))
+                    })
                     || (generic
                         && *dynamic_instance
                             .get_or_insert_with(|| dynamic_shaped(cx, seen, &names))))
@@ -715,7 +717,10 @@ pub(crate) fn check_frozen(
             false => true,
         });
         let Some(w) = hit else {
-            if checked {
+            // `Object.defineProperty` and the like change the object behind the `any` too.
+            let defines = freezable && cx.changes_records_otherwise();
+            let defined = defines && crate::freezable::made_of_dynamic(cx, f, seen);
+            if checked || defined {
                 found_peers.extend(&peers);
                 found.extend(marked);
                 for t in written {

@@ -17,8 +17,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     let cx = &*cx;
     let leaves = Leaves {
         sets: super::sets::left_out(cx).then_some(cx),
-        noted: &cx.lazy.live.std_noted,
-        every: cx.lazy.jit,
+        noted: [&cx.lazy.live.std_noted, &cx.for_reload.std_before],
     };
     // A check that made stubs has none of std's unit.
     if let Some(one) = kept::kept(cx, d).filter(|_| !cx.lazy.stubs.any()) {
@@ -34,10 +33,9 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
 pub(super) struct Leaves<'a> {
     /// The function an overload set's literal keeps is left out ([`super::sets`]).
     pub(super) sets: Option<&'a Ctx<'a>>,
-    /// The names live code noted: the `stdUsed(name)` blocks of the others are left out.
-    pub(super) noted: &'a rustc_hash::FxHashSet<String>,
-    /// No block is.
-    pub(super) every: bool,
+    /// The names live code noted, and those of the versions of `velt dev` before: the `stdUsed(name)`
+    /// blocks of the others are left out.
+    pub(super) noted: [&'a rustc_hash::FxHashSet<String>; 2],
 }
 
 /// [`walk_def`] of the code as it is.
@@ -56,12 +54,14 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
         });
         // The runtime's declaration, not the executor's own `declare c` of the symbol. Read from
         // the record: `finalize` makes a declared function's definition only after this walk.
-        w.tasks |= f.kind == FnKind::Extern
-            && f.c.is_none()
-            && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
+        if f.kind == FnKind::Extern && f.c.is_none() {
+            let job = super::super::sched_lists::job_bit(&f.name);
+            w.tasks |= job != 0;
+            w.jobs |= job;
+        }
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
-    let Leaves { sets, noted, every } = leaves;
+    let Leaves { sets, noted } = leaves;
     match (&cx.defs[i], &cx.info[i]) {
         (Some(hir::Def::Fn(f)), info) => {
             if let DefInfo::Fn(fi) = info {
@@ -71,7 +71,11 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
                 // Thrown and not caught, it is reported as `console.log` prints it: lowering
                 // builds that from the signature, whatever the body throws. (`hir::FnDef::throws`
                 // is filled in later, by `finalize::build_defs`.)
-                let thrown = fi.declared_throws.as_ref().and_then(|d| d.ty);
+                // A closure without a clause has the one error type (`TyTable::one_error`), which
+                // says nothing of what it throws: its body does.
+                let one = cx.ty.table.one_error;
+                let said = |d: &&crate::defs::DeclaredThrows| d.written.is_some() || d.ty != one;
+                let thrown = fi.declared_throws.as_ref().filter(said).and_then(|d| d.ty);
                 w.thrown.extend(thrown);
                 w.formats.extend(thrown);
             }
@@ -103,7 +107,7 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
                 w,
                 d,
                 noted,
-                every,
+                every: false,
                 skip: Default::default(),
             };
             crate::visit_ref::block(&f.body.block, &mut v);
@@ -140,8 +144,8 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
 }
 
 /// The walk of a function's body: every expression, but the `then` block of an
-/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]), which lowering
-/// leaves out too. Only the block's expressions are left out: the function's locals count, so
+/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]) and the rest of its
+/// condition, which lowering leaves out too. Only the block's expressions are left out: the function's locals count, so
 /// std declares none in such a block.
 struct Guarded<'a> {
     ty: &'a crate::types::Types,
@@ -149,14 +153,22 @@ struct Guarded<'a> {
     sets: Option<&'a Ctx<'a>>,
     w: &'a mut Walk,
     d: DefId,
-    noted: &'a rustc_hash::FxHashSet<String>,
-    /// A `velt dev` build (`CheckOptions::jit`) walks every such block. Its lowering is seeded
-    /// with the running version's notes (velt_vir `lower/boxing/seed.rs`), so it compiles the
-    /// blocks of names this version no longer notes, and it must: the running version's values
-    /// are kept over a swap, and a `Date` held in module state still reaches `anyPrimitive`'s
-    /// test for one after the edit removed the last `new Date`.
+    /// [`Leaves::noted`]. Those of the versions before of `velt dev` with them: a lowering for it is
+    /// seeded with their notes (velt_vir `lower/boxing/seed.rs`), so it compiles the blocks of names
+    /// this version no longer notes, and it must: the running version's values are kept over a swap,
+    /// and a `Date` held in module state still reaches `anyPrimitive`'s test for one after the edit
+    /// removed the last `new Date`.
+    noted: [&'a rustc_hash::FxHashSet<String>; 2],
+    /// No block is left out: of a variable's initializer.
     every: bool,
     skip: rustc_hash::FxHashSet<*const hir::Expr>,
+}
+
+impl Guarded<'_> {
+    /// Is the block of `name` left out?
+    fn leaves(&self, name: &str) -> bool {
+        !self.every && !self.noted.iter().any(|n| n.contains(name))
+    }
 }
 
 impl crate::visit_ref::Visit for Guarded<'_> {
@@ -164,12 +176,20 @@ impl crate::visit_ref::Visit for Guarded<'_> {
         let hir::StmtKind::If { cond, then, .. } = &s.kind else {
             return;
         };
-        let Some(name) = std_guard(cond).filter(|n| !self.every && !self.noted.contains(*n)) else {
+        let Some(name) = std_guard(cond).filter(|n| self.leaves(n)) else {
             return;
         };
         self.w.std_guarded.push((name.to_string(), self.d));
         let skip = &mut self.skip;
-        crate::visit_ref::exprs(then, &mut |e| _ = skip.insert(e as *const hir::Expr));
+        let mut skip = |e: &hir::Expr| _ = skip.insert(e as *const hir::Expr);
+        crate::visit_ref::exprs(then, &mut skip);
+        // What the condition asks after `stdUsed(name) &&` is not lowered either
+        // (`e instanceof ThrownValue` would make that class live).
+        let mut asked = cond;
+        while let E::Logical { lhs, rhs, .. } = &asked.kind {
+            crate::visit_ref::exprs_in(rhs, &mut skip);
+            asked = lhs;
+        }
     }
 
     fn expr(&mut self, e: &hir::Expr) {
@@ -188,7 +208,7 @@ impl crate::visit_ref::Visit for Guarded<'_> {
         walk_expr(self.ty, e, self.w);
         // Without a view a record's code for one gives no function a property. The definition is
         // walked again once there can be one.
-        if on_view(e) && !self.every && !self.noted.contains(super::guards::RECORD_VIEWS) {
+        if on_view(e) && self.leaves(super::guards::RECORD_VIEWS) {
             self.w.constructs = self.w.constructs & !Construct::FnProps.bit() | props;
             let waits = (super::guards::RECORD_VIEWS.to_string(), self.d);
             if self.w.std_guarded.last() != Some(&waits) {
@@ -341,7 +361,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             args,
         } => {
             if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
-                w.exports.push(*index as usize);
+                w.exports.push(index.get() as usize);
             }
         }
         E::Call {
@@ -381,6 +401,16 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Throw(v) => {
             w.formats.push(v.ty);
             w.thrown.push(v.ty);
+        }
+        // `x as T` that fails: lowering throws a `TypeError` ([`super::live_type_error`]).
+        E::Call {
+            callee: Callee::Intrinsic(I::Panic),
+            args,
+        } if w.program
+            && ty.table.one_error.is_some()
+            && hir::panic_type_error(args, true).is_some() =>
+        {
+            w.asserts = true;
         }
         E::Call {
             callee: Callee::Intrinsic(I::ToString | I::TemplateToString),
@@ -497,13 +527,24 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(i),
             ..
-        } if crate::transfer_starts::intrinsic(*i) => w.constructs |= transfer_bit(*i),
+        } if crate::transfer_starts::intrinsic(*i) => {
+            w.constructs |= transfer_bit(*i);
+            if matches!(i, I::Spawn | I::SpawnHandled) {
+                w.tasks = true;
+                w.jobs |= super::super::sched_lists::job_bit(super::super::sched_lists::SPAWN);
+            }
+        }
         // A yield or a sleep is a leaf of the executor (velt_vir `sched_job`: `schedYieldFut`,
         // `schedSleep`), even kept as a promise in code that is not async.
         E::Call {
-            callee: Callee::Intrinsic(I::YieldNow | I::Sleep),
+            callee: Callee::Intrinsic(i @ (I::YieldNow | I::Sleep)),
             ..
-        } => w.tasks = true,
+        } => {
+            w.tasks = true;
+            if matches!(i, I::Sleep) {
+                w.jobs |= super::super::sched_lists::job_bit(super::super::sched_lists::SLEEP);
+            }
+        }
         E::Call {
             callee: Callee::Dyn {
                 method_type_args, ..
@@ -597,6 +638,9 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
         }
         for e in a.redefined.iter().filter_map(|r| r.init.as_ref()) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
+        }
+        if !cx.modules[a.module].is_std {
+            cx.lazy.live.held.given.extend(&w.targs);
         }
     }
     crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);

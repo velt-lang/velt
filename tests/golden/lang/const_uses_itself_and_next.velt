@@ -1,0 +1,37 @@
+// Constants that use themselves and ones after them, and get their types whatever was asked first: with their
+// types written in full by what makes them, by the first value of one, in an object with its own method, and where
+// an object's other fields say what its function gives.
+
+function made(f: (n: number) => () => number): (n: number) => number {
+  return (n) => f(n)();
+}
+function like<A>(_: A, f: (n: number) => A): (n: number) => A {
+  return f;
+}
+function of<T>(f: (n: number) => T): (n: number) => T {
+  return f;
+}
+function keep<T>(v: T): T {
+  return v;
+}
+
+const A = made((n) => () => n <= 0 ? 1 : A(n - 1) + B(n - 1));
+const B = made((n) => () => n <= 0 ? 2 : B(n - 1) + C(n - 1));
+const C = made((n) => () => n <= 0 ? 3 : C(n - 1) + D(n - 1).length);
+const D = like("d", (n) => n <= 0 ? "d" : `${D(n - 1)}${E.get(n - 1)}`);
+const E = { get(n: number): number { return n <= 0 ? 5 : E.get(n - 1) + 1; } };
+
+const Least = like(1, (n) => n <= 0 ? 0 : Inferred(n - 1));
+const Inferred = of((n) => n <= 0 ? 1 : Written(n - 1) + Least(n - 1));
+const Written = made((n) => () => n <= 0 ? 2 : Inferred(n - 1));
+
+const Text = like("t", (n) => n <= 0 ? "t" : `${Obj.get(n - 1)}`);
+const Num = made((n) => () => n <= 0 ? 2 : Obj.get(n - 1));
+const Obj = { get(n: number) { return n <= 0 ? 3 : Num(n - 1) + Text(n - 1).length; } };
+
+const First = like("f", (n) => n <= 0 ? "f" : `${Kept.v + First(n - 1).length}`);
+const Kept = keep({ v: 2, f: (n: number) => n + Kept.v });
+
+console.log(A(4), B(3), C(3), D(3), E.get(2));
+console.log(Least(3), Inferred(3), Written(3));
+console.log(Text(3), Num(3), Obj.get(3), First(2), Kept.f(1));

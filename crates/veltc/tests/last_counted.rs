@@ -33,6 +33,8 @@ fn run(dir: &Path, src: &str) -> (String, usize) {
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .arg("run")
         .arg(&file)
+        // Its own `target/velt`: a program in no package is built below the current directory.
+        .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         // The build of an unchanged program is what is asked about.
         .env("VELT_BUILD_STAMP", "off")
@@ -79,6 +81,33 @@ fn a_second_debug_build_lowers_the_program_once() {
     // Edits that share nothing new: what the version before counted stays counted.
     assert_eq!(run(dir, ALONE), ("2\n".into(), 1));
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
+}
+
+/// The version before had no proxy of `Theme`, and left out the constant that reads a field of one: from what
+/// it counted, the next one still finds that the handler is asked.
+#[test]
+fn a_constant_nothing_reads_is_made_once_its_class_has_a_proxy() {
+    let of = |theme: &str| {
+        format!(
+            "class Theme {{ size: number = 1; }}
+class Seen {{ n: number = 1; }}
+function watched<T>(x: any): T {{
+  return new Proxy(x, {{ get(t: any, k: any): any {{ console.log(\"asked for\", String(k)); return t[k]; }} }}) as T;
+}}
+const seen = watched<Seen>(new Seen());
+const theme = {theme};
+const unread = theme.size;
+console.log(seen.n);
+"
+        )
+    };
+    let (plain, proxy) = (of("new Theme()"), of("watched<Theme>(new Theme())"));
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    for _ in 0..2 {
+        assert_eq!(run(dir, &plain).0, "asked for n\n1\n");
+        assert_eq!(run(dir, &proxy).0, "asked for size\nasked for n\n1\n");
+    }
 }
 
 /// Nothing of it is counted, and nothing observes its `await` steps: a first build finds that in a
@@ -333,6 +362,52 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
     }
+}
+
+/// Programs that hold a value of std's as `any`, and what each prints. Std's code for one (`stdUsed`) calls
+/// more of std than a program without it has.
+const HELD_OF_STD: &[(&str, &str)] = &[
+    ("7", "7"),
+    ("new Date(NaN)", "Invalid Date"),
+    ("new Map([[1, 2]])", "[object Map]"),
+    ("/a+/g", "/a+/g"),
+    ("BigInt(1)", "1"),
+];
+
+/// An edit takes the last use of a part of std out, which the last build said is used: the check left the part's
+/// code out, and no code of the program is made from it. The compiler checks here what a released one does
+/// (`VELT_LIVE_CHECK`), which built that code, whose calls had nothing to link to.
+#[test]
+fn a_program_that_left_a_part_of_std_starts_without_it() {
+    std::thread::scope(|s| {
+        for (part, printed) in &HELD_OF_STD[1..] {
+            s.spawn(move || {
+                let dir = test_dir::TestDir::new();
+                let file = dir.path().join("main.velt");
+                for (value, prints) in [(*part, *printed), HELD_OF_STD[0], (*part, *printed)] {
+                    let src = format!("const x: any = {value};\nconsole.log(`${{x}}`);\n");
+                    std::fs::write(&file, src).unwrap();
+                    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                        .arg("run")
+                        .arg(&file)
+                        // Its own `target/velt`: the programs of the other threads are `main` too.
+                        .current_dir(dir.path())
+                        .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                        .env("VELT_BUILD_STAMP", "off")
+                        .env("VELT_LOWER_PROFILE", "1")
+                        .env("VELT_LIVE_CHECK", "0")
+                        // As a program of this size is built, in a debug compiler too.
+                        .env("VELT_UNITS", "0")
+                        .output()
+                        .unwrap();
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    assert!(out.status.success(), "{part}, now {value}: {err}");
+                    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), prints);
+                    assert!(!err.contains("without its start"), "{part}, now {value}");
+                }
+            });
+        }
+    });
 }
 
 /// Another name read, written and called through `any` is no part of std: the start stays.

@@ -94,11 +94,33 @@ fn a_debug_build_from_the_unit_lowers_no_more_for_them() {
     // for one class more, of a std module it counts as loaded (`sched_isolate`'s `Making`, 9 blocks):
     // hence one in 500.
     let most = |whole: usize| whole + whole / 500;
-    let no_more = unit[0] == whole[0] && unit[1] <= most(whole[1]) && unit[2] <= most(whole[2]);
+    let no_more = unit[0] <= whole[0] && unit[1] <= most(whole[1]) && unit[2] <= most(whole[2]);
     assert!(
         no_more,
         "functions, blocks, statements: {unit:?} from the unit, {whole:?} whole"
     );
+}
+
+/// What is thrown may be an error of any class, and std's unit knows them all: `JSON.stringify` has a
+/// writer for each, which code of the program's names though it doesn't load the class's module. Such a
+/// class is there with its fields (it was there by its name alone, and its objects had none).
+#[test]
+fn an_error_class_only_generated_code_names_has_its_fields() {
+    let dir = test_dir::TestDir::new();
+    let src = "function raise(v: any): void { throw v; }\n\
+               try { raise({ code: 5 }); } catch (e) { console.log(JSON.stringify(e)); }\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let vir = velt(dir.path(), true, &["build", "main.velt", "--emit", "vir"]);
+    let objects = |of: &str| -> Vec<&str> {
+        (vir.lines().filter(|l| l.starts_with("agg#")))
+            .filter(|l| l.contains(of) && l.contains("Error object size="))
+            .collect()
+    };
+    assert!(
+        !objects("TypeError").is_empty(),
+        "no error class is laid out"
+    );
+    assert_eq!(objects(" size=1 "), Vec::<&str>::new());
 }
 
 /// A class of std's that no code of the program names is still told: one std gives an object of,

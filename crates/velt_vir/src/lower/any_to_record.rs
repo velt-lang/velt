@@ -18,7 +18,7 @@ use super::any_ready::Ready;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook for a `Record<string, any>`.
 const TO_RECORD_ANY: &str = velt_common::std_hook!(any_to_record_any);
@@ -96,7 +96,7 @@ impl FnLower<'_, '_> {
         &mut self,
         def: DefId,
         targs: Vec<TyId>,
-        argv: Vec<Operand>,
+        mut argv: Vec<Operand>,
     ) -> Operand {
         let f = match self.panic_loc() {
             None if self.cx.tracks_caller(def) => self.cx.func(super::Work::Tracked(
@@ -104,7 +104,15 @@ impl FnLower<'_, '_> {
                 targs.clone(),
                 super::srcloc::UNKNOWN_LOC,
             )),
-            _ => self.cx.func_for_direct(def, targs.clone(), self.mode),
+            // One body may be every instance's of a shape (shape/mod.rs), given the dictionary of these
+            // types after the arguments.
+            _ => match self.cx.shared_call(def, &targs, self.mode) {
+                Some((f, dict)) => {
+                    argv.push(Operand::Const(Const::Static(dict), Ty::Ptr));
+                    f
+                }
+                None => self.cx.func_for_direct(def, targs.clone(), self.mode),
+            },
         };
         let (ret, throws) = self.cx.call_sig(def, &targs);
         let r = Ready {
@@ -118,5 +126,36 @@ impl FnLower<'_, '_> {
             self.take_temp(&p.clone());
         }
         v
+    }
+
+    /// Calls std's function `def<targs>` for lowering's own purpose, its result into `dest`. An
+    /// error out of it is uncaught, as out of [`call_std_hook`](Self::call_std_hook): with one error
+    /// type for all, a function that throws nothing may be one can_throw/ can't tell from one that
+    /// does.
+    pub(super) fn call_plain(
+        &mut self,
+        def: DefId,
+        targs: Vec<TyId>,
+        mut args: Vec<Operand>,
+        dest: Option<Place>,
+    ) {
+        let (ret, throws) = self.cx.call_sig(def, &targs);
+        if throws.is_some() {
+            let v = self.call_std_hook(def, targs, args);
+            if let Some(dest) = dest {
+                self.assign(dest, Rvalue::Use(v));
+            }
+            return;
+        }
+        let f = self.cx.func_for_direct(def, targs, self.mode);
+        let out = self.cx.ret_abi(ret, None).out.is_some();
+        match dest {
+            Some(dest) if out => {
+                let a = self.addr(dest);
+                args.push(a);
+                self.call(Callee::Func(f), args, None, false);
+            }
+            dest => self.call(Callee::Func(f), args, dest, false),
+        }
     }
 }

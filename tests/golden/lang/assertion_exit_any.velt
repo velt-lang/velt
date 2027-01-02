@@ -1,0 +1,53 @@
+// The value printed as any brings in textTypeError. A failed cast in either
+// synchronous method must still deliver its own message to the async caller.
+interface Shape {
+  area(): i64;
+}
+
+class Square implements Shape {
+  constructor(public side: i64) {}
+  area(): i64 { return this.side * this.side; }
+}
+
+class Dot implements Shape {
+  constructor(public radius: i64) {}
+  area(): i64 { return this.radius; }
+}
+
+interface Row {
+  size(): i64;
+}
+
+class Side implements Row {
+  constructor(public shape: Shape) {}
+  size(): i64 { return (this.shape as Square).side; }
+}
+
+class Radius implements Row {
+  constructor(public shape: Shape) {}
+  size(): i64 { return (this.shape as Dot).radius; }
+}
+
+class Guard {
+  [Symbol.dispose](): void { console.log("disposed"); }
+}
+
+async function main() {
+  using guard = new Guard();
+  const label: any = "start";
+  console.log(label);
+  const rows: Row[] = [
+    new Side(new Dot(4)),
+    new Radius(new Square(5)),
+    new Radius(new Dot(6)),
+    new Side(new Square(7)),
+  ];
+  for (const row of rows) {
+    await Promise.resolve(0);
+    try {
+      console.log(row.size());
+    } catch (e) {
+      console.log(String(e));
+    }
+  }
+}

@@ -194,7 +194,7 @@ impl FnLower<'_, '_> {
 
     fn is_zero(&mut self, e: &hir::Expr) -> bool {
         match &self.uncast(e).kind {
-            K::Lit(hir::Lit::Int(v)) => *v == 0,
+            K::Lit(hir::Lit::Int(v)) => *v == velt_common::U128::new(0),
             K::Lit(hir::Lit::Float(v)) => *v == 0.0,
             _ => false,
         }

@@ -95,15 +95,19 @@ pub(crate) struct Kept<'m> {
     slots: FxHashMap<DefId, Vec<usize>>,
     /// How many definitions, types and kept constants there were.
     sizes: [usize; 3],
+    /// The constants the inference keeps in the module state (`crate::kept_consts::keep`), each for a
+    /// function that names it.
+    consts: Vec<DefId>,
     /// What else the inference reads ([`surroundings`]), from the first type the passes made on.
     from: usize,
-    surroundings: [u64; 4],
+    surroundings: [u64; 5],
 }
 
 /// What the inference reads of the program beside its functions, and an edit may change: the types
 /// from `from` on (as many, they may be others), the implementations (whose methods share slots),
-/// whether something is read out of a `shared`, and whether a promise's settlers wait.
-fn surroundings(cx: &Ctx, from: usize) -> [u64; 4] {
+/// whether something is read out of a `shared`, whether a promise's settlers wait, and how many names of std's
+/// there are.
+fn surroundings(cx: &Ctx, from: usize) -> [u64; 5] {
     let mut types = FxHasher::default();
     for t in from..cx.ty.table.len() {
         types.write_u64(content_of(cx.ty.table.kind(TyId(t as u32))));
@@ -114,6 +118,8 @@ fn surroundings(cx: &Ctx, from: usize) -> [u64; 4] {
         content_of(&cx.impls),
         cx.frozen_reads.into(),
         waits.into(),
+        // A save may bring the first name of a class whose module is there already.
+        cx.prelude.len() as u64,
     ]
 }
 
@@ -139,6 +145,19 @@ fn family(cx: &Ctx, d: DefId) -> Vec<DefId> {
         }
     }
     out
+}
+
+/// Do the functions `of` name one of the constants `consts`?
+fn names_one(cx: &Ctx, of: &[DefId], consts: &[DefId]) -> bool {
+    let mut hit = false;
+    for m in of.iter().filter(|_| !consts.is_empty()) {
+        if let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] {
+            visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                hit |= matches!(e.kind, E::Global(g) if consts.contains(&g));
+            });
+        }
+    }
+    hit
 }
 
 /// The parameters a function borrows and shares into what it keeps, itself or through one it calls
@@ -296,9 +315,9 @@ fn lower(cx: &mut Ctx, lowered: &[(DefId, Vec<usize>)], leave: &FxHashSet<DefId>
 
 impl<'m> Kept<'m> {
     /// Runs the inference in `cx`, whose bodies are as checked, over the whole program, and keeps its
-    /// answers. `None` where a reload could not go by them, or somebody `waits`. `types`: how many there
-    /// were in the kept context.
-    pub(crate) fn of(cx: &mut Ctx<'m>, types: usize, waits: &dyn Fn() -> bool) -> Option<Kept<'m>> {
+    /// answers. `None` where a reload could not go by them. `types`: how many there were in the kept
+    /// context.
+    pub(crate) fn of(cx: &mut Ctx<'m>, types: usize) -> Option<Kept<'m>> {
         if cx.units_stage != crate::units::Stage::Both {
             return None;
         }
@@ -310,9 +329,12 @@ impl<'m> Kept<'m> {
         };
         let mut noted = Noted::default();
         super::infer::infer_noting(cx, Some(&mut noted));
-        if waits() || sizes(cx) != before || cx.diags.len() != reported {
+        let [defs, types_now, consts] = sizes(cx);
+        if [defs, types_now] != before[..2] || cx.diags.len() != reported {
             return None;
         }
+        velt_common::give_up::point();
+        let consts = cx.kept_consts.get(before[2]..consts)?.to_vec();
         let dispatch = Dispatch::new(cx);
         let mut kept = Kept {
             after: Functions {
@@ -330,6 +352,7 @@ impl<'m> Kept<'m> {
             slots: dispatch.slots(),
             dispatch,
             sizes: before,
+            consts,
             from: types,
             surroundings,
         };
@@ -342,9 +365,7 @@ impl<'m> Kept<'m> {
             if cx.kept_fns.parents.contains_key(&d) {
                 continue;
             }
-            if waits() {
-                return None;
-            }
+            velt_common::give_up::point();
             let of = family(cx, d);
             kept.note_reads(cx, d, &of);
             let after = swap(cx, &early, &of);
@@ -356,9 +377,22 @@ impl<'m> Kept<'m> {
             cx.kept_fns.forced = kept.kept_fns.forced.clone();
         }
         // Over what the kept context shares: what the passes left as it was is there once.
-        kept.after.defs.share();
-        kept.after.info.share();
+        let after = &mut kept.after;
+        (after.defs).share_changed(|now, was| content_of(now) == content_of(was));
+        (after.info).share_changed(|now, was| content_of(now) == content_of(was));
         Some(kept)
+    }
+
+    /// Makes `cx` what the inference over the whole program made of it.
+    pub(crate) fn finished(&self, cx: &mut Ctx<'m>) {
+        cx.defs = self.after.defs.clone();
+        cx.info = self.after.info.clone();
+        cx.kept_fns = self.kept_fns.clone();
+    }
+
+    /// Function `d` as the inference left it.
+    pub(crate) fn body(&self, d: DefId) -> &Option<Def> {
+        &self.after.defs[d.0 as usize]
     }
 
     /// Has `cx` as many definitions and types as the kept check had: did the edit make none?
@@ -382,8 +416,28 @@ impl<'m> Kept<'m> {
                     out.insert(self.outer(d));
                 }
             }
+            out.extend(self.unmade(cx, d));
         }
         out
+    }
+
+    /// The closures of the function or variable `d` that no body makes: a wrapper around a callback that
+    /// the check made for one type and then didn't need stays behind, with the places it has.
+    fn unmade(&self, cx: &Ctx, d: DefId) -> Vec<DefId> {
+        let within = match &cx.info[d.0 as usize] {
+            DefInfo::Fn(f) => format!("{}::{{closure#", f.name),
+            DefInfo::Global(g) => format!("{}::{{closure#", g.qual_name),
+            _ => return vec![],
+        };
+        let first = cx.unit_base.min(cx.info.len() as u32);
+        (first..cx.info.len() as u32)
+            .map(DefId)
+            .filter(|c| !self.kept_fns.parents.contains_key(c))
+            .filter(|c| match &cx.info[c.0 as usize] {
+                DefInfo::Fn(f) => f.name.starts_with(&within),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Is `d`, or what it is a closure of, among `of`?
@@ -409,14 +463,26 @@ impl<'m> Kept<'m> {
     }
 
     /// The inference for `cx`, whose bodies are as checked, and those of all but `edited` the kept
-    /// check's: only `edited`, and what they change. `Err`, and `cx` as it was: over the whole program,
-    /// and why.
-    pub(crate) fn again(&self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<(), &'static str> {
+    /// check's: only `edited`, and what they change. The functions and closures asked again, with those the
+    /// edit took away: all others are as in the kept check. `Err`, and `cx` as it was: over the whole
+    /// program, and why.
+    pub(crate) fn again(
+        &self,
+        cx: &mut Ctx<'m>,
+        edited: &[DefId],
+    ) -> Result<Vec<DefId>, &'static str> {
         if values(cx) != self.values {
             return Err("other functions used as values");
         }
         if surroundings(cx, self.from) != self.surroundings {
             return Err("other types or implementations");
+        }
+        let unsaid = &self.kept_fns.unsaid;
+        if unsaid
+            .iter()
+            .any(|d| crate::body::lazy_std::is_live(cx, *d))
+        {
+            return Err("code of std runs that never did");
         }
         let early = Functions {
             defs: std::mem::replace(&mut cx.defs, self.after.defs.clone()),
@@ -425,6 +491,12 @@ impl<'m> Kept<'m> {
         let fns = std::mem::replace(&mut cx.kept_fns, self.kept_fns.clone());
         let reported = cx.diags.len();
         let (consts, made) = (cx.kept_consts.len(), cx.made.consts.len());
+        // In the module state, as the kept check's records have them; none of the functions asked
+        // again names one ([`Again::add`]), so those that keep them are as they were.
+        cx.kept_consts.extend(&self.consts);
+        cx.made.consts.extend(&self.consts);
+        let mut after = self.sizes;
+        after[2] += self.consts.len();
         let done = Again {
             kept: self,
             early: &early,
@@ -435,13 +507,12 @@ impl<'m> Kept<'m> {
             gone: FxHashSet::default(),
         }
         .run(cx, edited);
-        let done =
-            done.and_then(
-                |()| match sizes(cx) == self.sizes && cx.diags.len() == reported {
-                    true => Ok(()),
-                    false => Err("something is reported, or a constant kept"),
-                },
-            );
+        let done = done.and_then(
+            |asked| match sizes(cx) == after && cx.diags.len() == reported {
+                true => Ok(asked),
+                false => Err("something is reported, or a constant kept"),
+            },
+        );
         if done.is_err() {
             cx.diags.truncate(reported);
             cx.kept_consts.truncate(consts);
@@ -517,7 +588,7 @@ struct Again<'a, 'm> {
 }
 
 impl<'m> Again<'_, 'm> {
-    fn run(mut self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<(), &'static str> {
+    fn run(mut self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<Vec<DefId>, &'static str> {
         put_back(cx, &self.kept.noted.lowered, &FxHashSet::default());
         for &d in edited {
             for d in self.roots(cx, d)? {
@@ -535,6 +606,9 @@ impl<'m> Again<'_, 'm> {
     /// module variable's value.
     fn roots(&self, cx: &mut Ctx<'m>, d: DefId) -> Result<Vec<DefId>, &'static str> {
         let i = d.0 as usize;
+        if self.kept.consts.contains(&d) {
+            return Err("a constant the inference keeps");
+        }
         if let DefInfo::Global(_) = &self.early.info[i] {
             let mut out = made_by(&cx.info[i]);
             out.extend(made_by(&self.early.info[i]));
@@ -546,11 +620,14 @@ impl<'m> Again<'_, 'm> {
             if global_closure(cx, d) != held {
                 return Err("a constant holds another function");
             }
+            out.extend(self.kept.unmade(cx, d));
             out.sort_unstable();
             out.dedup();
             return Ok(out);
         }
-        Ok(vec![self.kept.outer(d)])
+        let mut out = vec![self.kept.outer(d)];
+        out.extend(self.kept.unmade(cx, d));
+        Ok(out)
     }
 
     /// `d` is to be visited.
@@ -560,13 +637,24 @@ impl<'m> Again<'_, 'm> {
         };
         // Its closures as they were: one the edit took away is as the check left it.
         let was = family(cx, d);
+        let mut keeps = names_one(cx, &was, &self.kept.consts);
         swap(cx, self.early, &was);
         let mut of = family(cx, d);
         let new: Vec<DefId> = of.iter().copied().filter(|m| !was.contains(m)).collect();
         swap(cx, self.early, &new);
+        keeps |= names_one(cx, &of, &self.kept.consts);
+        if keeps {
+            return Err("a function that names a constant the inference keeps");
+        }
         of.retain(|m| matches!(&self.early.defs[m.0 as usize], Some(Def::Fn(_))));
         // A closure that is no longer made is nobody's.
         for gone in was.iter().filter(|m| !of.contains(m)) {
+            // As many definitions, but its number may be another's now, which nobody would visit.
+            let i = gone.0 as usize;
+            let (now, then) = (&self.early.info[i], &self.kept.after.info[i]);
+            if crate::kept_rules::named(now) != crate::kept_rules::named(then) {
+                return Err("another definition in the place of a closure");
+            }
             cx.kept_fns.parents.remove(gone);
             cx.kept_fns.closure_free.remove(gone);
             cx.kept_fns.forced.retain(|(d, _)| d != gone);
@@ -682,7 +770,7 @@ impl<'m> Again<'_, 'm> {
     }
 
     /// Every mode is settled.
-    fn end(self, cx: &mut Ctx<'m>) -> Result<(), &'static str> {
+    fn end(self, cx: &mut Ctx<'m>) -> Result<Vec<DefId>, &'static str> {
         let mut visited: Vec<DefId> = (self.families.values())
             .flat_map(|(of, _)| of)
             .copied()
@@ -702,6 +790,7 @@ impl<'m> Again<'_, 'm> {
             }
         }
         visited.iter().for_each(|&d| finish_body(cx, d));
-        Ok(())
+        visited.extend(self.gone.iter().filter(|d| !set.contains(d)));
+        Ok(visited)
     }
 }

@@ -37,6 +37,15 @@ pub(crate) struct ArrayReads {
     same: FxHashMap<Span, Span>,
 }
 
+impl ArrayReads {
+    /// What stands `inside` a body that is checked again: its new check notes its own. (An adapter,
+    /// which other bodies use too, stays.)
+    pub(crate) fn forget(&mut self, inside: impl Fn(&Span) -> bool) {
+        self.reads.retain(|s, _| !inside(s));
+        self.same.retain(|s, read| !inside(s) && !inside(read));
+    }
+}
+
 /// A read of an array of interface values through slot `slot` of `iface`.
 #[derive(Clone)]
 struct ArrayRead {
@@ -95,14 +104,14 @@ impl FnCx<'_, '_> {
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,
-                iface_args: f.args,
+                iface_args: f.args.into(),
                 slot: slot as u32,
-                method_type_args: vec![],
+                method_type_args: vec![].into(),
             }
         } else {
             Callee::Dyn {
                 slot: slot as u32,
-                method_type_args: vec![],
+                method_type_args: vec![].into(),
             }
         };
         let kind = H::Call {

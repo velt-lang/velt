@@ -16,6 +16,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.views_changed(a) != ViewsFound::Assumed {
         return Some("other views of objects");
     }
+    if crate::kept_views::of_nothing(cx) {
+        return Some("views of an object no `any` holds any more");
+    }
     if cx.deleted_grown(a) {
         return Some("deleted properties");
     }
@@ -58,6 +61,6 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
         return Some("errors to follow no more");
     }
-    let warning = cx.ending_warning().or_else(|| cx.missed_by_clause());
+    let warning = cx.missed_by_clause();
     warning.map(|_| "a warning of its rounds")
 }

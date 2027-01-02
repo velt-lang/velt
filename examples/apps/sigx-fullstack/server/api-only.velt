@@ -2,7 +2,7 @@
 // without sigx (no documents, no server functions). For trying `velt dev` and measuring until the
 // sigx gaps listed in README.md are closed.
 import { readFile } from "velt/fs";
-import { resolveUnder, serve, serveFile } from "http-server";
+import { resolveUnder, serve, serveFile } from "velt/net/http/server";
 import { api } from "../src/server/api";
 
 const IMMUTABLE: [string, string][] = [["cache-control", "public, max-age=31536000, immutable"]];

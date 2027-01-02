@@ -84,7 +84,14 @@ impl FnCx<'_, '_> {
             // Resuming throws what the generator's body throws (its `E`), closing what a
             // `finally` in it does.
             if let Some(&e) = ck.type_args.get(1) {
-                self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
+                // The generator's type says it, by which lowering finds whether one of the program's
+                // does; what `throw(e)` is given comes back out whatever the body is.
+                match i {
+                    Intrinsic::GeneratorThrow => {
+                        self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
+                    }
+                    _ => self.throw_by_value(e, span),
+                }
             }
         }
         if matches!(
@@ -155,7 +162,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let lit = self.mk(
-            hir::ExprKind::Lit(hir::Lit::Int(index as u128)),
+            hir::ExprKind::Lit(hir::Lit::Int(velt_common::U128::new(index as u128))),
             usize_ty,
             at,
         );

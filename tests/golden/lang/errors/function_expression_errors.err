@@ -1,3 +1,14 @@
-function_expression_errors.velt:5:10: error: 'this' implicitly has type 'any' because it does not have a type annotation (TypeScript's TS2683)
-function_expression_errors.velt:8:27: error: a function expression's own name (`fact`) inside its body is not supported yet
-function_expression_errors.velt:10:12: error: an arrow function cannot have a 'this' parameter (TypeScript's TS2730)
+function_expression_errors.velt:7:10: error: 'this' implicitly has type 'any' because it does not have a type annotation (TypeScript's TS2683)
+function_expression_errors.velt:10:27: error: a function expression that uses its own name (`fact`) needs a written type on each of its parameters
+function_expression_errors.velt:12:12: error: an arrow function cannot have a 'this' parameter (TypeScript's TS2730)
+function_expression_errors.velt:16:25: error: a function expression that uses `this` and its own name (`down`) is not supported yet
+function_expression_errors.velt:21:5: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:24:3: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:25:4: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:26:6: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:27:10: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:27:25: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:28:8: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:29:5: error: cannot assign to `me`: it is the name of the function expression it is in
+function_expression_errors.velt:34:3: error: cannot assign to `go`: it is the name of the function expression it is in
+function_expression_errors.velt:38:3: error: cannot assign to `walk`: it is the name of the function expression it is in

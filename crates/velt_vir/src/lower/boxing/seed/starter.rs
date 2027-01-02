@@ -19,8 +19,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use velt_sema::hir::{self, Def};
+use velt_sema::hir::{self, Def, Defs};
 
+use super::std_uses::{ONE_WORKER, SPAWNS};
 use super::traced::TracedSeed;
 use super::wanted::BETWEEN;
 use super::{Counted, CountedSeed};
@@ -43,13 +44,16 @@ const BUILT_IN: [&str; 32] = [
 ];
 
 /// Is `key` a name that lowering notes for itself, of no `stdUsed`? No check says whether a program
-/// has use for it, so none is in a start.
+/// has use for it, so none is in a start. Nor is the one the check says of every program anew
+/// ([`WRAPS`]), nor what only the next version of a running program asks for ([`ONE_WORKER`]).
 fn is_lowerings(key: &str) -> bool {
     use crate::lower::{
         any_member::ANY_INDEX, any_receiver::SOME, any_symbol_fields::ASKED, async_fn::ask::ASKS,
+        thrown_value::WRAPS,
     };
     let name = key.strip_prefix('\u{1}');
-    name.is_some_and(|n| [ANY_INDEX, SOME, ASKS].contains(&n) || n.starts_with(ASKED))
+    let own = [ANY_INDEX, SOME, ASKS, WRAPS, ONE_WORKER];
+    name.is_some_and(|n| own.contains(&n) || n.starts_with(ASKED))
 }
 
 /// Names `ty`, a type, or `fn`, `Promise` and the like of types, none but std's definitions and those of
@@ -63,7 +67,10 @@ fn shared_type(ty: &str, package: &str) -> bool {
                 || w.bytes().all(|b| b.is_ascii_digit())
         }
     };
-    !ty.contains('{') && ty.split(BETWEEN).filter(|w| !w.is_empty()).all(word)
+    // Keep the leading @ of a scoped package. A cycle's @ followed by a hash
+    // (type_spelling.rs) is not a shared name.
+    let between = |c| c != '@' && BETWEEN.contains(&c);
+    !ty.contains('{') && ty.split(between).filter(|w| !w.is_empty()).all(word)
 }
 
 /// Is `def` (`adt Node`) a definition of std or of `package`?
@@ -94,7 +101,7 @@ fn in_all<'a>(
 }
 
 /// The modules `defs` are of, std's left out. (A definition of the program's own file names none.)
-pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
+pub(super) fn modules_of(defs: &Defs) -> BTreeSet<String> {
     let mut last = "";
     let modules = defs.iter().filter_map(|d| {
         let name = match d {
@@ -102,7 +109,11 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
-        let (module, _) = name.split_once("::")?;
+        // Most are std's.
+        if name.starts_with("std/") {
+            return None;
+        }
+        let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;
         new.then(|| module.to_string())
@@ -110,19 +121,17 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
     modules.collect()
 }
 
-/// The packages `program` has modules of, std left out: whose starter it may have use for.
-pub fn packages_of(program: &hir::Program) -> BTreeSet<String> {
-    let modules = modules_of(&program.defs).into_iter();
-    let packages = modules.map(|m| m.split_once('/').map_or(m.clone(), |(p, _)| p.to_string()));
-    packages.collect()
-}
-
 impl CountedSeed {
     /// The starter [`CountedSeed::to_text`] wrote.
     pub fn starter_from_text(text: &str) -> Option<CountedSeed> {
-        let mut seed = CountedSeed::from_text(text)?;
-        seed.borrowed = true;
-        Some(seed)
+        Some(CountedSeed::from_text(text)?.of_another())
+    }
+
+    /// These types as a start for another program than the one that left them, or another copy of it: what
+    /// they have too much isn't left for its next build (module docs).
+    pub fn of_another(mut self) -> CountedSeed {
+        self.borrowed = true;
+        self
     }
 
     /// Does it name no part of std that `program` doesn't use (`stdUsed`)? The code of one it names is asked
@@ -130,8 +139,22 @@ impl CountedSeed {
     /// for a `Date` in an `any`). No program starts from one that does, whatever it was asked to start from.
     pub fn names_no_more(&self, program: &hir::Program) -> bool {
         let uses = |name: &str| program.std_noted.iter().any(|n| n == name);
-        let mut names = (self.any_call_keys.iter()).filter_map(|k| k.strip_prefix('\u{1}'));
+        // Not asked of those lowering notes for itself, which a program's own last build hands on as well.
+        let asked = self.any_call_keys.iter().filter(|k| !is_lowerings(k));
+        let mut names = asked.filter_map(|k| k.strip_prefix('\u{1}'));
         names.all(uses)
+    }
+
+    /// This starter as one for `program`. Whether that spawns is its own: the programs the compiler makes
+    /// up all do, to call the package's async functions, and a program that doesn't is lowered without
+    /// the other workers' code.
+    pub fn for_program(mut self, program: &hir::Program) -> CountedSeed {
+        let spawns = |key: &String| key.strip_prefix('\u{1}') == Some(SPAWNS);
+        let spawned = program.std_noted.iter().any(|n| n == SPAWNS);
+        if !spawned && self.any_call_keys.iter().any(spawns) {
+            self.any_call_keys.retain(|k| !spawns(k));
+        }
+        self
     }
 
     /// Whether a starter for `package` is one for `program`: it uses no more of the package than all of
@@ -199,11 +222,8 @@ impl CountedSeed {
         }
         let flags =
             (0..first.flags.len()).map(|i| using.iter().all(|s| s.flags.get(i) == Some(&true)));
-        let tables = first.iface_tables.iter().filter(|(iface, _, ty)| {
-            let has =
-                |s: &&CountedSeed| s.iface_tables.iter().any(|(i, _, t)| i == iface && t == ty);
-            using.iter().all(has)
-        });
+        let tables = (first.iface_tables.iter())
+            .filter(|t| using.iter().all(|s| s.iface_tables.contains(*t)));
         let names = in_all(&using, |s| Some(&s.any_call_keys)).into_iter();
         let names = names.filter(|n| !is_lowerings(n));
         CountedSeed(Arc::new(Counted {
@@ -227,10 +247,13 @@ impl CountedSeed {
             proxies: None,
             no_await_steps: false,
             asks: vec![],
-            started: false,
+            started: Default::default(),
             borrowed: true,
             modules: common,
             keeping: BTreeSet::new(),
+            std_uses: BTreeSet::new(),
+            slots: BTreeSet::new(),
+            lists: vec![],
             known: Default::default(),
             shapes: Default::default(),
         }))
@@ -284,7 +307,7 @@ mod tests {
         all.types = vec![BTreeSet::new(); 14];
         (all.types[0], all.types[LOCK_TYPES[0]]) = (set(types), set(types));
         (all.flags[0], all.flags[1]) = (true, flag);
-        all.any_call_keys = set(&["common", key]);
+        all.any_call_keys = set(&["common", key, "\u{1}thrownError"]);
         all.proxies = Some(Default::default());
         (all.no_await_steps, all.asks) = (true, vec![true]);
         seed
@@ -343,6 +366,13 @@ mod tests {
         // No program uses the package, or each uses something else of it: no starter.
         assert!(CountedSeed::starter("web", std::slice::from_ref(&plain)).is_empty());
         assert!(CountedSeed::starter("web", &[]).is_empty());
+        // That the program's code may throw a value is said of it again.
+        let mut said = CountedSeed::default();
+        assert!(said.is_empty());
+        said.any_call_keys = set(&["\u{1}thrownError"]);
+        assert!(said.is_empty());
+        said.any_call_keys = set(&["\u{1}thrownError", "common"]);
+        assert!(!said.is_empty());
         let other = of(&["web", "web/files"], &[], &[], (true, "one"));
         assert!(CountedSeed::starter("web", &[more, other, plain]).is_empty());
     }
@@ -366,5 +396,12 @@ mod tests {
         }
         assert!(shared_def("adt web/x::Conn", "web") && shared_def("iface std/a::B", "web"));
         assert!(!shared_def("adt Mine", "web") && !shared_def("adt Map", "web"));
+        assert!(shared_type("Option<@shop/bin::Item>", "@shop/bin"));
+        assert!(!shared_type("Option<shop/bin::Item>", "@shop/bin"));
+        assert!(!shared_type("@shop/bin::Item", "shop"));
+        assert!(!shared_type(
+            "(@shop/bin::Item)@1234567890123456",
+            "@shop/bin"
+        ));
     }
 }

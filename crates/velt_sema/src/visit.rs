@@ -182,8 +182,8 @@ impl VisitMut for TypeMap<'_> {
                 callee: Callee::Def(_, ts),
                 ..
             }
-            | E::FnRef(_, ts)
-            | E::AdtLit { type_args: ts, .. }
+            | E::FnRef(_, ts) => ts.iter_mut().for_each(|t| *t = (self.0)(*t)),
+            E::AdtLit { type_args: ts, .. }
             | E::Variant { type_args: ts, .. }
             | E::New { type_args: ts, .. } => ts.iter_mut().for_each(|t| *t = (self.0)(*t)),
             E::Call {

@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
         let cast = synth(
             ast::ExprKind::Cast {
                 expr: Box::new(expr.clone()),
-                ty: any,
+                ty: Box::new(any),
             },
             object.span,
         );

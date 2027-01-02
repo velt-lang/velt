@@ -359,7 +359,11 @@ fn constants(e: &ast::EnumDecl, span: Span, inner: bool) -> Vec<ast::Item> {
         };
         let args = vec![named("number", vec![]), named("string", vec![])];
         let ty = Some(named("Record", args));
-        out.push(constant(constant_name(NAMES, e, inner), ty, names));
+        out.push(constant(
+            constant_name(NAMES, e, inner),
+            ty.map(Box::new),
+            names,
+        ));
     }
     out
 }
@@ -457,7 +461,7 @@ impl FnCx<'_, '_> {
             };
             let kind = E::Cast {
                 expr: Box::new(index.clone()),
-                ty: number,
+                ty: Box::new(number),
             };
             return Some((
                 plain(table),

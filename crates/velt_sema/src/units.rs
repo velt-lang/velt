@@ -22,6 +22,7 @@ pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
+pub(crate) mod declared;
 pub(crate) mod disk;
 pub(crate) mod fit;
 pub(crate) mod glue;
@@ -93,6 +94,9 @@ pub struct Summaries {
     /// make it throw more (`throws::std_callers`), and the function is then checked again
     /// ([`glue`]).
     pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
+    /// Those of them that give a type less than what a call through `any` may throw, sorted
+    /// (`throws::std_callers::catching_any_calls`).
+    pub(crate) catch_any_calls: Vec<crate::hir::DefId>,
     /// What the body of each of the unit's functions asked of the whole program when it was checked
     /// (`asked`): one whose answer is another for the program is checked again ([`glue`]).
     pub(crate) asked: rustc_hash::FxHashMap<crate::hir::DefId, Vec<asked::Question>>,
@@ -193,6 +197,8 @@ pub struct Summaries {
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
+    /// What its packages declare without code ([`declared`]).
+    pub(crate) declared: Vec<crate::hir::DefId>,
     /// The unit's closures (`ownership::exclusive::runs_code`, which reads them without reading
     /// every definition).
     pub(crate) closures: Vec<crate::hir::DefId>,
@@ -311,10 +317,10 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws, catch_any_calls,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots, named,
-        generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, demand, host_fns, declared, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -492,6 +498,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
+    cx.unit_sums.catch_any_calls = crate::throws::std_callers::catching_any_calls(cx);
     cx.unit_sums.impls = cx.impls.len() as u32;
     cx.unit_sums.slots = slots(cx);
     cx.unit_sums.named = crate::body::lazy_std::named_by_module(cx);
@@ -519,6 +526,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
+    cx.unit_sums.declared = declared::of_unit(cx);
     cx.unit_sums.closures = (0..cx.info.len())
         .filter(|&i| {
             matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.kind == crate::defs::FnKind::Closure)
@@ -613,6 +621,13 @@ pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
 pub(crate) fn refuse_stubs(why: &str) {
     at::units_say(format_args!("std's unit can't serve this check: {why}"));
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// A check by units begins: a refusal nobody asked for is of one that was told to stop
+/// (`velt_common::give_up`). A read of a left-out body stays noted: it may have come between the unit's
+/// load and here, and what is made of it must not be used ([`left_out_read`]).
+pub(crate) fn forget_refusal() {
+    STUBS_REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules

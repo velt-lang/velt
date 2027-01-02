@@ -5,7 +5,7 @@
 // changes is held until the transfer (transfer.velt) ends and everything it deferred is released;
 // what something else still holds then is in use where the closure was made, and the program stops.
 
-import { addressStore, fnAddress, noInline, noteStdUse, stateDrop } from "velt/lang/intrinsics";
+import { fnAddress, noInline, noteStdUse, stateDrop } from "velt/lang/intrinsics";
 import {
   ASK,
   CAPTURED,
@@ -25,13 +25,14 @@ import {
 } from "velt/lang/hooks/transfer";
 import { release, zeroed } from "#xfer-mem";
 import {
-  askAbout,
-  askerHolds,
-  endQuestion,
-  findHeld,
-  isHeld,
-  question,
-} from "velt/lang/hooks/transfer_held";
+  count,
+  drop,
+  IN_USE,
+  leftHeld,
+  OUTSIDE,
+  TOO_MANY,
+  WATCHED,
+} from "velt/lang/hooks/transfer_left";
 import { holdsEither, ld, lookup, note, st, W } from "velt/lang/hooks/transfer_table";
 import {
   D_ALONE,
@@ -43,16 +44,14 @@ import {
   D_RING,
   D_SELF,
   D_TEXT,
-  D_TRACE,
   D_VARS,
-  GIVE,
   HOLD,
   V_CELL,
   V_LOCKED,
   V_PLACE,
   V_SIZE,
   V_TEXT,
-  V_TRACE,
+  V_WITNESS,
   descriptorOf,
   heldOnce,
   locked,
@@ -66,22 +65,6 @@ const WATCHING: usize = 3;
 /** The transfer makes copies by design: an install's snapshot of module state (sched_isolate.velt). */
 const COPIED: usize = 5;
 
-/**
- * The bit marking an object the transfer only holds to ask, when all else is released, whether
- * something still holds it (`xferWatch`). An object's address has it clear.
- */
-const WATCHED: usize = 1;
-/** With it: something outside holds the object, not only a ring of its own (transfer_held.velt). */
-const OUTSIDE: usize = 2;
-/** For the number of cells `xferDone` told of. */
-const TOO_MANY: usize = 1000;
-/** In such a cell are counted objects, but no functions. */
-const HOLDS_OBJECTS: usize = 1;
-/** There may be functions in it, which hold variables. */
-const HOLDS_FNS: usize = 2;
-/** No cell that is done with, but one the function goes on using. */
-const IN_USE: usize = 4;
-const HOLDS: usize = 7;
 const DONE_BYTES: usize = W + DONE_CAP * 2 * W;
 
 /**
@@ -120,10 +103,7 @@ function hold(t: usize, p: usize, v: usize): void {
   if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
     locked(t, ld(v), p, HOLD);
   } else {
-    // SAFETY: the count word in front of a counted object, which its holder keeps alive.
-    unsafe {
-      addressStore<u64>(p - W, word(p - W) + 1);
-    }
+    count(p, 1);
   }
   if (one == 0) {
     st(t + ONE, key);
@@ -136,6 +116,22 @@ function hold(t: usize, p: usize, v: usize): void {
   }
   note(t, key, key);
   deferIn(t, key, v);
+}
+
+/**
+ * Holds environment `p` of descriptor `d` until the transfer of block `t` ends (0: none), to be asked
+ * what it holds alone (`V_WITNESS`). A `hold` of the same one later stands beside it, and is reported.
+ */
+function witness(t: usize, p: usize, d: usize): void {
+  const key = p | WATCHED;
+  const own = key | OUTSIDE;
+  if (t == 0 || ld(t + ONE) == key || holdsEither(t, p, key) || lookup(t, own) != 0) {
+    return;
+  }
+  count(p, 1);
+  st(t + WATCHES, fnAddress(releaseWatched));
+  note(t, own, own);
+  deferIn(t, key, d | V_WITNESS | 1);
 }
 
 /**
@@ -208,8 +204,11 @@ function watch(env: usize, d: usize): void {
       hold(t, p, v);
     }
   }
-  // One that changes something only through a closure it captured leaves the report to that.
-  if ((head & D_SELF) != 0 && !ring && (copied || !heldOnce(at, d | 1))) {
+  if (ring) {
+    // Its object holds it, and nothing else may: then what it holds isn't in use either.
+    witness(t, at, d);
+  } else if ((head & D_SELF) != 0 && (copied || !heldOnce(at, d | 1))) {
+    // One that changes something only through a closure it captured leaves the report to that.
     hold(t, at, d | 1);
   }
 }
@@ -251,24 +250,6 @@ function doneCells(t: usize): usize {
   return out;
 }
 
-/** Lets go of object `p`, watched for `v`. Its drop glue reads it from the word at `at`. */
-function drop(p: usize, v: usize, at: usize): void {
-  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
-    locked(current(), ld(v), p, GIVE);
-    return;
-  }
-  st(at, p);
-  // SAFETY: an environment starts with its drop function; a variable's glue takes the word that
-  // holds the reference.
-  unsafe {
-    if ((v & 1) != 0) {
-      stateDrop(ld(p), p);
-    } else {
-      stateDrop(ld(v), at);
-    }
-  }
-}
-
 /** Gives back object `p`, watched for `v`, where nothing else holds it (`drop`): whether it did. */
 function giveBack(p: usize, v: usize, at: usize): bool {
   if (!heldOnce(p, v)) {
@@ -276,18 +257,6 @@ function giveBack(p: usize, v: usize, at: usize): bool {
   }
   drop(p, v, at);
   return true;
-}
-
-/** Gives up the reference to object `p`, watched for `v`, that something else holds too. */
-function letGo(p: usize, v: usize): void {
-  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
-    locked(current(), ld(v), p, GIVE);
-    return;
-  }
-  // SAFETY: the count word that `hold` counted up.
-  unsafe {
-    addressStore<u64>(p - W, word(p - W) - 1);
-  }
 }
 
 /**
@@ -317,7 +286,7 @@ function releaseWatched(t: usize): void {
       }
     }
   }
-  if (giveBack(one, v, t + ASK)) {
+  if (one != 0 && giveBack(one, v, t + ASK)) {
     one = 0;
   }
   let up = true;
@@ -338,103 +307,9 @@ function releaseWatched(t: usize): void {
     }
     up = !up;
   }
-  if (one != 0 || left != 0) {
-    leftHeld(t, one, v, list, n, done);
-  }
+  const held = one != 0 || left != 0 ? leftHeld(t, one, v, list, n, done) : 0;
   release(done, DONE_BYTES);
-}
-
-/**
- * What may be in the cells of `done` (`doneCells`) that nothing outside holds, the answers of question `s`
- * known: 0, `HOLDS_OBJECTS` or `HOLDS_FNS`.
- */
-function keptIn(s: usize, done: usize, cells: usize): usize {
-  let most: usize = 0;
-  for (let i: usize = 0; i < cells; i++) {
-    const cell = ld(done + W + i * 2 * W);
-    const holds = cell & HOLDS;
-    if (holds != IN_USE && holds > most && !isHeld(s, cell - holds)) {
-      most = holds;
-    }
-  }
-  return most;
-}
-
-/** Is object `p`, watched for `v`, reported if it is held, where a cell of `done` has `kept` in it? */
-function tells(p: usize, v: usize, kept: usize, done: usize): bool {
-  if (kept == 0) {
-    return true;
-  }
-  for (let i: usize = 0; i < ld(done); i++) {
-    if (ld(done + W + i * 2 * W) == (p | IN_USE)) {
-      return true;
-    }
-  }
-  return kept == HOLDS_OBJECTS && ((v & 1) != 0 || (word(v + V_PLACE) & V_CELL) != 0);
-}
-
-/** Asks question `s` about object `p` too, watched for `v`. */
-function askOf(s: usize, p: usize, v: usize): void {
-  askAbout(s, p, ld((v & 1) != 0 ? v - 1 + D_TRACE : v + V_TRACE));
-}
-
-/**
- * Something else holds the watched objects that are left: `one`, for `v` (0: none), and those among
- * the `n` pairs at `list`. The transfer of block `t` lets go of them and, if something holds one that
- * isn't only what they lead to themselves, or a cell in `done` (`doneCells`), of its list, and the first of
- * those is reported.
- */
-@noInline
-function leftHeld(t: usize, one: usize, v: usize, list: usize, n: usize, done: usize): void {
-  const s = question();
-  if (one != 0) {
-    askOf(s, one, v);
-  }
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) != 0) {
-      askOf(s, ld(at) - WATCHED, ld(at + W));
-    }
-  }
-  const asks = done == 0 || ld(done) != TOO_MANY;
-  const cells = done != 0 && asks ? ld(done) : 0;
-  for (let i: usize = 0; i < cells; i++) {
-    const at = done + W + i * 2 * W;
-    if ((ld(at) & IN_USE) == 0) {
-      askerHolds(s, ld(at) & ~HOLDS, ld(at + W));
-    }
-  }
-  findHeld(s);
-  const kept = keptIn(s, done, cells);
-  // All answers before any of them goes.
-  const oneHeld = one != 0 && isHeld(s, one);
-  let held = oneHeld && asks && tells(one, v, kept, done) ? v : 0;
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    const p = ld(at);
-    if ((p & WATCHED) != 0 && isHeld(s, p - WATCHED)) {
-      st(at, p | OUTSIDE);
-      const entry = ld(at + W);
-      held = held == 0 && asks && tells(p - WATCHED, entry, kept, done) ? entry : held;
-    }
-  }
-  endQuestion(s);
-  if (oneHeld) {
-    letGo(one, v);
-  } else if (one != 0) {
-    drop(one, v, t + ASK);
-  }
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    const p = ld(at);
-    if ((p & OUTSIDE) != 0 && (p & WATCHED) != 0) {
-      letGo(p & ~(WATCHED | OUTSIDE), ld(at + W));
-    } else if ((p & WATCHED) != 0) {
-      drop(p - WATCHED, ld(at + W), at);
-    }
-  }
   if (held != 0) {
-    release(done, DONE_BYTES);
     release(list, n * 2 * W);
     reportHeld(held);
   }

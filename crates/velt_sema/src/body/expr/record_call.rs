@@ -37,6 +37,26 @@ impl RecordKey<'_> {
     }
 }
 
+impl super::super::FnCx<'_, '_> {
+    /// Notes the write of `key` to the record `obj`, for the object it may be a view of
+    /// (`extra_keys::named`).
+    pub(super) fn note_record_key(&mut self, obj: &hir::Expr, key: &RecordKey<'_>) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        let name = match key {
+            RecordKey::Name(id) => id.name.as_str(),
+            RecordKey::Index(ast::Expr {
+                kind: ast::ExprKind::Lit(ast::Lit::Str(s)),
+                ..
+            }) => s,
+            _ => "",
+        };
+        let at = self.made_of_local(obj);
+        self.cx.note_record_write(obj, name, (self.body_def, at));
+    }
+}
+
 /// `(object, key)` of a record assignment target (parentheses removed).
 pub(super) fn record_parts(target: &ast::Expr) -> (&ast::Expr, RecordKey<'_>) {
     match &target.kind {
@@ -137,7 +157,10 @@ impl FnCx<'_, '_> {
     /// constant, maybe a `T | null` one narrowed to its record (`Write::holder`).
     fn record_holder(&self, obj: &hir::Expr) -> Option<Holder> {
         match &obj.kind {
-            H::Local(l, _) => self.body_def.map(|d| Holder::Local(d, *l)),
+            H::Local(l, _) => {
+                let (d, l) = (self.body_def?, self.outermost(*l)?);
+                Some(Holder::Local(d, l))
+            }
             H::Global(d) => Some(Holder::Global(*d)),
             H::UnwrapSome(x, _) => self.record_holder(x),
             _ => None,
@@ -206,6 +229,18 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// [`Self::record_set_checked`] of a literal's computed key, which is an entry whatever it is.
+    pub(super) fn record_put_checked(
+        &mut self,
+        obj: hir::Expr,
+        key: RecordKey<'_>,
+        value: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let put = velt_common::std_key!(record_put);
+        self.record_call_keyed_with(obj, put, key, &[], Some(value), span)
+    }
+
     /// [`Self::record_call_keyed`], with the parameter after the key given as a `checked`
     /// expression instead of in `rest`.
     fn record_call_keyed_with(
@@ -218,9 +253,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.number_record_key(&obj, &key);
-        if method == velt_common::std_key!(record_set)
-            || method == velt_common::std_key!(record_delete)
-        {
+        if sets_key(method) || method == velt_common::std_key!(record_delete) {
             self.note_record_write(obj.ty, span);
             self.note_view_write(&obj, &key, span);
         }
@@ -518,7 +551,7 @@ impl FnCx<'_, '_> {
         };
         let kind = H::Variant {
             def: d,
-            type_args: args,
+            type_args: args.into(),
             variant: vi as u32,
             args: vec![],
         };
@@ -568,4 +601,9 @@ impl FnCx<'_, '_> {
         let rec = self.cx.ty.intern(hir::TyKind::Adt(d, vec![str_, str_]));
         self.resolve_method(rec, name).is_some()
     }
+}
+
+/// Does `Record`'s method `method` give a key a value: a write, or an entry of a literal?
+pub(super) fn sets_key(method: &str) -> bool {
+    method == velt_common::std_key!(record_set) || method == velt_common::std_key!(record_put)
 }

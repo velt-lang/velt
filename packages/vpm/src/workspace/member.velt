@@ -1,12 +1,19 @@
 // vpm: one package of a workspace.
 
-import { Data, Manifest, MANIFEST_FILE, parseManifest, readManifest } from "registry-core";
+import {
+  Data,
+  INHERITED_VERSION,
+  Manifest,
+  MANIFEST_FILE,
+  parseManifest,
+  readManifest,
+} from "registry-core";
 import { readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { ManifestRefused, ownManifestAt } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
 
-/** A member package: its directory, and its manifest as it is written. */
+/** A member package: its directory, and its manifest as it is written, with the number of its version. */
 export class Member {
   readonly dir: string;
   readonly manifest: Manifest;
@@ -37,7 +44,12 @@ export class Member {
     return this.manifest.name;
   }
 
-  /** A copy of its manifest, to change. */
+  /** Whether its version is the workspace's. */
+  get inheritsVersion(): bool {
+    return this.data.get("version")?.str == INHERITED_VERSION;
+  }
+
+  /** A copy of its manifest as it is written, to change. */
   copyManifest(): Manifest throws VpmError {
     try {
       return readManifest(this.text);

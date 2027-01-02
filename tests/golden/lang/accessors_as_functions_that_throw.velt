@@ -1,0 +1,55 @@
+// A getter or a setter run on another object (`Reflect.get(o, k, receiver)`, `Reflect.set`) is a
+// function of `this`: what it throws goes to the nearest handler, and one that throws nothing gives
+// its value beside others that do.
+
+let refuses = false;
+
+class Gauge {
+  #v = 1;
+
+  get value(): number {
+    if (refuses) {
+      throw new RangeError("no read");
+    }
+    return this.#v;
+  }
+
+  set value(x: number) {
+    if (refuses) {
+      throw new RangeError("no write");
+    }
+    this.#v = x;
+  }
+
+  get twice(): number {
+    return this.#v * 2;
+  }
+
+  get name(): string {
+    return `gauge ${this.#v}`;
+  }
+}
+
+class Fine extends Gauge {
+  count = 3;
+}
+
+const gauge: any = new Gauge();
+const fine: any = new Fine();
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("read", () => Reflect.get(gauge, "value", fine));
+  tried("write", () => Reflect.set(gauge, "value", 5, fine));
+  tried("twice", () => Reflect.get(gauge, "twice", fine));
+  tried("name", () => Reflect.get(gauge, "name", fine));
+  tried("own", () => Reflect.get(gauge, "twice", gauge));
+}

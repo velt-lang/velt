@@ -105,10 +105,10 @@ impl FnCx<'_, '_> {
         };
         let test = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond: e(ast::ExprKind::Unary {
+                cond: Box::new(e(ast::ExprKind::Unary {
                     op: ast::UnaryOp::Not,
                     expr: Box::new(has),
-                }),
+                })),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Continue(None),
@@ -137,6 +137,7 @@ impl FnCx<'_, '_> {
         callee: &ast::Expr,
         type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
         let ast::ExprKind::Member {
@@ -179,7 +180,7 @@ impl FnCx<'_, '_> {
         }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
-                .or_else(|| self.object_values(callee, &prop.name, arg, span));
+                .or_else(|| self.object_values(callee, &prop.name, arg, exp, span));
             if h.is_some() {
                 return h;
             }
@@ -259,6 +260,10 @@ impl FnCx<'_, '_> {
     pub(super) fn object_keys(&mut self, obj: hir::Expr, span: Span) -> hir::Expr {
         if self.record_args(obj.ty).is_some() {
             return self.record_call(obj, velt_common::std_key!(record_key_names), &[], span);
+        }
+        if self.part_caught(&obj) {
+            let any = self.maybe_caught_as_any(obj);
+            return self.any_keys(any, span);
         }
         match self.cx.dynamic(obj.ty) {
             // TypeScript takes `{}`, which an `unknown` is not (TS2345).
@@ -550,7 +555,11 @@ impl FnCx<'_, '_> {
         for s in subs {
             let literal = self.cx.literal_structs.contains(&s);
             let names: Vec<Key> = self.cx.adt(s).map_or(vec![], |a| {
-                let fields = a.fields.iter().filter(|f| !is_private_name(&f.name));
+                let fields = a
+                    .fields
+                    .iter()
+                    .skip(self.cx.collection_fields(s))
+                    .filter(|f| !is_private_name(&f.name));
                 fields
                     .filter_map(|f| listed_name(literal, &a.fields, &f.name))
                     .map(|name| Key {
@@ -670,7 +679,10 @@ impl FnCx<'_, '_> {
             TyKind::Adt(d, _) => Some(*d),
             _ => None,
         };
-        let Some(a) = d.and_then(|d| self.cx.adt(d)) else {
+        let Some(d) = d else {
+            return self.not_an_object(t, span);
+        };
+        let Some(a) = self.cx.adt(d) else {
             return self.not_an_object(t, span);
         };
         // A std class's fields are its internals, except those of `import.meta`'s class, whose
@@ -682,10 +694,11 @@ impl FnCx<'_, '_> {
             return self.not_an_object(t, span);
         }
         let class = a.kind == AdtKind::Class;
-        let literal = self.cx.literal_structs.contains(&d.expect("ICE: an ADT"));
+        let literal = self.cx.literal_structs.contains(&d);
         let keys = a
             .fields
             .iter()
+            .skip(self.cx.collection_fields(d))
             .filter(|f| {
                 !is_private_name(&f.name) && crate::property_order::symbol_key(&f.name).is_none()
             })

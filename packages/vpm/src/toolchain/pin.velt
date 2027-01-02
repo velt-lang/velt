@@ -9,8 +9,10 @@ import { readFileBytesSync, readFileSync } from "velt/fs";
 import { dirname, join } from "velt/path";
 import { isFile } from "../files/kind";
 import { parentOf, relative } from "../files/paths";
+import { isOfAnother } from "../files/rights";
 import { LOCK_FILE } from "../lock/lockfile";
 import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot } from "../workspace/find";
 import { lists } from "../workspace/globs";
 import { ToolchainRequirement } from "./toolchain_requirement";
 
@@ -34,11 +36,17 @@ export function lockedVersion(manifest: string): Version | null {
   }
 }
 
-/** The nearest directory at or above `dir` that has `file`, or null. */
-function nearest(dir: string, file: string): string | null {
+/**
+ * The nearest directory at or above `dir` that has a `package.velt`, or null: also for one of another user
+ * above `dir`, which the toolchain that runs says.
+ */
+function packageAt(dir: string): string | null {
   let at: string | null = dir;
-  while (at != null && !isFile(join(at, file))) {
+  while (at != null && !isFile(join(at, MANIFEST_FILE))) {
     at = parentOf(at);
+  }
+  if (at != null && at != dir && isOfAnother(dir, join(at, MANIFEST_FILE))) {
+    return null;
   }
   return at;
 }
@@ -51,8 +59,8 @@ function nearest(dir: string, file: string): string | null {
  * there but isn't a requirement.
  */
 export function findPin(dir: string): Pin | null throws VpmError {
-  const workspace = nearest(dir, WORKSPACE_FILE);
-  const found = nearest(dir, MANIFEST_FILE);
+  const workspace = findWorkspaceRoot(dir);
+  const found = packageAt(dir);
   // A package around the workspace isn't one of its members. Both are above `dir`, so the longer path is
   // the inner one.
   const inWorkspace = workspace == null || (found ?? "").length >= workspace.length;

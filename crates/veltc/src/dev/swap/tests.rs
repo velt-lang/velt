@@ -117,7 +117,8 @@ fn layout_and_signature_changes_restart() {
         &sig("n: number", "label(2)"),
         &sig("n: number, m: number", "label(2, 3)"),
     );
-    assert_eq!(reason, "the signature of label changed");
+    // `label` gets a slot of its own, but `main`, which calls it, already ran.
+    assert_eq!(reason, "main changed (it already ran)");
 }
 
 /// An object type without a name is another type once a field changes, whatever its last one is: a
@@ -203,16 +204,14 @@ fn module_state_edits_swap_unless_the_layout_changes() {
 /// `Node` is not counted: each one is handed over to the array.
 const UNCOUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
 /// [`UNCOUNTED`] after an edit that keeps using a `Node` after storing it twice: counted.
 const COUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); put(a); a.v += 1; return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); saved.push(a); a.v += 1; return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
@@ -231,6 +230,8 @@ fn host_reload(
     let flags = super::Report {
         verbose: false,
         details: false,
+        hands: false,
+        behind: true,
     };
     super::reload_with(session, &opts, flags, carried, |_| load)
 }
@@ -239,6 +240,7 @@ fn host_reload(
 fn running(source: &str) -> (DevSession, super::Carried) {
     let mut sess = Session::new();
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.keep_lowering = super::warm_enabled();
     sess.closures_before = Some(Default::default());
     let opts = BuildOptions {
         input: PathBuf::from("main.velt"),
@@ -249,9 +251,12 @@ fn running(source: &str) -> (DevSession, super::Carried) {
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
     let carried = super::Carried {
+        c: false,
         seed: sess.counted_seed.take(),
+        params: sess.dev_params.clone(),
         own: None,
         interfaces: None,
+        retired: Default::default(),
         kept: None,
         kept_own: None,
         kept_files: None,
@@ -260,6 +265,19 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         kept_lowering: None,
         dev_program: None,
         ahead: Default::default(),
+        library: None,
+        lasting: driver::lasting::library(),
+        refused: false,
+        generators: vec![],
+        c_libs: vec![],
+        open_libs: None,
+        c_inputs: vec![],
+        known: true,
+        unlike: false,
+        handed: None,
+        stale: Default::default(),
+        stand_for: vec![],
+        keeper: Default::default(),
         closures: sess.closures.take().unwrap_or_default(),
     };
     (session, carried)
@@ -623,7 +641,7 @@ fn other_edits_reload_cold() {
     };
     let sig = WARM_MAIN.replace("score(xs: number[])", "score(xs: Array<number>)");
     assert!(refused(&[("main.velt", &sig)]).contains("`score` changed"));
-    let added = format!("{WARM_MAIN}function extra() {{}}\n");
+    let added = format!("{WARM_MAIN}class Extra {{}}\n");
     assert!(refused(&[("main.velt", &added)]).contains("outside the functions"));
     let util = "export function label(n: number) { return n; }\n";
     let why = refused(&[("util.velt", util)]);

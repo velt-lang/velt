@@ -1,0 +1,53 @@
+// A cast of an `any` shares the object where the program also deletes a property of the same name:
+// that property may then be absent, and holds anything, in every literal that has it (#7852).
+// check: no leaks
+type Few = { n?: number; m?: number };
+type Holds = { o: { n: number } };
+type Maybe = { o?: { n: number } };
+type List = ({ n: number } | null)[];
+const text = (x: any): string => JSON.stringify(x);
+class Keeps {
+  f: Maybe;
+  constructor(x: any) {
+    this.f = x as Maybe;
+  }
+}
+function given(x: List): List {
+  return x;
+}
+function main(): void {
+  {
+    const s: any = { n: 1 };
+    const v: Few = s;
+    delete v.n;
+    console.log("deleted", text(s), text(v));
+    s.n = 2;
+    delete s.n;
+    console.log("deleted through any", text(s), text(v));
+  }
+  {
+    const s: any = { o: { n: 1 } };
+    const f: any = (): any => s;
+    const v = (f as () => Holds)();
+    v.o = { n: 8 };
+    console.log("call", text(s), text(v));
+    s.o = { n: 7 };
+    console.log("call", text(s), text(v));
+    s.o.n = 9;
+    console.log("call", text(s), text(v));
+  }
+  {
+    const s: any = [{ n: 1 }, null];
+    const v = given(s);
+    s[1] = { n: 8 };
+    v[0]!.n = 9;
+    console.log("array", text(s), text(v));
+  }
+  {
+    const s: any = { o: { n: 1 } };
+    const v = new Keeps(s).f;
+    s.o.n = 9;
+    console.log("class", text(s), text(v));
+  }
+}
+main();

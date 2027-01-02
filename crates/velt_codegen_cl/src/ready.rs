@@ -85,6 +85,16 @@ impl Ready {
 
 /// What the caller does with the functions of a program right before they are compiled.
 pub trait Prepare: Sync {
+    /// What is to be said against `func`, function `id` of `program`, as it is before anything is done
+    /// with it: not asked of one that [`Self::before`] has. An `Err` stops the build.
+    fn lowered(
+        &self,
+        _program: &vir::Program,
+        _id: vir::FuncId,
+        _func: &vir::Function,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// The last changes to `func`, function `id` of `program`.
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function);
     /// Whether it may be compiled, once it is changed. An `Err` stops the build.
@@ -109,8 +119,8 @@ pub type Keyed = ([u8; 32], Refs);
 /// no pass, no check, no translation and no compilation. The caller answers for a key holding all
 /// that these read ([`Refs`] is what the code found refers to).
 pub trait Before: Sync {
-    /// The key of `func`, function `id` of `program` before [`Prepare::change`]; `None`: it is to
-    /// be compiled, and not stored.
+    /// The key of `func`, function `id` of `program` before [`Prepare::change`], its body put away or not;
+    /// `None`: it is to be compiled, and not stored.
     fn key(&self, program: &vir::Program, id: vir::FuncId, func: &vir::Function) -> Option<Keyed>;
     /// What was stored under `key` ([`Stored::to_bytes`]).
     fn get(&self, key: &[u8; 32]) -> Option<Vec<u8>>;
@@ -212,6 +222,10 @@ pub fn compile_functions(
             (funcs, keys) = left;
         }
         for (at, func) in &mut funcs {
+            func.unpack();
+            prepare.lowered(program, *at, func)?;
+        }
+        for (at, func) in &mut funcs {
             prepare.change(program, *at, func);
         }
         let mut refused = None;
@@ -290,6 +304,7 @@ pub fn emit_ready(
         cache: None,
         kept: None,
         ready: Some(ready),
+        used: None,
         jobs: 1,
     };
     crate::emit_object_from(Program::Freeing(program), opts, how, timings)

@@ -534,6 +534,11 @@ impl FnCx<'_, '_> {
     /// Does `t` satisfy type bound `bound`? A type parameter of the function being checked
     /// does through its own type bound; one with only interface bounds is not tested.
     fn constraint_holds(&mut self, t: TyId, bound: TyId) -> bool {
+        // Only a function bound: a call through it adapts the result. A field
+        // typed as a void function would need a conversion of its own.
+        let bound = self
+            .void_bound_result(bound, super::fn_bounds::CallbackResult::Any)
+            .unwrap_or(bound);
         let inner = self.cx.ty.opt_payload(t).unwrap_or(t);
         if let TyKind::Param(n) = *self.cx.ty.kind(inner) {
             match self.constraints.get(n as usize).copied().flatten() {

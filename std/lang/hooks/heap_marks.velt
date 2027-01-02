@@ -1,0 +1,341 @@
+// velt/lang/hooks (internal): the checks of the heap of a WebAssembly program of several threads
+// (heap_spans.velt), in a program that a debug-built `velt` makes (`#marks`); heap_check.velt's part,
+// which native programs have, over that heap:
+//
+// - What an address is stands beside the memory, not in it: `STATES` has a byte for every 16 bytes
+//   of a page that blocks start in: no start, a free block or a live one. A block comes back by one
+//   atomic change of its byte from live to free, so of two workers that give the same one back, at
+//   once or not, one is told, whatever the block holds.
+// - A block given back is filled with `FILL` until it is handed out again, but for the link to the
+//   next free one, whose second word is made of the first (`KEY`); so are the pages of a run given
+//   back, but for the header of a free run, sealed in the same way.
+// - A block given back twice, or grown after that, an address no block starts at, and memory that
+//   holds anything else when it is handed out next (somebody wrote to it after it was given back)
+//   end the program with a sentence and `abort`'s code.
+// - The blocks made and given back are counted, and the program's end says both numbers when it
+//   runs with `VELT_RC_STATS=1` (`blocks=<made>/<given back>`, as heap_check_report.velt). Other
+//   threads may still make blocks then: the count of those given back is read first, so it is
+//   never over the other.
+//
+// Nothing here allocates: the table and the page the sentence is put together in come from
+// `memory.grow` before the heap's first block.
+
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicStore,
+  addressCopy,
+  addressLoad,
+  addressStore,
+  noInline,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+declare function velt_wasm_memory_grow(pages: u32): i32;
+declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
+declare host("velt:out") function exit(code: i32): void;
+
+const FILL: u64 = 0xa5a5a5a5;
+/** What a link's or a header's last word differs from the ones before it by. */
+const KEY: u64 = 0x6e657667;
+
+/** An address's state: no block starts there, a free one does, a live one does. */
+const NONE: u8 = 0;
+const FREE: u8 = 1;
+const LIVE: u8 = 2;
+
+const NO_START = "an address no block starts at was given back";
+const TWICE = "a block was given back twice";
+const WRITTEN = "a block was written to after it was given back";
+const RUN_WRITTEN = "memory was written to after it was given back";
+
+/** For each page (4 bytes, 0: none yet) the address of the states of its 16-byte pieces. */
+const STATES = new Atomic<u64>(0);
+const STATES_PAGES: u32 = 4;
+/** The bytes of states a page has. */
+const PAGE_STATES: u64 = 4096;
+/** Where the next page's states come from, up to `ROOM_END`; under `ROOM_LOCK`. */
+const ROOM = new Atomic<u64>(0);
+const ROOM_END = new Atomic<u64>(0);
+const ROOM_LOCK = new Atomic<bool>(false);
+/**
+ * The page of the sentences: the counts' (`report`), and `FAILURE` bytes in that of a failure, which
+ * another thread may say meanwhile.
+ */
+const REPORT = new Atomic<u64>(0);
+const FAILURE: u64 = 1024;
+
+const MADE = new Atomic<u64>(0);
+const BACK = new Atomic<u64>(0);
+/** Whether a thread writes its sentence already: another one that fails waits for the end. */
+const SAID = new Atomic<bool>(false);
+
+function ld(a: u64): u64 {
+  // SAFETY: a word of memory the heap holds.
+  return unsafe { addressLoad<u32>(a as usize) } as u64;
+}
+
+function st(a: u64, v: u64): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressStore<u32>(a as usize, v as u32);
+  }
+}
+
+/** Before the heap's first run: the table and the sentence's page. False without memory. */
+export function begin(): bool {
+  const at = velt_wasm_memory_grow(STATES_PAGES + 1);
+  if (at < 0) {
+    return false;
+  }
+  const states = (at as u64) * 65536;
+  REPORT.store(states + (STATES_PAGES as u64) * 65536, "relaxed");
+  STATES.store(states, "release");
+  return true;
+}
+
+/** Where the state of address `p` is; 0: its page has none. */
+function stateAt(p: u64): u64 {
+  const entry = STATES.load("acquire") + (p >> 16) * 4;
+  // SAFETY: the table has an entry for every page.
+  const states = unsafe { addressAtomicLoad<u32>(entry as usize, "acquire") } as u64;
+  return states === 0 ? 0 : states + ((p & 65535) >> 4);
+}
+
+/** `stateAt`, with states made for the page if it has none. */
+function madeState(p: u64): u64 {
+  const has = stateAt(p);
+  if (has !== 0) {
+    return has;
+  }
+  while (ROOM_LOCK.exchange(true, "acquire")) {}
+  if (stateAt(p) === 0) {
+    let at = ROOM.load("relaxed");
+    if (at === ROOM_END.load("relaxed")) {
+      const page = velt_wasm_memory_grow(1);
+      if (page < 0) {
+        fail("no memory is left for the heap's checks", p, 0, p);
+      }
+      at = (page as u64) * 65536;
+      ROOM_END.store(at + 65536, "relaxed");
+    }
+    ROOM.store(at + PAGE_STATES, "relaxed");
+    // SAFETY: as `stateAt`; fresh memory is zero, `NONE`.
+    unsafe {
+      addressAtomicStore<u32>(
+        (STATES.load("relaxed") + (p >> 16) * 4) as usize,
+        at as u32,
+        "release",
+      );
+    }
+  }
+  ROOM_LOCK.store(false, "release");
+  return stateAt(p);
+}
+
+/** Makes the state of `p` `to` if it is `from`; what it was. */
+function change(p: u64, from: u8, to: u8): u8 {
+  const at = p % 16 === 0 ? stateAt(p) : 0;
+  if (at === 0) {
+    return NONE;
+  }
+  // SAFETY: a byte of the states of p's page.
+  return unsafe { addressAtomicCas<u8>(at as usize, from, to, "acqrel", "acquire") };
+}
+
+/** Fills the bytes from `from` to `to`. */
+export function fill(from: u64, to: u64): void {
+  if (to > from) {
+    // SAFETY: memory the heap holds.
+    unsafe {
+      memset$heap(Ptr.orNull<u8>(from as usize), 0xa5, (to - from) as usize);
+    }
+  }
+}
+
+/** The first word from `from` to `to` that isn't `FILL`; 0: none. */
+function changed(from: u64, to: u64): u64 {
+  for (let a = from; a < to; a += 4) {
+    if (ld(a) !== FILL) {
+      return a;
+    }
+  }
+  return 0;
+}
+
+/** The free block `p` got its link to the next one, in its first word. */
+export function linked(p: u64): void {
+  st(p + 4, ld(p) ^ KEY);
+}
+
+/** The block `p`, never handed out, among filled bytes, is free from now; its link is written. */
+export function fresh(p: u64): void {
+  linked(p);
+  // SAFETY: a byte of the states of p's page; the block is this thread's.
+  unsafe {
+    addressStore<u8>(madeState(p) as usize, FREE);
+  }
+}
+
+/** The free block `p` of `size` bytes is as it was left, before its link is followed. */
+@noInline
+export function untouched(p: u64, size: u64): void {
+  if ((ld(p) ^ KEY) !== ld(p + 4)) {
+    fail(WRITTEN, p, size, p);
+  }
+  const at = changed(p + 8, p + size);
+  if (at !== 0) {
+    fail(WRITTEN, p, size, at);
+  }
+}
+
+/** The free block `p` of `size` bytes is handed out. */
+@noInline
+export function handed(p: u64, size: u64): void {
+  if (change(p, FREE, LIVE) !== FREE) {
+    fail("the heap's list of free blocks holds one that is not free", p, size, p);
+  }
+}
+
+/** The large block `p` is handed out. */
+@noInline
+export function handedLarge(p: u64): void {
+  // SAFETY: a byte of the states of p's page; the run is this thread's.
+  unsafe {
+    addressStore<u8>(madeState(p) as usize, LIVE);
+  }
+}
+
+/** The block at `p` comes back: from now it is this thread's to give to the heap, or nobody's. */
+@noInline
+export function claim(p: u64): void {
+  const was = change(p, LIVE, FREE);
+  if (was !== LIVE) {
+    fail(was === FREE ? TWICE : NO_START, p, 0, p);
+  }
+}
+
+/** The block at `p` is about to be grown or shrunk. */
+@noInline
+export function live(p: u64): void {
+  if (change(p, LIVE, LIVE) !== LIVE) {
+    fail("a block was grown after it was given back", p, 0, p);
+  }
+}
+
+/** The free run at `run` got its next one and its pages, in its first words. */
+export function sealed(run: u64): void {
+  st(run + 8, ld(run) ^ ld(run + 4) ^ KEY);
+}
+
+/** The header of the free run at `run` is as it was left, before it is read. */
+export function headed(run: u64): void {
+  if ((ld(run) ^ ld(run + 4) ^ KEY) !== ld(run + 8)) {
+    fail(RUN_WRITTEN, run, 0, run);
+  }
+}
+
+/** The run at `run` is no free run's start any more: its header is filled. */
+export function unheaded(run: u64): void {
+  fill(run, run + 12);
+}
+
+/** The free run from `run` to `end` is handed out: as it was left. No block starts in it now. */
+@noInline
+export function runUntouched(run: u64, end: u64): void {
+  const at = changed(run + 12, end);
+  if (at !== 0) {
+    fail(RUN_WRITTEN, run, end - run, at);
+  }
+  for (let page = run; page < end; page += 65536) {
+    const states = stateAt(page);
+    if (states !== 0) {
+      // SAFETY: the states of a page of this run, which is this thread's.
+      unsafe {
+        memset$heap(Ptr.orNull<u8>(states as usize), 0, PAGE_STATES as usize);
+      }
+    }
+  }
+}
+
+/** A block was made for the program (`back`: given back by it). */
+export function count(back: bool): void {
+  if (back) {
+    BACK.add(1);
+  } else {
+    MADE.add(1);
+  }
+}
+
+/** The blocks made so far, and those given back. */
+export function made(): u64 {
+  return MADE.load();
+}
+
+export function back(): u64 {
+  return BACK.load();
+}
+
+/** Says how many blocks were made and given back. */
+@noInline
+export function report(blocks: u64, returns: u64): void {
+  const buf = REPORT.load();
+  let n = put(buf, 0, "rc stats: blocks=");
+  n = putNumber(buf, n, blocks, 10);
+  n = put(buf, n, "/");
+  n = putNumber(buf, n, returns, 10);
+  n = put(buf, n, "\n");
+  write(2, buf as u32, n as u32);
+}
+
+/** Says what was found of block `p` (`size` 0: not known) at address `at`, and ends the program. */
+@noInline
+function fail(what: string, p: u64, size: u64, at: u64): never {
+  while (SAID.exchange(true)) {}
+  const buf = REPORT.load() + FAILURE;
+  let n = put(buf, 0, "velt heap: ");
+  n = put(buf, n, what);
+  n = put(buf, n, " (block 0x");
+  n = putNumber(buf, n, p, 16);
+  if (size !== 0) {
+    n = put(buf, n, ", size ");
+    n = putNumber(buf, n, size, 10);
+  }
+  n = put(buf, n, ", at 0x");
+  n = putNumber(buf, n, at, 16);
+  n = put(buf, n, ")\n");
+  write(2, buf as u32, n as u32);
+  exit(134);
+  while (true) {}
+}
+
+/** Appends `text` at `buf`, `n` bytes long so far; the new length. */
+function put(buf: u64, n: u64, text: string): u64 {
+  const len = strByteLen(text);
+  // SAFETY: the bytes of a literal, into a page of this file's.
+  unsafe {
+    addressCopy((buf + n) as usize, strDataAddress(text), len);
+  }
+  return n + (len as u64);
+}
+
+/** Appends `v` in base `base` (10 or 16). */
+function putNumber(buf: u64, n: u64, v: u64, base: u64): u64 {
+  let digits: u64 = 1;
+  for (let rest = v / base; rest > 0; rest = rest / base) {
+    digits++;
+  }
+  let rest = v;
+  for (let i = digits; i > 0; i--) {
+    const d = rest % base;
+    // SAFETY: as `put`.
+    unsafe {
+      addressStore<u8>((buf + n + i - 1) as usize, (d < 10 ? 48 + d : 87 + d) as u8);
+    }
+    rest = rest / base;
+  }
+  return n + digits;
+}

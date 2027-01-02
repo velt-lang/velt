@@ -1,4 +1,4 @@
-import { serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
 
 async function main() {
   const server = await serveHttp({ port: 8080 }, async (req: HttpRequest, res: HttpResponse) => {

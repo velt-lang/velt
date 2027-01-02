@@ -18,7 +18,7 @@ use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::flags::FlagScan;
 use super::{ice, Cx, FnLower, ScopeKind, Work};
-use crate::vir::{self, Function, Operand, Place, Ty};
+use crate::vir::{self, Function, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// The concrete class type when `def` is that class's own constructor.
@@ -30,6 +30,22 @@ impl FnLower<'_, '_> {
         match self.cx.hir.def(d) {
             hir::Def::Adt(a) if a.ctor == Some(def) => Some(ty),
             _ => None,
+        }
+    }
+
+    /// Is `p` the `this` of the constructor being lowered: a new object, which no proxy stands in
+    /// for (a constructor can't return another one)? can_throw/ says that its fields run no trap.
+    pub(super) fn is_new_this(&self, p: &Place) -> bool {
+        let this = self.info.first().and_then(|i| i.vir);
+        self.ctor_self.is_some() && this == Some(p.local) && p.proj.is_empty()
+    }
+
+    /// `v`, the value of the class or object a field is read or written of, in a temporary; the
+    /// constructor's `this` as it is, by which [`proxy_split`](Self::proxy_split) knows it.
+    pub(super) fn object_ptr(&mut self, v: Operand) -> Operand {
+        match &v {
+            Operand::Copy(p) if self.is_new_this(p) => v,
+            _ => self.rvalue_temp(Ty::Ptr, Rvalue::Use(v)),
         }
     }
 
@@ -300,6 +316,9 @@ impl FnLower<'_, '_> {
             format!("E{}_", lw.cx.number_of(super::program::Numbered::Type, e.0))
         });
         let sym = format!("_Ginit_{tag}{}", lw.cx.type_symbol(ty));
-        lw.finish(sym, params, abi.ret)
+        let attrs = lw.cx.sized_out(params.len(), abi.out);
+        let mut init = lw.finish(sym, params, abi.ret);
+        init.param_attrs = attrs;
+        init
     }
 }

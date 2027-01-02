@@ -17,7 +17,7 @@ pub(crate) fn runtime_spec(source: &str) -> String {
 }
 
 /// Span of the first JSX element or fragment in `module`, if it has any.
-pub(crate) fn first_jsx(module: &ast::Module) -> Option<Span> {
+pub fn first_jsx(module: &ast::Module) -> Option<Span> {
     module.items.iter().find_map(item)
 }
 
@@ -75,8 +75,8 @@ fn stmt(s: &ast::Stmt) -> Option<Span> {
         } => init
             .as_deref()
             .and_then(stmt)
-            .or_else(|| cond.as_ref().and_then(expr))
-            .or_else(|| update.as_ref().and_then(expr))
+            .or_else(|| cond.as_deref().and_then(expr))
+            .or_else(|| update.as_deref().and_then(expr))
             .or_else(|| block(body)),
         S::ForOf { iter, body, .. } => expr(iter).or_else(|| block(body)),
         S::Block(b) | S::Unsafe(b) => block(b),
@@ -98,7 +98,7 @@ fn stmt(s: &ast::Stmt) -> Option<Span> {
             finally,
         } => block(body)
             .or_else(|| catch.as_ref().and_then(|(_, b)| block(b)))
-            .or_else(|| finally.as_ref().and_then(block)),
+            .or_else(|| finally.as_deref().and_then(block)),
         S::Item(it) => item(it),
         S::Break(_) | S::Continue(_) | S::Empty => None,
     }
@@ -189,6 +189,8 @@ impl super::Loader<'_, '_> {
                     queue.push_back(target);
                 }
             }
+            // Std's runtime, which a page has not: nothing was reported.
+            None if self.opts.for_js => {}
             None => {
                 if let Some(d) = self.diags.pop() {
                     let note =

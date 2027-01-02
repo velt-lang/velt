@@ -175,7 +175,8 @@ impl VisitMut for Lets<'_, '_, '_> {
                 self.bind(binding, iter, true);
                 self.scan(body);
             }
-            S::While { body, .. } | S::Block(body) => self.scan(body),
+            S::While { body, .. } => self.scan(body),
+            S::Block(body) => self.scan(body),
             S::Try {
                 body,
                 catch,
@@ -538,7 +539,7 @@ fn share_binding(s: &mut Stmt, shared: &[bool], by_value: bool) -> bool {
     super::super::soft::make_share(&mut init);
     s.kind = S::Let {
         local: l,
-        init: Some(init),
+        init: Some(*init),
     };
     true
 }

@@ -30,6 +30,7 @@ impl Assumed {
             no_fn_keeps,
             views,
             view_extends,
+            lists_any,
             // Come with `view_extends`.
             added_classes: _,
             view_tests,
@@ -37,12 +38,14 @@ impl Assumed {
             literal_views,
             no_fills,
             deleted,
+            widened,
             record_refusals,
             // Which std the program has, asked of the program that is built.
             constructs: _,
             defs: _,
             record_conversion: _,
             tasks: _,
+            jobs: _,
             module_state: _,
             promises: _,
             host_text: _,
@@ -63,6 +66,10 @@ impl Assumed {
             (*strict_catches, "reads `catch`es by the strict rule"),
             (*no_fn_keeps, "keeps no constant for a function"),
             (*views || *view_extends, "sees objects as other types"),
+            (
+                *lists_any,
+                "lists the keys given to an object without fields",
+            ),
             (!view_tests.is_empty(), "tests writes through other types"),
             (
                 !static_tables.is_empty(),
@@ -72,6 +79,10 @@ impl Assumed {
             (*literal_views, "has a literal with accessors as data"),
             (*no_fills, "would lose a write to a copy"),
             (!deleted.is_empty(), "deletes a property"),
+            (
+                !widened.is_empty(),
+                "gives a property room for another value",
+            ),
             (*record_refusals, "has records that refuse a write"),
         ];
         all.iter().find(|(is, _)| *is).map(|(_, what)| *what)

@@ -19,8 +19,8 @@
 
 import { Pattern } from "velt/text/regex/pattern";
 import { RegExpError } from "velt/text/regex/errors";
-import { sharesProgram } from "velt/text/regex/regexp_compile";
-import { freeWords, shapeOf, slotAt, wordsIn } from "velt/text/regex/words";
+import { GLOBAL, STICKY } from "velt/text/regex/flag_words";
+import { freeWords, shapeOf, shownBits, shownBy, slotAt, wordsIn } from "velt/text/regex/words";
 import {
   foundByExec,
   matchAllByExec,
@@ -31,15 +31,14 @@ import {
   splitting,
 } from "velt/text/regex/exec_calls";
 import { CURSOR, REPLACE_CALLING } from "velt/text/regex/keys";
-import { past, textOf } from "velt/text/regex/offsets";
-import { groupTexts, indexOfMatch, matchOf, textsOf } from "velt/text/regex/match_of";
+import { groupTexts, matchOf, namesOf, textsOf } from "velt/text/regex/match_of";
 import { classNameOf, RegExpInspect } from "velt/text/regex/regexp_inspect";
 import { RegExpMatch } from "velt/text/regex/regexp_match";
 import { own } from "velt/lang/intrinsics/decorators";
 import { INSPECT, SET_LAST_INDEX } from "velt/lang/hooks/keys";
-import { flagsText, sourceText } from "velt/text/regex/source_text";
-import { escapePattern, replaceEachMatch } from "velt/text/regex/replace";
+import { replaceEachMatch } from "velt/text/regex/each_match";
 import { Cursor } from "velt/text/regex/cursor";
+import { bitsOf, flagsOf, sharesProgram, sourceOf } from "velt/text/regex/shown";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
 import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
@@ -52,17 +51,6 @@ function opened(pattern: string, flags: string): shared<Cursor> {
     throw new RegExpError(fault);
   }
   return shared(new Cursor(block));
-}
-
-/** The names of the `groups` groups of the pattern in `block`. */
-function namesOf(block: u64, groups: usize): string[] {
-  if (groups == 0) {
-    return [];
-  }
-  const list: string = hookCall("regex_names", block);
-  const names = list.split(",");
-  names.pop();
-  return names;
 }
 
 /** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
@@ -95,6 +83,8 @@ export class RegExp implements Pattern {
    * a few strings, which a `shared` would cost more to make for every regex.
    */
   constructor(pattern: string | RegExp, flags?: string) {
+    // What a pattern compiled once shows, where these are its flags (a copy may have others).
+    let known: usize = 0;
     if (typeof pattern === "string") {
       const f = flags ?? "";
       const cursor = opened(pattern, f);
@@ -103,8 +93,9 @@ export class RegExp implements Pattern {
       this.#units = shape >> 32 != 0;
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.clone();
-      this.source = sourceText(pattern);
-      this.flags = flagsText(f);
+      known = shownBy(cursor.block);
+      this.source = sourceOf(pattern, known);
+      this.flags = flagsOf(f, known);
       this.#cursor = cursor;
     } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
       // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
@@ -118,7 +109,7 @@ export class RegExp implements Pattern {
       this.#names = pattern.#names.clone();
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
-      this.flags = flags === undefined ? pattern.flags : flagsText(flags);
+      this.flags = flags === undefined ? pattern.flags : hookCall("regex_flags", flags);
     } else {
       const cursor = opened(pattern.#pattern, flags);
       const shape = shapeOf(cursor.block);
@@ -127,11 +118,12 @@ export class RegExp implements Pattern {
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.#pattern;
       this.source = pattern.source;
-      this.flags = flagsText(flags);
+      this.flags = hookCall("regex_flags", flags);
       this.#cursor = cursor;
     }
-    this.global = this.flags.includes("g");
-    this.sticky = this.flags.includes("y");
+    const bits = known == 0 ? bitsOf(this.flags) : shownBits(known);
+    this.global = (bits & GLOBAL) != 0;
+    this.sticky = (bits & STICKY) != 0;
   }
 
   /**
@@ -194,7 +186,7 @@ export class RegExp implements Pattern {
     const n = wordsIn(list);
     const out: string[] = arrayWithCapacity(n / 2);
     for (let k: usize = 0; k < n; k += 2) {
-      out.push(textOf(s, slotAt(list, k) as usize, slotAt(list, k + 1) as usize));
+      out.push(hookCall("regex_text", s, slotAt(list, k) as u64, slotAt(list, k + 1) as u64));
     }
     freeWords(list);
     return out;
@@ -228,7 +220,7 @@ export class RegExp implements Pattern {
    * Replaces matches (every one with `g`, else the first) with `f(match)`; the matches are the
    * ones `replace` replaces.
    */
-  replaceWith<E>(s: string, f: (m: RegExpMatch) => string throws E): string {
+  replaceWith(s: string, f: (m: RegExpMatch) => string): string {
     if (!isExactClass(this)) {
       return replaceFound(s, foundByExec(this, s), (m, _s) => f(m));
     }
@@ -246,7 +238,7 @@ export class RegExp implements Pattern {
   }
 
   /** `replaceWith` for `s.replace(re, (match, ...groups) => …)`: `f` gets the subject too. */
-  [REPLACE_CALLING]<E>(s: string, f: (m: RegExpMatch, s: string) => string throws E): string {
+  [REPLACE_CALLING](s: string, f: (m: RegExpMatch, s: string) => string): string {
     if (!isExactClass(this)) {
       return replaceFound(s, foundByExec(this, s), f);
     }
@@ -299,7 +291,7 @@ export class RegExp implements Pattern {
         break;
       }
       if (m.end == m.index) {
-        this.#cursor.at.store(past(s, m.end, this.#units));
+        this.#cursor.at.store(hookCall("regex_past", s, m.end as u64, this.#units) as number);
       }
       out.push(m);
     }
@@ -315,7 +307,7 @@ export class RegExp implements Pattern {
     if (!isExactClass(this)) {
       return searchByExec(this, s) as number;
     }
-    return indexOfMatch(s, hookCall("regex_exec", this.#cursor.block, s, 0 as u64, this.sticky));
+    return hookCall("regex_search", this.#cursor.block, s, this.sticky) as number;
   }
 
   /** JS `re[Symbol.split](s, limit)`, which `s.split(re, limit)` calls: `[]` for 0. */
@@ -386,7 +378,7 @@ export class RegExp implements Pattern {
 
   /** `s` with every regex metacharacter escaped, for building patterns from text. */
   static escape(s: string): string {
-    return escapePattern(s);
+    return hookCall("regex_escape", s);
   }
 
   /**
@@ -468,7 +460,10 @@ export class RegExp implements Pattern {
       if (m == null) {
         break;
       }
-      at = (m.end == m.index ? past(s, m.end, this.#units) : m.end) as usize;
+      at =
+        (
+          m.end == m.index ? hookCall("regex_past", s, m.end as u64, this.#units) as number : m.end
+        ) as usize;
       out.push(m);
     }
     return out;

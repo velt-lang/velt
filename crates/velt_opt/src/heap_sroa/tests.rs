@@ -91,7 +91,7 @@ impl Env {
     fn field(&self, w: Local, k: u32) -> Place {
         Place {
             local: w,
-            proj: vec![Proj::Deref(Ty::Agg(self.obj)), Proj::Field(k)],
+            proj: [Proj::Deref(Ty::Agg(self.obj)), Proj::Field(k)].into(),
         }
     }
 
@@ -296,7 +296,7 @@ fn escaping_pointers_keep_the_heap() {
     let stored = loop_program(|env, fb, b, p, t| {
         let place = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(env.obj)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(env.obj)), Proj::Field(0)].into(),
         };
         let cast = fb.local(I64);
         fb.assign(b, cast, Rvalue::Cast(copy_local(t), I64));
@@ -482,7 +482,7 @@ fn an_access_as_another_aggregate_keeps_the_heap() {
         let x = fb.local(F64);
         let place = Place {
             local: t,
-            proj: vec![Proj::Deref(Ty::Agg(env.unlike)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(env.unlike)), Proj::Field(0)].into(),
         };
         fb.assign(b, x, Rvalue::Use(copy_place(place)));
         b
@@ -496,7 +496,7 @@ fn an_access_as_an_aggregate_laid_out_alike_is_replaced() {
         let x = fb.local(I64);
         let place = Place {
             local: t,
-            proj: vec![Proj::Deref(Ty::Agg(env.other)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(env.other)), Proj::Field(1)].into(),
         };
         fb.assign(b, x, Rvalue::Use(copy_place(place)));
         let c = fb.local(Bool);

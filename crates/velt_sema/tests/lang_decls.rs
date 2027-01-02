@@ -173,7 +173,7 @@ fn interface_method_signatures_take_no_defaults() {
         common::hir_walk::exprs(func(&p, name))
             .iter()
             .filter_map(|e| match e.kind {
-                velt_sema::hir::ExprKind::Lit(velt_sema::hir::Lit::Int(v)) => Some(v),
+                velt_sema::hir::ExprKind::Lit(velt_sema::hir::Lit::Int(v)) => Some(v.get()),
                 _ => None,
             })
             .collect()

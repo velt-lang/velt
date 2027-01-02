@@ -1,7 +1,9 @@
 // The `velt` field, read without the rest of the manifest.
 
 import { mkdirSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
 import { join } from "velt/path";
+import { execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { Version } from "registry-core";
 import { findPin, lockedVersion } from "../../src/toolchain/pin";
@@ -113,6 +115,17 @@ describe("a workspace's velt field", () => {
     const outer = join(ws, "..");
     writeFileSync(join(outer, "package.velt"), "export const pkg = { velt: \"0.9\" };");
     expect(findPin(join(ws, "packages"))?.requirement.text).toBe("0.3");
+  });
+
+  it("isn't taken from a folder that others may write to", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const ws = workspace();
+    execSync("chmod", ["777", ws]);
+    expect(findPin(join(ws, "packages/core"))).toBeNull();
+    execSync("chmod", ["755", ws]);
+    expect(findPin(join(ws, "packages/core"))?.requirement.text).toBe("0.3");
   });
 
   it("counts when the members can't be read", () => {

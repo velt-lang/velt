@@ -18,7 +18,7 @@ impl FnLower<'_, '_> {
         let u = self.sub(ty);
         let Some(err) = self.cx.error_ty(Some(throws)) else {
             // Instantiated with an error type that is empty: `f` cannot fail.
-            let v = self.call_indirect(f, &[], ret, false);
+            let v = self.call_indirect(f, &[], ret, false, true);
             let v = self.take_owned_or_scalar(v);
             return self.attempt_value(v, ret, u, false);
         };
@@ -135,8 +135,9 @@ impl FnLower<'_, '_> {
         let fp = proj(&Place::local(f), Proj::Deref(vt));
         let [code, env] = [0, 1].map(|i| Operand::Copy(proj(&fp, Proj::Field(i))));
         self.push_scope(super::ScopeKind::Uncaught);
-        self.call_code(code, vec![env], vec![Ty::Ptr], ret, throws);
+        self.call_code(code, vec![env], vec![Ty::Ptr], ret, throws.into());
         self.pop_scope();
+        self.terminate(vir::Terminator::Return(super::unit()));
     }
 
     /// `catchUnwindAt(code, arg)`: `velt_eh_try(code, arg)`, the C function at `code` called

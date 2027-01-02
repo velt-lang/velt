@@ -48,7 +48,7 @@ pub(super) fn check_debug(p: &Program, errs: &mut Vec<String>) {
     }
     for f in &p.funcs {
         for (li, l) in f.locals.iter().enumerate() {
-            let Some(d) = &l.debug else { continue };
+            let Some(d) = l.debug() else { continue };
             if !ty_ok(d.ty) {
                 errs.push(format!(
                     "{}: local _{li} has unknown debug type #{}",

@@ -23,6 +23,10 @@ impl FnLower<'_, '_> {
             .map(|p| (self.place_expr(p), self.sub(p.ty)))
             .collect();
         let TyKind::Adt(d, _) = self.cx.kind(rty) else {
+            // (Of a type sema didn't evaluate: reported when lowering ends.)
+            if !self.cx.unreduced.is_empty() {
+                return unit();
+            }
             ice(format_args!(
                 "a spread object of the non-object type {rty:?}"
             ))
@@ -451,7 +455,7 @@ impl FnLower<'_, '_> {
         };
         let full = format!("{}.{name}", self.cx.adt_def(d).name);
         let def = self.cx.method_named(&full)?;
-        if self.cx.hir.unchecked().contains(&def) {
+        if !self.cx.has_code(def) {
             return None;
         }
         let ret = self.cx.fn_def(def).ret;

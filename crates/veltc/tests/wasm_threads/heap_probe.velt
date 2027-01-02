@@ -1,0 +1,67 @@
+// Misuses the heap on purpose. Not a program: a module of the copy of std that
+// tests/wasm_threads.rs builds heap_checks.velt with, as only std reaches these functions.
+import { addressStore } from "velt/lang/intrinsics";
+import { blockAlloc, blockFree } from "../lang/hooks/heap_threads";
+
+function put(at: u64): void {
+  // SAFETY: none, on purpose: memory given back.
+  unsafe {
+    addressStore<u8>(at as usize, 7);
+  }
+}
+
+/** Takes `n` blocks of 100 bytes and keeps them. */
+export function keep(n: i64): void {
+  for (let i: i64 = 0; i < n; i++) {
+    blockAlloc(100, 8);
+  }
+}
+
+/** A live block that holds just what a free one does comes back: no wrong use. */
+export function likeness(): void {
+  const p = blockAlloc(16, 16);
+  // SAFETY: the 16 bytes of the block.
+  unsafe {
+    addressStore<u32>((p + 4) as usize, 0x6e657667);
+    addressStore<u64>((p + 8) as usize, 0xa5a5a5a5a5a5a5a5);
+  }
+  blockFree(p, 16, 16);
+}
+
+const shared = new Atomic<u64>(0);
+const ready = new Atomic<i64>(0);
+
+/** A block for two workers to give back at once (`together`). */
+export function offer(): void {
+  shared.store(blockAlloc(48, 16));
+  ready.store(0);
+}
+
+/** Gives back the block offered, at the same moment as another worker. */
+export function together(): void {
+  const p = shared.load();
+  ready.add(1);
+  while (ready.load() < 2) {}
+  blockFree(p, 48, 16);
+}
+
+/** One wrong use of a block of `size` bytes, then the heap goes on. */
+export function misuse(what: string, size: u64): void {
+  const p = blockAlloc(size, 16);
+  if (what === "inside") {
+    blockFree(p + 16, size, 16);
+    return;
+  }
+  blockFree(p, size, 16);
+  if (what === "link") {
+    put(p);
+    blockAlloc(size, 16);
+    return;
+  }
+  if (what === "twice") {
+    blockFree(p, size, 16);
+  } else if (what === "write") {
+    put(p + size - 1);
+    blockAlloc(size, 16);
+  }
+}

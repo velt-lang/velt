@@ -21,7 +21,7 @@ fn param(name: &str, rest: bool, ty: Option<ast::TypeExpr>, span: Span) -> ast::
     ast::ArrowParam {
         name: ident(name, span),
         pattern: None,
-        ty,
+        ty: ty.map(Box::new),
         default: None,
         optional: false,
         rest,
@@ -121,7 +121,7 @@ impl FnCx<'_, '_> {
                 );
                 let arrow = synth(
                     ast::ExprKind::Arrow {
-                        type_params: vec![],
+                        type_params: vec![].into(),
                         params: ps,
                         ret: None,
                         throws: None,
@@ -133,7 +133,7 @@ impl FnCx<'_, '_> {
                 let w = self.expr(&arrow, Some(fty), Want::Move);
                 self.with_lets(lets, w)
             }
-            false => self.forwarder(h, ps, args, Some(fty), lets, span),
+            false => self.forwarder(h, ps.into_vec(), args, Some(fty), lets, span),
         };
         match exp {
             Some(t) => self.coerce(w, t),
@@ -241,8 +241,8 @@ impl FnCx<'_, '_> {
         );
         let arrow = synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params,
+                type_params: vec![].into(),
+                params: params.into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(call)),

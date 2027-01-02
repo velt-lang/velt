@@ -31,7 +31,7 @@ use rustc_hash::FxHashMap;
 use target_lexicon::BinaryFormat;
 use velt_vir::vir;
 
-use crate::abi::{make_signature, validate_aggregates};
+use crate::abi::{func_signature, make_signature, validate_aggregates, Reached};
 use crate::bodies::Program;
 use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome};
@@ -131,6 +131,7 @@ pub(crate) struct DevFunction {
 }
 
 /// Declare and define everything in `program` inside `module`, whose ISA is `isa`.
+#[cfg(test)]
 pub(crate) fn build_module<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
@@ -146,6 +147,7 @@ pub(crate) fn build_module<M: Module>(
             cache: None,
             kept: None,
             ready: None,
+            used: None,
             jobs: velt_vir::parallel::jobs(),
         },
     )
@@ -159,6 +161,8 @@ pub(crate) struct How<'a> {
     pub kept: Option<&'a dyn KeptCode>,
     /// … or were compiled before (ready.rs).
     pub ready: Option<Ready>,
+    /// The externs the program uses ([`crate::externs::used`]), where that is known.
+    pub used: Option<Vec<bool>>,
     /// The threads to compile on.
     pub jobs: usize,
 }
@@ -175,6 +179,7 @@ pub(crate) fn build_module_cached<M: Module>(
         cache,
         kept,
         ready,
+        used,
         jobs,
     } = how;
     let start = Instant::now();
@@ -187,10 +192,10 @@ pub(crate) fn build_module_cached<M: Module>(
         eh_unwind: mut unwind,
     } = {
         let program = program.get();
-        let used = match &ready {
+        let used = used.unwrap_or_else(|| match &ready {
             Some(ready) => ready.used_externs(program),
             None => crate::externs::used(program),
-        };
+        });
         declare_all(module, program, naming, (used, &more))?
     };
     // What is kept, taken or given, reads the statics to the end.
@@ -220,7 +225,8 @@ pub(crate) fn build_module_cached<M: Module>(
     let mut code_bytes = 0;
     let seh = crate::eh_seh::applies(isa);
     let mut stopper = None;
-    let mut described = Unit::of(program);
+    let optimized = isa.flags().opt_level() != cranelift_codegen::settings::OptLevel::None;
+    let mut described = Unit::of(program, optimized);
     let types = Types::new(program);
     let mut giving = kept.map(|k| Giving::new(program, &decls, k));
     let names = kept.map(|k| Names::new(program, &decls, k));
@@ -236,7 +242,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (_, func, at) = defined[i];
         let body = bodies.take(i);
-        let func = body.as_ref().unwrap_or(func);
+        let func = &*body.as_ref().unwrap_or(func).whole();
         let extent = kept.and_then(|k| k.extent(at));
         let compiled = compile_function(target_of(func), &with, at, extent, func, builder_ctx)?;
         Ok(Outcome::Compiled(Box::new(compiled)))
@@ -395,14 +401,14 @@ pub(crate) fn declare_all<M: Module>(
     let call_conv = module.isa().default_call_conv();
     let (funcs, defs) = match naming {
         Naming::Program => {
-            let funcs = declare_program_functions(module, program, call_conv)?;
+            let funcs = declare_program_functions(module, program)?;
             // An imported function's code is in another object (vir.rs invariant 11).
             let defs = (funcs.iter().zip(&program.funcs))
                 .map(|(&id, f)| (f.linkage != vir::Linkage::Import).then_some(id))
                 .collect();
             (funcs, defs)
         }
-        Naming::Dev(names, ..) => declare_dev_functions(module, program, call_conv, names)?,
+        Naming::Dev(names, ..) => declare_dev_functions(module, program, names)?,
     };
     let mut externs = Vec::with_capacity(program.externs.len());
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
@@ -606,7 +612,6 @@ impl Naming<'_> {
 fn declare_program_functions<M: Module>(
     module: &mut M,
     program: &vir::Program,
-    call_conv: CallConv,
 ) -> CodegenResult<Vec<FuncId>> {
     let internal = internal_linkage(module, program);
     let mut funcs = Vec::with_capacity(program.funcs.len());
@@ -617,7 +622,7 @@ fn declare_program_functions<M: Module>(
             vir::Linkage::Import => Linkage::Import,
         };
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(call_conv, program, f)
+        let sig = func_signature(module.isa(), Reached::Directly, program, f)
             .map_err(|e| format!("codegen: function `{}`: {e}", f.symbol))?;
         let id = (module.declare_function(&f.symbol, linkage, &sig))
             .map_err(|e| format!("codegen: declaring function `{}`: {e}", f.symbol))?;
@@ -630,7 +635,6 @@ fn declare_program_functions<M: Module>(
 fn declare_dev_functions<M: Module>(
     module: &mut M,
     program: &vir::Program,
-    call_conv: CallConv,
     names: &[DevFunction],
 ) -> CodegenResult<(Vec<FuncId>, Vec<Option<FuncId>>)> {
     if names.len() != program.funcs.len() {
@@ -651,7 +655,7 @@ fn declare_dev_functions<M: Module>(
         };
         let sym = &name.reference;
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(call_conv, program, f)
+        let sig = func_signature(module.isa(), Reached::ByTrampoline, program, f)
             .map_err(|e| format!("codegen: function `{sym}`: {e}"))?;
         let declare = |module: &mut M, sym: &str, linkage| {
             module

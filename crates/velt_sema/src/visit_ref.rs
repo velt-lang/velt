@@ -6,6 +6,7 @@
 use crate::hir::{Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S};
 
 pub(crate) trait Visit {
+    fn block(&mut self, _b: &Block) {}
     fn stmt(&mut self, _s: &Stmt) {}
     fn expr(&mut self, _e: &Expr) {}
     fn pat(&mut self, _p: &Pat) {}
@@ -13,6 +14,7 @@ pub(crate) trait Visit {
 }
 
 pub(crate) fn block<V: Visit + ?Sized>(b: &Block, v: &mut V) {
+    v.block(b);
     for s in &b.stmts {
         stmt(s, v);
     }
@@ -253,7 +255,7 @@ mod tests {
 
     fn lit(n: i64) -> Expr {
         Expr {
-            kind: E::Lit(Lit::Int(n as u128)),
+            kind: E::Lit(Lit::Int(velt_common::U128::new(n as u128))),
             ty: TyId(0),
             span: Span::DUMMY,
         }
@@ -388,7 +390,7 @@ async function main() {
         assert!(p.defs.len() > 1000, "std's prelude is included");
         let check = move || {
             let (mut bodies, mut nodes) = (0, 0);
-            for def in p.defs {
+            for def in p.defs.iter().cloned() {
                 let mut read = Count::default();
                 let mut write = Count::default();
                 match def {

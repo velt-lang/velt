@@ -96,15 +96,15 @@ impl FnCx<'_, '_> {
         );
         let int = |v: usize| syn.int(v);
         let var = |kind, name: &str, init: ast::Expr| {
-            syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+            syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern: syn.ident_pat(name),
-                ty: Some(syn.named_type("u64")),
+                ty: Some(Box::new(syn.named_type("u64"))),
                 init: Some(init),
                 span,
                 c_const: false,
                 c_global: None,
-            }))
+            })))
         };
         let set = |name: &str, value: ast::Expr| {
             syn.expr_stmt(syn.expr(ast::ExprKind::Assign {
@@ -122,7 +122,7 @@ impl FnCx<'_, '_> {
             };
             let test = syn.binary(ast::BinaryOp::Eq, syn.name(&at), int(i));
             chain = Some(Box::new(syn.stmt(ast::StmtKind::If {
-                cond: test,
+                cond: Box::new(test),
                 then: syn.block(vec![copy]),
                 els: chain,
             })));
@@ -137,7 +137,7 @@ impl FnCx<'_, '_> {
             var(ast::VarKind::Let, &rest, shr(syn.name(&order))),
             var(ast::VarKind::Let, &n, low(syn.name(&order))),
             syn.stmt(ast::StmtKind::While {
-                cond: syn.binary(ast::BinaryOp::Gt, syn.name(&n), int(0)),
+                cond: Box::new(syn.binary(ast::BinaryOp::Gt, syn.name(&n), int(0))),
                 body: syn.block(body),
             }),
         ];
@@ -166,15 +166,15 @@ impl FnCx<'_, '_> {
             let name = syn.expr(ast::ExprKind::Lit(ast::Lit::Str(key)));
             let test = syn.binary(ast::BinaryOp::StrictEq, syn.name(&k), name);
             chain = Some(Box::new(syn.stmt(ast::StmtKind::If {
-                cond: test,
+                cond: Box::new(test),
                 then: syn.block(vec![copy]),
                 els: chain,
             })));
         }
         let lp = syn.stmt(ast::StmtKind::ForOf {
             kind: ast::VarKind::Const,
-            pattern: syn.ident_pat(&k),
-            iter: syn.name(&keys),
+            pattern: Box::new(syn.ident_pat(&k)),
+            iter: Box::new(syn.name(&keys)),
             body: syn.block(chain.map(|c| vec![*c]).unwrap_or_default()),
             is_await: false,
         });

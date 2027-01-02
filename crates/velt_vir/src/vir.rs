@@ -88,12 +88,16 @@
 //!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
 //!     then can't find a count of 1, and the two cancel out.
 
+pub mod codec;
 mod debug;
 mod display;
 mod externs;
 mod host;
 mod int;
 mod intrinsic;
+mod local;
+mod packed;
+mod path;
 mod place;
 mod print;
 mod trim;
@@ -102,6 +106,9 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
+pub use local::LocalDecl;
+pub use packed::{CallNotes, ConstArgs, Packed, Packer};
+pub use path::ProjPath;
 pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -181,7 +188,7 @@ impl Ty {
 
 /// Memory layout of an aggregate. For enums, lowering emits one "view" aggregate per variant
 /// (tag + payload fields at their offsets) and uses `Proj::Cast` to reinterpret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AggLayout {
     /// Debug name, e.g. `string`, `Point`, `Shape::Circle`.
     pub name: String,
@@ -289,6 +296,12 @@ pub struct Function {
     /// trivial. Nothing may assume a call of it does not return. Set by lowering; `velt_opt`
     /// keeps it on clones. False promises nothing.
     pub rare: bool,
+    /// Its callers' registers are as they were after a call, where the backend has a way to say so: a
+    /// value a loop keeps in one isn't written to memory for a call the loop rarely gets to. Such a
+    /// function returns nothing (`ret` is `Unit`): a result goes where an argument points. A caller
+    /// that doesn't know of it is right too, as it expects less. Set by lowering; `velt_opt` keeps it
+    /// on clones. False promises nothing.
+    pub keeps_registers: bool,
     /// Whether optimizers and backends must inline it, must not, or decide for themselves: the
     /// std decorators `@inline` and `@noInline` (std/lang/intrinsics/decorators.velt). Set by
     /// lowering; `velt_opt` keeps it on clones.
@@ -320,6 +333,10 @@ pub struct Function {
     /// the first parameter (`Sret`, the function returning nothing), a result in registers an
     /// `Agg` of its words (`CRet::Words`). `None` for every other function.
     pub c_abi: Option<CAbi>,
+    /// The body put away small (`packed.rs`): `blocks` and `locs` are empty then, and `locals` are the
+    /// parameters'. Only what `velt dev` keeps of a program has such functions, and a program whose code
+    /// is being generated and that nobody changes any more; empty for every other.
+    pub packed: Packed,
 }
 
 /// A function's inlining, as the decorators `@inline` and `@noInline` set it
@@ -387,11 +404,13 @@ impl Function {
             baseline: false,
             cold: false,
             rare: false,
+            keeps_registers: false,
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
             called_by_name: false,
             c_abi: None,
+            packed: Packed::default(),
         }
     }
 
@@ -418,36 +437,8 @@ impl Function {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct LocalDecl {
-    pub ty: Ty,
-    /// Source name for debugging, if any.
-    pub name: Option<String>,
-    /// The source variable this local holds, for debuggers (invariant 10).
-    pub debug: Option<Box<LocalDebug>>,
-    /// A pointer to a counted object it holds no reference of: the object it was read from keeps
-    /// it alive (invariant 15).
-    pub lent: bool,
-    /// The address of the count word of an object that is alive wherever this is used to count it
-    /// up: the count it reads then is at least 1 (invariant 16).
-    pub counts_live: bool,
-}
-
-impl LocalDecl {
-    /// A local of type `ty`, named `name` in the source (`None` for temporaries).
-    pub fn new(ty: Ty, name: Option<String>) -> Self {
-        LocalDecl {
-            ty,
-            name,
-            debug: None,
-            lent: false,
-            counts_live: false,
-        }
-    }
-}
-
 /// Read-only data (string literal bytes, vtables, …), or a word the program writes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StaticData {
     pub bytes: Vec<u8>,
     pub align: u32,
@@ -490,6 +481,17 @@ pub struct StaticData {
     pub place: Option<SrcLoc>,
 }
 
+impl StaticData {
+    /// Is it the program's list of types that hold tracked objects, which `main` gives the cycle collector (a
+    /// count, then pairs that begin with a type's glue)? Any other static of glue whose address means
+    /// nothing says something of the code that names it.
+    pub fn is_glue_list(&self) -> bool {
+        const FIRST: u32 = 8;
+        let first = self.relocs.iter().min_by_key(|(at, _)| *at);
+        self.address_free && matches!(first, Some((FIRST, Const::Func(_))))
+    }
+}
+
 /// The words of the string object of `text`, a [`StaticData::position`]: the address of its bytes
 /// goes into the first.
 pub fn position_words(text: &str) -> [u8; 24] {
@@ -517,14 +519,14 @@ pub enum Proj {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub local: Local,
-    pub proj: Vec<Proj>,
+    pub proj: ProjPath,
 }
 
 impl Place {
     pub fn local(l: Local) -> Self {
         Place {
             local: l,
-            proj: vec![],
+            proj: [].into(),
         }
     }
 }

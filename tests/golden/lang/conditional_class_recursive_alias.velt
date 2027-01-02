@@ -1,0 +1,13 @@
+type Has<T> = T extends { run(): void } ? "yes" : "no";
+class A { run(x: Has<A>, y: number): string { return x; } }
+class B { run(n: number): Has<C> { return "no"; } }
+class C { run(n: number): Has<B> { return "no"; } }
+class D { run(n: number): Has<D> { return "no"; } }
+class E { run(): Has<E> { return "yes"; } }
+class F { run() { return this.get(); } get(): Has<F> { return "yes"; } }
+class G { run<V>(v: V): V { return v; } }
+type Any1<T> = T extends { run(x: number): unknown } ? "yes" : "no";
+class Early { x: Any1<G> = "yes"; }
+const also: Any1<G> = new Early().x;
+console.log(new A().run("no", 1), new B().run(1), new C().run(1), new D().run(1));
+console.log(new E().run(), new F().get(), also);

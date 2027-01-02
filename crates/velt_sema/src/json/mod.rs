@@ -353,6 +353,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let ids = identity::Looks {
         any_impl: cx.any.and_then(|a| a.imp),
         proxy: cx.prelude_adt("Proxy"),
+        json_value: cx.prelude_adt("JsonValue"),
         tys: &cx.ty,
         copies: &copies,
         f: DefId(0),
@@ -530,7 +531,7 @@ impl Walk<'_> {
             u.guards.push(guard);
         }
         if let E::New { def, type_args, .. } = &e.kind {
-            news.push((*def, type_args.clone(), e.span, guard));
+            news.push((*def, type_args.to_vec(), e.span, guard));
         }
         match &e.kind {
             E::ToDyn { expr, impl_index } => match Some(*impl_index) == self.ids.any_impl {

@@ -1,0 +1,64 @@
+// A closure that changes what it captured, sent on a channel in every shape that holds one: a type that may hold one takes it
+// along, a union with a text too.
+import { channel } from "velt/sync";
+
+class Row {
+  onPress: (() => void) | null = null;
+}
+
+interface Pressed {
+  press(): void;
+}
+
+class Button implements Pressed {
+  constructor(public act: () => void) {}
+  press(): void {
+    this.act();
+  }
+}
+
+async function main() {
+  let inMap = 0;
+  const rows = new Map<string, Row>();
+  const row = new Row();
+  row.onPress = () => {
+    inMap++;
+  };
+  rows.set("a", row);
+  await channel<Map<string, Row>>(1).send(rows);
+
+  let inAny = 0;
+  const any: any = () => {
+    inAny++;
+  };
+  await channel<any>(1).send(any);
+
+  let inUnion = 0;
+  const union: string | (() => void) = () => {
+    inUnion++;
+  };
+  await channel<string | (() => void)>(1).send(union);
+
+  let inTuple = 0;
+  const pair: [string, () => void] = [
+    "b",
+    () => {
+      inTuple++;
+    },
+  ];
+  await channel<[string, () => void]>(1).send(pair);
+
+  let inInterface = 0;
+  const pressed: Pressed = new Button(() => {
+    inInterface++;
+  });
+  await channel<Pressed>(1).send(pressed);
+
+  let itself = 0;
+  const f = () => {
+    itself++;
+  };
+  await channel<() => void>(1).send(f);
+
+  console.log(inMap, inAny, inUnion, inTuple, inInterface, itself);
+}

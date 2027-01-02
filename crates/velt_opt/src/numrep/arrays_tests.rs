@@ -47,7 +47,7 @@ fn derefs(p: &Program, ty: Ty) -> usize {
 fn elem(p: Local) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::F64)],
+        proj: [Proj::Deref(Ty::F64)].into(),
     }
 }
 

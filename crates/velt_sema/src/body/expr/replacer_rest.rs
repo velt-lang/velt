@@ -34,7 +34,7 @@ impl FnCx<'_, '_> {
         self.check_replacer_rest(t, from, re, ty.span);
         let kind = E::Cast {
             expr: Box::new(list),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         };
         expr(kind, span)
     }
@@ -103,7 +103,7 @@ impl FnCx<'_, '_> {
 /// `<match>.replacerArgs(from, <subject>)`.
 pub(super) fn replacer_rest_list(from: usize, span: Span) -> ast::Expr {
     let from = E::Lit(ast::Lit::Int {
-        value: from as u128,
+        value: velt_common::U128::new(from as u128),
         suffix: None,
     });
     let args = vec![expr(from, span), ident_expr(SUBJECT, span)];

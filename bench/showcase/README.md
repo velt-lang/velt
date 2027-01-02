@@ -157,7 +157,7 @@ generator's limit, not the server's); a loss line in the results' README says
 "(load-bound)" when either row was. Every server table, the TechEmpower routes and the TSX
 pages alike, has each JavaScript server twice: as one process (one core) and on every server
 core (`node:cluster` with one worker per core; Bun with `reusePort` and one process per core).
-The Velt servers are written in Velt: the `http-server` package (`packages/http-server`, HTTP/1.1
+The Velt servers are written in Velt: the `velt/net/http/server` package (`packages/http-server`, HTTP/1.1
 and HTTP/2 on std/net) runs `bench/http/techempower/server.velt`, the chat app
 `bench/chat/velt/server.velt` (with `velt/net/websocket` on it), and `tsx/server.velt`, which
 serves the TSX page. They use the server as a program would:

@@ -98,9 +98,18 @@ impl<'h> super::Cx<'h> {
         self.locs.as_deref().map(|l| l.describe(at))
     }
 
-    /// [`Self::described`] of the start of `span`.
-    pub(super) fn described_at(&self, span: Span) -> Option<String> {
-        self.described(self.locs.as_deref()?.loc(span)?)
+    /// `path:line:col` of the C function `d`'s declaration, for a text of the program. Asked, as a line
+    /// before the declaration moves it and changes nothing else about it.
+    pub(super) fn declared_at(&self, d: DefId) -> Option<String> {
+        let Def::ExternFn(f) = self.hir.def(d) else {
+            return None;
+        };
+        let locs = self.locs.as_deref()?;
+        let at = locs.describe(locs.loc(f.span)?);
+        if super::record::on() && !locs.is_std(f.span) {
+            asked("declared_at", || Said::Def(d), || at.say());
+        }
+        Some(at)
     }
 
     /// `d` by name, also what symbols don't name.

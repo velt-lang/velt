@@ -12,7 +12,7 @@ use crate::hir::{Callee, DefId, Expr, ExprKind as E, TyId};
 use super::{Graph, Node, To, Walk};
 
 /// A conversion into a dynamic type (`Graph::dynamic`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::ownership::local_async) struct DynConv {
     /// Its [`Node::Dyn`].
     pub node: usize,
@@ -110,7 +110,11 @@ pub(super) fn called_unseen(cx: &Ctx, g: &Graph, i: usize) -> bool {
 }
 
 /// Is local `l` a declared parameter of function `d`?
-fn is_param(cx: &Ctx, d: DefId, l: crate::hir::LocalId) -> bool {
+pub(in crate::ownership::local_async) fn is_param(
+    cx: &Ctx,
+    d: DefId,
+    l: crate::hir::LocalId,
+) -> bool {
     matches!(&cx.defs[d.0 as usize], Some(crate::hir::Def::Fn(f)) if f.params.iter().any(|p| p.local == l))
 }
 

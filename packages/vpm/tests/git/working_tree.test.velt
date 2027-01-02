@@ -1,0 +1,49 @@
+// Git asked about somebody's working tree: the answers, with what its own configuration would start left out.
+
+import { existsSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { gitIn } from "../../src/git/run_git";
+import { Upstream } from "./_upstream";
+
+describe("gitIn", () => {
+  it("says what is tracked and what changed", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const up = new Upstream();
+    up.write("a.txt", "one\n");
+    up.write(".gitattributes", "*.txt filter=own\n");
+    up.commit("one");
+    const trace = join(up.dir, "../trace");
+    const script = join(up.dir, "../own.sh");
+    writeFileSync(script, `#!/bin/sh\necho ran >> '${trace}'\ncat\n`);
+    execSync("chmod", ["755", script]);
+    for (const [name, value] of [
+      ["core.fsmonitor", script],
+      ["filter.own.clean", script],
+      ["filter.own.required", "true"],
+    ]) {
+      execSync("git", ["-C", up.dir, "config", name, value]);
+    }
+    // Of the same size, so that git has to read it.
+    up.write("a.txt", "two\n");
+    expect(gitIn(up.dir, ["ls-files", "--error-unmatch", "--", "a.txt"]).ok).toBe(true);
+    expect(gitIn(up.dir, ["ls-files", "--error-unmatch", "--", "b.txt"]).ok).toBe(false);
+    expect(gitIn(up.dir, ["diff", "--name-only", "HEAD", "--"]).stdout).toBe("a.txt\n");
+    expect(existsSync(trace)).toBe(false);
+    // The configuration is one that would.
+    execSync("git", ["-C", up.dir, "diff", "--name-only", "HEAD", "--"]);
+    expect(existsSync(trace)).toBe(true);
+  });
+
+  it("says so when a setting can't be left out", () => {
+    const up = new Upstream();
+    up.write("a.txt", "one\n");
+    up.commit("one");
+    execSync("git", ["-C", up.dir, "config", "filter.a=b.clean", "cat"]);
+    expect(() => gitIn(up.dir, ["ls-files"])).toThrow("filter.a=b.clean");
+  });
+});

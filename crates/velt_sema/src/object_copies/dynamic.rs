@@ -108,15 +108,51 @@ pub(super) fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) 
         return h;
     }
     let h = looks.converts(cx, c.to)
-        && looks.seen.iter().any(|&(t, _, how)| match how {
-            Seen::Dynamic(i) => {
-                looks.holds(cx, t, c.to)
-                    && (c.generic || (looks.flow.get(cx)).carries(ci, &looks.sources[i as usize]))
-            }
-            _ => false,
-        });
+        && looks
+            .seen
+            .iter()
+            .any(|&s| makes_dynamic(cx, (c, ci), s, looks));
     looks.reaches.borrow_mut().insert(key, h);
     h
+}
+
+/// Does `seen` convert a value that may be (or hold) the copy `c` (number `ci`) made to a dynamic type?
+fn makes_dynamic(
+    cx: &mut Ctx,
+    (c, ci): (&Copy, usize),
+    (t, _, how): (TyId, Span, Seen),
+    looks: &Dynamic,
+) -> bool {
+    let Seen::Dynamic(i) = how else {
+        return false;
+    };
+    looks.holds(cx, t, c.to)
+        && (c.generic || (looks.flow.get(cx)).carries(ci, &looks.sources[i as usize]))
+}
+
+/// Where the copy `c`, one of `copies`, is made dynamic, when the look at a `t` (`how`) tells it from its
+/// source only as a dynamic value: for the report. The first place in the program's text.
+pub(super) fn made_dynamic(
+    cx: &mut Ctx,
+    (copies, c): (&[Copy], &Copy),
+    (t, how): (TyId, Seen),
+    looks: &Dynamic,
+) -> Option<Span> {
+    if !matches!(how, Seen::Identity | Seen::Key) {
+        return None;
+    }
+    let members = super::compared(cx, t, &mut Default::default());
+    if members.into_iter().any(|m| super::related(cx, m, c.to)) {
+        return None;
+    }
+    let ci = copies.iter().position(|x| std::ptr::eq(x, c))?;
+    let mut at: Vec<Span> = vec![];
+    for &s in looks.seen {
+        if s.1 != Span::DUMMY && makes_dynamic(cx, (c, ci), s, looks) {
+            at.push(s.1);
+        }
+    }
+    at.into_iter().min_by_key(|s| (s.file.0, s.lo))
 }
 
 /// Does the program convert the copy `c` (number `ci`), or a value that may hold its source, to

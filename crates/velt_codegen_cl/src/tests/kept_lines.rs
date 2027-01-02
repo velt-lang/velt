@@ -424,7 +424,7 @@ pub(super) fn typed(pad: u32, at: u32) -> Program {
         for i in 0..n {
             // One in two is held as a pointer to it, some end with a block before the function's.
             let mut l = LocalDecl::new(Ty::I64, Some(format!("v{i}")));
-            l.debug = Some(Box::new(LocalDebug {
+            l.set_debug(Some(LocalDebug {
                 decl: SrcLoc {
                     line: first.line + i,
                     ..first
@@ -440,8 +440,8 @@ pub(super) fn typed(pad: u32, at: u32) -> Program {
             f.locals.push(l);
         }
         for l in &mut f.locals[..params] {
-            l.name = Some("p".into());
-            l.debug = Some(Box::new(LocalDebug {
+            l.set_name(Some("p".into()));
+            l.set_debug(Some(LocalDebug {
                 decl: first,
                 end: None,
                 ty: id(0),
@@ -565,7 +565,7 @@ fn placed(by: u32, line: u32) -> Program {
                 false => loc.line += by,
             }
         }
-        let described = f.locals.iter_mut().filter_map(|l| l.debug.as_mut());
+        let described = f.locals.iter_mut().filter_map(|l| l.debug_mut());
         for (i, d) in described.enumerate() {
             if i == 6 {
                 d.decl.file = 1;

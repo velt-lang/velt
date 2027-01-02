@@ -42,6 +42,18 @@ impl Style {
     }
 }
 
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The command was told `-v`: what is said shortly otherwise is said in full.
+pub fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the command was told `-v` ([`set_verbose`]).
+pub fn verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether output to `stream` is colored.
 pub fn enabled(stream: Stream) -> bool {
     static STDOUT: OnceLock<bool> = OnceLock::new();
@@ -129,12 +141,21 @@ pub fn error(msg: &str) {
     ));
 }
 
-/// Print `warning: <msg>` to stderr, in one write ([`line`]).
+/// Print `warning: <msg>` to stderr, in one write ([`line`]). A version that `velt dev` builds ahead says it
+/// once it runs ([`crate::dev::ahead`]).
 pub fn warning(msg: &str) {
+    if crate::dev::ahead::holds(msg) {
+        return;
+    }
     line(format_args!(
         "{} {msg}",
         paint(Stream::Stderr, Style::Warning, "warning:")
     ));
+}
+
+/// Print `note: <msg>` to stderr, in one write ([`line`]).
+pub fn note(msg: &str) {
+    line(format_args!("{} {msg}", "note:"));
 }
 
 /// Print a cargo-style status line to stderr, in one write ([`line`]): the verb right-aligned in

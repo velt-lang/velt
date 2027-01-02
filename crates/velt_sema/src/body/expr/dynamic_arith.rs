@@ -161,7 +161,7 @@ impl FnCx<'_, '_> {
         let (i64_, bool_) = (self.cx.ty.i64, self.cx.ty.bool_);
         let read = self.side_any(t, d, span);
         let tag = self.intrinsic(Intrinsic::AnyTag, vec![read], i64_, span);
-        let k = self.mk(H::Lit(hir::Lit::Int(k)), i64_, span);
+        let k = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(k))), i64_, span);
         let kind = H::Binary {
             op,
             lhs: Box::new(tag),

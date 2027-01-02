@@ -230,8 +230,9 @@ impl Ctx<'_> {
         if t == self.ty.error || k == self.ty.error {
             return self.ty.error;
         }
-        // `any[K]` is `any`.
-        if self.dynamic(t) == Some(crate::any::Dynamic::Any) {
+        // `any[K]` is `any`, and `never[K]` is `never`: what a conditional type gives of a type argument
+        // it doesn't match, in a body or signature it is open in.
+        if self.dynamic(t) == Some(crate::any::Dynamic::Any) || t == self.ty.never {
             return t;
         }
         // `[A, B][1]` (`Parameters<typeof f>[1]`): the element, as in TypeScript.

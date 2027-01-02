@@ -101,7 +101,7 @@ fn root(e: &Expr) -> Option<LocalId> {
 impl Sites<'_, '_> {
     /// The name of field `index` of object type `t`.
     fn field(&self, t: TyId, index: u32) -> Option<String> {
-        match self.cx.ty.kind(self.cx.ty.opt_payload(t).unwrap_or(t)) {
+        match self.cx.ty.kind(self.cx.present(t)) {
             TyKind::Adt(d, _) => {
                 let fields = &self.cx.adt(*d)?.fields;
                 fields.get(index as usize).map(|f| f.name.clone())
@@ -203,6 +203,37 @@ impl Sites<'_, '_> {
             _ => false,
         }
     }
+
+    /// The types of the casts of a variable into whose value the program puts one after it, through
+    /// the `any`.
+    fn set_casts(&self) -> FxHashSet<TyId> {
+        (self.of.iter())
+            .filter(|(at, (v, ..))| self.set_after(*v, **at))
+            .map(|(_, of)| of.2)
+            .collect()
+    }
+
+    /// The casts of a value nothing but the cast ever sees (module docs), and the types of the other
+    /// casts.
+    fn seen_casts(&self) -> (FxHashSet<Span>, FxHashSet<TyId>) {
+        let unseen: FxHashSet<Span> = (self.casts.iter())
+            .filter(|(at, _, of)| {
+                // In a loop it is cast again, with what was written before.
+                let alone = |v: &Var| {
+                    self.holds.contains(v)
+                        && self.named.get(v) == Some(&2)
+                        && self.loops_around(*v, *at).next().is_none()
+                };
+                self.parsed.contains(at) || of.as_ref().is_some_and(alone)
+            })
+            .map(|c| c.0)
+            .collect();
+        let kept = (self.casts.iter())
+            .filter(|c| !unseen.contains(&c.0))
+            .map(|c| c.1)
+            .collect();
+        (unseen, kept)
+    }
 }
 
 impl Visit for Sites<'_, '_> {
@@ -296,7 +327,7 @@ impl Visit for Sites<'_, '_> {
             self.parsed.insert(value.span);
         }
         let of = super::variable(value).map(|l| (self.f, l));
-        let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+        let to = self.cx.present(e.ty);
         self.casts.push((value.span, to, of));
         if let Some((l, _, keys)) = looks::path(self.cx, value) {
             self.of.insert(value.span, ((self.f, l), keys, to));
@@ -317,16 +348,23 @@ impl Ctx<'_> {
             return vec![];
         }
         let writes = self.held_writes();
+        // One frozen tells too: the record refuses each write then, by whatever name.
+        let changed =
+            !self.object_impls.views.writes.is_empty() || self.changes_records_otherwise();
+        let frozen = match changed {
+            true => self.frozen_as_writes(),
+            false => vec![],
+        };
         let compared = self.object_impls.views.compared.clone();
-        let records = match writes.is_empty() && compared.is_empty() {
+        let records = match writes.is_empty() && compared.is_empty() && frozen.is_empty() {
             true => vec![],
             false => self.held_records(),
         };
         if records.is_empty() {
             return vec![];
         }
-        let (unseen, kept) = self.seen_casts();
-        let set = self.set_casts();
+        let sites = self.dynamic_casts();
+        let ((unseen, kept), set) = (sites.seen_casts(), sites.set_casts());
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !unseen.contains(at));
         let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();
@@ -338,6 +376,7 @@ impl Ctx<'_> {
         let direct: Vec<_> = (self.object_impls.views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .chain(self.object_impls.views.element_writes.iter().cloned())
+            .chain(frozen)
             .collect();
         let (mut out, mut told, mut told_any) = (vec![], Holders::default(), Holders::default());
         for t in to {
@@ -368,39 +407,6 @@ impl Ctx<'_> {
             .map(|(at, name, _)| (*at, name.clone()))
             .chain(views.element_writes.iter().cloned())
             .collect()
-    }
-
-    /// The types of the casts of a variable into whose value the program puts one after it, through
-    /// the `any`.
-    fn set_casts(&self) -> FxHashSet<TyId> {
-        let sites = self.dynamic_casts();
-        (sites.of.iter())
-            .filter(|(at, (v, ..))| sites.set_after(*v, **at))
-            .map(|(_, of)| of.2)
-            .collect()
-    }
-
-    /// The casts of a value nothing but the cast ever sees (module docs), and the types of the other
-    /// casts.
-    fn seen_casts(&self) -> (FxHashSet<Span>, FxHashSet<TyId>) {
-        let sites = self.dynamic_casts();
-        let unseen: FxHashSet<Span> = (sites.casts.iter())
-            .filter(|(at, _, of)| {
-                // In a loop it is cast again, with what was written before.
-                let alone = |v: &Var| {
-                    sites.holds.contains(v)
-                        && sites.named.get(v) == Some(&2)
-                        && sites.loops_around(*v, *at).next().is_none()
-                };
-                sites.parsed.contains(at) || of.as_ref().is_some_and(alone)
-            })
-            .map(|c| c.0)
-            .collect();
-        let kept = (sites.casts.iter())
-            .filter(|c| !unseen.contains(&c.0))
-            .map(|c| c.1)
-            .collect();
-        (unseen, kept)
     }
 
     /// Notes in `lost` the writes to a field of a copy of a record held as `any` that the program
@@ -496,7 +502,7 @@ impl Ctx<'_> {
         if writes.is_empty() && compared.is_empty() {
             return true;
         }
-        let (kept, mut told) = (self.seen_casts().1, Holders::default());
+        let (kept, mut told) = (self.dynamic_casts().seen_casts().1, Holders::default());
         !(to.into_iter()).any(|t| {
             kept.contains(&t)
                 && (compared.contains(&t) || self.holds_written(t, &writes, &mut told))

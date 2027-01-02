@@ -1,7 +1,7 @@
 // Views of arrays beside array literals: the literal's type is made twice while the program is
 // checked, and each reload starts from the counted types of the version before, by name. The
 // helpers of the views, shared by shape, are lowered with the element types those names find.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 const LABEL = "two";
 

@@ -2,7 +2,14 @@
 //! registry deps) its root directory and the directories of its direct dependencies. The module
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
+mod dev;
+mod missing;
+mod place;
 mod stored;
+pub use stored::ForUnit;
+
+pub use missing::{is_official, not_provided};
+pub use place::Placed;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -13,10 +20,17 @@ use std::path::{Path, PathBuf};
 pub struct GraphPackage {
     /// Package name.
     pub name: String,
+    /// Its version (`""`: a package added without a manifest).
+    pub version: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
-    /// Dependency name → that dependency's package root.
+    /// Dependency name → that dependency's package root. Of the root package also its
+    /// `devDependencies`, which nobody else's build has.
     pub dependencies: BTreeMap<String, PathBuf>,
+    /// The names in the package's `devDependencies`, and the npm packages only they provide.
+    pub dev_dependencies: std::collections::BTreeSet<String>,
+    /// The package's `entry`, relative to its root.
+    pub entry: String,
     /// The package's `paths` import aliases (`crate::paths`).
     pub paths: BTreeMap<String, String>,
     /// The package's conditional imports (`crate::imports`).
@@ -40,11 +54,8 @@ pub struct GraphPackage {
     /// Fetched from a git repository: the commit's whole tree is here, its C headers too, where
     /// a registry archive doesn't ship them.
     pub checkout: bool,
-    /// Whether the package is one of those tested in std's unit (`crate::with_std`,
-    /// [`PackageGraph::stored`]).
-    pub with_std: crate::with_std::WithStd,
     /// The package is one of velt's repository at another release's tag than this velt's.
-    pub other_release: Option<crate::with_std::OtherRelease>,
+    pub other_release: Option<crate::other_release::OtherRelease>,
     /// The package's `jsx.importSource`, as written.
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
@@ -88,6 +99,8 @@ pub struct PackageGraph {
     allow_native: Option<(PathBuf, Vec<String>)>,
     /// The fetched trees (git, url) of the graph's packages, for [`PackageGraph::verify_fetched`].
     fetched: Vec<crate::tree_stamp::Fetched>,
+    /// Which `package.local.velt` files were asked for, where there are any ("" else).
+    local_choice: String,
 }
 
 /// Canonical form of `p`; for a path that does not exist (yet), its deepest existing ancestor is
@@ -136,6 +149,16 @@ impl PackageGraph {
         self.fetched = fetched;
     }
 
+    pub(crate) fn set_local_choice(&mut self, choice: &str) {
+        self.local_choice = choice.to_string();
+    }
+
+    /// Which `package.local.velt` files the graph was made with, where there are any: the same files on
+    /// disk make another graph with another choice.
+    pub fn local_choice(&self) -> &str {
+        &self.local_choice
+    }
+
     /// `Err` unless every fetched tree of the graph still has its locked checksum, each file's
     /// metadata compared: what a build runs once it is no longer a no-op, before it compiles
     /// (`crate::tree_stamp`). A no-op build needs none of it.
@@ -156,8 +179,11 @@ impl PackageGraph {
         let key = canonical(root);
         self.packages.push(GraphPackage {
             name: name.to_string(),
+            version: String::new(),
             root: root.to_path_buf(),
             dependencies,
+            dev_dependencies: Default::default(),
+            entry: crate::manifest::DEFAULT_ENTRY.to_string(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -167,7 +193,6 @@ impl PackageGraph {
             has_native_code: false,
             fetched: false,
             checkout: false,
-            with_std: Default::default(),
             other_release: None,
             jsx_import_source: None,
             define: BTreeMap::new(),
@@ -226,6 +251,13 @@ impl PackageGraph {
         } else {
             format!("./{rel}")
         })
+    }
+
+    /// Has the package in `root` take its JSX runtime from `source`, as if its `jsx.importSource` said so.
+    pub fn set_jsx_import_source(&mut self, root: &Path, source: &str) {
+        for package in self.packages.iter_mut().filter(|p| p.root == root) {
+            package.jsx_import_source = Some(source.to_string());
+        }
     }
 
     /// The build-time constants of the build: the root package's (the first added) `define`.
@@ -382,30 +414,8 @@ impl PackageGraph {
         self.enclosing_package(importer)
             .and_then(|p| p.dependencies.get(name))
             .cloned()
-            .ok_or_else(|| not_provided(name))
+            .ok_or_else(|| self.not_provided_to(importer, name))
     }
-}
-
-/// The error for the import `spec`, which no dependency of the importing package provides and no
-/// npm package either.
-pub fn not_provided(spec: &str) -> String {
-    if let Some(official) = crate::manifest::official_package(spec) {
-        return format!("`{official}` is a separate package: run `velt add {official}`");
-    }
-    if let Some((scope, rest)) = crate::manifest::split_scoped(spec) {
-        let name = format!("@{scope}/{}", rest.split('/').next().unwrap_or(rest));
-        return format!(
-            "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
-        );
-    }
-    let Some((npm, _)) = spec.split_once('/') else {
-        return format!(
-            "package `{spec}` is not a dependency, and no npm package of that name was found (add it with `velt add {spec}`, or install it into `node_modules`)"
-        );
-    };
-    format!(
-        "no dependency has the module `{spec}`, and no npm package `{npm}` was found (add the package it is in with `velt add`, or install it into `node_modules`)"
-    )
 }
 
 /// Where `key` is in package `root`'s package.velt, the first time after `after`: `<path>:<line>:<col>`
@@ -560,7 +570,11 @@ mod tests {
                 .collect::<BTreeMap<_, _>>()
         };
         let mut g = PackageGraph::default();
-        g.add("app", &dir("app"), deps(&["acme", "acme/auth", "velt/web"]));
+        g.add(
+            "app",
+            &dir("app"),
+            deps(&["acme", "acme/auth", "velt/net/http/router"]),
+        );
         g.add("acme", &dir("acme"), deps(&[]));
         g.add("acme/auth", &dir("acme/auth"), deps(&["acme/auth/keys"]));
         let main = dir("app").join("src/main.velt");
@@ -570,7 +584,7 @@ mod tests {
             ("acme/auth", "acme/auth"),
             ("acme/auth/keys", "acme/auth"),
             ("acme/authors", "acme"),
-            ("velt/web/Page", "velt/web"),
+            ("velt/net/http/router/Page", "velt/net/http/router"),
         ] {
             assert_eq!(declared(spec).as_deref(), Some(name), "{spec}");
         }

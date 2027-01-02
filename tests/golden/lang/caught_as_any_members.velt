@@ -1,0 +1,44 @@
+// `(e as any).k` of a caught `e` is the member of the value that was thrown, whatever that is: not the
+// one the class `Error` has, nor an `unknown` because some error class is generic.
+import { inTypeScript } from "./_caught_as_any_members";
+import { thrower } from "./_thrown_from_ts";
+
+class Api<T> extends Error {
+  data: T;
+
+  constructor(data: T) {
+    super("api");
+    this.data = data;
+  }
+}
+
+function main() {
+  try {
+    thrower({ cause: 1, name: "N", stack: 7 });
+  } catch (e) {
+    console.log((e as any).cause, (e as any).name, (e as any).stack, (e as any).message);
+  }
+  try {
+    thrower("a");
+  } catch (e) {
+    console.log((e as any).name, (e as any).message, (e as any).length);
+  }
+  try {
+    throw new Error("x", { cause: { name: "n" } });
+  } catch (e) {
+    console.log((e as any).cause.name, (e as any).cause?.name, (e as any).message);
+    const kept = (e as any).cause;
+    console.log(kept.name, (e as any).nothing?.name);
+  }
+  try {
+    throw new Api({ x: 1 });
+  } catch (e) {
+    console.log((e as any).data.x);
+    if (e instanceof Api) {
+      console.log((e as any).data.x, (e as any).cause, e.message);
+    }
+  }
+  inTypeScript();
+}
+
+main();

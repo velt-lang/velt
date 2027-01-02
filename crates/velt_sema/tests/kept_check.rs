@@ -5,6 +5,7 @@
 mod common;
 
 use common::programs::load_src;
+use velt_common::give_up::Pause;
 use velt_sema::generated::GenInput;
 use velt_sema::{check_generating_kept, CheckOptions, Checked, KeptCheck, PendingKept};
 
@@ -178,9 +179,11 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
     sorted!(
         anon_shapes,
         union_shapes,
+        union_templates,
         fn_shapes,
         type_ops,
         throwing_ops,
+        tested_reads,
         super_calls,
         upcasts,
         upcast_impls,
@@ -193,6 +196,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught,
         viewless_callbacks,
         unchecked,
         generated,
@@ -252,10 +256,11 @@ fn program_and_kept(src: &str) -> (Box<velt_sema::hir::Program>, KeptCheck) {
 #[test]
 fn a_reload_of_unchanged_bodies_gives_the_program_the_check_gave() {
     let (cold, kept) = program_and_kept(BODIES);
-    let names = kept.own_functions();
-    let warm = kept
+    let names = kept.own_code();
+    let (warm, other) = kept
         .reload_unchanged(&names, CheckOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(other, None);
     let (a, b) = (canonical(cold), canonical(warm));
     if a != b {
         let line = (a.lines().zip(b.lines()))
@@ -305,7 +310,7 @@ fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
         let l = load_src(&BODIES.replace(from, to));
         let names = [("main".to_string(), name.to_string())];
         let reload = || {
-            let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+            let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
             canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
         };
         let copied_then = reload();
@@ -330,13 +335,129 @@ fn a_save_that_comes_meanwhile_stops_the_making_of_the_answers() {
     let asked = |waits: bool| {
         kept.prepare(&std::sync::Arc::new(waits.into()));
         assert!(kept.is_prepared());
-        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
         r.unwrap_or_else(|e| panic!("{e}"));
         kept.over_the_whole_program()
     };
     assert_eq!(asked(true).as_deref(), Some("no answers are kept"));
     assert_eq!(asked(false), None);
     assert_eq!(asked(true), None, "made once");
+}
+
+/// What [`BODIES`] has nothing of: objects, functions and writes through `any`, types that depend on type
+/// parameters, a lock, a promise.
+const VIEWS: &str = "
+interface Shape { name: string; area(k: number): number; }
+interface Part { name?: string; side?: number; }
+class Square implements Shape { name = \"q\"; side = 2; area(k: number): number { return this.side * k; } }
+type Told<T> = T extends string ? number : T;
+class Box<T> { held: T; constructor(x: T) { this.held = x; } told(t: Told<T>): Told<T> { return t; } }
+function pick<T, K extends keyof T>(x: T, k: K): T[K] { return x[k]; }
+function views(it: any, f: any): number {
+  const s = it as Shape;
+  s.name = \"r\";
+  const p = it as Part;
+  const add = f as (k: number) => number;
+  return s.area(2) + add(3) + (p.side ?? 0);
+}
+async function later(n: number): Promise<number> { return n; }
+async function main() {
+  const m = shared(new Mutex<number>(1));
+  m.with((v) => v + 1);
+  const b = new Box<string>(\"b\");
+  const part: Part = { name: \"p\" };
+  const o = { name: \"o\", area: (k: number) => k };
+  console.log(views(new Square(), (k: number) => k + 1), views(o, (k: number) => k), b.told(1), pick({ a: 1 }, \"a\"), part.name);
+  console.log(await later(2));
+}
+";
+
+/// The finding of the answers may stand still at any point for a save, which gives what it gives of a check
+/// nobody finds any of: and the answers, found to the end around the saves, are those of a check left alone.
+#[test]
+fn answers_found_around_saves_are_those_found_at_once() {
+    found_around_saves(BODIES, ("sum + m.size", "sum - m.size"), "total");
+}
+
+#[test]
+fn answers_found_around_saves_beside_views_are_those_found_at_once() {
+    found_around_saves(VIEWS, ("+ add(3)", "- add(3)"), "views");
+}
+
+/// Stops the finding of what `base` answers at every place there is, and has `edit`, one of `function`,
+/// reloaded at each.
+fn found_around_saves(base: &str, edit: (&str, &str), function: &str) {
+    let l = load_src(&base.replace(edit.0, edit.1));
+    let names = [("main".to_string(), function.to_string())];
+    let reload = |kept: &KeptCheck| {
+        let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
+        let program = canonical(r.unwrap_or_else(|e| panic!("{e}")).0);
+        (program, kept.over_the_whole_program())
+    };
+    let nobody = Default::default();
+    let (_, alone) = program_and_kept(base);
+    let (expected, why) = reload(&alone);
+    assert_eq!(why.as_deref(), Some("no answers are kept"));
+    alone.prepare(&nobody);
+    assert_eq!(alone.has_answers().map(|took| took.stood), Some(0));
+    assert!(reload(&alone) == (expected.clone(), None), "found at once");
+
+    let (_, kept) = program_and_kept(base);
+    let mut stood = 0;
+    loop {
+        // Every place of the compiler's source it comes by, and some points of those it comes by often.
+        kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+        if let Some(took) = kept.has_answers() {
+            assert_eq!(took.stood, stood);
+            break;
+        }
+        stood += 1;
+        assert!(
+            kept.is_prepared(),
+            "the copy for the save is made all the same"
+        );
+        let (program, why) = reload(&kept);
+        assert_eq!(why.as_deref(), Some("no answers are kept"));
+        assert!(program == expected, "where it stood the {stood}th time");
+    }
+    assert!(stood > 40, "it stood only {stood} times");
+    assert!(
+        reload(&kept) == (expected, None),
+        "found around {stood} saves"
+    );
+}
+
+/// A kept check that goes while the finding of its answers stands still takes that along.
+#[test]
+fn a_kept_check_goes_while_its_answers_are_found() {
+    let nobody = Default::default();
+    for stood in [1, 2, 20, 40] {
+        let (_, kept) = program_and_kept(BODIES);
+        for _ in 0..stood {
+            kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+        }
+        assert!(kept.has_answers().is_none(), "found after {stood}");
+        drop(kept);
+    }
+}
+
+/// A cold check ends the finding of the answers where it stands; after one that failed the kept check
+/// is still there, and they are found anew.
+#[test]
+fn the_finding_of_the_answers_ends_for_a_cold_check() {
+    let nobody = Default::default();
+    let (_, kept) = program_and_kept(BODIES);
+    kept.stop_finding();
+    for _ in 0..20 {
+        kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+    }
+    kept.stop_finding();
+    assert!(kept.has_answers().is_none());
+    kept.prepare(&nobody);
+    let found = |kept: &KeptCheck| kept.has_answers().map(|took| took.stood);
+    assert_eq!(found(&kept), Some(0), "begun anew");
+    kept.stop_finding();
+    assert_eq!(found(&kept), Some(0), "what is found stays");
 }
 
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
@@ -348,7 +469,7 @@ fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: 
         .map(|s| ("main".to_string(), s.to_string()))
         .collect();
     let (warm, _) = kept
-        .reload(&l.modules, l.root, &names, CheckOptions::default())
+        .reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
         .unwrap_or_else(|e| panic!("{e}"));
     // A closure the edit adds, and the types only it uses, get other ids in the reload (made
     // last) than in the cold check (made in order): named by what they are.
@@ -462,8 +583,8 @@ fn a_reload_of_a_longer_edit_moving_later_definitions_is_refused() {
     let (_, kept) = program_and_kept(BODIES);
     let l = load_src(&edited);
     let names = [("main".to_string(), "parse".to_string())];
-    let why =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let why = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(why.contains("moves other definitions"), "{why}");
 }
 
@@ -482,7 +603,7 @@ fn a_reload_of_an_edit_changing_an_inferred_result_falls_back_or_matches() {
     let (_, kept) = program_and_kept(BODIES);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "total".to_string())];
-    if let Ok((warm, _)) = kept.reload(&l.modules, l.root, &names, CheckOptions::default()) {
+    if let Ok((warm, _)) = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])) {
         let (cold, _) = program_and_kept(&edited);
         assert_eq!(canonical(cold), canonical(warm));
     }
@@ -499,7 +620,7 @@ fn a_reload_of_an_unknown_function_is_refused() {
     ] {
         let names = vec![(m.to_string(), f.to_string())];
         assert!(kept
-            .reload(&l.modules, l.root, &names, CheckOptions::default())
+            .reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
             .is_err());
     }
 }
@@ -595,8 +716,8 @@ fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "same".to_string())];
-    let e =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let e = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
 
@@ -610,8 +731,8 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "same".to_string())];
-    let e =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let e = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
 
@@ -634,7 +755,7 @@ fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
     let l = load_src(&views);
     let names = vec![("main".to_string(), "other".to_string())];
     // For the std code views need, or the answer about views itself, whichever is looked at first.
-    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    let reload = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
     assert!(
         reload.is_err(),
         "a reload over a body checked without views"
@@ -662,7 +783,7 @@ fn a_reload_of_an_edit_writing_the_first_string_tag_is_refused() {
     let reload = |line: &str| {
         let l = load_src(&base(line));
         let names = vec![("main".to_string(), "made".to_string())];
-        kept.reload(&l.modules, l.root, &names, CheckOptions::default())
+        kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
             .map(|_| ())
     };
     assert_eq!(reload("o.another = 1;"), Ok(()));

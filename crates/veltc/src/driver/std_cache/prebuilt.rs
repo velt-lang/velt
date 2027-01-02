@@ -143,9 +143,20 @@ impl Finder {
         Finder::new(opts, opts.emit == crate::cli::Emit::Exe)
     }
 
+    /// The build starts from std's unit and has listed std, whose files have the print `print`: the
+    /// toolchain's objects are checked by it (`shipped::Check::of_std`).
+    pub(crate) fn of_std(&mut self, print: &str) {
+        let root = self.std_root.clone();
+        self.check.of_std(&root, print);
+    }
+
     /// [`Finder::for_build`], `linking` (pinning) what it finds or not.
     fn new(opts: &BuildOptions, linking: bool) -> Option<Finder> {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
+        if wasm && opts.target().trim().ends_with("-threads") {
+            // No objects are made for a program of several threads yet: it compiles its hooks.
+            return None;
+        }
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
             // WebAssembly uses no std cache, but links prebuilt objects (`prebuilt::for_target`)
@@ -229,9 +240,7 @@ impl Finder {
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
-        let not_in_library = [prebuilt::EXECUTOR, prebuilt::TLS, prebuilt::REGEX].contains(&object);
-        if self.jit.is_some() && not_in_library || !prebuilt::linked_in(object, wasm, self.release)
-        {
+        if !prebuilt::linked_in(object, wasm, self.release) {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -363,62 +372,6 @@ impl Finder {
         found.sort_by_key(|(m, _)| *m);
         found
     }
-
-    /// `VELT_STD_OBJECT_FILL` (`velt cache warm`) or `VELT_PREBUILT_HOOKS=fill`, where clang is
-    /// there: compile the objects of the modules this build looked for and missed, and store
-    /// them. Each failure is said with `VELT_STD_OBJECT_STATS`; the build goes on either way.
-    /// Not for the JIT, whose misses include the modules its library leaves out ([`jit`]).
-    pub(crate) fn fill(&self) {
-        if self.jit.is_some() {
-            return;
-        }
-        let asked = std::env::var("VELT_PREBUILT_HOOKS").is_ok_and(|v| v == "fill");
-        let clang = || velt_codegen_llvm::find_clang().is_some();
-        if !(super::serve::fill() || asked && clang()) {
-            return;
-        }
-        let missed: Vec<&'static str> = {
-            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            let mut missed: Vec<_> = (seen.iter())
-                .filter(|(_, f)| f.is_none())
-                .map(|(m, _)| *m)
-                .collect();
-            missed.sort_unstable();
-            missed
-        };
-        for module_entry in missed {
-            if let Err(why) = self.fill_one(module_entry) {
-                if super::stats() {
-                    crate::style::line(format_args!(
-                        "velt: prebuilt hooks: no object of `{module_entry}`: {why}"
-                    ));
-                }
-            }
-        }
-    }
-
-    fn fill_one(&self, module_entry: &str) -> Result<(), String> {
-        let cache = self.cache.ok_or("the build cache is off")?;
-        let cpu = self.cpu.as_deref();
-        let (root, target) = (&self.std_root, &self.target);
-        let built = super::prebuilt_object::build(module_entry, root, target, cpu, self.heap)?;
-        let key = self.lookup_key(module_entry);
-        let object_key = object_key(&key, &built.files);
-        let stored = super::compile::store_kind(cache, KIND, &object_key, &built.object);
-        if stored.is_none() {
-            return Err("its object could not be stored".into());
-        }
-        let manifest = Manifest {
-            object: object_key.hex(),
-            entries: built.entries,
-            files: built.files,
-            tls: built.tls,
-            statics: built.statics,
-            held: built.held,
-        };
-        let path = self.manifest_path(&key);
-        write_atomically(&path, &manifest.render()).map_err(|e| format!("{}: {e}", path.display()))
-    }
 }
 
 /// The cached object `cached` taken out of the cache's reach for this build: a hard link to it
@@ -435,24 +388,8 @@ fn pin(cached: &Path, swept: &Path) -> std::io::Result<(Pinned, PathBuf)> {
             sweep_stale_pins(&temp, now);
         }
     });
-    let dir = loop {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = temp.join(format!("{PIN_PREFIX}{}-{n}", std::process::id()));
-        // A new directory only this user can write to, never one that is there already: left by a
-        // killed process of the same id (ids come back: Linux counts to 32,768 by default), or made
-        // by someone else. Then the next number.
-        #[cfg(unix)]
-        let created =
-            std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-                .create(&dir);
-        #[cfg(not(unix))]
-        let created = std::fs::DirBuilder::new().create(&dir);
-        match created {
-            Ok(()) => break Pinned(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
+    let name = |n| format!("{PIN_PREFIX}{}-{n}", std::process::id());
+    let dir = own_dir::new(&temp, &NEXT, name)?;
     let to = dir.0.join("object");
     std::fs::hard_link(cached, &to).or_else(|_| std::fs::copy(cached, &to).map(drop))?;
     Ok((dir, to))
@@ -665,6 +602,7 @@ pub(in crate::driver) fn found(
     stamp: &mut Vec<String>,
 ) -> Vec<(&'static str, Found)> {
     finder.fill();
+    finder.check.keep();
     let found = finder.found();
     for (_, f) in &found {
         stamp.extend(f.files.iter().cloned());
@@ -691,7 +629,7 @@ pub(in crate::driver) fn link(
         return Ok(());
     }
     if let Some(missing) = (prebuilt::calls_out())
-        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .map(|h| velt_vir::mangle::mangle(h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
         })
@@ -764,8 +702,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{
-    decline as decline_library, library_entries, library_file_changed, library_files, link_library,
-    runs as library_runs, say_link, waits as library_waits, SAY,
+    decline as decline_library, is_linked as library_is_linked, library_checked, library_entries,
+    library_file_changed, library_files, link_library, pin as pin_library, runs as library_runs,
+    say_link, waits as library_waits, HookLibrary, SAY,
 };
 
 #[path = "prebuilt_defines.rs"]
@@ -775,12 +714,17 @@ use defines::{define_statics, define_tls, shares_thread_locals};
 #[path = "prebuilt_entries.rs"]
 pub(super) mod entries;
 
+#[path = "prebuilt_own_dir.rs"]
+mod own_dir;
+
+#[path = "prebuilt_fill.rs"]
+mod fill;
 #[path = "prebuilt_manifest.rs"]
 mod manifest;
 use manifest::Manifest;
 
 #[path = "prebuilt_jit.rs"]
-mod jit;
+pub(super) mod jit;
 
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]

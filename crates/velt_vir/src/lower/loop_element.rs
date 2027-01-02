@@ -41,12 +41,12 @@ fn shared_local(a: &hir::Expr) -> Option<LocalId> {
 /// used nowhere else there? A closure may use it unseen.
 fn only_converted(var: LocalId, body: &hir::Block) -> bool {
     let converts = body.stmts.iter().any(|s| {
-        let (StmtKind::Let {
-            init: Some(init), ..
-        }
-        | StmtKind::LetPat { init, .. }) = &s.kind
-        else {
-            return false;
+        let init = match &s.kind {
+            StmtKind::Let {
+                init: Some(init), ..
+            } => init,
+            StmtKind::LetPat { init, .. } => init,
+            _ => return false,
         };
         matches!(&init.kind, E::Call { callee: Callee::Intrinsic(Intrinsic::AnyTo), args }
             if args.first().and_then(shared_local) == Some(var))

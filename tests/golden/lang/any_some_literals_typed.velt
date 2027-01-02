@@ -1,0 +1,15 @@
+// check: no leaks
+// An object with a type of its own, and a class's instance, seen through `any` at a type with a field of
+// some literals and other values: the object itself where nothing writes a value it can't hold (#8084).
+type Size = { v: number; size: number | "auto" };
+const typed: { v: number; size: string } = { v: 1, size: "auto" };
+const t: any = typed;
+(t as Size).v = 3;
+console.log(typed.v);
+class C { v = 1; size: string = "auto"; }
+const i = new C();
+const j: any = i;
+(j as Size).v = 3;
+console.log(i.v);
+(j as Size).size = "auto";
+console.log(i.size);

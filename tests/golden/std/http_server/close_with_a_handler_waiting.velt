@@ -1,7 +1,7 @@
 // A program that closed its server and has nothing else to do ends, also while a handler waits for
 // something that never comes: the timer of its connection doesn't keep the process alive. Leaks are
 // not checked: the unref'd timer below is never run, so its callback is never freed.
-import { serveHttp } from "http-server";
+import { serveHttp } from "velt/net/http/server";
 import { connect } from "velt/net";
 
 async function main() {

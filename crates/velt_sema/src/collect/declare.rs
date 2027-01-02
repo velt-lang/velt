@@ -39,6 +39,7 @@ pub(super) fn declare_all(cx: &mut Ctx, items: &mut ItemDefs) {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);
     }
+    super::jsx_written::declare(cx, ms.into_iter(), items);
     collect_prelude(cx);
 }
 
@@ -60,11 +61,13 @@ pub(super) fn declare_std(cx: &mut Ctx, items: &mut ItemDefs) {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);
     }
+    super::jsx_written::declare(cx, ms.into_iter(), items);
     collect_prelude(cx);
 }
 
 /// Declare the items of std modules `ms`, added during the check (`crate::std_load`), and resolve
-/// their imports. What the prelude exports does not change: none of them is in the prelude.
+/// their imports. What the prelude exports does not change, but by the global modules
+/// (`std/prelude/global/`) a reload adds.
 pub(super) fn declare_added(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs) {
     for &m in ms {
         let module = &cx.modules[m];
@@ -82,12 +85,17 @@ pub(super) fn declare_added(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs) {
         // `Proxy`, demanded by a check that expects views: what the check asks of a program that
         // loads it (`FnCx::uses_proxy`) finds it as in one that names it. The program's code can't
         // see the name: one that does has the module from the start.
-        if crate::object_view_demand::object_views_module(&cx.modules[m].path) {
+        // So has a reload the names its edited code is the first to use.
+        let path = &cx.modules[m].path;
+        if crate::object_view_demand::object_views_module(path)
+            || path.starts_with(velt_common::std_dir!(prelude_global))
+        {
             for (name, it) in super::exports::all_exports(cx, m).iter() {
                 cx.prelude.entry(name.clone()).or_insert(*it);
             }
         }
     }
+    super::jsx_written::declare(cx, ms.iter().copied(), items);
 }
 
 /// Declare the items of generated modules `ms`: functions, constants and type aliases (what a

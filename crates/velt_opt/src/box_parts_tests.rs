@@ -77,7 +77,7 @@ impl Env {
     fn part(&self, p: Local, k: u32) -> Operand {
         copy_place(Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(self.pair)), Proj::Field(k)],
+            proj: [Proj::Deref(Ty::Agg(self.pair)), Proj::Field(k)].into(),
         })
     }
 

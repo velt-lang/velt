@@ -2,11 +2,11 @@
 // writes by users who don't own the package.
 
 import { existsSync } from "velt/fs";
-import { join } from "velt/path";
+import { dirname, join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { setOwnerByAdmin } from "../src/admin";
 import { isOpen, removeUser, rotateToken, userNames } from "../src/users";
-import { Answer, fails, put, registryWithLib, TestRegistry } from "./_registry";
+import { Answer, fails, filesIn, put, registryWithLib, TestRegistry } from "./_registry";
 
 describe("names", () => {
   it("never lead out of the registry", async () => {
@@ -14,7 +14,7 @@ describe("names", () => {
     // A directory beside the registry that looks like a package.
     const outside = join(registry.root, "../other");
     put(outside, "index.json", `{"versions": []}`);
-    const status = async (method: string, path: string): Promise<string, Error> => {
+    const status = async (method: string, path: string): Promise<string> => {
       const answer = await registry.raw([
         `${method} /api/v1/${path} HTTP/1.1`,
         `Authorization: Bearer ${alice}`,
@@ -43,6 +43,69 @@ describe("names", () => {
     }
     expect(existsSync(join(outside, "owners.json"))).toBe(false);
     expect(registry.has(".auth/owners.json")).toBe(false);
+    registry.close();
+  });
+
+  it("reach no file outside a package, however `..` is spelled", async () => {
+    const { registry, alice } = await registryWithLib();
+    const around = dirname(registry.root);
+    // What a way out would find: beside the registry, in it, and beside a version's files.
+    for (const path of ["SECRET.txt", "index.json", "README.md", "1.0.0/package.velt"]) {
+      put(around, path, "SECRET");
+    }
+    put(registry.root, "SECRET.txt", "SECRET");
+    put(join(registry.root, "lib"), "SECRET.txt", "SECRET");
+    // (A README of `lib` 1.0.0 itself may come: `1.0.0/./readme` is its address to a client.)
+    const files = (): string => filesIn(around)
+      .filter((path) => !path.startsWith("server/lib/.readme/"))
+      .join("\n");
+    const before = files();
+    const ups = [
+      "..",
+      "../..",
+      "%2e%2e",
+      ".%2E",
+      "%2e%2e%2f%2e%2e",
+      "..%2f..",
+      "..%5c..",
+      "..\\..",
+      "%252e%252e",
+      "..;",
+      ".../...",
+      "..%00",
+      "%c0%ae%c0%ae",
+      "\uff0e\uff0e",
+      "..%20",
+      "...",
+      ".",
+      "",
+    ];
+    const paths: string[] = [];
+    for (const up of ups) {
+      for (const file of ["SECRET.txt", "index.json", "README.md", "1.0.0", ".auth"]) {
+        paths.push(`/${up}/${file}`, `/api/v1/${up}/${file}`, `/api/v1/lib/${up}/${file}`);
+        paths.push(`/api/v1/lib/1.0.0/${up}/${file}`, `/api/v1/lib/1.0.0/native/${up}/${file}`);
+      }
+      for (const route of ["index", "owners", "1.0.0", "1.0.0/readme", "1.0.0/native/x64"]) {
+        paths.push(`/api/v1/${up}/${route}`, `/api/v1/lib/${up}/${route}`);
+      }
+      paths.push(`/api/v1/lib/${up}`, `/api/v1/lib/1.0.0/native/${up}`, `/api/v1/lib/owners/${up}`);
+    }
+    for (const path of paths) {
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        // By hand, as it is, and by a client, which reads the path as a URL first.
+        const answer = await registry.raw([
+          `${method} ${path} HTTP/1.1`,
+          `Authorization: Bearer ${alice}`,
+          "Content-Length: 0",
+        ]);
+        const read = await registry.send(method, path, { Authorization: `Bearer ${alice}` });
+        const out =
+          answer.includes("SECRET\n") || answer.endsWith("SECRET") || read.text.includes("SECRET");
+        expect(`${method} ${path} ${out}`).toBe(`${method} ${path} false`);
+      }
+    }
+    expect(files()).toBe(before);
     registry.close();
   });
 
@@ -100,10 +163,9 @@ describe("owners", () => {
     const registry = await TestRegistry.start();
     const alice = await registry.user("alice");
     const bob = await registry.user("bob");
-    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+    const status = async (method: string, path: string, token: string): Promise<i64> =>
       (await registry.call(method, path, token)).status;
-    const text = async (path: string): Promise<string, Error> =>
-      (await registry.call("GET", path)).text;
+    const text = async (path: string): Promise<string> => (await registry.call("GET", path)).text;
     const fields = `description: "JSON for Velt", keywords: ["parser"]`;
     expect((await registry.publish("json", "1.0.0", alice, fields)).status).toBe(201);
     expect(await text("json/owners")).toBe("alice\n");
@@ -155,7 +217,7 @@ describe("owners", () => {
 
   it("are none after their users were removed", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    const status = async (path: string, token: string): Promise<i64, Error> =>
+    const status = async (path: string, token: string): Promise<i64> =>
       (await registry.call("PUT", path, token)).status;
     expect(await status("lib/owners/bob", alice)).toBe(200);
     await registry.publish("solo", "1.0.0", alice);
@@ -195,7 +257,7 @@ describe("a token", () => {
       method: string,
       path: string,
       token: string,
-    ): Promise<Answer, Error> => await registry.call(method, path, token);
+    ): Promise<Answer> => await registry.call(method, path, token);
     for (const token of ["", "not-a-token"]) {
       expect((await call("DELETE", "token", token)).status).toBe(401);
     }
@@ -234,7 +296,7 @@ describe("an open registry", () => {
     expect(refused.text).toBe("this registry has no users, so packages have no owners");
 
     const alice = await registry.user("alice");
-    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+    const status = async (method: string, path: string, token: string): Promise<i64> =>
       (await registry.call(method, path, token)).status;
     expect(await status("DELETE", "lib/1.0.0/yank", "")).toBe(401);
     const taken = await registry.call("PUT", "lib/owners/alice", alice);
@@ -258,7 +320,7 @@ describe("an administrator", () => {
   it("gives a package owners, and takes also the last one away", async () => {
     const { registry } = await registryWithLib();
     const { root } = registry;
-    const set = async (name: string, user: string, add: bool): Promise<string, Error> => {
+    const set = async (name: string, user: string, add: bool): Promise<string> => {
       try {
         return (await setOwnerByAdmin(root, name, user, add)).join(", ");
       } catch (e) {
@@ -279,6 +341,20 @@ describe("an administrator", () => {
     expect(await fails(() => setOwnerByAdmin(root, "acme", "bob", true))).toBe(
       `no package \`acme\` in \`${root}\``,
     );
+    registry.close();
+  });
+});
+
+describe("a segment that starts with a digit", () => {
+  it("is a part of a package's name, never a version", async () => {
+    const { registry, alice } = await registryWithLib();
+    expect((await registry.publish("acme/3d", "1.0.0", alice)).status).toBe(201);
+    expect((await registry.publish("acme/3d/64bit", "2.0.0", alice)).status).toBe(201);
+    expect((await registry.call("GET", "acme/3d/1.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/64bit/2.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/owners")).text).toBe("alice\n");
+    expect((await registry.publish("acme/3", "1.0.0", alice)).status).toBe(400);
+    expect((await registry.publish("3d", "1.0.0", alice)).status).toBe(400);
     registry.close();
   });
 });
@@ -324,7 +400,7 @@ describe("a root", () => {
 
   it("of the project's is given out by an administrator only", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    for (const name of ["velt/web", "velvet", "velvet/physics"]) {
+    for (const name of ["velt/net/http/router", "velvet", "velvet/physics"]) {
       const refused = await registry.publish(name, "1.0.0", alice);
       expect(refused.status).toBe(403);
       expect(refused.text).toContain("is reserved (Velt's own packages)");
@@ -334,8 +410,8 @@ describe("a root", () => {
     expect((await registry.call("GET", "velt/owners")).status).toBe(404);
     expect(await setOwnerByAdmin(registry.root, "velt", "alice", true)).toEqual(["alice"]);
     expect((await registry.call("GET", "velt/owners")).text).toBe("alice\n");
-    expect((await registry.publish("velt/web", "1.0.0", bob)).status).toBe(403);
-    expect((await registry.publish("velt/web", "1.0.0", alice)).status).toBe(201);
+    expect((await registry.publish("velt/net/http/router", "1.0.0", bob)).status).toBe(403);
+    expect((await registry.publish("velt/net/http/router", "1.0.0", alice)).status).toBe(201);
     expect(registry.owners("velt")).toEqual(["alice"]);
     expect(await fails(() => setOwnerByAdmin(registry.root, "acme", "alice", true))).toContain(
       "no package `acme`",
@@ -343,7 +419,7 @@ describe("a root", () => {
     registry.close();
     // Without users there is nobody to keep it from.
     const open = await TestRegistry.start();
-    expect((await open.publish("velt/web", "1.0.0")).status).toBe(201);
+    expect((await open.publish("velt/net/http/router", "1.0.0")).status).toBe(201);
     open.close();
   });
 

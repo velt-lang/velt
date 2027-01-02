@@ -46,6 +46,12 @@ pub struct LoadState {
     pub(crate) warned_old_extension: HashSet<String>,
     /// std's snapshot ([`crate::std_snapshot`]), read once per program.
     pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+    /// The program's files whose parse gave their module alone ([`crate::ParsedFiles`]).
+    pub(crate) parsed_alone: HashSet<velt_common::FileId>,
+    /// How many of the program's files the load parsed itself.
+    pub parses: usize,
+    /// The globals no module named.
+    pub(crate) left_out: crate::globals::LeftOut,
 }
 
 impl LoadState {
@@ -87,6 +93,14 @@ impl LoadState {
         self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path))
     }
 
+    /// The key of std's unit just read this file. `hash` is of those bytes, `stat` its
+    /// settled size and time checked before and after the read. A memo hit doesn't count.
+    pub fn std_file_hashed(&self, path: &Path, stat: (u64, u128), hash: &str) {
+        if let Some(snapshot) = &self.snapshot {
+            snapshot.hashed(path, stat, hash);
+        }
+    }
+
     /// The text of std file `path` for a stub of its module, which the check takes from std's
     /// unit on disk (veltc's check by units, `velt_sema::CheckOptions::std_stubs`): the
     /// snapshot's when it holds the file as it is on disk, its parse not decoded (then
@@ -114,7 +128,9 @@ impl LoadState {
         path: &Path,
         listed: Option<(u64, u128)>,
     ) -> Option<velt_common::DeferredRead> {
-        self.snapshot.as_ref()?.deferred_unparsed(path, listed)
+        self.snapshot
+            .as_ref()?
+            .deferred_unparsed(path, listed, &self.keys)
     }
 }
 
@@ -153,6 +169,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             npm: state.npm,
             clashes: state.clashes,
             shadowed: state.shadowed,
+            dev_imports: Vec::new(),
             ambient: ambient::Ambients::new(opts.packages),
             global_vars: vec![],
             wanted: state.wanted,
@@ -170,6 +187,10 @@ impl<'a, 'o> Loader<'a, 'o> {
             variant_busy: Default::default(),
             variant_star_busy: Default::default(),
             variant_cut: false,
+            variant_page: false,
+            parsed_alone: state.parsed_alone,
+            parses: state.parses,
+            size: (0, 0),
         }
     }
 
@@ -194,6 +215,9 @@ impl<'a, 'o> Loader<'a, 'o> {
             conditions: self.conditions,
             warned_old_extension: self.warned_old_extension,
             snapshot: self.snapshot,
+            parsed_alone: self.parsed_alone,
+            parses: self.parses,
+            left_out: Default::default(),
         }
     }
 }
@@ -225,6 +249,8 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
             items,
             span: m.ast.span,
             jsx_import_source: m.ast.jsx_import_source.clone(),
+            typescript: m.ast.typescript,
+            value_catches: m.ast.value_catches.clone(),
             fn_names: m.ast.fn_names.clone(),
         })
         .into(),
@@ -269,6 +295,7 @@ pub fn load_more(
         taken.base = base.len();
     }
     let first_base = taken.base;
+    let left_out = std::mem::take(&mut taken.left_out);
     let overlay = (opts.overlay.iter().flat_map(|o| o.iter()))
         .map(|(p, s)| (file_key(p), s.clone()))
         .collect();
@@ -318,6 +345,7 @@ pub fn load_more(
         out.modules.push(std::mem::replace(m, kept));
     }
     *state = loader.into_state();
+    state.left_out = left_out;
     state.base = first_base;
     out
 }

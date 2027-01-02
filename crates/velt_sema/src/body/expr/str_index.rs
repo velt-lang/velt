@@ -446,7 +446,7 @@ impl FnCx<'_, '_> {
             let P::Ident(name) = &p.kind else { continue };
             let at = || {
                 let lit = ast::Lit::Int {
-                    value: i as _,
+                    value: velt_common::U128::new(i as u128),
                     suffix: None,
                 };
                 Box::new(mk(ast::ExprKind::Lit(lit), span))
@@ -521,14 +521,18 @@ impl FnCx<'_, '_> {
         // "Strings"): one test says it is there. Anything else is compared.
         let word = self.cx.ty.u64;
         let last = self.intrinsic(hir::Intrinsic::StrWord2, vec![read], word, span);
-        let len = self.mk(H::Lit(hir::Lit::Int(0x1f << 56)), word, span);
+        let len = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(0x1f << 56))),
+            word,
+            span,
+        );
         let kind = H::Binary {
             op: hir::BinOp::BitAnd,
             lhs: Box::new(last),
             rhs: Box::new(len),
         };
         let len = self.mk(kind, word, span);
-        let zero = self.mk(H::Lit(hir::Lit::Int(0)), word, span);
+        let zero = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), word, span);
         let inline_none = self.eq(len, zero, b);
         let no = self.bool_lit(false, span);
         let test = self.if_shown(inline_none, compared, no);

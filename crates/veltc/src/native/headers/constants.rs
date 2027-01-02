@@ -1,7 +1,8 @@
 //! `declare c const` (docs/internals/design/c-ffi.md "Declarations"): the value of a constant
 //! comes from its package's C headers, per target, never from the binding. A package built here
 //! asks clang (each library's headers in turn; a constant is one no matter which library); a
-//! fetched one has the values in its `c-headers.json`, so users never run clang.
+//! published one has the values in its `c-headers.json`, so users never run clang. A git dependency
+//! without that file asks clang too ([`super::checked_here`]).
 //!
 //! clang evaluates each name (`probe`), so what a declared name may be is what C itself
 //! evaluates: an object-like macro or an enumerator (or a `static const` clang folds). The files
@@ -23,6 +24,7 @@ use super::compare::{self, Scalar, Shape};
 use super::ctype::{CType, Headers};
 use super::probe;
 use super::shape::shape;
+use super::sought;
 use super::LibraryHeaders;
 
 /// The constants that were read, per package root (what `c-headers.json` records for the target).
@@ -97,9 +99,9 @@ pub fn read(
     };
     let mut values = Vec::new();
     for (root, (package, decls)) in groups {
-        let (of_package, headers) = match package.fetched {
-            true => from_record(package, &decls, zig_target, diags),
-            false => from_headers(package, &decls, zig_target, target, diags),
+        let (of_package, headers) = match super::checked_here(package) {
+            false => from_record(package, &decls, zig_target, diags),
+            true => from_headers(package, &decls, (zig_target, target), inputs, diags),
         };
         if package.fetched {
             inputs.push(stamp_entry(&root.join(c_headers::FILE)));
@@ -121,9 +123,9 @@ pub fn read(
         }
     }
     for (def, value) in values {
-        if let Def::Global(hir::GlobalDef {
+        if let Some(Def::Global(hir::GlobalDef {
             c_const: Some(c), ..
-        }) = &mut p.defs[def]
+        })) = p.defs.get_mut(def)
         {
             c.value = Some(value);
         }
@@ -137,6 +139,12 @@ pub fn read(
 pub(super) fn stamp_entry(file: &Path) -> String {
     let hash = super::digest::content_hash(file).unwrap_or_default();
     format!("c-file {hash}\t{}", vpm::relpath::absolute(file).display())
+}
+
+/// Notes in `inputs` the files that `read` says aren't there: [`stamp_entry`] of one that is has another hash.
+pub(super) fn stamp_absent(read: &[(PathBuf, String)], inputs: &mut Vec<String>) {
+    let absent = read.iter().filter(|(_, digest)| digest == sought::ABSENT);
+    inputs.extend(absent.map(|(file, _)| stamp_entry(file)));
 }
 
 /// Whether the file at `path` still has contents of the hash a [`stamp_entry`] records.
@@ -269,21 +277,25 @@ fn holds(d: &Decl, c: &CConstant, long_bits: u32) -> bool {
 fn from_headers(
     package: &GraphPackage,
     decls: &[Decl],
-    zig_target: &str,
-    target: &str,
+    (zig_target, target): (&str, &str),
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> (Vec<(usize, CConstant)>, HeaderDigests) {
-    if let Err(e) = super::generate_headers(package) {
-        diags.push(Diagnostic::error(e, decls[0].span));
-        return Default::default();
-    }
+    let written = super::generate_headers(package).and_then(|()| super::generated_dir(package));
+    let written = match written {
+        Ok(dir) => dir,
+        Err(e) => {
+            diags.push(Diagnostic::error(e, decls[0].span));
+            return Default::default();
+        }
+    };
     // Each as the target's build compiles it, with its `platforms` entries' defines and includes,
     // and a crate's generated header where it lists none.
     type Checked<'a> = (&'a String, vpm::manifest::CLibraryConfig, Vec<String>);
     let checked: Vec<Checked> = (package.c_libraries.iter())
         .map(|(name, lib)| {
             let lib = lib.for_target(target);
-            let headers = lib.checked_headers(name);
+            let headers = lib.checked_headers_in(name, &written);
             (name, lib, headers)
         })
         .filter(|(_, _, headers)| !headers.is_empty())
@@ -320,6 +332,7 @@ fn from_headers(
     for (library, read_with) in &libraries {
         let probes = match probes_of(&package.root, *read_with, &names, zig_target, long_bits) {
             Ok((probes, files)) => {
+                stamp_absent(&files, inputs);
                 read.extend(files);
                 probes
             }
@@ -492,6 +505,7 @@ fn probes_of(
 ) -> Result<Remembered, String> {
     let home = vpm::locations::velt_home()?;
     let mut h = Sha256::new();
+    h.update("2\0");
     for (name, value) in read_with.defines {
         h.update(format!("{name}={value}\0"));
     }
@@ -528,12 +542,8 @@ fn probes_of(
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let result = probe::run_clang(&zig, &dir, root, read_with, names, zig_target, long_bits);
     let _ = std::fs::remove_dir_all(&dir);
-    let (probes, files) = result?;
-    let read = files
-        .into_iter()
-        .map(|file| Some((file.clone(), super::file_digest(&file)?)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("the headers changed while clang read them")?;
+    let (probes, files, places) = result?;
+    let read = sought::noted(files, places).ok_or("the headers changed while clang read them")?;
     // A failure to write it costs a run next time; written whole, so a torn write can't leave a
     // list of fewer files, which would still hold.
     let known = (probes, read);
@@ -548,7 +558,7 @@ fn holds_still(read: &[(PathBuf, String)]) -> bool {
     !read.is_empty()
         && read
             .iter()
-            .all(|(file, digest)| super::file_digest(file).as_deref() == Some(digest))
+            .all(|(file, digest)| sought::is_so(file, digest))
 }
 
 #[cfg(test)]
@@ -718,6 +728,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_published_package_needs_a_record_of_its_constants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut graph = PackageGraph::default();
+        graph.add("bind", tmp.path(), BTreeMap::new()).fetched = true;
+        let d = Decl {
+            def: 0,
+            name: "X".into(),
+            shape: int(32, true),
+            nullable: false,
+            span: Span::DUMMY,
+        };
+        let mut diags = Diagnostics::default();
+        let (out, _) = from_record(&graph.packages()[0], &[d], "x86_64-linux-gnu", &mut diags);
+        let messages: Vec<_> = diags.iter().map(|d| d.message.clone()).collect();
+        assert!(out.is_empty());
+        assert_eq!(messages, ["package `bind` declares C constants, but was published without a record of their values (c-headers.json)"]);
     }
 
     #[test]

@@ -1,0 +1,27 @@
+// A `Stats` logged and as JSON has Node's names, in Node's order: `mode`, `uid`, `gid`, `size` and `mtimeMs`, of
+// the ones Node has. The expected output is Node's (fs_stat_shown.mjs, which leaves the others out).
+import { existsSync, removeSync, Stats, statSync, writeFileSync } from "velt/fs";
+
+/** `text` with the numbers that differ between machines replaced. */
+function same(text: string): string {
+  return text
+    .replace(/("?mode"?: ?)\d+/, "$1M")
+    .replace(/("?[ug]id"?: ?)\d+/g, "$1N")
+    .replace(/("?mtimeMs"?: ?)[\d.]+/, "$1T");
+}
+
+const file = "velt_fs_stat_shown_tmp";
+if (existsSync(file)) {
+  removeSync(file); // left by an interrupted run
+}
+writeFileSync(file, "abc");
+const s: Stats = statSync(file);
+removeSync(file);
+console.log(same(JSON.stringify(s)));
+console.log(same(JSON.stringify({ file, stats: [s] }, null, 2)));
+const back = JSON.parse<{ mode: number; size: number; mtimeMs: number }>(JSON.stringify(s));
+console.log(back.mode == s.mode, back.size, back.mtimeMs == s.mtimeMs);
+const { mode, size } = s;
+console.log(mode == s.mode, size);
+const one: Stats = { ...s, mode: 0o100644, uid: 501, gid: 20, mtimeMs: 1.5 };
+console.log(one);

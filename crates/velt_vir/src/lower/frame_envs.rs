@@ -183,7 +183,8 @@ impl Scan<'_> {
                     self.expr(e);
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::LetPat { init, .. } => self.expr(init),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);
@@ -289,7 +290,7 @@ impl Scan<'_> {
 
 /// The direct sub-expressions of `e` (blocks, closures and calls through function values are
 /// handled by the caller).
-pub(super) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub(super) fn children<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     match &e.kind {
         E::Lit(_)
         | E::ConstArray(_)

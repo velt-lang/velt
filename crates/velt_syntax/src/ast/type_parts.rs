@@ -1,9 +1,16 @@
-//! Parts of type expressions (part of the `ast` contract): index signature keys, object type
-//! fields and call signatures.
+//! Parts of type expressions (part of the `ast` contract): literal types, index signature keys,
+//! object type fields and call signatures.
 
 use velt_common::Span;
 
-use super::{FnSig, Ident, TypeExpr};
+use super::{FnSig, Ident, Lit, TypeExpr};
+
+/// A literal with an optional sign (`-1`, `-2.5`), as in literal types.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignedLit {
+    pub lit: Lit,
+    pub negative: bool,
+}
 
 /// A call signature `(x: T): R` / `<T>(x: T): T`, or with `construct` a construct signature
 /// `new (x: T): C`, in an interface or object type. `sig.name` is empty (zero-width, at the

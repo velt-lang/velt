@@ -31,6 +31,7 @@ mod all_settle;
 pub(super) mod ask;
 pub(in crate::lower) use ask::Ask;
 pub(crate) mod await_order;
+mod awaited_value;
 mod client_gone;
 mod context;
 mod ctor;
@@ -61,7 +62,7 @@ mod widen;
 use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
-pub(super) use generator::GenLocal;
+pub(super) use generator::{embedded_call, GenLocal};
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::flags::FlagScan;
@@ -153,12 +154,20 @@ pub(super) struct AsyncCx {
     /// In `velt dev`, how many swaps of functions there were when the body began (suspend.rs
     /// `note_swaps`).
     swaps: Option<Local>,
+    /// In `velt dev`, the word that counts the living values of the closure this is the body of, which
+    /// its states count in too (closure/living.rs).
+    living: Option<vir::StaticId>,
 }
 
 impl AsyncCx {
     /// Is a generator's close path being lowered?
     pub(super) fn closing(&self) -> bool {
         self.closing
+    }
+
+    /// [`AsyncCx::living`].
+    pub(super) fn living(&self) -> Option<vir::StaticId> {
+        self.living
     }
 }
 
@@ -287,12 +296,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let state = self.new_local(Ty::Ptr, Some("state".into()));
         let cx = self.new_local(Ty::Ptr, Some("cx".into()));
         let targs = self.targs.clone();
+        self.cx.note_list_writes(def, &targs);
         let result = match f.is_generator {
             true => self.cx.gen_args(f, &targs).0,
             false => self.cx.async_result(f),
         };
         self.ret_ty = Some(self.sub(result));
-        self.throws = self.cx.fn_throws(def, &targs);
+        self.set_throws(def, &targs);
+        let one = self.cx.hir.types().one_error.is_some();
+        let told = !f.is_generator || one;
+        if told && self.throws.is_some() && !self.cx.body_throws(def) {
+            // Its promise has room for an error, for others of its type: who awaits a call of it
+            // looks for none (`calm_call`), so one that leaves it was missed all the same. So is one
+            // of a generator's steps: who reads it looks for none.
+            self.never_throws = self.cx.type_throws(def, &targs);
+        }
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();
@@ -320,7 +338,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 asked: false,
             });
         }
+        let living = self.cx.living_state(def);
         self.asyncx = Some(AsyncCx {
+            living,
             forwarder,
             state,
             cx,
@@ -452,7 +472,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn tag_place(&mut self) -> Place {
         Place {
             local: self.actx().state,
-            proj: vec![Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)].into(),
         }
     }
 
@@ -473,10 +493,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.assign(p, Rvalue::Use(cint(tag, Ty::U32)));
     }
 
+    /// The state is finished: nothing of it runs again.
+    fn end_state(&mut self) {
+        self.set_tag(DONE);
+        self.note_state_ended();
+    }
+
     /// Terminator of a completed body: the result is stored, report READY (a generator: DONE).
     pub(super) fn finish_poll(&mut self) {
         self.context_release();
-        self.set_tag(DONE);
+        self.end_state();
         let ready = if self.in_generator() {
             match self.actx().closing {
                 true => self.gen_code(generator::GEN_RETURNED),
@@ -500,7 +526,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if !self.in_generator() {
             return self.finish_poll();
         }
-        self.set_tag(DONE);
+        self.end_state();
         let threw = self.gen_code(generator::GEN_THREW);
         self.terminate(Terminator::Return(cint(threw, Ty::U32)));
     }
@@ -520,9 +546,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn finish_cancel(&mut self) {
         self.context_release();
         if !self.actx().async_gen {
+            self.note_state_ended();
             return self.terminate(Terminator::Return(cint(0, Ty::U32)));
         }
-        self.set_tag(DONE);
+        self.end_state();
         let done = self.gen_code(generator::GEN_DONE);
         self.terminate(Terminator::Return(cint(done, Ty::U32)));
     }
@@ -540,10 +567,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A cancelled async function is never polled again: its tag can stay.
         let done = match self.in_generator() {
             true => {
-                self.set_tag(DONE);
+                self.end_state();
                 self.gen_code(generator::GEN_DONE)
             }
-            false => 0,
+            false => {
+                self.note_state_ended();
+                0
+            }
         };
         self.terminate(Terminator::Return(cint(done, Ty::U32)));
         self.switch_to(saved);

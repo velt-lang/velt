@@ -16,7 +16,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{demand, handles, model, GenInstance};
 use crate::ctx::{Ctx, Item};
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, TyId, TyKind};
+use velt_common::Span;
 
 /// An instance's key, the model ids of its type arguments and its walk's types ([`keys`]).
 pub(crate) type Key = (String, Vec<u32>, Vec<TyId>);
@@ -67,9 +68,42 @@ pub(crate) fn keys(
     out.into_iter().flatten().collect()
 }
 
+/// Notes what the program demands so far, for an editor ([`super::Asked`]).
+pub(crate) fn note_asked(cx: &mut Ctx) {
+    let found = crate::timings::pass("generated::demand", || demand::compute(cx));
+    if found.is_empty() {
+        cx.gen.asked = vec![];
+        return;
+    }
+    let mut builder = model::Builder::new();
+    let keyed = crate::timings::pass("generated::keys", || keys(cx, &mut builder, &found));
+    let mut asked: Vec<super::Asked> = (found.iter().zip(keyed))
+        .map(|((function, ..), (key, _, tys))| {
+            let of_types = tys.iter().filter_map(|t| match cx.ty.kind(*t) {
+                TyKind::Adt(d, _) | TyKind::Dyn(d, _) | TyKind::Closure(d) => Some(*d),
+                _ => None,
+            });
+            let spans = of_types
+                .chain([*function])
+                .map(|d| cx.def_spans[d.0 as usize]);
+            let mut files: Vec<_> = (spans.filter(|s| *s != Span::DUMMY))
+                .map(|s| s.file)
+                .collect();
+            files.sort_unstable();
+            files.dedup();
+            super::Asked { key, files }
+        })
+        .collect();
+    asked.sort();
+    cx.gen.asked = asked;
+}
+
 /// Collect, check and bind the generated modules of `cx.gen.input`, and, when the driver generates
 /// during the check (`Ctx::generate`), the code of the instances still missing then.
 pub(crate) fn run(cx: &mut Ctx) {
+    if cx.ide.is_some() {
+        note_asked(cx);
+    }
     let has_modules = cx.gen.input.as_ref().is_some_and(|g| !g.modules.is_empty());
     if !(has_modules || cx.gen.generate.is_some()) || !cx.has_generated_fns() {
         return;
@@ -251,7 +285,9 @@ fn generate<'m>(
 /// Whether generated module `m` holds something one of the source rewrites a check makes before
 /// it starts would change (`crate::check_timed`): a closure, a nested declaration, `globalThis`,
 /// `Object.defineProperty`, an item other than a function, a constant or a type alias, or two
-/// declarations of one name. Such code is checked in a check of its own.
+/// declarations of one name; or something the scan of the program's modules tells the whole check
+/// (`crate::source_scans::tells_the_check`: `Object.create(null)`, #8421). Such code is checked in
+/// a check of its own.
 pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     use velt_syntax::ast::{ExprKind, ItemKind, StmtKind};
     use velt_syntax::visit::{walk_module, Visit};
@@ -285,7 +321,7 @@ pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     }
     let mut f = Finder(false);
     walk_module(m, &mut f);
-    f.0
+    f.0 || crate::source_scans::tells_the_check(m)
 }
 
 /// Bind instance `inst` (of a collected module) to its generated body.

@@ -291,7 +291,8 @@ The call of an async host function (`declare host("m") async function f(…): Pr
 https://veltlang.com/docs/reference/host-functions/) is the import `m.f`, which calls the JS
 function and returns a `u32` id under which the glue keeps its JS promise, then a promise leaf over
 that id (`schedHostPromise`, below), and the promise of a std hook awaiting the leaf (velt_vir
-`lower/host.rs`). The leaf's result is std's `HostSettled<W>` (std/host/promise.velt) in its foreign
+`lower/host.rs`). The leaf's result is a promise's: a `Result`, its tag (0, a value)
+at +0 and at +8 std's `HostSettled<W>` (std/host/promise.velt) in its foreign
 layout, `{ VeltStr code; VeltStr message; W value; }` (offsets 0, 24, 48): `W` is `T`, `u32` (a
 `HostRef` slot, 0 for `null`) for `HostRef` and `HostRef | null`, and `bool` (unused) for `void`.
 The hook throws `IoError(code, message)` when `code` is not empty, else makes the `T` of `value`;
@@ -438,6 +439,13 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
   can wake a task any more (no timer, no keep-alive reference, no unsettled host promise), the
   program ends too (sched_end.velt; exit code 13 when the root waits at a top-level `await`
   nothing can settle). Then `velt:turns.done(code)`. No-op once the program ended.
+  A task that is always ready (a loop on `yieldNow()`) would keep the turn from ever returning, and
+  no host promise settles during a turn: while one is pending, a turn asks for the next at once after 4 ms,
+  after 4,096 steps in which the host's clock did not go on (some stop it while a program runs), and
+  after 1,000,000 steps whatever it says (`velt:turns.again()`) and returns, if a task is ready. Timers
+  fire within a turn, so a program that waits for no host promise has none of this. Nor has one whose
+  host sets its timers itself (`velt:turns.gives_way()`, asked once, is false): a server keeps a
+  request open for each turn asked for, and draws nothing.
 - `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
   registered (none if the leaf is gone), then a turn.
 - `velt_start` (export) is `velt_main`: it returns the exit code, which the glue takes as the end
@@ -445,7 +453,9 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
 
 The turns call the host functions of the glue (crates/veltc/js/velt_web.mjs) of
 `velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
-the previous request; a negative `ms` cancels it), `done(i32 code)` (the program ended),
+the previous request; a negative `ms` cancels it), `again()` (call `velt_turn` once, behind what the
+event loop has now; not with `setTimeout`, which waits), `bool gives_way()` (whether a long turn is
+to end early for that), `done(i32 code)` (the program ended),
 `take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt:out.exit(code)` throws (`process.exit`, a
 panic): the instance is done then. velt_link exports `__stack_pointer` (so a host can check that
 turns leave it where it was) from every browser module, and `velt_turn` and `velt_settle` from
@@ -577,8 +587,9 @@ A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, 
 
 No runtime has file functions: velt/fs is std code on every target. A native build calls
 std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
-files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
-pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
+files (std/fs/rt_files.velt) and directories (std/fs/rt_dirs.velt). Each async form is a job of
+the executor's blocking pool. On WebAssembly's one thread the job runs at once and gives its
+result at the task's next poll.
 
 Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
 std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on
@@ -1035,8 +1046,10 @@ JIT-compiled programs.
 ### 13.1 Listener handover
 `VELT_DEV_SOCKET` names the supervisor's dev channel: a Unix socket path, or on Windows a local
 named pipe (`\\.\pipe\velt-dev-<pid>-<n>`, byte mode; a program retries for up to 5 s while every
-pipe instance is busy). Each request is one connection. When the variable is set, std's
-`listen` (std/net/tcp_sched.velt, through `#dev-handover`: std/dev/handover_posix.velt,
+pipe instance is busy). Each request is one connection. Only a program that `velt dev` builds to run has
+the code for it (`velt_sema::CheckOptions::supervised`, behind `stdUsed("veltDev")`): one that such a program
+starts has the variable too, and listens itself. When the variable is set, std's
+`listen` (std/net/tcp_handed.velt, through `#dev-handover`: std/dev/handover_posix.velt,
 handover_win32.velt, on the executor's blocking pool) connects, sends `listen <addr>\n` (the
 address exactly as the program passed it) and receives the listening socket, or
 `err <message>\n` (the operation then fails with that message and code 99, other):
@@ -1050,7 +1063,15 @@ address exactly as the program passed it) and receives the listening socket, or
 The supervisor
 binds each address on its first request and returns the same socket to every later request and
 program version, so connections queue in the kernel backlog across restarts and port 0 keeps
-its port. Without the variable std binds the address itself.
+its port. A program with more than one listener open on an address asks for the others with
+`listen#<n> <addr>\n` (`n` from 1, the lowest number none of its open listeners has:
+std/net/fd_handed.velt), each a socket of its own: on port 0 each has its port, on a fixed port the second
+fails as it would without the supervisor (the `(os error <n>)` of the message gives the error's code).
+Listeners that share a fixed port (`reusePort`, not on Windows) are one socket, number 0. Nowhere else does a
+program get two copies of one: on Windows, of two `accept` calls on copies the one that finds the
+connection taken waits in the system call, though the socket is non-blocking. Versions don't overlap: the
+one before has exited when the next one runs. After a restart the numbers
+go by the order the listeners are opened in. Without the variable std binds the address itself.
 
 ### 13.2 Stopping
 In dev mode (`VELT_DEV_SOCKET` set) std handles a stop request while a server that joined the
@@ -1072,10 +1093,11 @@ The supervisor kills a program that has not exited 1.5 s after the stop request.
 
 ### 13.3 Build report (JIT host)
 One more request on the same dev channel, sent by `velt dev --host` (not by programs): `built ok\n`
-or `built failed\n`, then one line per source file the build read (the hash of the text it read, or `-`
+or `built failed <the host's process id>\n`, then one line per source file the build read (the hash of the text it read, or `-`
 where it isn't known, a tab, the path), then an empty line. After `ok`
 the host blocks until the supervisor answers `go\n` (sent once the previous version has stopped),
-then runs the program.
+then runs the program. After `failed` it ends at once; the supervisor takes the process id from the
+report where the system doesn't tell it any more, as macOS of a connection that is closed.
 
 **Reload channel** (hot swap, [hot-reload.md](../design/hot-reload.md)): after `go` the host keeps
 that connection open. For each later version the supervisor writes `reload\n`, one line

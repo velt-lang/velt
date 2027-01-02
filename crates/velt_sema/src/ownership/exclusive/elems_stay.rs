@@ -162,7 +162,8 @@ impl<'a, 'm> Keeps<'a, 'm> {
 impl Visit for Keeps<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
         let init = match &s.kind {
-            S::Let { init: Some(e), .. } | S::LetPat { init: e, .. } => e,
+            S::Let { init: Some(e), .. } => e,
+            S::LetPat { init, .. } => init,
             _ => return,
         };
         if self.ok && self.disposes(init.ty) {

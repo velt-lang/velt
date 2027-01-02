@@ -99,7 +99,7 @@ impl FnCx<'_, '_> {
         self.cx.ty.array_elem(t)?;
         let mut args = args.to_vec();
         args[1].kind = E::Lit(ast::Lit::Int {
-            value: 0,
+            value: velt_common::U128::new(0),
             suffix: None,
         });
         Some(args)

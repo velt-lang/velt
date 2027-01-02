@@ -114,7 +114,7 @@ impl<'a> Printer<'a> {
         else {
             return None;
         };
-        Some(self.for_stmt(label, init, cond.as_ref(), update.as_ref(), body))
+        Some(self.for_stmt(label, init, cond.as_deref(), update.as_deref(), body))
     }
 
     /// Declarations share the first one's keyword (`let a = 1, b = 2`); expressions are listed.
