@@ -6,11 +6,10 @@
 // what something else still holds then is in use where the closure was made, and the program stops.
 
 import { fnAddress, noInline, noteStdUse, stateDrop } from "velt/lang/intrinsics";
+import { ASK, deferIn, WATCHES } from "velt/lang/hooks/transfer_defer";
 import {
-  ASK,
   CAPTURED,
   current,
-  deferIn,
   DONE,
   DONE_CAP,
   GIVEN,
@@ -18,7 +17,6 @@ import {
   MODE,
   ONE,
   ONE_CELL,
-  WATCHES,
   xferActive,
   xferHere,
   xferRecord,

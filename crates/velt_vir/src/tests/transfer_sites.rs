@@ -19,6 +19,7 @@ const ENTRIES: &[&str] = &[
     ".xfer_begin()",
     ".xfer_begin_fn(",
     ".xfer_begin_here(",
+    ".with_copies(",
     ".xfer_begin_root(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
@@ -309,7 +310,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "transfer.rs",
         "clone_keeping_identity",
-        ".xfer_begin_here(",
+        ".with_copies(",
         Through(".clone_keeping_identity("),
     ),
     (
