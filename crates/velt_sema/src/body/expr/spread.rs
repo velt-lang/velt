@@ -401,10 +401,11 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
-        if fields.is_empty() && self.cx.spreads_extra_keys(d) {
-            self.spread_read.fieldless = Some(base);
-        } else if is_class && !record_ok && !self.cx.may_gain_field(d) {
+        let given = self.cx.spreads_extra_keys(d);
+        if is_class && !record_ok && !(given && self.cx.hidden_keys_of(d).is_empty()) {
             self.spread_read.fieldless = self.whole_source(&base, &taken, lets);
+        } else if out.is_empty() && given {
+            self.spread_read.fieldless = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;

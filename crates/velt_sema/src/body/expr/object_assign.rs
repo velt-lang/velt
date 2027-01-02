@@ -9,9 +9,12 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
+use crate::body::consume::Synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, ExprKind as H, TyId, TyKind};
 
+#[path = "object_assign_given.rs"]
+mod given;
 #[path = "object_assign_kept.rs"]
 mod kept;
 
@@ -242,6 +245,7 @@ impl FnCx<'_, '_> {
             // (object_assign_order.rs). A present `undefined` a key's target can't hold fails
             // before any of the source's keys is copied.
             let mut copies = vec![];
+            let names: Vec<String> = keys.iter().map(|k| k.0.clone()).collect();
             for (key, optional) in keys {
                 if let Some(fields) = &fields {
                     if !fields.contains(&key) {
@@ -377,6 +381,10 @@ impl FnCx<'_, '_> {
             }
             if !(record && self.keeps_more(sty)) {
                 self.copy_in_order(&sname, sty, tty, record, copies, span, &mut lets);
+                let to = in_place
+                    .clone()
+                    .unwrap_or_else(|| Synth::new(span, span.lo as usize).name(&tname));
+                self.copy_given((&to, tty), (&sname, sty, src.span), &names, span, &mut lets);
                 continue;
             }
             let errors = self.cx.diags.len();

@@ -332,6 +332,7 @@ impl Ctx<'_> {
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
         self.object_impls.views.extends = assumed.view_extends;
         self.added_keys.lists_any = assumed.lists_any;
+        (self.added_keys.assigns_given).clone_from(&assumed.assigns_given);
         self.object_impls.views.added_classes = match assumed.no_views {
             false => assumed.added_classes.clone(),
             true => vec![],
@@ -555,7 +556,8 @@ impl Ctx<'_> {
     /// an `at`, or through an interface or `any`?
     pub(crate) fn written_at(&mut self, x: TyId, at: Option<TyId>, name: &str) -> bool {
         match at {
-            Some(a) => related(self, a, x),
+            // (Or of its type in a generic function: `Marked<T>` of a `Marked<string>`.)
+            Some(a) => related(self, a, x) || self.may_become(a, x),
             None => self.is_object_type(x) && (name.is_empty() || self.has_field(x, name)),
         }
     }

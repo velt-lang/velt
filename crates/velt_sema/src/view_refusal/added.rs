@@ -4,9 +4,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Fit, Known, Uses};
+use super::{Fit, Known, Uses, Write};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// Does the program write one of the fields `names` of a value of object type `t`, or, where
@@ -131,9 +131,41 @@ impl Ctx<'_> {
     /// is instantiated?
     pub(crate) fn may_become(&self, at: TyId, t: TyId) -> bool {
         match (self.ty.kind(at), self.ty.kind(t)) {
-            (TyKind::Adt(a, _), TyKind::Adt(b, _)) => a == b && self.has_type_params(at),
+            (TyKind::Adt(a, _), TyKind::Adt(b, _)) => {
+                self.has_type_params(at) && (a == b || self.alike_anon(*a, *b))
+            }
             _ => false,
         }
+    }
+
+    /// The type of the value that `w` writes to field `name` of a `to`: what `to` says of the field where a
+    /// generic function writes one of a type parameter's (`m.mark = v` of an `m: Marked<T>` and a `v: T`).
+    pub(super) fn written_as(
+        &mut self,
+        w: &Write,
+        to: TyId,
+        name: &str,
+        known: &mut Known,
+    ) -> Option<TyId> {
+        let v = w.value?;
+        let generic = self.has_type_params(v) && w.at.is_some_and(|t| self.may_become(t, to));
+        if !generic {
+            return Some(v);
+        }
+        let fields = known.fields_of(self, to)?;
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        Some(want.map_or(v, |w| self.view_core(w)))
+    }
+
+    /// Are `a` and `b` object types without a name (`type Cache<T> = { seen?: T }`, one definition for each
+    /// type argument) with the same fields by name?
+    fn alike_anon(&self, a: DefId, b: DefId) -> bool {
+        let anon = |d: DefId| self.adt(d).filter(|a| a.kind == AdtKind::Anon);
+        let (Some(a), Some(b)) = (anon(a), anon(b)) else {
+            return false;
+        };
+        a.fields.len() == b.fields.len()
+            && (a.fields.iter()).all(|f| b.fields.iter().any(|g| g.name == f.name))
     }
 
     /// The pair of an object of type `s` and the type `t` cast to, of values of the types `from`: a view

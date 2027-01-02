@@ -1,0 +1,12 @@
+{"x":1,"mark":"a"} a x,mark
+{"x":1,"y":2,"mark":"b"} { x: 1, y: 2, mark: 'b' }
+[{"name":"n1","mark":"named"},{"name":"n2","other":1,"mark":"named"}] N1 { name: 'n1', mark: 'named' } N2 { name: 'n2', other: 1, mark: 'named' }
+{"r":1,"dyn":"dyn"} R { r: 1, dyn: 'dyn' }
+{"v":{"r":1,"tag":"boxed"},"own":1} Box { v: R { r: 1, tag: 'boxed' }, own: 1 }
+[{"x":1,"seen":true},{"x":1,"y":2,"seen":true}]
+{"r":1,"un":1}
+{"x":1,"m":1}
+{"late":5}
+[{"n":0},{"n":1,"z":1},{"n":2}]
+{ n: 1, z: 1 }
+true 2 true false

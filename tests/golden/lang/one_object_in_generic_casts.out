@@ -1,0 +1,9 @@
+3 {"x":1,"seen":3}
+text {"x":1,"seen":"text"}
+[ 1 ] {"x":1,"seen":[1]}
+{"x":1,"seen":[1]} {"a":1,"seen":"s"}
+v 8 {"n":8,"mark":"v"}
+v 8 {"n":8,"r":"r","mark":"v"}
+{ n: 2, mark: 'b' } { n: 3 }
+[{"value":2,"mark":10},{"value":3,"name":"n","mark":20},{"value":4,"num":true,"mark":30}] [ 10, 20, 30 ] [ 2, 2 ]
+{"value":"t","name":"n","mark":5} Named { value: 't', name: 'n', mark: 5 }

@@ -21,7 +21,7 @@ use crate::hir::{TyId, TyKind};
 pub(super) struct Index {
     /// Each, without its option.
     types: Vec<TyId>,
-    /// Those of each type, without its option.
+    /// Those of each type, without its option; of a generic class's also at its own type parameters.
     at: FxHashMap<TyId, Vec<usize>>,
     named: FxHashMap<String, Vec<usize>>,
     /// The records, whose entries may have any name.
@@ -39,6 +39,9 @@ impl Index {
         for (i, &s) in sources.iter().enumerate() {
             let s = cx.view_core(s);
             out.at.entry(s).or_default().push(i);
+            if let Some(class) = cx.at_own_params(s) {
+                out.at.entry(class).or_default().push(i);
+            }
             if cx.view_record(s).is_some() {
                 out.records.push(i);
                 continue;

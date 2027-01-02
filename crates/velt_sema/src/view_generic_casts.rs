@@ -29,6 +29,8 @@ impl Ctx<'_> {
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
         if !self.object_impls.views.generic
             || self.object_impls.sources.is_empty()
+                && self.object_impls.views.classes.is_empty()
+                && self.object_impls.views.ifaces.is_empty()
                 && !self.holds_lists_as_any()
                 && self.held_records().is_empty()
         {
