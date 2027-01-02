@@ -281,6 +281,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(fp, t);
             }
         }
+        self.after_parts_drop(ty);
     }
 
     /// The drop of the boxed `ty` value at `place` (the box pointer), bracketed in the branch
