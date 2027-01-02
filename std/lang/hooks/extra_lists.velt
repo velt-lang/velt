@@ -35,9 +35,12 @@ export const GONE: usize = 2;
 @inline("always")
 export function among(e: ExtraKeys, which: usize, key: string): i64 {
   // No list has been long: one look tells, and each is walked as if there were no indexes.
-  if (e.at !== null) {
-    return amongLong(e, which, key);
-  }
+  return e.at !== null ? amongLong(e, which, key) : amongFew(e, which, key);
+}
+
+/** `among` by a walk. */
+@inline("always")
+function amongFew(e: ExtraKeys, which: usize, key: string): i64 {
   if (which === NAMES) {
     return indexIn(e.names, key);
   }
@@ -51,6 +54,9 @@ export function among(e: ExtraKeys, which: usize, key: string): i64 {
 /** `among` of an object that had a long list. */
 @cold
 function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
+  if (isShort(listed(e, which))) {
+    return amongFew(e, which, key);
+  }
   if (which === NAMES) {
     return indexKept(e.at, which, e.names, key);
   }
