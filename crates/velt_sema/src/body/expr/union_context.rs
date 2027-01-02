@@ -131,7 +131,7 @@ impl FnCx<'_, '_> {
 
 /// Has `v` a function with a parameter whose type only its place gives: the function itself, or
 /// one in a branch, an array or an object literal?
-fn wants_context(v: &ast::Expr) -> bool {
+pub(super) fn wants_context(v: &ast::Expr) -> bool {
     match &strip_parens(v).kind {
         ast::ExprKind::Arrow { params, .. } => (params.iter())
             .any(|p| p.ty.is_none() && p.default.is_none() && p.name.name != ast::METHOD_THIS),

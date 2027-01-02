@@ -128,30 +128,46 @@ impl FnCx<'_, '_> {
         tag: &str,
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<ElementProps> {
+        if self.object_fields(c.props).is_none() {
+            if let Some(made) = self.union_props(p, el, c, tag, lets) {
+                return made;
+            }
+        }
+        self.props_as(p, el, (c.props, &c.type_params), tag, lets)
+    }
+
+    /// The same for props of the object type `ty`.
+    pub(super) fn props_as(
+        &mut self,
+        p: &Provider,
+        el: &ast::JsxElement,
+        (ty, type_params): (TyId, &TypeParams),
+        tag: &str,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Option<ElementProps> {
         let name_span = el.name.as_ref().map_or(el.span, |n| n.span());
-        let Some((d, fields)) = self.object_fields(c.props) else {
-            let shown = self.cx.display(c.props);
+        let Some((d, fields)) = self.object_fields(ty) else {
+            let shown = self.cx.display(ty);
             self.cx.err(
                 format!("the props of component <{tag}> must have an object type, found `{shown}`"),
                 name_span,
             );
             return None;
         };
-        let mut slots = vec![None; c.type_params.names.len()];
+        let mut slots = vec![None; type_params.names.len()];
         if let Some(span) = type_args_span(el) {
             let n = slots.len();
             self.explicit_type_args(
                 &mut slots,
                 n,
                 &el.type_args,
-                (&c.type_params.defaults, &[]),
+                (&type_params.defaults, &[]),
                 span,
             );
         }
         // Shown with the type arguments as written, else the component's parameter names.
         let written = (el.type_args.len() == slots.len()).then_some(&el.type_args);
-        let names: Vec<String> = c
-            .type_params
+        let names: Vec<String> = type_params
             .names
             .iter()
             .enumerate()
@@ -160,7 +176,7 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let common = self.common_attrs(p);
-        let shown = self.cx.display_in(c.props, &names);
+        let shown = self.cx.display_in(ty, &names);
         // As TypeScript shows the type an element's attributes are checked against.
         let shown = match &common {
             Some(_) => format!("IntrinsicAttributes & {shown}"),
@@ -209,7 +225,7 @@ impl FnCx<'_, '_> {
         }
         self.missing_props(d, &shown, name_span, &mut filled);
         self.missing_common(name_span, &filled);
-        let type_args = self.solve_props_slots(&c.type_params, tag, name_span, &filled.slots);
+        let type_args = self.solve_props_slots(type_params, tag, name_span, &filled.slots);
         let what = format!("in the props of type '{shown}'");
         let mut values = vec![];
         for (i, v) in std::mem::take(&mut filled.values).into_iter().enumerate() {
@@ -226,7 +242,7 @@ impl FnCx<'_, '_> {
         let posts = self.held_posts(&mut filled, &values, posts, (&key, key_seq));
         self.in_source_order(&mut filled, &mut values, (&mut key, key_seq), lets);
         let posts = self.left_absent(posts, &mut values);
-        let args = self.adt_of(c.props).map(|(_, a)| a).unwrap_or_default();
+        let args = self.adt_of(ty).map(|(_, a)| a).unwrap_or_default();
         let slots = args
             .into_iter()
             .map(|a| Some(self.cx.subst(a, &type_args)))
@@ -242,7 +258,7 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let props = self.finish_struct(d, slots, values, None, el.span);
-        self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
+        self.note_lost_props([ty, props.ty], std::mem::take(&mut filled.lost));
         let mut props = self.apply_posts(props, posts, el.span, lets);
         // (An attribute the type doesn't name is spread too.)
         let spread = |(_, items): &(usize, Vec<PlanItem>)| {

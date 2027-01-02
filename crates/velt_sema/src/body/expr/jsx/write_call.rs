@@ -47,6 +47,10 @@ impl FnCx<'_, '_> {
         let Some(by) = self.written_by(&t.w, name) else {
             return false;
         };
+        // (Which of its signatures is meant is known for a value: choose.rs.)
+        if !matches!(by, WrittenBy::Value(_)) && !self.tag_signatures(name).is_empty() {
+            return false;
+        }
         let callee = callee_ast(name);
         let (d, c) = match by {
             WrittenBy::Declared(d) | WrittenBy::Second(d) => (Some(d), self.written_fn(d, callee)),

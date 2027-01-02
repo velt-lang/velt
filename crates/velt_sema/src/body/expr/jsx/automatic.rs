@@ -406,6 +406,10 @@ impl FnCx<'_, '_> {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
         };
+        let chosen = self.chosen_props((p, a, f), el, &tag, (decl, slots));
+        let Some((decl, slots, own)) = chosen else {
+            return self.error_expr(el.span);
+        };
         let declared_key = match ty {
             ElementType::Component(..) => self.declared_key(a),
             _ => None,
@@ -433,6 +437,7 @@ impl FnCx<'_, '_> {
         // A key written after a spread is the key, whatever the spread held.
         let drop_key = key_at.is_some();
         let props = self.element_props(p, f, el, decl, &slots, &tag, staged, drop_key);
+        let props = self.of_signature(props, own);
         if props.type_args.contains(&self.cx.ty.error) {
             return self.error_expr(el.span);
         }
@@ -784,17 +789,5 @@ impl FnCx<'_, '_> {
                 .any(|a| matches!(a, ast::JsxAttr::Spread { .. }))
         });
         (Some(value), at.filter(|_| after_spread))
-    }
-
-    /// The written key value `h` as parameter type `t`.
-    fn key_as(&mut self, h: hir::Expr, t: TyId, source: &str) -> hir::Expr {
-        let what = format!("as the `key` the JSX provider '{source}' takes");
-        let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
-        if !self.would_convert(probe, t) && self.cx.ty.is_numeric(h.ty) {
-            let (str_, span) = (self.cx.ty.str_, h.span);
-            let s = self.intrinsic(hir::Intrinsic::ToString, vec![h], str_, span);
-            return self.jsx_coerce(s, t, &what);
-        }
-        self.jsx_coerce(h, t, &what)
     }
 }

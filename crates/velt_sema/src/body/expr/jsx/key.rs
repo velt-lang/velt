@@ -56,4 +56,16 @@ impl FnCx<'_, '_> {
             }
         }
     }
+
+    /// The written key value `h` as parameter type `t` of an automatic runtime's factory.
+    pub(super) fn key_as(&mut self, h: hir::Expr, t: hir::TyId, source: &str) -> hir::Expr {
+        let what = format!("as the `key` the JSX provider '{source}' takes");
+        let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
+        if !self.would_convert(probe, t) && self.cx.ty.is_numeric(h.ty) {
+            let (str_, span) = (self.cx.ty.str_, h.span);
+            let s = self.intrinsic(hir::Intrinsic::ToString, vec![h], str_, span);
+            return self.jsx_coerce(s, t, &what);
+        }
+        self.jsx_coerce(h, t, &what)
+    }
 }

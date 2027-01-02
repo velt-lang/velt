@@ -70,15 +70,32 @@ impl FnCx<'_, '_> {
         el: &ast::JsxElement,
         name: &ast::JsxName,
     ) -> hir::Expr {
+        if let Some(h) = self.overloaded_component(p, el, name) {
+            return h;
+        }
+        self.one_component(p, el, name, &name.to_source())
+    }
+
+    /// The same for the component `name`, which has no overloads; `tag` in messages.
+    pub(super) fn one_component(
+        &mut self,
+        p: &Provider,
+        el: &ast::JsxElement,
+        name: &ast::JsxName,
+        tag: &str,
+    ) -> hir::Expr {
         if let Some(h) = self.written_as_value(p, el, name) {
             return h;
         }
-        let tag = name.to_source();
+        let callee = callee_ast(name);
+        let at = callee.span;
         let gives = self.runtime_gives(p);
-        let resolved = self.component(name, &tag, Second::Of(gives)).and_then(|c| {
-            let rt = self.component_runtime_fn(p, &c, &tag, name.span())?;
-            Some((c, rt))
-        });
+        let resolved = self
+            .component_of(callee, tag, Second::Of(gives))
+            .and_then(|c| {
+                let rt = self.component_runtime_fn(p, &c, tag, at)?;
+                Some((c, rt))
+            });
         let Some((c, (d, f))) = resolved else {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
@@ -89,7 +106,7 @@ impl FnCx<'_, '_> {
             type_args,
             key,
             extra,
-        }) = self.component_props(p, el, &c, &tag, &mut lets)
+        }) = self.component_props(p, el, &c, tag, &mut lets)
         else {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
@@ -129,13 +146,13 @@ impl FnCx<'_, '_> {
             let why = format!(
                 "its type `{n}` is not assignable to `{e}`, the component type of the JSX provider"
             );
-            self.not_component(&tag, name.span(), why);
+            self.not_component(tag, at, why);
             return self.error_expr(el.span);
         }
-        let Some(value) = self.component_value(c.func, expected, el, &tag) else {
+        let Some(value) = self.component_value(c.func, expected, el, tag) else {
             return self.error_expr(el.span);
         };
-        let identity = self.str_lit(&c.identity, name.span());
+        let identity = self.str_lit(&c.identity, at);
         let mut args = vec![value, props, key, identity];
         if !extra.is_empty() {
             let (names, values) = self.attr_arrays(p, extra, el.span, &mut lets);
@@ -333,8 +350,18 @@ impl FnCx<'_, '_> {
         tag: &str,
         second: Second,
     ) -> Option<Component> {
+        self.component_of(callee_ast(name), tag, second)
+    }
+
+    /// The same for the component `callee`.
+    pub(super) fn component_of(
+        &mut self,
+        callee: ast::Expr,
+        tag: &str,
+        second: Second,
+    ) -> Option<Component> {
         let automatic = second == Second::Any;
-        let callee = callee_ast(name);
+        let at = callee.span;
         if let Some((d, id_span)) = self.named_fn(&callee) {
             self.cx.rec_ref(id_span, Target::Def(d));
             return self.fn_component(d, callee, tag, second);
@@ -361,14 +388,14 @@ impl FnCx<'_, '_> {
                 let shown = self.cx.display(value.ty);
                 self.not_component(
                     tag,
-                    name.span(),
+                    at,
                     format!("its type `{shown}` is not a function `(props: P) => JSX.Element`"),
                 );
             }
             return None;
         };
         if let Some(why) = self.refused_params(&params, second) {
-            self.not_component(tag, name.span(), why);
+            self.not_component(tag, at, why);
             return None;
         }
         let props = match params[..] {
@@ -376,7 +403,7 @@ impl FnCx<'_, '_> {
             [] if automatic => self.cx.anon_type(&[], self.module),
             [] => {
                 let why = "a component takes one parameter, its props".to_string();
-                self.not_component(tag, name.span(), why);
+                self.not_component(tag, at, why);
                 return None;
             }
         };
@@ -444,6 +471,8 @@ impl FnCx<'_, '_> {
         let c = self.fn_callable(def, String::new(), callee.span);
         let f = self.cx.fn_info(def);
         let simple = f.name.rsplit("::").next().unwrap_or(&f.name).to_string();
+        // (A signature of an overloaded one is that one.)
+        let simple = crate::overloads::sig_of(&simple).unwrap_or(&simple);
         let identity = format!("{}#{simple}", self.cx.modules[f.module].path);
         let params: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         if let Some(why) = self.refused_params(&params, second) {

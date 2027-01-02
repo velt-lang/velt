@@ -19,6 +19,7 @@ mod automatic_decl;
 mod automatic_props;
 mod automatic_template;
 mod children;
+mod choose;
 mod component;
 mod component_call;
 mod escape;

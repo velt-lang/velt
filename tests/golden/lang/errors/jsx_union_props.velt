@@ -1,0 +1,17 @@
+// What no member of a union of props takes, and no overload.
+type One = { kind: "one"; value: string };
+type Many = { kind: "many"; values: string[] };
+type Named = { name: string } | { first: string; last: string };
+
+function Pick(p: One | Many): JSX.Element { return <p>{p.kind}</p>; }
+function Name(p: Named): JSX.Element { return <p>{Object.keys(p).length}</p>; }
+function Over(p: { a: number }): JSX.Element;
+function Over(p: { b: string }): JSX.Element;
+function Over(p: any): JSX.Element { return <p>{String(p.a)}</p>; }
+
+const wrong = <Pick kind="none" value="a" />;
+const missing = <Pick kind="many" />;
+const type = <Pick kind="one" value={3} />;
+const half = <Name first="f" />;
+const over = <Over a="x" />;
+console.log(wrong, missing, type, half, over);

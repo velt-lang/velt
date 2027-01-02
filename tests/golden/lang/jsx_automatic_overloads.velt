@@ -1,0 +1,26 @@
+/** @jsxImportSource ./_jsx_react */
+
+// Components with overloads, and with a union for props, under an automatic runtime: it is given the component
+// itself whichever is meant.
+
+type One = { many: false; value: string; told: (now: string) => void };
+type Many = { many: true; value: string[]; told: (now: string[]) => void };
+
+function Pick(p: One | Many): any {
+  return null;
+}
+function Over(p: One): any;
+function Over(p: Many): any;
+function Over(p: any): any {
+  return null;
+}
+
+const a = <Pick many={true} value={["a"]} told={(now) => console.log(now.length)} />;
+const b = <Over many value={["a"]} told={(now) => console.log(now.length)} />;
+const c = <Over many={false} value="a" told={(now) => console.log(now.toUpperCase())} />;
+for (const el of [a, b, c] as any[]) {
+  console.log(el.factory, Object.keys(el.props).join(), el.props.many, el.props.value);
+}
+(a as any).props.told(["x", "y"]);
+(c as any).props.told("x");
+console.log((b as any).type === Over, (c as any).type === Over);

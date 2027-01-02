@@ -1,0 +1,14 @@
+// @jsxImportSource ./_jsx_test_provider
+
+type One = { value: string; told: (now: string) => void };
+type Many = { values: string[]; told: (now: string[]) => void };
+
+export function Pick(p: One): JSX.Element;
+export function Pick(p: Many): JSX.Element;
+export function Pick(p: any): JSX.Element {
+  const now = p.values ?? p.value;
+  p.told(now);
+  return <p>{String(now)}</p>;
+}
+
+export type Both = { (p: One): JSX.Element; (p: Many): JSX.Element };

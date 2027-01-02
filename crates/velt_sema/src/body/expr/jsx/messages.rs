@@ -36,6 +36,7 @@ impl FnCx<'_, '_> {
             )
             .with_note(what.to_string()),
         );
+        self.cx.ask_literals(expected, found.ty, found.span);
     }
 
     /// Convert `h` to `expected`, reporting a mismatch the TypeScript way (`what` says where);

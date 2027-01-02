@@ -1,0 +1,43 @@
+/** @jsxImportSource ./_jsx_write/out */
+
+// Tags with overloads, and with props that are a union, where the JSX is written to an output.
+
+import { Out } from "./_jsx_write/core";
+import { view } from "./_jsx_write/out/index";
+
+type One = { many: false; value: string; as: (v: string) => string };
+type Many = { many: true; value: string[]; as: (v: string[]) => string };
+
+function Pick(p: One | Many): JSX.Element {
+  return <p>{p.many ? p.as(p.value) : p.as(p.value)}</p>;
+}
+function Written(p: One | Many, out: Out): void {
+  out.add(`[${p.many ? p.as(p.value) : p.as(p.value)}]`);
+}
+function Over(p: One): JSX.Element;
+function Over(p: Many): JSX.Element;
+function Over(p: any): JSX.Element {
+  return <i>{String(p.as(p.value))}</i>;
+}
+function Shown(p: One, out: Out): void;
+function Shown(p: Many, out: Out): void;
+function Shown(p: any, out: Out): void {
+  out.add(`(${String(p.as(p.value))})`);
+}
+
+console.log(
+  view(() => (
+    <div>
+      <Pick many={true} value={["a", "b"]} as={(v) => v.join("+")} />
+      <Pick many={false} value="c" as={(v) => v.toUpperCase()} />
+      <Written many value={["d"]} as={(v) => String(v.length)} />
+      <Written many={false} value="e" as={(v) => v.repeat(2)} />
+      <Over many value={["f"]} as={(v) => String(v.length)} />
+      <Over many={false} value="g" as={(v) => v.repeat(3)} />
+      <Shown many value={["h"]} as={(v) => String(v.length)} />
+      <Shown many={false} value="i" as={(v) => v.repeat(4)} />
+    </div>
+  )),
+);
+const held = <Written many={false} value="j" as={(v) => v + "!"} />;
+console.log(view(() => <p>{held}</p>));
