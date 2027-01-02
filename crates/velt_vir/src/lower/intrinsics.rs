@@ -380,6 +380,9 @@ impl FnLower<'_, '_> {
                 if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
                     return unit();
                 }
+                if self.panic_template(a) {
+                    return unit();
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
@@ -390,6 +393,10 @@ impl FnLower<'_, '_> {
                 if !self.names_place() && (tracked || !self.panic_suffix().is_empty()) {
                     // The process ends right after: the concatenation is never freed.
                     let at = self.panic_at();
+                    if self.panics_in_parts() {
+                        self.panic_call_at(p, at);
+                        return unit();
+                    }
                     let str_ty = self.cx.str_ty();
                     let msg = self.concat(p, at, str_ty);
                     p = self.operand_addr(msg, STR);
