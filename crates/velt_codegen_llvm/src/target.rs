@@ -6,6 +6,8 @@
 //! LLVM it ships, while a hard-coded string would be rejected ("data layout mismatch") as soon
 //! as a newer LLVM changes the canonical layout for a target.
 
+use velt_common::target::System;
+
 use crate::CodegenResult;
 
 /// The operating systems / object formats the backend supports.
@@ -13,7 +15,7 @@ use crate::CodegenResult;
 pub(crate) enum Os {
     /// COFF, MSVC ABI.
     Windows,
-    /// Mach-O.
+    /// Mach-O: macOS, and iOS ([`Target::is_ios`]).
     Darwin,
     /// ELF.
     Linux,
@@ -84,17 +86,14 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
     let arch = parts.next().unwrap_or_default();
     let rest: Vec<&str> = parts.collect();
     let arch_ok = matches!(arch, "x86_64" | "aarch64" | "arm64");
-    let os = if rest.iter().any(|p| p.starts_with("windows")) {
-        Some(Os::Windows)
-    } else if rest
-        .iter()
-        .any(|p| p.starts_with("darwin") || p.starts_with("macos"))
-    {
-        Some(Os::Darwin)
-    } else if rest.iter().any(|p| p.starts_with("linux")) {
-        Some(Os::Linux)
-    } else {
-        None
+    if let Some(why) = velt_common::target::refusal(&triple) {
+        return Err(format!("codegen: {why}"));
+    }
+    let os = match System::of(&triple) {
+        Some(System::Windows) => Some(Os::Windows),
+        Some(System::MacOs | System::Ios { .. }) => Some(Os::Darwin),
+        Some(System::Linux) => Some(Os::Linux),
+        _ => None,
     };
     let msvc_ok = os != Some(Os::Windows) || !rest.iter().any(|p| p.starts_with("gnu"));
     match os {
@@ -114,6 +113,12 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
              apple-darwin, unknown-linux-gnu; wasm32-wasip1, wasm32-unknown-unknown)"
         )),
     }
+}
+
+/// `triple` as clang takes it ([`velt_common::target::clang_triple`]).
+pub(crate) fn clang_triple(triple: &str) -> String {
+    use velt_common::target;
+    target::clang_triple(triple, &target::ios_oldest())
 }
 
 /// The half-precision instructions of every CPU of a target with no `--cpu`: Apple arm64's have
@@ -182,7 +187,7 @@ impl Target {
     /// and the Cranelift backend: 11.0 on arm64, 10.12 on x86_64.
     pub fn deployment_target_arg(&self) -> Option<&'static str> {
         let os_part = self.triple.split('-').nth(2).unwrap_or_default();
-        if self.os != Os::Darwin || os_part.chars().any(|c| c.is_ascii_digit()) {
+        if self.os != Os::Darwin || self.is_ios() || os_part.chars().any(|c| c.is_ascii_digit()) {
             return None;
         }
         Some(if self.triple.starts_with("x86_64") {
@@ -190,6 +195,18 @@ impl Target {
         } else {
             "-mmacosx-version-min=11.0"
         })
+    }
+
+    /// Whether the program is one for iOS. The simulator's run on a Mac's processor, so they have
+    /// all that macOS' have.
+    fn is_ios(&self) -> bool {
+        matches!(System::of(&self.triple), Some(System::Ios { .. }))
+    }
+
+    /// The triple clang compiles for, with the oldest system for iOS
+    /// ([`Target::deployment_target_arg`] is macOS's).
+    pub fn clang_triple(&self) -> String {
+        clang_triple(&self.triple)
     }
 
     /// Whether code for this target must be position independent (PIE executables).
@@ -265,7 +282,9 @@ impl Target {
     /// (velt_link `startup_order`), which it can do only with a section of each function's own.
     /// Not on Windows, whose release link folds the identical functions that have one (`/OPT:ICF`):
     /// the cycle collector tells the types of objects apart by the addresses of their trace glue
-    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code.
+    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code. Two functions of a
+    /// program with the same body are told apart by their addresses too (`===`; velt_vir
+    /// `module_state/fixed.rs`, the golden `lang/module_fn_const_compared`).
     pub fn function_sections(&self) -> bool {
         self.os == Os::Linux
     }
@@ -395,6 +414,7 @@ mod tests {
             "aarch64-pc-windows-msvc",
             "x86_64-apple-darwin",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios-sim",
             "x86_64-unknown-linux-gnu",
             "aarch64-unknown-linux-gnu",
         ] {
@@ -444,6 +464,10 @@ mod tests {
             Some("-mmacosx-version-min=10.12")
         );
         assert_eq!(arg("aarch64-apple-macosx14.0"), None);
+        let simulator = normalize("aarch64-apple-ios-sim").unwrap();
+        assert_eq!(simulator.deployment_target_arg(), None);
+        assert_eq!(simulator.clang_triple(), "arm64-apple-ios17.4-simulator");
+        assert!(simulator.os == Os::Darwin && simulator.has_dotprod());
         assert_eq!(arg("aarch64-unknown-linux-gnu"), None);
     }
 
@@ -455,6 +479,12 @@ mod tests {
             "wasm32",
             "wasm64-unknown-unknown",
             "x86_64-unknown-freebsd",
+            "aarch64-apple-ios",
+            "x86_64-apple-ios",
+            "aarch64-apple-tvos",
+            "aarch64-linux-android",
+            "x86_64-unknown-linux-android29",
+            "x86_64-unknown-linux-ohos",
         ] {
             assert!(
                 normalize(t).unwrap_err().contains("unsupported target"),

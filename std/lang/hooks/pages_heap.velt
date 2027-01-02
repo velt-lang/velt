@@ -1,0 +1,14 @@
+// velt/lang/hooks (internal): a part of the `#heap-os` variant of WebAssembly (pages_posix.velt says what it is
+// for): the allocator's, as linear memory never shrinks.
+
+import { release, zeroed } from "./mem_raw";
+
+/** The address of `bytes` (> 0) zeroed bytes; `givePages` ends them. */
+export function takePages(bytes: usize): usize {
+  return zeroed(bytes);
+}
+
+/** Ends the `bytes` at `at`, which `takePages(bytes)` gave and nothing uses after. */
+export function givePages(at: usize, bytes: usize): void {
+  release(at, bytes);
+}
