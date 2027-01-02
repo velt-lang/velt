@@ -4,7 +4,9 @@
 //! unwritten, so readers on many threads share them without copies or atomics. An `RwLock<T>` whose `T` can
 //! reach what the compiler cannot follow there (a function or interface value, a class in a
 //! hierarchy, a weak-capable, proxiable or freezable type, a promise) is *exclusive*: `read`
-//! takes the lock exclusively, as `write` does.
+//! takes the lock exclusively, as `write` does. So is one that reaches a record that may be a view,
+//! which a read of the whole writes (`Cx::read_writes`), and one of records whose objects can link to each other:
+//! no collector tracks what readers share, and it would have to free those.
 
 use rustc_hash::FxHashSet;
 
@@ -94,6 +96,7 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
+        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -113,8 +116,12 @@ impl Cx<'_> {
                     if root != d || self.has_subclasses(d) || is_weak {
                         return false;
                     }
+                    records |= self.is_record(t);
+                    if self.read_writes(b.unwrap_or(&self.boxing), t) {
+                        return false;
+                    }
                     reached.push(t);
-                    self.part_types(t)
+                    self.held_part_types(t)
                 }
                 TyKind::Array(e) => {
                     reached.push(t);
@@ -128,7 +135,37 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        true
+        !(records && self.may_cycle(v))
+    }
+
+    /// May a read of a whole `t` (`JSON.stringify`, `Object.values`, a copy) write it? A record that is a
+    /// view builds its mirror anew (record_view.rs): two readers at once would both. (One made by a
+    /// literal turns into a plain one then; in a value readers share there is none:
+    /// [`plain_literals`](Self::plain_literals). Under `velt dev` there may be: an edit brings the lock
+    /// to a program whose records are made.)
+    fn read_writes(&self, b: &Boxing, t: TyId) -> bool {
+        let t = self.ph_rep(t);
+        b.record_views.contains(&t) || self.jit && b.record_shaped.contains(&t)
+    }
+
+    /// Is a record of the type `t` that a literal makes a plain one from the start
+    /// (record_shaped.rs)? Where the value of an `RwLock` whose readers run at once may hold one: a
+    /// read of the whole record would turn it into a plain one, beside other readers.
+    pub(in crate::lower) fn plain_literals(&mut self, t: TyId) -> bool {
+        if self.jit {
+            return false;
+        }
+        let t = self.ph_rep(t);
+        record::answer("plain_literals", t, |o| {
+            let values: Vec<TyId> = (self.boxing.lock_values.all(o).copied())
+                .filter(|v| !self.boxing.lock_exclusive.contains(v))
+                .collect();
+            values.into_iter().any(|v| {
+                let mut reached = vec![];
+                self.lock_reach_by(None, v, &mut reached);
+                reached.into_iter().any(|r| self.ph_rep(r) == t)
+            })
+        })
     }
 
     /// Collect the counted types `v` reaches into `roots` (class hierarchies) and `boxes`;
@@ -142,6 +179,7 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
+        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -167,7 +205,11 @@ impl Cx<'_> {
                         }
                         roots.insert(root);
                     }
-                    self.part_types(t)
+                    records |= self.is_record(t);
+                    if self.read_writes(b, t) {
+                        return false;
+                    }
+                    self.held_part_types(t)
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
@@ -194,7 +236,7 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        true
+        !(records && self.may_cycle(v))
     }
 
     /// Does the program have a lock set (an `RwLock` whose readers run at once, also one whose
