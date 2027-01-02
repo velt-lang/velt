@@ -276,6 +276,10 @@ pub(super) fn isolate_from(
         for (callee, args) in calls.slots {
             let recv = args.first().map(|a| a.ty);
             let t = targets::method_targets(cx, lits, &callee, &args);
+            // Through an interface the program has no value of: it runs nothing.
+            if t.is_none() && crate::ownership::locked::never_runs(cx, lits, &callee, recv) {
+                continue;
+            }
             if t.is_none() {
                 next.extend(targets::class_methods(cx, &callee, recv));
             }

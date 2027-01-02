@@ -52,7 +52,7 @@ fn c_library_entries_are_checked() {
             "native: {{ c: {{ x: {{ system: {{ {condition}: \"framework:Accelerate\" }} }} }} }}"
         )));
         assert!(
-            message.contains("a framework is macOS-only: put it under `darwin`"),
+            message.contains("only macOS and iOS have frameworks: put it under `darwin` or `ios`"),
             "{condition}: {message}"
         );
         assert_eq!(covered, "\"framework:Accelerate\"");

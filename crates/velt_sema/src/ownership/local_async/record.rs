@@ -156,7 +156,9 @@ pub(super) fn record_closure_changes(
         .collect();
     closures.extend(g.skipped.iter().map(|&c| (c, false)));
     let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
-        Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
+        // (A call of a generator function runs nothing yet, and the generator changes the variable on the task
+        // that made it, as a plain closure would.)
+        Some(Def::Fn(f)) => Some(f.is_async && !f.is_generator),
         _ => None,
     };
     let mut through = FxHashSet::default();

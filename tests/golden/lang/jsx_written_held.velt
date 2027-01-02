@@ -1,0 +1,127 @@
+/** @jsxImportSource ./_jsx_write/held */
+// An element that is a value, between a component's tags or in a variable, where JSX is written to an
+// output as markup (docs/internals/contracts/jsx.md): what is in it is evaluated where it stands, in
+// the order of the source, and only the writing waits. `jsx` is called for a spread alone.
+import { type Child, type Element, fail, log, say, sayTrue } from "./_jsx_write/core";
+import { view } from "./_jsx_write/out/index";
+
+function Card(props: { title: string; children: Child }) {
+  say("card runs");
+  return (
+    <div title={props.title}>
+      {props.children}
+      {props.children}
+    </div>
+  );
+}
+
+function Name(props: { name: string }) {
+  say(`${props.name} runs`);
+  return <i>{props.name}</i>;
+}
+
+class Item {
+  constructor(public id: number, public name: string) {}
+}
+
+function show(name: string, html: string): void {
+  console.log(`${name}: ${html}`);
+  console.log(`  ${log.join(", ")}`);
+  log.length = 0;
+}
+
+function row(item: Item): Element {
+  return (
+    <li key={say(item.id)} class="row">
+      {item.name}
+    </li>
+  );
+}
+
+function main() {
+  show(
+    "between tags",
+    view(() => (
+      <Card title={say("title")}>
+        <p title={say("a <")} n={say(1)} on>
+          x &lt; {say("b &")} {say(3)}
+          <b class="it's">{say(true)}</b>
+          <br />
+        </p>
+      </Card>
+    )),
+  );
+  show(
+    "nothing in it",
+    view(() => (
+      <Card title="t">
+        <p class="c">text</p>
+      </Card>
+    )),
+  );
+
+  // What a variable holds when the element is made, not when it is written.
+  let n = 1;
+  const item = new Item(7, "seven");
+  let list = ["a"];
+  const el = (
+    <p n={n} title={item.name}>
+      {n}
+      {item.name}
+      {list.length}
+      {list.map((s) => (
+        <b>{s}</b>
+      ))}
+    </p>
+  );
+  n = 2;
+  item.name = "eight";
+  list = ["b", "c"];
+  show("variables", view(() => <div>{el}</div>) + el.text());
+
+  // Conditions, lists and components run now.
+  const mixed = (
+    <div>
+      {sayTrue("is") ? <Name name={say("one")} /> : <b />}
+      {sayTrue("and") && <b>{say("two")}</b>}
+      {[1, 2].map((i) => (
+        <i n={say(i)} />
+      ))}
+      <>
+        {say("in a fragment")}
+        <Name name="three" />
+      </>
+    </div>
+  );
+  say("made");
+  show("all of them", view(() => mixed));
+
+  // A `key` is evaluated after the children, and written before its element.
+  const keyed = (
+    <ul key={say("outer")} id={say("id")}>
+      <li key={say("inner")}>{say("child")}</li>
+    </ul>
+  );
+  show("keys", keyed.text());
+  show(
+    "rows",
+    view(() => <Card title="rows">{[new Item(1, "x"), new Item(2, "y")].map(row)}</Card>),
+  );
+
+  try {
+    const thrown = (
+      <p title={say("before")}>
+        {fail("thrown")}
+        {say("after")}
+      </p>
+    );
+    console.log(thrown.text());
+  } catch (e) {
+    show("a throw", "caught");
+  }
+
+  const attrs = { title: say("spread") };
+  show("a spread", view(() => <Card title="s">{<p {...attrs}>{say("in it")}</p>}</Card>));
+}
+
+main();

@@ -1,0 +1,7 @@
+/** @jsxImportSource ./_jsx_written_raw_tags */
+
+// Only a runtime that writes markup can name tags whose children are none.
+
+function main() {
+  const a = <p>one</p>;
+}
