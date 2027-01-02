@@ -48,8 +48,6 @@ macro_rules! with_fields {
             any_number
             contexts
             any_applies
-            any_calls
-            any_indexes
             set_fns
             any_call_keys
             any_write_keys

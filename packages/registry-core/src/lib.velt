@@ -45,7 +45,7 @@ export { beginsAsLicense, isLicenseFile } from "./license_names";
 export { isValidRequirement, Requirement } from "./semver/requirement";
 export { AllowNative } from "./manifest/allow_native";
 export { C_SOURCES_DIR } from "./manifest/c_checks";
-export { CLibrary, isBuilt, isBuiltEverywhere } from "./manifest/c_library";
+export { CLibrary, isBuilt } from "./manifest/c_library";
 export { Dependency } from "./manifest/dependency";
 export { gitUrlProblem } from "./manifest/git_url";
 export { HostConfig } from "./manifest/host_config";
@@ -134,11 +134,7 @@ export {
   refused as refusedAnswer,
   text as textAnswer,
 } from "./server/answer";
-export {
-  publishPathProblem,
-  toolsFilesProblem,
-  workersFilesProblem,
-} from "./server/publish_policy";
+export { publishPathProblem, workersFilesProblem } from "./server/publish_policy";
 export { shownPath } from "./shown_path";
 export { Refusal } from "./server/refusal";
 export { isRegistryName } from "./server/registry_name";

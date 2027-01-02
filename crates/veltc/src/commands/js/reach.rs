@@ -145,7 +145,6 @@ impl Walk<'_> {
                 kept.borrow_mut().push(s.to_string());
                 String::new()
             },
-            small: None,
         };
         let source = self.sess.sm.get(module.file).text();
         match velt_js::written(&module.ast, source, &how) {
@@ -200,7 +199,8 @@ impl Walk<'_> {
         let is = |v: &&Variant| same_file(&of.root, v, self.path(to));
         let mut other = None;
         for (name, variants) in &of.map {
-            let chosen = vpm::imports::select(variants, self.loaded.state.conditions());
+            let page = [BROWSER.to_string(), DEFAULT.to_string()];
+            let chosen = vpm::imports::select(variants, &page);
             if chosen.is_some_and(|v| is(&v)) {
                 return;
             }

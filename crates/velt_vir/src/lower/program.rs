@@ -209,7 +209,6 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
-            asked: Default::default(),
             names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,

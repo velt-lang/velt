@@ -37,8 +37,7 @@ export const pkg: Package = {
   lint: { perf: "warn" },       // optional: how loud the lint rules are
   build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
-  tools: { pack: "src/tools/pack.velt" },  // optional: programs for its users' command line
-  define: { __DEV__: "false" }, // optional: build-time constants (for its own modules; the root package's for all)
+  define: { __DEV__: "false" }, // optional: build-time constants (root package only)
   allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
   workers: {                    // optional: where its modules' state lives on workers
@@ -360,12 +359,8 @@ export const local: LocalPackage = {
 ## `define`
 - `define: Record<string, string>`: name (`[A-Za-z_$][A-Za-z0-9_$]*`) → the source of a literal
   (`vpm::manifest::define_literal`: `true`, `false`, `null`, a non-negative number, a string in
-  double quotes (JSON) or in single quotes without escapes). A module is read with the `define`
-  of the package that contains it, and the root package's laid over it
-  (`velt_loader::PackageResolver::defines_of`): a dependency brings the values its own code
-  needs, the program decides where both name one, a dependency never sees another
-  dependency's, and the program gets no name from a dependency. That is so in every build,
-  `velt build --js` too. The loader parses each non-std module with them
+  double quotes (JSON) or in single quotes without escapes). Only the root package's apply
+  (`vpm::PackageGraph::defines`). The loader parses each non-std module with them
   (`velt_syntax::parse_with`, `ParseOptions::defines`): an identifier expression (or
   shorthand property) of a defined name that nothing in its scope declares
   (`velt_syntax::scope::free_values`) is the literal.
@@ -383,11 +378,9 @@ export const local: LocalPackage = {
   `package.json` or `package.velt`: its own `.d.ts` files and those below `src/`, skipping
   `node_modules`, `target`, `dist`, hidden and symlinked directories and nested packages),
   ignoring those files' syntax errors. A name a module refers to (`free_values`; any module for
-  a global declaration, its own module otherwise) and is read without a `define` of is an error at the
-  first declaration in that module's package, or else at the first one there is ("`X` is declared here but has no
-  value"); so is a `define` whose literal is not of a `boolean`, `string` or `number` that the package it is for
-  declares. Two packages may give one name different types. A value of another type is a warning where it need do no
-  harm: a dependency's own that no module of it reads, and the program's at a package that declares the name after another.
+  a global declaration, its own module otherwise) without a `define` is an error at its first
+  declaration ("`X` is declared here but has no value"); so is a `define`
+  whose literal is not of a declared `boolean`, `string` or `number`.
 
 ## npm packages
 `vpm::npm::NpmResolver`. The loader asks it about a bare specifier (one `resolve_spec` classifies as
@@ -635,11 +628,10 @@ package directory inside it, which the record would still vouch for.
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
   built-in `vpm::imports::CONDITIONS` (`native`, `ios`, `darwin`, `android`, `linux`, `win32`, `x64`,
-  `arm64`, `wasm`, `wasi`, `js`, `browser`, `development`, `default`; an iOS build has `ios` and `darwin`, an Android
+  `arm64`, `wasm`, `wasi`, `js`, `browser`, `default`; an iOS build has `ios` and `darwin`, an Android
   build `android` and `linux`, so `ios` after `darwin` or `native`, and `android` after `linux` or
   `native`, is an error: it never applies; `browser` is the condition of `velt build --js`, which no
-  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `development` is the condition
-  of everything but a `--release` build (below); `x64` and `arm64` are a native
+  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native
   target's processor, Node's `process.arch` names) or any name spelled as a host package's condition (a
   lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
@@ -665,18 +657,6 @@ package directory inside it, which the record would still vouch for.
   types of its own: only functions that it and another variant both declare are compared, and `velt
   build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
-  **`development`** (`vpm::imports::DEVELOPMENT`): `velt dev`, `run`, `test`, `check`, the language
-  server and a plain `velt build` have it, `velt build --js` too; the same commands with `--release`
-  don't. The command alone sets it, on every target, for the packages a program depends on as for the
-  program's own, each by its own map: `"#inspector": { development: "./src/inspector.velt", default:
-  "./src/empty.velt" }` keeps a developer's tool out of what is released. It is one condition more, so
-  the order written decides beside a target's (`native` before it hides it in a native build). `velt
-  check` checks the development file; the other one is compared with it, as all variants are, and is
-  checked by the release build that takes it, which a CI should make. What is kept between builds is
-  kept for each: a build's stamp and the key of what it makes hold `release`, a unit with packages
-  holds the files it was made of. Std's map can't name it (an error), so std's unit is one for both
-  (`driver/units_key.rs`). A velt that doesn't know it takes it for a host package's condition, which
-  no build has: it uses `default`, with the warning for such a condition in the root package.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,
   `vpm::host_modules`). A key is a module name: not empty, no control characters, not `__proto__`,
@@ -700,16 +680,6 @@ package directory inside it, which the record would still vouch for.
   without ASCII case), → a file below `./src/`; `{{name}}` in it
   becomes the program's name). Missing `target`, `condition` or `entry`, or an unknown key, is
   an error. `to_velt` writes it after `hostModules`; `velt manifest --json` prints it.
-- `tools`: programs for the command line of the projects that depend on the package, `Record<string,
-  string | { entry, description? }>` (`Manifest::tools`, `vpm::manifest::tools`). `velt <name>` runs one
-  there, and `velt tool <package> <name>`. One runs only when somebody types its name: reading the
-  field builds and runs nothing, whoever reads it. A name is one segment of a package's name, of at most
-  64 characters; two that differ only in `-` and `_` are an error. `entry` is a `/`-separated path below
-  `src/` without `.` and `..` (an archive carries only `src/`), a `.velt`, `.ts` or `.tsx` file. The
-  string form is an `entry` alone. `description` has the rules of the package's. A publish, and the
-  registry, refuse a package without a file its `tools` name, spelled exactly so. A
-  `package.local.velt` can't have the field. `to_velt` writes it after `host`, a tool without a
-  description as its string; `velt manifest --json` prints each as an object, when there are any.
 - `entry` is a `/`-separated path inside the package (not empty, not absolute, no `..`).
 - `description`: one line of at most 300 characters (Unicode scalar values), no
   control characters, no leading or trailing whitespace, not empty. `keywords`: at most 10

@@ -14,7 +14,6 @@ pub(super) fn changes_array(i: hir::Intrinsic) -> bool {
             i,
             I::Share
                 | I::HoldsNull
-                | I::Identity
                 | I::IsExactClass
                 | I::NullAs
                 | I::Panic
@@ -38,7 +37,6 @@ pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
             i,
             I::Share
                 | I::HoldsNull
-                | I::Identity
                 // Constants of the program.
                 | I::StdUsed
                 | I::HoldsString

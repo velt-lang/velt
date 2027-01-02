@@ -26,7 +26,6 @@ pub(super) fn load_options<'a>(
         target: Some(opts.target()),
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
         debug_runtime: super::debug_runtime::debug_runtime(),
-        development: !opts.release,
         check_variants: opts.check_variants,
         // A program can't change std's variants: `velt check --std` compares them.
         skip_std_variants: scope.units || !scope.eager_std,
@@ -50,7 +49,7 @@ pub(super) fn load_options<'a>(
         edit_room: None,
         parsed: Default::default(),
         stop_above: None,
-        apart: None,
+        counts: None,
         for_js: false,
     }
 }

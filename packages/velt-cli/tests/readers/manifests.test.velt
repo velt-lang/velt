@@ -105,7 +105,6 @@ const ENTRIES = new Map<string, string>([
   ["Num", ""],
   ["Import", ""],
   ["Dependency", "DEPENDENCY"],
-  ["Tool", "TOOL"],
   ["CLibrary", "C_LIBRARY"],
   ["CPlatform", "C_PLATFORM"],
 ]);
