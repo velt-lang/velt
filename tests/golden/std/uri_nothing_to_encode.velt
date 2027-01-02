@@ -1,0 +1,83 @@
+// `encodeURIComponent`, `encodeURI`, `URLSearchParams` and `URL` give a text that needs no escape back
+// as it is, and escape every other as Node does: each ASCII sign alone, at the start, in the middle
+// and at the end of a text, characters beyond ASCII, surrogate pairs and lone surrogates.
+function hashed(text: string): number {
+  let h = 7;
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+function tried(f: (s: string) => string, s: string): string {
+  try {
+    return f(s);
+  } catch (e) {
+    return `${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+const plain = ["", "a", "17", "products", "A-Z_a.z!~*'()", "abcdefghijklmnopqrstuvwxyz0123456789"];
+for (const s of plain) {
+  console.log(JSON.stringify(s), encodeURIComponent(s) === s, encodeURI(s) === s);
+}
+const reserved = ";,/?:@&=+$#";
+console.log(encodeURI(reserved) === reserved, encodeURIComponent(reserved));
+
+// Every ASCII sign in four places.
+let component = "";
+let whole = "";
+let kept = 0;
+for (let c = 0; c < 128; c++) {
+  const sign = String.fromCharCode(c);
+  for (const s of [sign, `${sign}tail`, `head${sign}tail`, `head${sign}`]) {
+    const one = encodeURIComponent(s);
+    const two = encodeURI(s);
+    component += `${one}|`;
+    whole += `${two}|`;
+    kept += (one === s ? 1 : 0) + (two === s ? 2 : 0);
+  }
+}
+console.log(component.length, hashed(component), whole.length, hashed(whole), kept);
+
+// Beyond ASCII, pairs, and lone surrogates, which are refused.
+// A lone surrogate is made at run time: a Velt text written in a program has none.
+const high = String.fromCharCode(0xd83d);
+const low = String.fromCharCode(0xde00);
+const texts = [
+  "smörgås",
+  "日本語",
+  "a😀b",
+  "😀",
+  "\u{10FFFF}",
+  `plain${high}`,
+  `${low}plain`,
+  `a${high}${high}${low}`,
+  `plain${high}${low}plain`,
+  high,
+  "é",
+  "a b",
+  "100%",
+  "%41",
+];
+for (const s of texts) {
+  console.log(hashed(s), tried(encodeURIComponent, s), tried(encodeURI, s));
+}
+
+// The query writer and the parts of a URL.
+const params = new URLSearchParams();
+params.append("page", "2");
+params.append("sort", "name-asc_1.0*");
+params.append("q", "a b&c=d");
+params.append("ä", "~'()!");
+params.append("", "");
+console.log(params.toString());
+for (const text of [
+  "https://example.com/products/17?page=2#top",
+  "https://example.com/a b/ä?q=a b'#x y`",
+  "https://user:p%40ss@example.com/%7Ea/./b/../c?x=%20#%20",
+  "file:///C:/a b",
+]) {
+  const u = new URL(text);
+  console.log(u.href, u.pathname, u.search, u.hash);
+}
