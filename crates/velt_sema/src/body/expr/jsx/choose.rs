@@ -37,13 +37,37 @@ impl FnCx<'_, '_> {
         }
         let tag = name.to_source();
         let of = |s: &mut Self, k: usize| s.one_component(p, el, &sigs[k], &tag);
-        Some(match self.pick_signature(last_name(name), sigs.len(), of) {
-            Ok(k) => of(self, k),
-            Err(misfits) => {
-                self.no_signature(p, el, name, misfits);
-                self.error_expr(el.span)
-            }
-        })
+        Some(
+            match self.pick_once(el, None, (last_name(name), sigs.len()), of) {
+                Ok(k) => of(self, k),
+                Err(misfits) => {
+                    self.no_signature(p, el, name, misfits);
+                    self.error_expr(el.span)
+                }
+            },
+        )
+    }
+
+    /// [`Self::pick_signature`] for `el`, remembered as a call's is (`OverloadAny`): in an element around it, which
+    /// is tried itself, it is checked as what it was found to be. Else each level would multiply the work of those
+    /// in it. `of`: what is picked where it isn't a signature.
+    fn pick_once(
+        &mut self,
+        el: &ast::JsxElement,
+        of: Option<TyId>,
+        (name, n): (&str, usize),
+        try_one: impl FnMut(&mut Self, usize) -> hir::Expr,
+    ) -> Result<usize, Misfits> {
+        let mut inside = vec![];
+        values_in(el, &mut inside);
+        let named = inside.into_iter().flat_map(|e| self.named_local_types(e));
+        let key = (el.span, of, None, named.collect());
+        if let Some(known) = self.overload_any.elements.get(&key) {
+            return known.clone();
+        }
+        let picked = self.pick_signature(name, n, try_one);
+        self.overload_any.elements.insert(key, picked.clone());
+        picked
     }
 
     /// No signature of the component `name` takes `el`: why each doesn't.
@@ -130,7 +154,7 @@ impl FnCx<'_, '_> {
                     s.props_as(p, el, (members[k], &params), tag, &mut vec![]);
                     s.error_expr(el.span)
                 };
-                match self.pick_signature("", members.len(), of) {
+                match self.pick_once(el, Some(union), ("", members.len()), of) {
                     Ok(k) => members[k],
                     Err(misfits) => {
                         if let Some(made) = self.props_of_literal(p, el, c, union) {
@@ -226,7 +250,7 @@ impl FnCx<'_, '_> {
         };
         let picked = match all.len() {
             1 => 0,
-            n => match self.pick_signature(last_name(name), n, of) {
+            n => match self.pick_once(el, None, (last_name(name), n), of) {
                 Ok(k) if overloaded && k >= of_signatures => return Some((decl, params, None)),
                 Ok(k) => k,
                 Err(mut misfits) => {
@@ -279,7 +303,8 @@ impl FnCx<'_, '_> {
             let h = s.expr(&literal, Some(union), Want::Move);
             s.jsx_coerce(h, c.props, "in the props")
         };
-        self.pick_signature("", 1, of).ok()?;
+        let of_literal = Some(self.cx.ty.unit);
+        self.pick_once(el, of_literal, ("", 1), of).ok()?;
         Some(ElementProps {
             props: of(self, 0),
             type_args: vec![],
@@ -342,6 +367,33 @@ fn wants_types(el: &ast::JsxElement) -> bool {
         _ => false,
     };
     el.attrs.iter().any(attr) || el.children.iter().any(child)
+}
+
+/// The expressions written in `el` and the elements in it.
+fn values_in<'e>(el: &'e ast::JsxElement, out: &mut Vec<&'e ast::Expr>) {
+    for a in &el.attrs {
+        match a {
+            ast::JsxAttr::Spread { expr, .. }
+            | ast::JsxAttr::Named {
+                value: Some(ast::JsxAttrValue::Expr { expr, .. }),
+                ..
+            } => out.push(expr),
+            ast::JsxAttr::Named {
+                value: Some(ast::JsxAttrValue::Element(inner)),
+                ..
+            } => values_in(inner, out),
+            ast::JsxAttr::Named { .. } => {}
+        }
+    }
+    for c in &el.children {
+        match c {
+            ast::JsxChild::Expr { expr: Some(e), .. } | ast::JsxChild::Spread { expr: e, .. } => {
+                out.push(e);
+            }
+            ast::JsxChild::Element(inner) => values_in(inner, out),
+            ast::JsxChild::Text { .. } | ast::JsxChild::Expr { expr: None, .. } => {}
+        }
+    }
 }
 
 /// The name of the function `name` names.
