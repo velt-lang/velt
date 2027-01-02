@@ -51,7 +51,7 @@ pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
 /// Lowering's lookup of a slot nothing changes once it is initialized (`Access::Fixed`), which takes no
 /// module lock: cached as [`MODULE_STATE`]'s calls are, apart from them, as a block it gave says nothing
 /// of the lock.
-const MODULE_FIXED: &str = "_Gmodule_fixed";
+pub(crate) const MODULE_FIXED: &str = "_Gmodule_fixed";
 
 /// How far before a block the number of its initialized slots is (rt_abi.md "Module state").
 const READY_BEFORE: i128 = 8;
@@ -101,6 +101,7 @@ impl Lookups {
         let roots = [
             hook(velt_common::std_hook!(sched_block_on)),
             hook(velt_common::std_hook!(sched_host_main)),
+            hook(velt_common::std_hook!(sched_library_main)),
         ];
         let (releases, indirect_releases) = releases(program, roots);
         let lowerings = |name: &str| {
@@ -139,7 +140,7 @@ fn named(program: &Program, name: &str) -> Option<FuncId> {
 /// so do the foreign loop's `runReady()` and `letGo` (both never inlined, so their calls stay),
 /// every function that calls one of them or a root (directly, or through calls of other
 /// functions), and every function that makes an indirect call.
-fn releases(program: &Program, roots: [Option<FuncId>; 2]) -> (Vec<bool>, bool) {
+fn releases(program: &Program, roots: [Option<FuncId>; 3]) -> (Vec<bool>, bool) {
     let n = program.funcs.len();
     let mut out = vec![false; n];
     let run_ready = named(

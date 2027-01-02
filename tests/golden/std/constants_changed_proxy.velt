@@ -1,0 +1,46 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_DEBUG_ALLOC=1
+// An object in a module constant that tasks on several workers change through proxies of it: each
+// task finds it whole in its own turn.
+import { workerCount } from "velt/task";
+
+type Row = { id: number; name: string; tags: string[] };
+
+const ROW: Row = { id: 1, name: "row", tags: ["a", "b"] };
+const row = (): Row => ROW;
+
+async function changes(task: i64): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    const seen = new Proxy(row(), {});
+    seen.name = `name ${task} ${round}`;
+    seen.tags = [`t${task}`, `t${round}`];
+    wrong += row().name === `name ${task} ${round}` && row().tags[0] === `t${task}` ? 0 : 1;
+    Reflect.set(row(), "name", "row");
+    seen.tags = ["a", "b"];
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function reads(): Promise<number> {
+  let wrong = 0;
+  for (let round = 0; round < 2000; round++) {
+    wrong += `${row().id} ${row().name} ${row().tags.join()}` === "1 row a,b" ? 0 : 1;
+    await yieldNow();
+  }
+  return wrong;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let i: i64 = 0; i < 4; i++) {
+    tasks.push(spawn(changes(i), { worker: i % workerCount() }));
+    tasks.push(spawn(reads(), { worker: (i + 1) % workerCount() }));
+  }
+  console.log((await Promise.all(tasks)).join());
+  console.log(JSON.stringify(ROW));
+}
+
+main();

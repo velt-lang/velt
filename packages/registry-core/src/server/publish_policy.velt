@@ -207,3 +207,16 @@ export function workersFilesProblem(m: Manifest, entries: ArchiveEntry[]): strin
   }
   return null;
 }
+
+/**
+ * Why a tool of a package with manifest `m` and the files `entries` could not be run, or null: its file
+ * isn't among them, spelled exactly so.
+ */
+export function toolsFilesProblem(m: Manifest, entries: ArchiveEntry[]): string | null {
+  for (const [name, tool] of m.tools) {
+    if (!entries.some((e: ArchiveEntry): bool => e.path == tool.entry)) {
+      return `the tool \`${name}\` is \`${shownPath(tool.entry)}\`, which is not among the published files (a package's modules are published from \`src/\`, without its \`target\` directories)`;
+    }
+  }
+  return null;
+}
