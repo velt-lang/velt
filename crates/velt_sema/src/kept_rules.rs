@@ -146,6 +146,8 @@ pub(crate) struct Rules<'m> {
     below_locks: RefCell<FxHashSet<DefId>>,
     /// Of the checks that go down the calls (`crate::kept_calls`), and how many types the kept context has.
     calls: OnceCell<crate::kept_calls::Kept>,
+    /// Which views of objects the program may make (`crate::view_refusal::kept`); `None`: it isn't asked.
+    views: OnceCell<Result<crate::view_refusal::kept::Kept, &'static str>>,
     types: usize,
     /// It may convert an `any` to a type parameter: so until a check looked.
     generic_conversions: Cell<bool>,
@@ -198,7 +200,14 @@ pub(crate) fn of(mut cx: Ctx<'static>) -> Option<Rc<Rules<'static>>> {
     cx.rules = Asked::Keep(types);
     crate::analyze_after_phase(&mut cx);
     match std::mem::take(&mut cx.rules) {
-        Asked::Kept(rules) => rules,
+        Asked::Kept(rules) => {
+            if let Some(rules) = &rules {
+                _ = rules
+                    .views
+                    .set(crate::view_refusal::kept::keep(&mut cx, types));
+            }
+            rules
+        }
         _ => None,
     }
 }
@@ -228,6 +237,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
                         calls: OnceCell::new(),
+                        views: OnceCell::new(),
                         types,
                         generic_conversions: Cell::new(true),
                         callbacks: RefCell::default(),
@@ -490,6 +500,11 @@ impl<'m> Rules<'m> {
 
     pub(crate) fn calls_kept(&self) -> Option<&crate::kept_calls::Kept> {
         self.calls.get()
+    }
+
+    pub(crate) fn views_kept(&self) -> Result<&crate::view_refusal::kept::Kept, &'static str> {
+        let kept = self.views.get().map(|v| v.as_ref().map_err(|why| *why));
+        kept.unwrap_or(Err(crate::view_refusal::kept::NONE_KEPT))
     }
 
     /// How many types the kept context has.
