@@ -105,7 +105,7 @@ fn entries(
     r.sums = s.sums.clone();
     r.resolved = resolved;
     (r.named, r.closures) = (named, closures);
-    r.note_results(&mut copy);
+    r.note_results(&copy);
     r.find_own_new(cx, &copy);
     r.find_only_called(&copy);
     stores::grow(cx, &mut r, s, &mut copy);
