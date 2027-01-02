@@ -74,14 +74,14 @@ fn velt(dir: &Path, args: &[&str], fills: bool) -> Output {
     cmd.output().unwrap()
 }
 
-/// Ends as it should, and says whether the hook library was open. On Windows code the JIT made doesn't catch:
-/// the first panic ends the program with its text.
+/// Ends as it should, and says whether the hook library was open. On Windows on arm64 generated code
+/// doesn't catch: the first panic ends the program with its text.
 fn runs(dir: &Path) -> bool {
     let out = velt(dir, &["dev", "--host", "-v", "main.velt"], false);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stderr.contains("panic: request 1 went wrong"), "{stderr}");
-    match cfg!(windows) {
+    match cfg!(all(windows, target_arch = "aarch64")) {
         true => assert_eq!(out.status.code(), Some(101), "{stdout}{stderr}"),
         false => assert_eq!(
             (&*stdout, out.status.code()),

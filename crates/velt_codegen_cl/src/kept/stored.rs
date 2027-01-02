@@ -13,6 +13,7 @@ use super::refs::Named;
 use super::{CodeLines, CodeUnwind, Refs};
 use crate::compile::{Compiled, Machine};
 use crate::eh::Site;
+use crate::eh_pads::PadCalls;
 use crate::function::{LibFunction, Target};
 use crate::ids::{Data, Func};
 use crate::unwind::Unwind;
@@ -36,8 +37,6 @@ pub(super) enum To {
     Resume,
     /// What raises a Velt panic again on Windows x64.
     Raise,
-    /// The slot of Windows' cleanup pads.
-    Slot,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +82,7 @@ pub struct Stored {
     pub(super) align: u32,
     pub(super) relocs: Vec<StoredReloc>,
     pub(super) sites: Vec<StoredSite>,
-    pub(super) seh_rets: Vec<u32>,
+    pub(super) seh: PadCalls,
     /// With the size it is for.
     pub(super) unwind: Option<(u32, CodeUnwind)>,
     pub(super) lines: Option<CodeLines>,
@@ -104,7 +103,7 @@ impl Stored {
         let Compiled {
             code,
             sites,
-            seh_rets,
+            seh,
             hit: _,
             unwind,
             lines,
@@ -138,7 +137,6 @@ impl Stored {
                         Some(Data::Tls(n)) => {
                             To::Storage(storage(program, refs, vir::ExternId(n))?)
                         }
-                        Some(Data::Slot) => To::Slot,
                         None => return Err(format!("no data has the id {id}")),
                     },
                 },
@@ -178,7 +176,7 @@ impl Stored {
                     catch: s.catch,
                 })
                 .collect(),
-            seh_rets: seh_rets.clone(),
+            seh: seh.clone(),
             unwind: unwind.transpose()?,
             lines: lines.clone().map(|mut l| {
                 // The file the function starts in goes without its name, as `start` does.
@@ -228,7 +226,6 @@ impl Stored {
                 To::Known(name) => ModuleRelocTarget::KnownSymbol(name.parse().ok()?),
                 To::Resume => func(Func::Resume),
                 To::Raise => func(Func::Raise),
-                To::Slot => data(Data::Slot),
             })
         };
         let relocs = self.relocs.iter().map(|r| {
@@ -283,7 +280,7 @@ impl Stored {
                 align: self.align,
                 relocs,
             },
-            seh_rets: self.seh_rets,
+            seh: self.seh,
             hit: true,
             unwind,
             lines,

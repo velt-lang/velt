@@ -119,9 +119,7 @@ pub(crate) fn define<M: Module>(
     unwind: &mut Vec<FunctionUnwind>,
 ) -> CodegenResult<()> {
     let sig = module.make_signature();
-    let handler = module
-        .declare_function("__C_specific_handler", Linkage::Import, &sig)
-        .map_err(|e| format!("codegen: declaring `__C_specific_handler`: {e}"))?;
+    let handler = near(module, "__C_specific_handler", &sig)?;
     module
         .define_function_bytes(try_fn, 16, &code(), &[])
         .map_err(|e| format!("codegen: defining `{}`: {e}", eh::TRY))?;
@@ -133,8 +131,39 @@ pub(crate) fn define<M: Module>(
     Ok(())
 }
 
-/// The language handler of a function C calls (`Function::stops_unwind`), in an object for
-/// Windows x64: a Velt panic must not unwind through the C frames above it (#2649 decision (b)),
+/// The system's function `name`, for addresses of 32 bits: the import in an object, whose linker puts
+/// a jump to it in reach. The JIT's code may be anywhere from it, so there the jump is a function of
+/// the module.
+fn near<M: Module>(
+    module: &mut M,
+    name: &str,
+    sig: &cranelift_codegen::ir::Signature,
+) -> CodegenResult<FuncId> {
+    let error = |e| format!("codegen: declaring `{name}`: {e}");
+    let import = module
+        .declare_function(name, Linkage::Import, sig)
+        .map_err(error)?;
+    if crate::tls::native(module.isa()) {
+        return Ok(import);
+    }
+    let jump = module
+        .declare_function(&format!("velt_near_{name}"), Linkage::Local, sig)
+        .map_err(error)?;
+    // jmp [rip+0]; the address
+    let code = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let address = cranelift_module::ModuleReloc {
+        offset: 6,
+        kind: cranelift_codegen::binemit::Reloc::Abs8,
+        name: import.into(),
+        addend: 0,
+    };
+    module
+        .define_function_bytes(jump, 16, &code, &[address])
+        .map_err(|e| format!("codegen: defining the jump to `{name}`: {e}"))?;
+    Ok(jump)
+}
+
+/// The language handler of a function C calls (`Function::stops_unwind`) on Windows x64: a Velt panic must not unwind through the C frames above it (#2649 decision (b)),
 /// as on Linux and macOS, where such a function has no unwind entry and the search ends there.
 /// It keeps its unwind entry here (the unwinder would take it for a leaf and misread the stack),
 /// with this handler, which ends the process with 101 when the search phase reaches the frame
@@ -194,9 +223,7 @@ pub(crate) fn stop_unwind<M: Module>(
             exit_sig.params.push(cranelift_codegen::ir::AbiParam::new(
                 cranelift_codegen::ir::types::I32,
             ));
-            let exit = module
-                .declare_function("ExitProcess", Linkage::Import, &exit_sig)
-                .map_err(|e| format!("codegen: declaring `ExitProcess`: {e}"))?;
+            let exit = near(module, "ExitProcess", &exit_sig)?;
             let reloc = cranelift_module::ModuleReloc {
                 offset: STOPPER_CALL,
                 kind: cranelift_codegen::binemit::Reloc::X86CallPCRel4,
@@ -221,10 +248,10 @@ pub(crate) fn stop_unwind<M: Module>(
     Ok((id, size, Unwind::WindowsX64Handler(record, relocs)))
 }
 
-/// Whether `module`'s `velt_eh_try` is this one: an object for Windows x64.
+/// Whether `module`'s `velt_eh_try` is this one: on Windows x64, in an object and in the JIT alike.
 pub(crate) fn applies(isa: &dyn cranelift_codegen::isa::TargetIsa) -> bool {
     let triple = isa.triple().to_string();
-    eh::Catching::of_triple(&triple) == eh::Catching::Seh && crate::tls::native(isa)
+    eh::Catching::of_triple(&triple) == eh::Catching::Seh
 }
 
 #[cfg(test)]

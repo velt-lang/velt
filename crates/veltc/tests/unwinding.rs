@@ -288,8 +288,8 @@ fn another_languages_exception_passes_the_catch() {
 }
 
 /// A panic in a function C calls never unwinds through the C frames, even with a catch above them
-/// (#2649 decision (b), c_export.rs on macOS and Linux): on Windows a debug build ends with 101
-/// and a release build aborts, and the catch never returns.
+/// (#2649 decision (b), c_export.rs on macOS and Linux): on Windows a debug build and `velt dev` end with
+/// 101 and a release build aborts, and the catch never returns.
 #[cfg(windows)]
 #[test]
 fn a_panic_does_not_unwind_through_c_frames() {
@@ -311,7 +311,7 @@ function main() {
         assert!(!out.status.success(), "{why}");
         assert!(!stdout.contains("caught"), "{why}");
         assert!(stderr.contains("panic: in a C callback"), "{why}");
-        if args.len() == 1 {
+        if !args.contains(&"--release") {
             assert_eq!(out.status.code(), Some(101), "{why}");
         }
     }
@@ -458,12 +458,8 @@ fn assert_balanced(main: &str, runs: &[&[&str]], want: &str) {
     }
 }
 
-/// Built by each backend, and as `velt dev` runs it: its JIT registers the landing pads of its code, but on
-/// Windows.
-const EVERY_WAY: &[&[&str]] = match cfg!(unix) {
-    true => &[&["run"], &["run", "--release"], &["dev", "--host"]],
-    false => &[&["run"], &["run", "--release"]],
-};
+/// Built by each backend, and as `velt dev` runs it: its JIT registers the landing pads of its code.
+const EVERY_WAY: &[&[&str]] = &[&["run"], &["run", "--release"], &["dev", "--host"]];
 
 #[test]
 fn unwound_frames_drop_what_they_own() {

@@ -12,6 +12,8 @@
 
 use velt_vir::vir::{self, ExternFn, FuncId, StaticId};
 
+use crate::eh_pads::PadCalls;
+
 mod bytes;
 mod check;
 pub(crate) mod into;
@@ -99,8 +101,8 @@ pub struct Code {
     pub unwind: Option<CodeUnwind>,
     /// Its calls with a landing pad: return address and pad (offsets).
     pub sites: Vec<(u32, u32)>,
-    /// The return addresses of its calls with a cleanup pad on Windows x64 (offsets).
-    pub pad_returns: Vec<u32>,
+    /// Its calls with a cleanup pad on Windows x64.
+    pub pad_calls: PadCalls,
     pub lines: Option<CodeLines>,
 }
 

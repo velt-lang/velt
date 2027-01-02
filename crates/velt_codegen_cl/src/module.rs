@@ -256,7 +256,7 @@ pub(crate) fn build_module_cached<M: Module>(
         let start = Instant::now();
         // The code in the module, with what the object says about it.
         let (size, line);
-        let (info, sites, rets, rows) = match outcome {
+        let (info, sites, pad_calls, rows) = match outcome {
             Outcome::Compiled(mut compiled) => {
                 ids.resolve(id, &mut compiled.code.relocs, |lib| {
                     if let Some(&id) = libs.get(lib.name()) {
@@ -284,7 +284,7 @@ pub(crate) fn build_module_cached<M: Module>(
                 (
                     c.unwind.map(|(_, size, u)| (id, size, u)),
                     c.sites,
-                    c.seh_rets,
+                    c.seh,
                     c.lines,
                 )
             }
@@ -309,7 +309,7 @@ pub(crate) fn build_module_cached<M: Module>(
                     catch: false,
                 });
                 let rows = code.lines.clone().filter(|_| !program.files.is_empty());
-                (info, sites.collect(), code.pad_returns.clone(), rows)
+                (info, sites.collect(), code.pad_calls.clone(), rows)
             }
         };
         // Its cleanup pads: an LSDA (and the personality, once).
@@ -324,7 +324,7 @@ pub(crate) fn build_module_cached<M: Module>(
                 unwind.push(crate::eh_seh::stop_unwind(module, &mut stopper, info)?);
             }
             // With cleanup pads on Windows x64, their handler (eh_pads.rs).
-            Some(info) => unwind.push(eh_pads::with_pads(decls.seh_pads, &rets, info)?),
+            Some(info) => unwind.push(eh_pads::with_pads(decls.seh_pads, &pad_calls, info)?),
             None => {}
         }
         if let Some(lines) = rows {

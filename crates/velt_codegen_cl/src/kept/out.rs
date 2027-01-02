@@ -105,7 +105,7 @@ pub(crate) fn take(
                 .map(|(_, _, u)| encode_unwind(u))
                 .transpose()?,
             sites: (compiled.sites.iter().map(|s| (s.ret_addr, s.pad))).collect(),
-            pad_returns: compiled.seh_rets.clone(),
+            pad_calls: compiled.seh.clone(),
             lines: compiled.lines.clone(),
             ..Code::default()
         },
@@ -113,7 +113,7 @@ pub(crate) fn take(
         statics: FxHashMap::default(),
         open: vec![],
     };
-    if !m.code.sites.is_empty() || !m.code.pad_returns.is_empty() {
+    if !m.code.sites.is_empty() || !m.code.pad_calls.rets.is_empty() {
         m.resumes()?;
     }
     for r in &compiled.code.relocs {

@@ -68,9 +68,8 @@ names no unwinder function. The backends name no `_Unwind_*` function on Windows
 **The count.** `CATCHING` (a `ThreadLocal<u32>`) is above 0 exactly when a `velt_eh_try` frame
 with a landing pad is live on this thread's stack. `enterCatch` first asks the backend:
 `velt_eh_catches()` (`velt_vir::eh::CATCHES`, a constant function the backend defines next to
-`velt_eh_try`) is 1 for Itanium targets, in objects and in the JIT (`velt dev`, generator hosts), and in
-objects for Windows x64, and 0 in the JIT on Windows, on Windows on arm64 and on WebAssembly. Where it is 0, `catchVeltPanic` calls
-`f` plainly and does not count, so a panic takes `panicExit` instead of raising an exception
+`velt_eh_try`) is 1 for Itanium targets and Windows x64, in objects and in the JIT (`velt dev`,
+generator hosts), and 0 on Windows on arm64 and on WebAssembly. Where it is 0, `catchVeltPanic` calls `f` plainly and does not count, so a panic takes `panicExit` instead of raising an exception
 nothing would claim.
 
 The count exists for two reasons. On Itanium targets a Rust `catch_unwind` claims every exception
@@ -158,9 +157,7 @@ holds is unlocked by its pads (`mutex_with`, crates/velt_vir/src/lower/async_fn/
 the unlock as a run from the lock to the unlock, and inside it the release of a callback's
 environment that took variables along, which goes first under the lock, as at the end of the
 `with`), so a later `with` of it goes in. Where there are no pads (WebAssembly, the calls listed
-under [Limitations](#limitations)) it stays locked; under
-`velt dev` on Windows a panic is not caught at all. A state
-machine that panicked in its poll is never polled again ([Async state
+under [Limitations](#limitations)) it stays locked. A state machine that panicked in its poll is never polled again ([Async state
 machines](#async-state-machines)).
 
 **Nesting.** The search phase stops at the nearest catching frame, so the innermost
@@ -235,8 +232,7 @@ there, so its `take` says none took the arming.
   the task's poll tests `CATCHES` in a mask it tests already. A join polled again through the
   header from before the panic is woken once to poll through the new one; a second such poll ends
   the process with 101, since that `@export` frame cannot unwind to a catch.
-- **Where generated code does not catch** (`velt_eh_catches() == 0`: Windows on arm64, `velt dev`
-  on Windows), `caughtPoll` is a plain poll and a panic under `catchPanic` ends the process
+- **Where generated code does not catch** (`velt_eh_catches() == 0`: Windows on arm64), `caughtPoll` is a plain poll and a panic under `catchPanic` ends the process
   with 101, as an uncaught one does. There is no runtime catch as a fallback.
 
 ### Cleanup in unwound frames
@@ -407,8 +403,8 @@ live across it are spilled: a debug-build cost only.
 The JIT (`velt dev`, generator hosts) registers the same records once a module's code has its addresses
 (`unwind/jit_systemv.rs`): the CIE names the module's own personality routine and the FDEs its LSDAs, all by
 absolute addresses, and both stay in memory as the code does. Each version of a program is a module of its
-own, so a panic may unwind through the code of several. On Windows the JIT registers no handler:
-`velt_eh_try` there is a plain call that returns null and no call has a landing pad.
+own, so a panic may unwind through the code of several. On Windows x64 a module's unwind records go in
+the JIT's own table with their handlers ([Windows](#windows)).
 
 ### A function C calls
 
@@ -440,17 +436,21 @@ matches only its own type descriptor, so foreign exceptions pass Rust frames. Wi
   panic unwinds own, as on Itanium targets.
 - **Cleanup pads, Cranelift** (`crates/velt_codegen_cl/src/eh_pads.rs`, debug builds): there is
   no Windows `try_call`, so a call with a pad is a plain call with a debug tag, followed by a load
-  of the object's thread-local slot `velt_eh_landing` and a branch (the cold side compares the
-  slot with the frame's `rbp`). A function with such calls names a language handler,
-  `velt_eh_pad_handler`, whose data is the function's frame offset and its tagged calls' return
-  addresses. In the search phase, for `0xE0564C54` at one of them, it stores the frame's `rbp` and
-  the object in the slot and calls `RtlUnwindEx(frame, return address, record, 0, context,
+  of a slot in the function's frame, zero from its start, and a branch. A function with such calls
+  names a language handler, `velt_eh_pad_handler`, whose data is where the slot is and its tagged
+  calls' return addresses. In the search phase, for `0xE0564C54` at one of them, it stores the
+  object in the frame's slot and calls `RtlUnwindEx(frame, return address, record, 0, context,
   history)`, as `__C_specific_handler` does for an `__except`: the frames above run their
   cleanups, and the call returns into the check with the callee-saved registers restored. The
   check clears the slot and goes to the pad; `velt_eh_resume` raises the same object again
-  (`RaiseException`), and the search continues above. The frame comparison keeps a function that a
-  cleanup above calls during the unwind from taking the slot. Each frame with a pad costs one more
-  raise on the panic's path; a call that doesn't panic costs the load and the branch.
+  (`RaiseException`), and the search continues above. The slot is the frame's own, so neither
+  another thread nor a function that a cleanup above calls during the unwind takes it. Each frame
+  with a pad costs one more raise on the panic's path; a call that doesn't panic costs the load and
+  the branch.
+- **The JIT** (`unwind/jit_windows.rs`): the same code and handlers as an object. The records are data
+  of the module, in the arena its code is in, and the addresses in them (from the table's base) are
+  written once everything has its own. `__C_specific_handler` and `ExitProcess` may be more than
+  32 bits away, so the module has a jump to each (`near`, `eh_seh.rs`).
 - **A function C calls** stops a Velt panic: with LLVM its abort pad is a `cleanuppad` under
   `__C_specific_handler`; with Cranelift its `.xdata` names a language handler (`velt_eh_stop`)
   that ends the process with 101 when the search phase reaches it.
@@ -553,8 +553,8 @@ and cost nothing in programs that do not catch.
 ## Limitations
 
 - **Not covered by cleanup pads** (what they own leaks): calls of externs; the shared
-  `division by zero` panic blocks; Cranelift on Apple arm64 for a call with stack arguments; the
-  JIT on Windows; WebAssembly. `velt test` fails the leak check of a test that catches a panic unwinding
+  `division by zero` panic blocks; Cranelift on Apple arm64 for a call with stack arguments;
+  WebAssembly. `velt test` fails the leak check of a test that catches a panic unwinding
   through one of these on a target with pads.
 - **Windows, a function C calls between the raise and the catch:** with Cranelift the frames
   below it run their pads before its handler ends the process (each pad continues the search
@@ -576,9 +576,6 @@ and cost nothing in programs that do not catch.
 
 ## Not yet implemented
 
-- **The JIT on Windows x64.** Its code needs the handlers an object has: `__C_specific_handler` and the one of
-  the cleanup pads within 32 bits of the code (a stub in the JIT's arena), their data's relocations written
-  once addresses are known, and a word for each thread in place of the object's thread-local slot.
 - **Windows on arm64**, with SEH as on x64.
 - **`C-unwind` for the runtime's function pointers** listed under Limitations, each with its own
   measurement.

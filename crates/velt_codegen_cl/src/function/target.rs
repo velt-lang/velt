@@ -153,7 +153,7 @@ impl<'a> Target<'a> {
                 )
             }
             // Thread-local data the module defines itself.
-            Data::Tls(_) | Data::Slot => (true, true),
+            Data::Tls(_) => (true, true),
         };
         let user_name_ref = func.declare_imported_user_function(ir::UserExternalName {
             namespace: 1,
