@@ -193,7 +193,7 @@ const CHECKED: &[&str] = &[
     "lang/hooks/thread_name_win32.velt",
     "lang/hooks/thread_posix.velt",
     "lang/hooks/thread_win32.velt",
-    "lang/hooks/ulock_darwin.velt",
+    "lang/hooks/ulock_macos.velt",
     "lang/hooks/uncaught_posix.velt",
     "lang/hooks/uncaught_win32.velt",
     "lang/hooks/unwind_itanium.velt",
@@ -279,7 +279,7 @@ const CHECKED_POSIX: &[&str] = &[
 /// check skips exactly these names. Keep it short: an entry is a function std needs and the
 /// platform ships, but only in a private header.
 const NO_PUBLIC_HEADER: &[(&str, &str)] = &[
-    // macOS's futex (std/lang/hooks/ulock_darwin.velt's wait and wake): in libSystem, declared
+    // macOS's futex (std/lang/hooks/ulock_macos.velt's wait and wake): in libSystem, declared
     // only by xnu's bsd/sys/ulock.h, which the SDK doesn't ship. libc++ and Rust's std call it
     // the same way.
     (

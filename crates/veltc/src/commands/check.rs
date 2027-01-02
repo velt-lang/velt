@@ -392,7 +392,7 @@ fn std_scope(
     // std's own `#name` variants that the target does not use, as for a package.
     if let Ok(src) = std::fs::read_to_string(&imports) {
         let map = vpm::manifest::read::read_std_imports(velt_common::FileId(0), &src);
-        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target());
+        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target(), false);
         extra_roots.retain(|f| !unused.contains(&file_key(f)));
     }
     let scope = CheckScope {
@@ -412,8 +412,8 @@ fn std_scope(
 }
 
 /// `--target`'s triple is one velt builds for: x86_64 or aarch64 on Windows, macOS, Linux or
-/// Android, or one of the WebAssembly targets (a typo would otherwise check for the conditions of
-/// `native`).
+/// Android, iOS and its simulator, or one of the WebAssembly targets (a typo would otherwise check
+/// for the conditions of `native`).
 fn check_target(target: &str) -> Result<(), BuildError> {
     super::wasm::refuse_wasi_threads(target).map_err(BuildError::Failed)?;
     if let Some(why) = velt_common::target::refusal(target) {
@@ -425,17 +425,27 @@ fn check_target(target: &str) -> Result<(), BuildError> {
     let native = rest.is_some_and(|rest| {
         matches!(
             rest,
-            "pc-windows-msvc" | "unknown-linux-gnu" | "unknown-linux-musl" | "linux-android"
+            "pc-windows-msvc"
+                | "unknown-linux-gnu"
+                | "unknown-linux-musl"
+                | "linux-android"
+                | "apple-ios"
+                | "apple-ios-sim"
         ) || rest.starts_with("apple-darwin")
             || rest.starts_with("apple-macos")
     });
     if native || super::wasm::is_wasm(target) {
         return Ok(());
     }
-    Err(BuildError::Failed(format!(
-        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, \
-         Linux and Android, wasm32-wasip1 and wasm32-unknown-unknown)"
-    )))
+    Err(BuildError::Failed(unsupported(target)))
+}
+
+/// What is said of a `target` velt knows nothing of.
+pub(super) fn unsupported(target: &str) -> String {
+    format!(
+        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, Linux \
+         and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
+    )
 }
 
 /// Build options for checking `input` (inside its package, if any), comparing the variants of
@@ -466,7 +476,7 @@ fn without_other_variants(mut scope: CheckScope, opts: &driver::BuildOptions) ->
     if imports.is_empty() {
         return scope;
     }
-    let unused = unselected_variants(root, imports, &opts.target());
+    let unused = unselected_variants(root, imports, &opts.target(), !opts.release);
     scope.extra_roots.retain(|f| !unused.contains(&file_key(f)));
     scope
 }

@@ -77,7 +77,6 @@ export class HeadParser {
   private elementStart: i64 = 0;
   private elementEnd: i64 = 0;
   // The headers the server acts on, lowercase; vectors for one compare each.
-  private lower: u8x16 = u8x16.splat(32);
   private contentLength: u8x16 = nameVector("content-length");
   private connection: u8x16 = nameVector("connection");
   private transfer: u8x16 = nameVector("transfer-encodin");
@@ -86,10 +85,6 @@ export class HeadParser {
   private keepAlive: u8x16 = nameVector("keep-alive");
   private continue_: u8x16 = nameVector("100-continue");
   private classes: shared<u8[]>;
-  private space: u8x16 = u8x16.splat(SP);
-  private del: u8x16 = u8x16.splat(DEL);
-  private question: u8x16 = u8x16.splat(63);
-  private hash: u8x16 = u8x16.splat(35);
   private chunked: u8x16 = nameVector("chunked");
 
   constructor(maxBody: i64, maxHeaders: i64, classes: shared<u8[]>) {
@@ -124,8 +119,8 @@ export class HeadParser {
     req.pathEnd = -1;
     while (true) {
       const v = u8x16.load(b, p as usize);
-      const stop = v.le(this.space).or(v.ge(this.del)).or(v.eq(this.hash));
-      const query = v.eq(this.question);
+      const stop = v.le(u8x16.splat(SP)).or(v.ge(u8x16.splat(DEL))).or(v.eq(u8x16.splat(35)));
+      const query = v.eq(u8x16.splat(63));
       if (req.pathEnd < 0 && query.any()) {
         const q = query.first() as i64;
         if (!stop.any() || q < (stop.first() as i64)) {
@@ -214,7 +209,7 @@ export class HeadParser {
       const valueStart = p;
       while (true) {
         const v = u8x16.load(b, p as usize);
-        const stop = v.lt(this.space).or(v.eq(this.del));
+        const stop = v.lt(u8x16.splat(SP)).or(v.eq(u8x16.splat(DEL)));
         if (!stop.any()) {
           p += 16;
           continue;
@@ -311,7 +306,7 @@ export class HeadParser {
 
   /// Whether `b[at..at + len)` is the lowercase name in `want` (letters in any case).
   private nameIs(b: u8[], at: i64, len: i64, want: u8x16): bool {
-    const v = u8x16.load(b, at as usize).or(this.lower);
+    const v = u8x16.load(b, at as usize).or(u8x16.splat(32));
     return v
       .eq(want)
       .or(mask8x16.prefix(len as usize).not())

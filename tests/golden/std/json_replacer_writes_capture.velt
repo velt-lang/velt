@@ -1,8 +1,10 @@
-// A replacer may read the value `JSON.stringify` is writing through what it captures, not change
-// it while the value is being read (#3943): an error that says so, not a program that writes a
-// value changing under it.
+// A replacer may change the value `JSON.stringify` is writing through what it captures: it shares the
+// value with the call (#3943 refused it). Fields written, arrays grown past their room, replaced and
+// emptied while they are written: Node's texts.
 class Tree {
   name: string;
+  kids: Tree[] = [];
+  tags: string[] = ["a", "b"];
   constructor(n: string) {
     this.name = n;
   }
@@ -11,7 +13,7 @@ class Tree {
 function renames(): string {
   const root = new Tree("root");
   return JSON.stringify(root, (k: string, v: any): any => {
-    root.name = "changed";
+    root.name = "changed " + k;
     return v;
   });
 }
@@ -24,7 +26,51 @@ function typed(): string {
   });
 }
 
+function grows(): string {
+  const root = new Tree("root");
+  let n = 0;
+  const s = JSON.stringify(root, (k: string, v: any): any => {
+    if (n++ < 40) {
+      root.tags.push("t" + n);
+      root.kids.push(new Tree("k" + n));
+    }
+    return v;
+  });
+  return `${s} ${root.tags.length} ${root.kids.length}`;
+}
+
+function replaces(): string {
+  const root = new Tree("root");
+  root.kids.push(new Tree("one"));
+  let n = 0;
+  const s = JSON.stringify(root, (k: string, v: any): any => {
+    n++;
+    root.tags = ["x" + n, "y", "z", "w", "v", "u", "s", "r", "q"];
+    root.kids = [new Tree("new" + n)];
+    root.name = "n".repeat(n * 7);
+    return v;
+  });
+  return `${s} ${root.tags.length} ${root.kids.length} ${n > 3}`;
+}
+
+function shrinks(): string {
+  const root = new Tree("root");
+  for (let i = 0; i < 30; i++) {
+    root.tags.push("t" + i);
+    root.kids.push(new Tree("k" + i));
+  }
+  const s = JSON.stringify(root, (k: string, v: any): any => {
+    root.tags.length = 0;
+    root.kids.length = 0;
+    return v;
+  });
+  return `${s} ${root.tags.length} ${root.kids.length}`;
+}
+
 function main(): void {
   console.log(renames());
   console.log(typed());
+  console.log(grows());
+  console.log(replaces());
+  console.log(shrinks());
 }

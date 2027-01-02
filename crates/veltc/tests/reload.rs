@@ -24,8 +24,11 @@ mod reload_ahead;
 mod reload_bench;
 mod reload_collector;
 mod reload_elsewhere;
+mod reload_generators;
 mod reload_handed;
+mod reload_keeps;
 mod reload_kept;
+mod reload_left;
 mod reload_old_code;
 mod reload_outdated;
 mod reload_report;
@@ -476,6 +479,7 @@ reload_goldens! {
     compile_error
     constant_in_component
     constant_in_main
+    constant_more
     constant_read_later
     console_program
     constant_starts_itself
@@ -503,6 +507,7 @@ reload_goldens! {
     proxy_dropped
     returned_pair
     root_script_state
+    self_stored_function
     shared_counter
     signature_change
     struct_field
@@ -514,6 +519,7 @@ reload_goldens! {
     type_changes
     view_shapes
     views_beside_literals
+    worker_copies
 }
 
 /// The names of the cases in tests/reload, sorted.

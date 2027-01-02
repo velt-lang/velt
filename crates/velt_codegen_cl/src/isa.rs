@@ -39,7 +39,7 @@ pub(crate) fn make_isa(
             .parse()
             .map_err(|e| format!("codegen: invalid target triple `{target}`: {e}"))?
     };
-    let triple = with_macos_platform(triple);
+    let triple = with_apple_platform(triple);
     check_supported(&triple)?;
     let mut isa_builder =
         isa::lookup(triple).map_err(|e| format!("codegen: unsupported target `{target}`: {e}"))?;
@@ -49,10 +49,7 @@ pub(crate) fn make_isa(
     }
     cpu::configure(&mut isa_builder, cpu)?;
     let arm64 = matches!(isa_builder.triple().architecture, Architecture::Aarch64(_));
-    let apple = matches!(
-        isa_builder.triple().operating_system,
-        OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_)
-    );
+    let apple = is_apple(isa_builder.triple().operating_system);
     if arm64 && (jit || apple) {
         // A native CPU's flags sign return addresses (pointer authentication). Apple's arm64 ABI
         // (not arm64e) has no signed return addresses: clang emits none, and macOS 26's unwinder
@@ -137,11 +134,27 @@ pub fn has_thread_local_data(target: &str) -> bool {
     make_isa(target, None, false, false).is_ok_and(|isa| isa.flags().tls_model() != TlsModel::None)
 }
 
-/// `*-apple-darwin` → `*-apple-macosx<min>`. `cranelift-object` writes the Mach-O
+/// Apple's systems among those velt builds for, which share an ABI.
+pub(crate) fn is_apple(os: OperatingSystem) -> bool {
+    matches!(
+        os,
+        OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_) | OperatingSystem::IOS(_)
+    )
+}
+
+/// `*-apple-darwin` → `*-apple-macosx<min>`, and `*-apple-ios[-sim]` with its oldest system. `cranelift-object` writes the Mach-O
 /// `LC_BUILD_VERSION` from the triple's OS, and a bare `darwin` yields `PLATFORM_UNKNOWN`,
 /// which Apple's linker (ld-prime) rejects with "unknown platform". The minimums match rustc's
 /// defaults (11.0 for arm64, 10.12 for x86_64), so objects link cleanly with the runtime.
-fn with_macos_platform(mut triple: Triple) -> Triple {
+fn with_apple_platform(mut triple: Triple) -> Triple {
+    if let OperatingSystem::IOS(None) = triple.operating_system {
+        let (major, minor) = velt_common::target::IOS_OLDEST;
+        triple.operating_system = OperatingSystem::IOS(Some(DeploymentTarget {
+            major,
+            minor: minor as u8,
+            patch: 0,
+        }));
+    }
     if let OperatingSystem::Darwin(version) | OperatingSystem::MacOSX(version) =
         triple.operating_system
     {
@@ -186,6 +199,7 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
             | OperatingSystem::Linux
             | OperatingSystem::Darwin(_)
             | OperatingSystem::MacOSX(_)
+            | OperatingSystem::IOS(_)
     );
     let format_ok = matches!(
         triple.binary_format,
@@ -222,8 +236,7 @@ mod tests {
     #[test]
     fn other_systems_are_refused() {
         for target in [
-            "aarch64-apple-ios",
-            "aarch64-apple-ios-sim",
+            "x86_64-apple-ios",
             "aarch64-apple-tvos",
             "x86_64-unknown-linux-ohos",
         ] {
@@ -245,6 +258,8 @@ mod tests {
             "x86_64-pc-windows-msvc",
             "x86_64-unknown-linux-gnu",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios",
+            "aarch64-apple-ios-sim",
         ] {
             let isa = make_isa(
                 target,

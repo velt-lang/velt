@@ -53,6 +53,25 @@ impl CountedSeed {
         });
     }
 
+    /// Takes in the types and variables that `cx`'s program declares, after an edit that added some. Those that are
+    /// gone stay: the program that runs had them.
+    pub(in crate::lower) fn refresh_declared(&mut self, cx: &Cx<'_>) {
+        let mut now = super::Shapes::default();
+        for (def, i) in cx.hir.all_defs(record::between()).iter().zip(0..) {
+            let d = velt_sema::hir::DefId(i);
+            if !matches!(def, Def::Fn(_)) && !cx.is_left_over(d) && cx.is_used(d) {
+                for (key, shape) in cx.shapes_of(def) {
+                    now.0.entry(key).or_default().push(shape);
+                }
+            }
+        }
+        for (key, shapes) in now.0 {
+            if self.shapes.0.get(&key) != Some(&shapes) {
+                self.shapes.0.insert(key, shapes);
+            }
+        }
+    }
+
     /// A caller may still be waiting from before a name went away. Record
     /// only names of running versions, once each, including their membership
     /// in the sets checked for a normal save. No bodies or old seeds survive.
@@ -298,6 +317,12 @@ impl CountedSeed {
         Ok(more.or_else(|| first.map(|name| there(name))))
     }
 
+    /// Does it know every name that `other` does? What it doesn't know, [`Self::representation_change`] says
+    /// nothing of.
+    pub fn knows_all_of(&self, other: &CountedSeed) -> bool {
+        other.known.without([&self.known, &self.known]).is_empty()
+    }
+
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
     /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
     /// versions have that one counts and the other does not (the old code frees or reads an
@@ -313,6 +338,17 @@ impl CountedSeed {
         (self.membership_change(next))
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
+            .or_else(|| self.workers_change(next))
+    }
+
+    /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
+    pub fn representation_changes(&self, next: &CountedSeed) -> Vec<String> {
+        let kinds = [
+            Self::membership_change,
+            Self::choice_change,
+            Self::shape_change,
+        ];
+        kinds.iter().filter_map(|of| of(self, next)).collect()
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {

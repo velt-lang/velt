@@ -1,5 +1,4 @@
-// std/imports.velt: the standard library's conditional imports, as a package's `imports` field
-// (https://veltlang.com/docs/reference/modules/ "Conditional imports").
+// The std's conditional imports, a package's `imports` (https://veltlang.com/docs/reference/modules/).
 
 import type { Imports } from "velt/package";
 
@@ -84,6 +83,8 @@ export const imports: Imports = {
     win32: "./lang/hooks/word_wait_win32.velt",
     default: "./lang/hooks/word_wait_none.velt",
   },
+  /** The system's sleep on a word of memory, which macOS' files share: iOS has a public one. */
+  "#ulock": { ios: "./lang/hooks/ulock_ios.velt", default: "./lang/hooks/ulock_macos.velt" },
   /**
    * The OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
    * sched_mem.velt, sched_io_wait.velt, sched_cells.velt): `sched_yield`, `clock_gettime`, a write
@@ -121,7 +122,10 @@ export const imports: Imports = {
   },
   /** Whether the heap of a WebAssembly program of several threads checks its blocks. */
   "#marks": { "debug-runtime": "./lang/hooks/marks.velt", default: "./lang/hooks/no_marks.velt" },
-  /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
+  /**
+   * std's checking allocator's calls of the C library (heap_check.velt), and its guard; and memory
+   * straight from the system (pages_posix.velt).
+   */
   "#heap-os": {
     win32: "./lang/hooks/heap_check_os_win32.velt",
     wasm: "./lang/hooks/heap_check_os_none.velt",
@@ -453,9 +457,11 @@ export const imports: Imports = {
    * velt/process/child's child processes: with the executor in Velt (native builds) its own
    * (child_sched.velt), which `#child-os` serves: `posix_spawn` with the exit and pipes on its
    * reactor, or `CreateProcessW` with the exit wait and pipes on its blocking pool on Windows;
-   * otherwise (WebAssembly) rt.velt, where no child starts (`ENOTSUP`).
+   * otherwise (WebAssembly, and iOS, whose apps may start no process) rt.velt, where no child
+   * starts (`ENOTSUP`).
    */
   "#child-rt": {
+    ios: "./process/child/rt.velt",
     "std-scheduler": "./process/child/child_sched.velt",
     default: "./process/child/rt.velt",
   },
@@ -467,9 +473,10 @@ export const imports: Imports = {
    * `execSync`'s start, in std without the executor: on macOS and Linux `posix_spawn` (as
    * `spawn` and `exec` start theirs) and a `poll` loop on the pipes; on Windows `CreateProcessW`
    * (as `spawn` starts it) and a `WaitForMultipleObjects` loop on overlapped pipes; elsewhere
-   * (WebAssembly) none: it fails with `ENOTSUP`.
+   * (WebAssembly, iOS) none: it fails with `ENOTSUP`.
    */
   "#exec-sync": {
+    ios: "./process/child/exec_sync.velt",
     win32: "./process/child/exec_sync_win32.velt",
     native: "./process/child/exec_sync_posix.velt",
     default: "./process/child/exec_sync.velt",
@@ -546,6 +553,8 @@ export const imports: Imports = {
   "#dev-stop": { win32: "./dev/stop_win32.velt", default: "./dev/stop_posix.velt" },
   /** The listener `velt dev`'s supervisor hands over (std/net/tcp_handed.velt): pipe or socket. */
   "#dev-handover": { win32: "./dev/handover_win32.velt", default: "./dev/handover_posix.velt" },
+  /** Where `velt dev --js` says that a page's script changed (std/dev/script.velt): pipe or socket. */
+  "#dev-script": { win32: "./dev/script_win32.velt", default: "./dev/script_posix.velt" },
   /**
    * What a `MappedFile` is made of (velt/fs): a mapping of the file (`mmap` through
    * `#fd-system`, Win32's file mappings on Windows), the file read into memory on WebAssembly.
@@ -610,6 +619,7 @@ export const imports: Imports = {
    * Node's name for the target OS, also used to choose file descriptor flags.
    */
   "#os-platform": {
+    ios: "./os/platform_ios.velt",
     darwin: "./os/platform_darwin.velt",
     android: "./os/platform_android.velt",
     linux: "./os/platform_linux.velt",

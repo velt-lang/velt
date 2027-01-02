@@ -5,3 +5,6 @@ export const PLATFORM: string = "win32";
 
 /** `os.tmpdir()` with no variable set (std/os/tmpdir.velt's POSIX one). */
 export const TMP_DEFAULT: string = "/tmp";
+
+/** `open`'s flag that closes the file in a child process: nothing here opens files so. */
+export const O_CLOEXEC: i32 = 0;

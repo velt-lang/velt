@@ -75,6 +75,7 @@ pub(crate) struct Ctx<'m> {
     pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
+    pub(crate) keys_given: crate::extra_keys::named::KeysGiven, // by such writes
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded.
     pub takes_never: bool,
@@ -728,10 +729,6 @@ pub(crate) struct Ctx<'m> {
     /// attempt, a recheck) may leave a record behind; it is the same expression's, and only a
     /// `let`, a property or an inferred type argument taken from that expression reads it.
     pub widening_values: FxHashMap<velt_common::Span, u8>,
-    /// The modules of the JS API (`body::expr::numbers::is_js_api`): each prelude module
-    /// (`None`: all of it), and each module the prelude's globals re-export from, with the
-    /// names re-exported from it (`Some`).
-    pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
     pub tag_written: std::cell::Cell<(usize, bool)>, // `writes_string_tag`: modules seen, found
