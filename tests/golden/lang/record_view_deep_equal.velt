@@ -1,0 +1,28 @@
+// `deepEqual` of an object cast from what `JSON.parse` gave, which shows later changes of it (#8452):
+// its keys are those of the object itself.
+interface Slots {
+  d?: number;
+}
+interface Full {
+  n: number;
+  in: { k: number };
+}
+const parse = (text: string): any => JSON.parse(text);
+
+const s = parse('{"d":1,"head":"h","more":{"z":[1,2]}}');
+const view = s as Slots;
+s.d = 2;
+const same = parse('{"head":"h","more":{"z":[1,2]},"d":2}') as Slots;
+const other = parse('{"head":"h","more":{"z":[1,3]},"d":2}') as Slots;
+const plain: Slots = { d: 2 };
+console.log(view.d, deepEqual(view, view), deepEqual(view, same), deepEqual(same, view));
+console.log(deepEqual(view, other), deepEqual(view, plain), deepEqual(plain, view));
+console.log(deepEqual([view], [same]), deepEqual({ a: view }, { a: other }));
+console.log(deepEqual(new Map([["k", view]]), new Map([["k", same]])));
+s.head = "x";
+console.log(deepEqual(view, same), deepEqual(view as any, same as any));
+
+const f = parse('{"n":1,"in":{"k":2}}');
+const full = f as Full;
+f.in.k = 3;
+console.log(deepEqual(full, { n: 1, in: { k: 3 } } as Full), deepEqual(full, { n: 1, in: { k: 2 } } as Full));

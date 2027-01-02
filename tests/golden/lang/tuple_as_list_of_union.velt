@@ -1,0 +1,38 @@
+// The length of a tuple read through `any`, and a tuple read as a list of a union (#8403).
+// check: no leaks
+type Part = string | f64 | i64 | bool | null | undefined;
+type Given = string | (readonly Part[]) | null;
+const mark = Symbol("mark");
+function len(x: any): number { return x.length as number; }
+const pair: [string, f64] = ["user", 7.0];
+const none: [] = [];
+const long: [i64, i64, i64, i64, i64, i64, i64, i64, i64] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+console.log(len(pair), len(none), len(long), len("four"), len([1, 2, 3]), len({ length: 5 }), len(new Uint8Array(6)));
+console.log(len(new Proxy([1, 2], {})), len((a: any, b: any, c: any) => a));
+try { console.log(len(null)); } catch (e) { console.log((e as Error).message); }
+
+function parts(x: Given): string {
+  if (!Array.isArray(x)) return "none";
+  let s = `${x.length}`;
+  for (let i = 0; i < x.length; i++) s += `|${String(x[i])}`;
+  for (const p of x) s += `,${String(p)}`;
+  return s;
+}
+const given: Given = pair;
+console.log(parts(given), parts(pair), parts(["a", 1, null]), parts(none));
+pair[0] = "other"; pair[1] = 8;
+console.log(parts(given));
+if (Array.isArray(given)) console.log(given.map((x) => typeof x), given.slice(1), given.indexOf(8), given[5]);
+
+// A tuple has no symbol field, whatever its length says in the same word.
+const spread = (x: any): any => ({ ...x, [mark]: x[mark] ?? "none" });
+console.log(spread(long)[mark], spread({ a: 1, [mark]: 2 })[mark]);
+const only = (x: any): any => ({ ...x });
+console.log(Object.keys(only(long)).length, Object.keys(only(pair)), (only(long))[mark], only({ [mark]: 1 })[mark]);
+console.log(mark in only(long), mark in only(pair), mark in only({ [mark]: 1 }));
+
+// Two views of one tuple, and one of a list of tuples.
+const list: [string, f64][] = [["a", 1], ["b", 2]];
+const both: Given[] = [list[0], list[1], list[0]];
+list[0][1] = 3;
+console.log(both.map((b) => parts(b)).join(" "));

@@ -8,10 +8,12 @@
 // and for a sparse one `<checkout>.only`: the repository's URL, then the paths it holds. The compiler
 // reads the latter to say why a file of the repository is not there.
 
+import { moveDirectory } from "#replace-file";
 import { sha256Hex } from "velt/crypto";
-import { mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "velt/fs";
+import { mkdirSync, readFileSync, readlinkSync, rmSync } from "velt/fs";
 import { dirname, join } from "velt/path";
 import { pid } from "velt/process";
+import { writeAtomic } from "../files/atomic";
 import { isDirectory } from "../files/kind";
 import { Locations } from "../registry/locations";
 import { VpmError } from "../vpm_error";
@@ -68,14 +70,6 @@ export function checkoutDir(
   const repository = join(join(loc.cache, "git"), sha256Hex(url).slice(0, 20));
   const name = only == null ? commit : `${commit}-${sha256Hex(only).slice(0, 12)}`;
   return join(repository, name);
-}
-
-function write(path: string, text: string): void throws VpmError {
-  try {
-    writeFileSync(path, text);
-  } catch (e) {
-    throw new VpmError(`cannot write \`${path}\`: ${(e as Error).message}`);
-  }
 }
 
 /** Removes the scratch directory; one left behind is only litter. */
@@ -199,12 +193,12 @@ function fetch(
     } catch (e) {
       throw new VpmError(`commit ${commit} of ${url} ${e.message}`);
     }
-    write(`${dir}.links`, links.join("\n"));
+    writeAtomic(`${dir}.links`, links.join("\n"));
     if (only != null) {
-      write(`${dir}.only`, `${url}\n${held.join("\n")}\n`);
+      writeAtomic(`${dir}.only`, `${url}\n${held.join("\n")}\n`);
     }
     try {
-      renameSync(tree, dir);
+      moveDirectory(tree, dir);
     } catch (e) {
       // Another velt may have put the same checkout in place meanwhile.
       if (!isDirectory(dir)) {

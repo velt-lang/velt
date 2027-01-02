@@ -1,0 +1,35 @@
+import { workerCount } from "velt/task";
+
+// Every worker writes lines to stderr at once, each shape of line the compiler writes its own way.
+
+const ready = new Atomic<i64>(0);
+
+async function say(worker: i64, all: i64): Promise<void> {
+  const name = `worker ${worker}`;
+  const even = worker % 2 === 0;
+  const perhaps: string | undefined = even ? name : undefined;
+  ready.add(1);
+  while (ready.load() < all) {
+    Atomic.spinHint();
+  }
+  for (let k = 0; k < 200; k++) {
+    console.error(name);
+    console.warn(name, k, even);
+    console.error("%s of %d", name, all);
+    console.error(perhaps);
+    console.error(even);
+    console.error(k + 0.5);
+    console.error(k);
+    console.error(9000000000000000000 - worker);
+    console.error("no", "values", 7);
+  }
+}
+
+const all = workerCount();
+const said: Promise<void>[] = [];
+for (let w: i64 = 0; w < all; w++) {
+  said.push(spawn(say(w, all), { worker: w }));
+}
+for (const s of said) {
+  await s;
+}

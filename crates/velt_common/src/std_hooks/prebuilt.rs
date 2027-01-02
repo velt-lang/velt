@@ -205,6 +205,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/cycles_garbage",
             "std/lang/hooks/cycles_group",
             "std/lang/hooks/cycles_holds",
+            "std/lang/hooks/cycles_kept",
             "std/lang/hooks/cycles_notes",
             "std/lang/hooks/cycles_owner_sched",
             "std/lang/hooks/cycles_roots",
@@ -386,6 +387,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_posix",
             "std/lang/hooks/out_darwin",
             "std/lang/hooks/out_linux",
+            "std/lang/hooks/log_none",
+            "std/lang/hooks/log_lines",
+            "std/lang/hooks/log_android",
+            "std/lang/hooks/log_ios",
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
             "std/lang/hooks/out_wasi",
@@ -513,26 +518,27 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 ];
 
 /// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
-/// as each copy only remembers what any thread works out again to the same value.
+/// as each only remembers what any thread works out again to the same value.
 const COPIED: &[(&str, &[&str])] = &[
     // The performance counter's frequency, fixed at boot (Windows' `#sched-os`; `RwLock` has it too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
     (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
 
+/// [`COPIED`] for every object: the powers WebAssembly works out instead of carrying them.
+pub const COPIED_BY_ALL: &[&str] = &[POWERS, "std/lang/number/fives_small"];
+const POWERS: &str = "std/lang/number/powers_small";
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
 pub fn copied(object: &str) -> &'static [&'static str] {
-    (COPIED.iter())
-        .find(|(m, _)| *m == object)
-        .map_or(&[], |(_, list)| list)
+    let of = COPIED.iter().find(|(m, _)| *m == object);
+    of.map_or(&[], |(_, list)| list)
 }
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
 pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
-    (THREAD_SHARED.iter())
-        .find(|(m, _)| *m == module_entry)
-        .map_or(&[], |(_, list)| list)
+    let of = THREAD_SHARED.iter().find(|(m, _)| *m == module_entry);
+    of.map_or(&[], |(_, list)| list)
 }
 
 /// The hooks an object may call in the program that links it (module docs, "Calls out"): the
@@ -619,9 +625,8 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
-/// native build and in debug builds for WebAssembly, and every other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only (a release
+/// build compiles it in), regular expressions' ([`REGEX`]) but for WebAssembly's release, and others.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
