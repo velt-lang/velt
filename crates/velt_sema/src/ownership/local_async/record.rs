@@ -242,6 +242,9 @@ fn add_object_changes(cx: &mut Ctx) {
 struct Crossed {
     whole: Asking,
     certain: Asking,
+    /// The closures `spawn` is given itself, once one is asked about: what those lose is told by
+    /// `super::spawned`.
+    given: Option<FxHashSet<DefId>>,
 }
 
 /// Does closure `c` change what its capture `l` is? Where that isn't known, as it is changed by a name that is
@@ -258,6 +261,7 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
             ask.insert(Crossed {
                 whole: Asking::whole(&lits),
                 certain: Asking::certain(&lits),
+                given: None,
             })
         }
     };
@@ -274,6 +278,12 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     }
     // (`spawn(f())` runs a plain `f` here, which gives the promise of an async one: nothing it has crosses.)
     if !f.is_async && cx.ty.promise_payload(cx.fn_info(c).ret).is_some() {
+        return false;
+    }
+    let given = ask
+        .given
+        .get_or_insert_with(|| super::spawned::given_closures(cx));
+    if given.contains(&c) {
         return false;
     }
     // (An error there says it already.)

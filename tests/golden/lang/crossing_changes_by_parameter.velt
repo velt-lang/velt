@@ -16,6 +16,14 @@ class App {
   self(): App {
     return this;
   }
+  raised(): number {
+    let all = this.kids;
+    all = all.map((k) => new App());
+    all.forEach((k) => {
+      k.n = 9;
+    });
+    return all.length;
+  }
 }
 
 function plain(o: App): void {
@@ -664,6 +672,13 @@ async function main(): Promise<void> {
       work();
     });
     return l.plugins.length * 100 + l.n;
+  });
+  // (The closure `spawn` is given itself is judged when it is checked.)
+  await tried("in the task itself", async () => {
+    const l = new App();
+    l.kids.push(new App());
+    await spawn(async () => l.raised());
+    return 100 + l.kids[0].n;
   });
 }
 

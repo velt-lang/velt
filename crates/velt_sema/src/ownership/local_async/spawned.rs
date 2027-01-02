@@ -41,6 +41,7 @@ use super::targets::{self, Read, Target};
 mod anew;
 pub(super) use anew::NewValues;
 mod body;
+pub(super) use body::given_closures;
 mod flow;
 mod handed_over;
 mod literal_edit;
