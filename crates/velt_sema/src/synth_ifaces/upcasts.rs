@@ -179,7 +179,8 @@ impl Ctx<'_> {
         // Over the definition's type parameters (`Box<T>` implementing `Get<T>` and `Put<T>`),
         // else for this instance only (`Get<number> & Put<number>`).
         let own_ty = crate::collect::shapes::self_type(self, d, n);
-        let mut tries = vec![(own_ty, n)];
+        let all = !self.by_instance(ty, own_ty, iface);
+        let mut tries = Vec::from_iter(all.then_some((own_ty, n)));
         if own_ty != ty {
             tries.push((ty, 0));
         }
@@ -324,9 +325,7 @@ impl Ctx<'_> {
                 let (g, set) = match slots {
                     Some(s) => s,
                     None if absent => {
-                        methods.push(crate::collect::getters::absent_getter(
-                            self, d, own_ty, &name, want,
-                        ));
+                        methods.push(self.nullable_getter(d, own_ty, &name, want));
                         let def = crate::collect::getters::fixed_shape_setter(
                             self, d, own_ty, &name, want,
                         );

@@ -48,7 +48,9 @@ impl Ctx<'_> {
         }
         for f in &fields {
             let want = self.subst(f.ty, &b.args);
-            let reads = match self.public_member_ty(ty, &f.name) {
+            let have =
+                (self.public_member_ty(ty, &f.name)).or_else(|| self.own_getter_ty(ty, &f.name));
+            let reads = match have {
                 Some(have) => self.reads_as(have, want),
                 None => self.lacks_optional(ty, f, want).is_some(),
             };
@@ -57,6 +59,94 @@ impl Ctx<'_> {
             }
         }
         self.make_converting_impl(ty, b, &fields)
+    }
+
+    /// The type the public getter `name` of class instance `ty` gives.
+    pub(crate) fn own_getter_ty(&mut self, ty: TyId, name: &str) -> Option<TyId> {
+        let TyKind::Adt(d, args) = self.ty.kind(ty).clone() else {
+            return None;
+        };
+        self.class_of(ty)?;
+        let found = crate::collect::lookup_method(self, d, &args, name)?;
+        let get = self.fn_info(found.def());
+        let public = !get.is_private && self.protected_fn(found.def()).is_none();
+        let ret = Some(get.ret).filter(|r| get.is_getter && public && *r != self.ty.error)?;
+        Some(self.subst(ret, &found.owner_args()))
+    }
+
+    /// Is the implementation of `iface`, made of a bound's fields, one for instance `ty` of a generic
+    /// class alone, not for all (`own_ty`): does a getter give a nullable field a value of a type of
+    /// the class's parameters, which only the instance tells how to convert? Not for an instance
+    /// whose own type is known per instantiation.
+    pub(crate) fn by_instance(&mut self, ty: TyId, own_ty: TyId, iface: DefId) -> bool {
+        if own_ty == ty || !self.is_object_bound(iface) || self.ty.mentions_param(ty) {
+            return false;
+        }
+        let fields = self.iface(iface).map_or(vec![], |i| i.fields.clone());
+        fields.iter().any(|f| {
+            self.ty.opt_payload(f.ty).is_some()
+                && (self.own_getter_ty(own_ty, &f.name)).is_some_and(|t| self.ty.mentions_param(t))
+        })
+    }
+
+    /// The method giving the bound's field `name` of type `want`, which holds `null` or `undefined`, of
+    /// class or object type `ty` without such a field: what its getter of another type gives,
+    /// converted at each read, else `undefined`. One whose type doesn't convert (a class instance for
+    /// an object type) is no reason to refuse a function that may not read the field: a read is a
+    /// `TypeError`.
+    pub(crate) fn nullable_getter(&mut self, d: DefId, ty: TyId, name: &str, want: TyId) -> DefId {
+        let mark = self.impl_fns_mark();
+        let made = match self.own_getter_ty(ty, name) {
+            Some(_) => self.made_getter(ty, name, want, |g, obj, span| {
+                let of = g.cx.display(obj.ty);
+                let prop = velt_syntax::ast::Ident {
+                    name: name.to_string(),
+                    span,
+                };
+                let read = g.getter_read(obj, &prop, span).ok()?;
+                let read = match g.try_coerce(read, want) {
+                    Ok(read) => return Some(read),
+                    Err(read) => read,
+                };
+                // A type each instantiation has: converted as its value is.
+                let gives = g.cx.display(read.ty);
+                if let Ok(boxed) = g.generic_as_any(read) {
+                    return Some(g.cast_dynamic(boxed, want));
+                }
+                let to = g.cx.display(want);
+                let msg = format!("TypeError: the getter `{name}` of `{of}` gives a `{gives}`, which is no `{to}`, the type this field is read as");
+                let msg = g.mk(H::Lit(hir::Lit::Str(msg)), g.cx.ty.str_, span);
+                let stop = hir::Callee::Intrinsic(hir::Intrinsic::Panic);
+                let args = vec![msg];
+                let stop = g.mk(H::Call { callee: stop, args }, g.cx.ty.never, span);
+                g.try_coerce(stop, want).ok()
+            }),
+            None => None,
+        };
+        let Some(made) = made else {
+            return absent_getter(self, d, ty, name, want);
+        };
+        // A generic class's is one for each instance, as its own methods are.
+        let class = self.adt(d).filter(|_| self.ty.mentions_param(ty));
+        let generics = class.map(|a| a.generics.clone()).unwrap_or_default();
+        if let Some(hir::Def::Fn(f)) = &mut self.defs[made.0 as usize] {
+            f.generics = generics.names.len() as u32;
+        }
+        if let crate::defs::DefInfo::Fn(f) = &mut self.info[made.0 as usize] {
+            f.generics = generics;
+        }
+        self.keep_impl_fns_since(mark);
+        made
+    }
+
+    /// The method giving what getter `name` of class instance `ty` gives, as a `want`.
+    fn narrower_getter(&mut self, ty: TyId, name: &str, want: TyId) -> Option<DefId> {
+        self.made_getter(ty, name, want, |g, obj, span| {
+            let name = name.to_string();
+            let prop = velt_syntax::ast::Ident { name, span };
+            let read = g.getter_read(obj, &prop, span).ok()?;
+            g.try_coerce(read, want).ok()
+        })
     }
 
     /// The implementation of `b`'s interface for `ty` itself at `b`'s arguments, not a generic one.
@@ -109,6 +199,9 @@ impl Ctx<'_> {
                     Some(self.absent_dynamic_getter(d, ty, &f.name, want))
                 }
                 Some(d) => Some(absent_getter(self, d, ty, &f.name, want)),
+                None if self.own_getter_ty(ty, &f.name).is_some() => {
+                    self.narrower_getter(ty, &f.name, want)
+                }
                 None => self.part_getter(ty, &f.name, want),
             };
             match getter {
@@ -184,7 +277,8 @@ impl Ctx<'_> {
         let has = |a: &crate::defs::AdtInfo| {
             a.methods.contains_key(&f.name) || a.fields.iter().any(|own| own.name == f.name)
         };
-        (undefined && self.adt(d).is_some_and(|a| !has(a))).then_some(d)
+        let lacks = undefined && self.adt(d).is_some_and(|a| !has(a));
+        (lacks && self.own_getter_ty(ty, &f.name).is_none()).then_some(d)
     }
 
     /// The interface and arguments of `t` when it is one made of a bound's fields.

@@ -194,8 +194,38 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
     }
     if !out.constraints.is_empty() {
         out.constraints.resize(gs.len(), None);
+        let first = gs
+            .first()
+            .and_then(|g| env.params.iter().rposition(|p| *p == g.name.name));
+        inherit_bounds(cx, &mut out, first.unwrap_or(usize::MAX));
     }
     out
+}
+
+/// `B extends A`, `A extends { v: number }`: `B` has the bounds of `A` too, wherever `A` is among
+/// the parameters, the first of which is number `first`.
+fn inherit_bounds(cx: &Ctx, out: &mut ParamBounds, first: usize) {
+    let parent = |i: usize| match cx.ty.kind(out.constraints[i]?) {
+        TyKind::Param(p) => (*p as usize).checked_sub(first),
+        _ => None,
+    };
+    let parents: Vec<Option<usize>> = (0..out.bounds.len()).map(parent).collect();
+    for i in 0..parents.len() {
+        let (mut at, mut more) = (parents[i], vec![]);
+        // (A chain that comes back to itself is reported elsewhere.)
+        for _ in 0..parents.len() {
+            let Some(p) = at.filter(|&p| p != i && p < parents.len()) else {
+                break;
+            };
+            more.extend(out.bounds[p].iter().cloned());
+            at = parents[p];
+        }
+        for b in more {
+            if !out.bounds[i].contains(&b) {
+                out.bounds[i].push(b);
+            }
+        }
+    }
 }
 
 /// `ty` written as a bound: `Ok` with an interface bound, `Err` with a type that is no
