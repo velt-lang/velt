@@ -152,6 +152,8 @@ pub(crate) struct ForReload {
     pub libraries: std::cell::RefCell<Option<std::rc::Rc<crate::ownership::Libraries>>>,
     /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
     pub converted_before: rustc_hash::FxHashSet<TyId>,
+    /// This check is a reload whose program says the calls and types the kept one says (`crate::kept_calls`).
+    pub same_calls: bool,
 }
 
 impl Facts {
@@ -556,6 +558,10 @@ pub(crate) fn same_source<'c>(
         let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             return None;
         };
+        // (Its second definition is made again beside it, `collect/jsx_written.rs`.)
+        if crate::collect::jsx_written::is_second(&f.name) {
+            return None;
+        }
         let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
             return None;
         };

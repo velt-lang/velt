@@ -118,7 +118,7 @@ impl Behind {
                 _ => {}
             }
         }
-        if sess.generator_inputs != self.generators {
+        if sess.read_by_generators() != self.generators {
             return Some("what a generator reads changed".into());
         }
         if !crate::native::c_inputs_hold(&self.c_inputs) {

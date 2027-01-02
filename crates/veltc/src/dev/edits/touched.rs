@@ -51,7 +51,12 @@ pub fn touched(old: &Snapshot, new: &Snapshot) -> Option<Vec<String>> {
     if names.iter().any(|n| n.starts_with("jsx")) {
         return None;
     }
-    own.extend(with_users(new, names));
+    let all = with_users(new, names);
+    let mut whole = new.files.values().filter(|f| f.whole);
+    if whole.any(|f| words(&f.rest).any(|(_, w)| all.iter().any(|n| n == w))) {
+        return None;
+    }
+    own.extend(all);
     own.sort();
     own.dedup();
     Some(own)
@@ -85,6 +90,9 @@ fn differing(path: &Path, was: &File, now: &File, names: &mut HashSet<String>) -
     // A text that is no module: what a program imports of it (JSON, a style) it calls as it likes.
     path.to_str()
         .and_then(vpm::sources::strip_source_extension)?;
+    if was.whole || now.whole {
+        return None;
+    }
     if was.script != now.script {
         names.insert(STATEMENTS.into());
     }
@@ -155,18 +163,22 @@ fn is_keyword(word: &str) -> bool {
     .contains(&word)
 }
 
-/// The names `def` declares: for a pattern, every word of it.
+/// The names `def` declares: for a pattern, every word of it, and what the values it takes apart are kept as
+/// (`<destructured …>`), which is called as the statements are.
 fn declared(def: &Def) -> Vec<String> {
     let name = head(&def.name);
     if !name.starts_with('#') {
         return vec![name.to_string()];
     }
-    let is_pattern = def.outline.contains("const ") || def.outline.contains("let ");
+    // (`{ a, b } = o` of `const n = 1, { a, b } = o;`.)
+    let is_pattern = def.outline.contains("const ")
+        || def.outline.contains("let ")
+        || def.outline.trim_start().starts_with(['{', '[']);
     let pattern = def.outline.split('=').next().unwrap_or(&def.outline);
     let names = words(pattern).filter(|(_, w)| !is_keyword(w));
     let names = names.map(|(_, w)| w.to_string());
     match is_pattern {
-        true => names.collect(),
+        true => names.chain([STATEMENTS.to_string()]).collect(),
         false => names.take(1).collect(),
     }
 }

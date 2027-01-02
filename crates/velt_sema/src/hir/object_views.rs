@@ -20,6 +20,9 @@ pub struct ObjectViews {
     /// And those of literals (a union's tag) that it writes: the object's field takes any value of its
     /// type, and a union's value that is a view asks it which member it is (velt_vir `live_tags.rs`).
     pub tested: Vec<(TyId, TyId, String)>,
+    /// The literal fields of the members of a union that the program converts an `any` to, where it makes
+    /// proxies: the `get` of one answers what the tag is at each read (velt_vir `live_tags.rs`). Additive.
+    pub proxied_tags: Vec<(TyId, String)>,
     /// The fields of an object that a view of the pair converts as it is made, so that a value which is
     /// none of the view's is a `TypeError` of the conversion, not of a read (velt_vir `any_view/walk.rs`);
     /// with the kinds of values that pass: a bit each, `undefined`, `null`, a boolean, a number, a string,

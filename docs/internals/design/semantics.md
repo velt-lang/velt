@@ -339,7 +339,13 @@ inside (two closures over one signal, #4967): the object becomes counted; a clos
 the variable keeps the error. For the same reason a closure argument that only reads an object
 another argument lends the callee to change shares it, as a `const` bound to it first would
 (`topic.subscribe((d) => handler(d, topic.name))`, #379), even when the call may run the closure
-before it returns: the closure sees what the callee changed by then, as in JavaScript.
+before it returns: the closure sees what the callee changed by then, as in JavaScript. And a
+closure in an object argument, or in another closure, may change a class instance that another
+argument lends the callee to read (`box.match({ ready: () => box.bump() })`): the instance is
+counted then. So may it when the argument is a part of the instance (`walk(c.xs, { f: () => c.reset()
+})`), an array too: the callee keeps the one it was given. Not an array variable that the closure
+itself captures and changes, which the callee may be walking, and not yet a closure that is itself
+the argument (`box.run(() => box.bump())`): bind the instance to a `const` for it.
 
 ### Extern ABI
 
@@ -409,7 +415,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
   while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
-  without the lock.
+  without the lock. A module constant that holds a function without captures, or a class, is
+  never changed and has no count: reading it is no use of module state (rt_abi.md "Module state"),
+  what the function reaches is.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
   the value included (it is kept in velt/task's module state), as a clone in one transfer, so
   what the value captures and what module state holds stay one object. Each worker gets its own

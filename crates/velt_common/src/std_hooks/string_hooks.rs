@@ -82,12 +82,32 @@ macro_rules! with_string_hooks {
             regex_copy => text_regex_engine, "regexCopy", sig((u64) -> u64), prebuilt;
             /// Frees a block.
             regex_close => text_regex_engine, "regexClose", sig((u64) -> void), prebuilt;
-            /// The names of its groups, each followed by a comma.
-            regex_names => text_regex_engine, "regexNames", sig((u64) -> string), prebuilt;
+            /// The name of one of its groups, empty for one without.
+            regex_name => text_regex_engine, "regexName", sig((u64, u64) -> string), prebuilt;
+            /// A pattern as a regex literal's body.
+            regex_source => text_regex_engine, "regexSource", sig((&string) -> string), prebuilt;
+            /// Flags in JavaScript's order.
+            regex_flags => text_regex_engine, "regexFlags", sig((&string) -> string), prebuilt;
+            /// A bit for each flag (std/text/regex/flag_words.velt), all bits for wrong flags.
+            regex_flag_bits => text_regex_engine, "regexFlagBits", sig((&string) -> u64), prebuilt;
+            /// A text with what means something in a pattern escaped.
+            regex_escape => text_regex_engine, "regexEscape", sig((&string) -> string), prebuilt;
+            /// The parts of the text a match is replaced by, as places in it.
+            regex_places => text_regex_engine, "regexPlaces", sig((&string, u64, bool) -> u64), prebuilt;
+            /// The code unit of a byte of a string.
+            regex_unit => text_regex_engine, "regexUnit", sig((&string, u64) -> u64), prebuilt;
+            /// The text of a string between two of its bytes.
+            regex_text => text_regex_engine, "regexText", sig((&string, u64, u64) -> string), prebuilt;
+            /// The text of a string between two of its code units.
+            regex_slice => text_regex_engine, "regexSlice", sig((&string, u64, u64) -> string), prebuilt;
+            /// The code unit a search goes on from after an empty match.
+            regex_past => text_regex_engine, "regexPast", sig((&string, u64, bool) -> u64), prebuilt;
             /// Whether a string has a match at or after a position, or, `sticky`, at it.
             regex_test => text_regex_engine, "regexTest", sig((u64, &string, u64, bool) -> bool), prebuilt;
             /// The first such match's slots.
             regex_exec => text_regex_engine, "regexExec", sig((u64, &string, u64, bool) -> u64), prebuilt;
+            /// Where the first match starts, a code unit, or -1.
+            regex_search => text_regex_engine, "regexSearch", sig((u64, &string, bool) -> i64), prebuilt;
             /// Every match's slots, with or without the groups'.
             regex_all => text_regex_engine, "regexAll", sig((u64, &string, bool) -> u64), prebuilt;
             /// The string with its first or every match replaced by a text.
