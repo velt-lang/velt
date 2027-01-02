@@ -26,10 +26,11 @@ impl Shift {
         }
     }
 
-    /// Where what ends at `hi` ends: a thing that ended right before the change stays.
+    /// Where what ends at `hi` ends: a thing that ended right before the change stays, and so does the end
+    /// of the file (`u32::MAX`, of a program's top level).
     pub fn hi(&self, hi: u32) -> u32 {
         match hi {
-            hi if hi <= self.begins => hi,
+            hi if hi <= self.begins || hi == u32::MAX => hi,
             hi => self.lo(hi),
         }
     }
