@@ -1,5 +1,6 @@
 // A method called, in a `with` callback, on what another call gives (`q.get(1)!.addTo(4, out)`) changes that object and
 // not a copy, also where what it made goes into the locked value afterwards (as a copy). The same for an argument.
+// What a method of the library's only stores (`out.splice(0, 0, job)`) is a copy outside.
 class Job {
   constructor(public id: number) {}
 }
@@ -108,5 +109,18 @@ function main(): void {
     job.id = 0;
   }
   console.log(out.length, m.with((s) => s.jobs.map((j) => j.id).join()));
+
+  const spliced: Job[] = [];
+  m.with((s) => {
+    const job = new Job(5);
+    const list = [new Job(6), new Job(7)];
+    s.jobs = [job, ...list];
+    spliced.splice(0, 0, job);
+    spliced.splice(1, 0, ...list);
+  });
+  for (const job of spliced) {
+    job.id = 0;
+  }
+  console.log(spliced.length, m.with((s) => s.jobs.map((j) => j.id).join()));
 }
 main();
