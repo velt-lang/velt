@@ -170,15 +170,21 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members().is_none() && !self.boxing.any_members.get() {
+        // `velt dev` has them all, so that an edit that uses the first one is no new start.
+        let all = self.jit || self.glue_slots.keep_all;
+        if !(self.boxing.any_members.get() || all && self.hir.dyn_members().is_some()) {
             return vec![];
         }
-        let mut slots = vec![
-            (SLOT_GET, Glue::AnyGet),
-            (SLOT_INDEX, Glue::AnyIndex),
-            (SLOT_CALL, Glue::AnyCall),
-            (SLOT_APPLY, Glue::AnyApply),
+        let mut slots = vec![(SLOT_GET, Glue::AnyGet)];
+        // Each of these only when the program uses it on some `any` (from the pass before): the code
+        // of all of them was the largest part of a program that reads one field of an `any`.
+        let b = &self.boxing;
+        let used = [
+            (b.any_indexes.get(), SLOT_INDEX, Glue::AnyIndex),
+            (b.any_calls.get(), SLOT_CALL, Glue::AnyCall),
+            (b.any_applies.get(), SLOT_APPLY, Glue::AnyApply),
         ];
+        slots.extend(used.into_iter().filter(|u| all || u.0).map(|u| (u.1, u.2)));
         // The write slots only when the program writes through `any` (from the pass before).
         if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
@@ -485,11 +491,10 @@ impl FnLower<'_, '_> {
 
     /// Call descriptor slot `slot` of `desc` with `args` of VIR types `params`. A member slot
     /// (`SLOT_GET` to `SLOT_APPLY`, and the write, `has` and `delete` slots, which
-    /// `any_member_entries` adds only with them) is in the tables when sema saw a member of an
-    /// `any` used (`hir::Program::dyn_members`), or when a pass before built such a call
-    /// (`Boxing::any_members`): without it the call would jump past the table (#2578). Std
-    /// called by name doesn't tell sema (`FnCx::note_dyn_members`), so a `"k" in v` there in a
-    /// program with no member use of its own is one (#3492).
+    /// `any_member_entries` adds only with them) is in the tables when a pass before built such a
+    /// call (`Boxing::any_members`, and for some its own flag): without it the call would jump past
+    /// the table (#2578). What sema saw (`hir::Program::dyn_members`) doesn't say: the use may be in
+    /// a function nobody calls, and std called by name doesn't tell it (#3492).
     pub(super) fn any_slot(
         &mut self,
         desc: Operand,
@@ -497,12 +502,10 @@ impl FnLower<'_, '_> {
         args: Vec<Operand>,
         params: Vec<Ty>,
     ) -> Operand {
-        if is_member_slot(slot) && self.cx.hir.dyn_members().is_none() {
+        if is_member_slot(slot) {
             self.cx.note_any_member_call();
         }
-        if slot == SLOT_APPLY {
-            self.cx.note_any_apply();
-        }
+        self.cx.note_any_slot(slot);
         let f = self.dispatch(desc, slot);
         let out = Place::local(self.temp(Ty::U8));
         let callee = Callee::ptr(f, params, Ty::U8);

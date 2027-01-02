@@ -46,7 +46,7 @@ pub const MAX_POOL_THREADS: u32 = 4096;
 /// macOS, `x11_init.c` on Linux).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CPlatformConfig {
-    /// More C files under `native/` (and `.m` Objective-C ones under `darwin`).
+    /// More C files under `native/` (and `.m` Objective-C ones under `darwin` and `ios`).
     pub sources: Vec<String>,
     /// More preprocessor definitions, after the library's.
     pub defines: Vec<(String, String)>,
@@ -64,18 +64,18 @@ pub const C_SOURCES_DIR: &str = "native";
 impl Manifest {
     /// Whether the package ships libraries it builds: C `sources` or a Rust `crate`.
     pub fn has_c_sources(&self) -> bool {
-        self.c_libraries
-            .iter()
-            .flatten()
-            .any(|(_, lib)| lib.is_built())
+        (self.c_libraries.iter().flatten()).any(|(_, lib)| lib.is_built())
     }
 
-    /// The package's libraries it builds (from `sources` or a `crate`), by name.
-    pub fn c_source_libraries(&self) -> impl Iterator<Item = (&String, &CLibraryConfig)> {
+    /// The libraries the package builds for `triple` (from `sources` or a `crate`), by name.
+    pub fn c_source_libraries<'a>(
+        &'a self,
+        triple: &'a str,
+    ) -> impl Iterator<Item = (&'a String, &'a CLibraryConfig)> {
         self.c_libraries
             .iter()
             .flatten()
-            .filter(|(_, lib)| lib.is_built())
+            .filter(move |(_, lib)| lib.is_built_for(triple))
     }
 
     /// Whether the package publishes prebuilt libraries: it builds some.
@@ -91,10 +91,32 @@ impl Manifest {
 }
 
 impl CLibraryConfig {
-    /// Whether the package builds the library: from C `sources` or a Rust `crate`, not a
-    /// `system` library.
+    /// Whether the package builds the library: from C `sources` (its own or those of some of its
+    /// `platforms`) or a Rust `crate`, not a `system` library.
     pub fn is_built(&self) -> bool {
-        !self.sources.is_empty() || self.crate_dir.is_some()
+        self.has_sources() || self.crate_dir.is_some()
+    }
+
+    /// Whether the library has C files for some target.
+    pub fn has_sources(&self) -> bool {
+        !self.sources.is_empty() || self.platforms.iter().any(|(_, p)| !p.sources.is_empty())
+    }
+
+    /// Whether the package builds the library for `triple`. One whose C files are all under
+    /// `platforms` is there only on the targets that one of those with files names.
+    pub fn is_built_for(&self, triple: &str) -> bool {
+        !self.sources.is_empty()
+            || self.crate_dir.is_some()
+            || self.platforms_for(triple).any(|p| !p.sources.is_empty())
+    }
+
+    /// The conditions of `platforms`, in the order written, where the library's own `sources` are all
+    /// that a build for `triple` has of it: none of them is the target's.
+    pub fn platforms_without(&self, triple: &str) -> Vec<&str> {
+        match self.platforms_for(triple).next() {
+            Some(_) => vec![],
+            None => (self.platforms.iter()).map(|(c, _)| c.as_str()).collect(),
+        }
     }
 
     /// The system library a build for `triple` links: the first `system` entry whose condition
@@ -108,9 +130,16 @@ impl CLibraryConfig {
     }
 
     /// The `platforms` entries a build for `triple` has the condition of: every one, in the
-    /// order written.
+    /// order written. Where a library says what it does on iOS (`ios`), what it does on macOS
+    /// (`darwin`) is not added to that, and so for Android and Linux.
     fn platforms_for(&self, triple: &str) -> impl Iterator<Item = &CPlatformConfig> {
-        let conditions = crate::imports::conditions(triple, None);
+        let mut conditions = crate::imports::conditions(triple, None);
+        for (own, general) in crate::imports::REFINED {
+            let has = |c: &str| self.platforms.iter().any(|(cond, _)| cond == c);
+            if conditions.iter().any(|c| c == own) && has(own) {
+                conditions.retain(|c| c != general);
+            }
+        }
         (self.platforms.iter())
             .filter(move |(cond, _)| conditions.contains(cond))
             .map(|(_, platform)| platform)

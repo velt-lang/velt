@@ -31,7 +31,8 @@
 //!   of an npm package in `node_modules` or the workspace, as its `package.json` `exports` name
 //!   it ([`vpm::npm`]).
 //!
-//! Non-std modules parse with the root package's `define` constants, and ambient
+//! Non-std modules parse with their own package's `define` constants and the root package's
+//! over them, and ambient
 //! `declare const`s come from modules and their packages' `.d.ts` files ([`ambient`]).
 //!
 //! The names an import spells must match the files on disk in case, on every OS ([`case`]); a
@@ -97,7 +98,7 @@ pub use jsx::first_jsx;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
-pub use options::{lazy_std_bodies, LoadOptions};
+pub use options::{lazy_std_bodies, Apart, LoadOptions};
 pub use own_code::{OwnCode, OwnUses};
 pub use parsed::ParsedFiles;
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
@@ -333,8 +334,9 @@ struct Loader<'a, 'o> {
     /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
     parsed_alone: std::collections::HashSet<FileId>,
     parses: usize,
-    /// The bytes of the source that counts for [`LoadOptions::stop_above`].
-    size: usize,
+    /// The bytes of the source that counts for [`LoadOptions::stop_above`], and of the packages'
+    /// [`LoadOptions::apart`].
+    size: (usize, usize),
 }
 
 impl Loader<'_, '_> {
@@ -489,12 +491,31 @@ impl Loader<'_, '_> {
             modules
                 .iter()
                 .filter(|m| !m.is_std && owner.is_none_or(|f| f == m.file))
-                .any(|m| {
+                .filter(|m| {
                     globals::mentions(sm.get(m.file).text(), name)
                         && !velt_syntax::scope::free_values(&m.ast, &|n| n == name).is_empty()
                 })
+                .map(|m| m.file)
+                .collect::<Vec<_>>()
         };
-        let found = self.ambient.check(&mentioned);
+        // A value took the name's place in the module's syntax: its text is parsed without it.
+        let reads = |name: &str, files: &[velt_common::FileId]| {
+            modules.iter().filter(|m| files.contains(&m.file)).any(|m| {
+                let file = sm.get(m.file);
+                globals::mentions(file.text(), name) && {
+                    let opts = vpm::sources::parse_options(&file.path);
+                    let parsed = velt_syntax::parse_with(m.file, file.text(), &opts);
+                    !velt_syntax::scope::free_values(&parsed.module, &|n| n == name).is_empty()
+                }
+            })
+        };
+        let package =
+            |file| (modules.iter().find(|m| m.file == file)).and_then(|m| m.package.clone());
+        let found = self.ambient.check(&ambient::Modules {
+            mentioned: &mentioned,
+            reads: &reads,
+            package: &package,
+        });
         self.diags.extend(found);
     }
 

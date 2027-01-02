@@ -58,6 +58,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let vt = self.cx.ty(ty);
+        self.cycle_safepoint_cell(ty);
         let c = self.counted_alloc(vt);
         let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
@@ -112,6 +113,9 @@ impl FnLower<'_, '_> {
         let weak = self.cx.boxing.weak_envs.get();
         if !weak_var {
             self.held_by_cell(ptr.clone(), ty);
+            if self.cx.cycle_cell(ty) {
+                return self.release_tracked_cell(ptr, ty);
+            }
         }
         self.release_as(ptr.clone(), weak, |lw| {
             let p = lw.operand_place(q.clone(), Ty::Ptr);
@@ -123,6 +127,15 @@ impl FnLower<'_, '_> {
             lw.cell_check(CellCheck::Free, vec![q.clone()]);
             lw.counted_free(q, vt);
         });
+    }
+
+    /// Is the function's reference to the cell `ptr`, of a value of type `ty`, the only one?
+    pub(super) fn cell_is_unique(&mut self, ptr: Operand, ty: hir::TyId) -> Operand {
+        if !self.cx.cycle_cell(ty) {
+            return self.count_is_one(ptr);
+        }
+        let word = Operand::Copy(self.count_place(ptr));
+        self.tracked_unique(word, false)
     }
 
     /// One more reference to the cell `ptr`.

@@ -604,6 +604,8 @@ impl Body<'_, '_> {
                 };
                 return !matches!(args, [Expr { kind: E::Lit(Lit::Str(s)), .. }] if fails(s));
             }
+            // A member of a recursive group made a value: itself, or another (`n.f = h` in `h`).
+            I::ClosureSibling(_) => return false,
             I::Attempt | I::KeyRead | I::KeyWrite | I::AnyAccessor => return false,
             I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete => return false,
             I::GeneratorEmbed | I::YieldDelegate => return false,

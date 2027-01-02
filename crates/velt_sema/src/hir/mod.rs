@@ -588,6 +588,9 @@ pub struct Capture {
     /// (`ownership/exclusive/reentrant.rs`): the class is counted, also where only the closure
     /// holds the object, so that what its outer run borrows of it is held.
     pub counted: bool,
+    /// The variable may get a value once the closure is made: a `let`, or a `const` whose initializer is
+    /// running. So it may come to hold the closure itself. Additive (#3119).
+    pub late: bool,
 }
 
 // ───────────────────────────── Expressions ─────────────────────────────

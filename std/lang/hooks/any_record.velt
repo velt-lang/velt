@@ -7,11 +7,18 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_SYMBOLS,
   RECORD_GET,
+  RECORD_HAS,
+  RECORD_IS_FROZEN,
   RECORD_PUT,
   RECORD_SET,
 } from "velt/lang/hooks/keys";
-import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
-import { writeRefusal } from "velt/lang/hooks/record_refusal";
+import {
+  arrayIndex,
+  objectPrototypeKey,
+  recordRefusal,
+  recordRefuses,
+} from "velt/lang/hooks/record";
+import { throwRefusal, writeRefusal } from "velt/lang/hooks/record_refusal";
 import { recordShapedExtendCaught, viewSetCaught } from "velt/lang/hooks/record_shaped";
 import {
   anyDelete,
@@ -24,6 +31,7 @@ import {
   recordViewIs,
   recordViewSet,
   share,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import type { Owned } from "velt/lang/intrinsics/modes";
@@ -423,6 +431,9 @@ export function recordSetCaught<V>(
   if (recordViewIs(r)) {
     viewSetCaught(share(r), k, v);
   } else {
+    if (stdUsed("recordFrozen") && r[RECORD_IS_FROZEN]()) {
+      throwRefusal(recordRefusal(k, r[RECORD_HAS](k), false));
+    }
     r[RECORD_SET](k, v);
   }
 }
@@ -433,6 +444,9 @@ export function recordDeleteCaught<V>(r: Record<string, V>, k: string): bool thr
     recordViewDelete(r, k);
     return true;
   }
+  if (stdUsed("recordFrozen") && r[RECORD_IS_FROZEN]()) {
+    throwRefusal(recordRefusal(k, r[RECORD_HAS](k), true));
+  }
   return r[RECORD_DELETE](k);
 }
 
@@ -442,6 +456,9 @@ export function recordExtendCaught<V>(
   other: Record<string, V>,
 ): void throws TypeError {
   if (!recordViewIs(r)) {
+    if (stdUsed("recordFrozen") && r[RECORD_IS_FROZEN]()) {
+      throwRefusal(recordRefuses(r, other));
+    }
     r[RECORD_EXTEND](other);
     return;
   }

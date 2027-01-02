@@ -160,6 +160,11 @@ macro_rules! with_any_hooks {
             record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
+            /// A record frozen through a view of it (`velt_vir` `frozen_mark.rs`, `any_set.rs`, `any_delete.rs`).
+            record_freeze => lang_record_frozen, "recordFreeze", sig(<A>(&mut Record(string, A)) -> void), lowered;
+            record_is_frozen => lang_record_frozen, "recordIsFrozen", sig(<A>(&Record(string, A)) -> bool), lowered;
+            /// Whether a frozen record refuses a write of a key: 1 for one it has, 2 for another, else 0.
+            record_frozen_key => lang_record_frozen, "recordFrozenKey", sig(<A>(&Record(string, A), &string) -> u8), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).
             record_inherits => lang_hooks_record, "recordInherits", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_own_get => lang_hooks_record, "recordOwnGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
@@ -209,6 +214,8 @@ macro_rules! with_any_hooks {
             /// `delete r[k]` and `Object.assign(r, other)` where a `catch` takes the `TypeError` of a
             /// view's source (`velt_vir` `record_routed.rs`).
             record_delete_caught => lang_hooks_any_record, "recordDeleteCaught", sig(<A>(&mut Record(string, A), &string) -> bool throws TypeError), lowered;
+            /// `r[k] = v` of a plain record there, in a program that may freeze one through a view of it.
+            record_set_caught => lang_hooks_any_record, "recordSetCaught", sig(<A>(&mut Record(string, A), move string, move A) -> void throws TypeError), lowered;
             record_extend_caught => lang_hooks_any_record, "recordExtendCaught", sig(<A>(&mut Record(string, A), &Record(string, A)) -> void throws TypeError), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
