@@ -25,8 +25,7 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 self.read_copy = read;
                 let v = self.consume(inner);
                 return self.union_upcast(v, from, to);
@@ -278,8 +277,7 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 let v = self.expr(inner);
                 self.union_upcast(v, from, to)
             }
