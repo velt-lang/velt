@@ -21,6 +21,7 @@ fn main() {
         let id = sm.add(f.clone(), src.clone());
         let options = velt_syntax::ParseOptions {
             plain_ts: f.ends_with(".ts"),
+            for_js: true,
             ..Default::default()
         };
         let parsed = velt_syntax::parse_with(id, &src, &options);
