@@ -19,6 +19,7 @@ const UPTIME_RAW: i32 = 8;
 const BUFFER = new ThreadLocal<u64>(0);
 
 /** Clock `clock` in nanoseconds (0 when this thread has no buffer). */
+@inline("always")
 function clockNs(clock: i32): i64 {
   let p = BUFFER.get() as usize;
   if (p === 0) {
