@@ -27,6 +27,7 @@ mod found;
 mod generators;
 mod generic_sources;
 mod imports;
+mod jsx_written;
 mod key_orders;
 mod lazy_return;
 mod libraries_graph;
@@ -52,6 +53,7 @@ mod std_uses;
 mod tested;
 mod throws;
 mod two_in_one;
+mod views_kept;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

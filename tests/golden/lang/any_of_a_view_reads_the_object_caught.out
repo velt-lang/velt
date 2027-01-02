@@ -1,0 +1,25 @@
+direct 2
+union 2
+nullable 2
+generic 2
+generic of the view a
+list 2
+list bad str
+any list 9
+record 2
+record bad str
+field 4
+class 9
+map 2
+tuple 2
+result 2
+clone 2a
+unknown 2
+spread 4
+reads truetruetruetruetrue
+loop 2
+loop 1
+late any caught true
+late class caught true
+late list caught true
+late view caught true
