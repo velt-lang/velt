@@ -1,17 +1,11 @@
-// velt/lang/hooks (internal): the task flag and field of isolates (sched_isolate.velt, #5224), a
+// velt/lang/hooks (internal): the fields of isolates (sched_isolate.velt, #5224): a
 // worker block's fields of its isolates, after those of sched_task.velt (which counts them in its
 // `E_SIZE`), and the fields of a worker's copy of module state. The worker's fields and copies are
 // read and written by the worker's thread only, and at a normal end by the thread that drops the
 // isolates.
 
-/**
- * A task flag (sched_task.velt `T_FLAGS`, a bit no other flag has: sched_flags.test.velt): it
- * runs in its worker's isolate. Its module state is the worker's copy, reached without the module
- * lock, so it stays on that worker (set with `PINNED`), and the tasks it spawns do too. Set when
- * it is made (sched_make.velt `pinned`); never cleared. Its polls leave `run`'s straight path,
- * which pins its spawns while they run.
- */
-export const ISOLATED: u32 = 268435456;
+/** The task flag of isolates, which the cycle collector asks for too, in a program without tasks as well. */
+export { ISOLATED } from "./worker_here";
 
 /**
  * The worker's copy of module state its polls reach now, kept here for the straight path of an

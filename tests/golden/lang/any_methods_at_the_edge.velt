@@ -1,0 +1,43 @@
+// check: no leaks
+// What a built-in method of a value held as `any` still takes, next to what it refuses
+// (any_method_refusals_caught.velt): the last arguments in range, callbacks of each kind, patterns with `g`.
+const text: any = "text";
+const none: any = "";
+const n: any = 1.5;
+const list = JSON.parse("[3,1,2]") as any;
+const empty = JSON.parse("[]") as any;
+const plus: any = (x: any, y: any) => x + y;
+const gone: any = undefined;
+
+console.log(text.repeat(0) === "", text.repeat(2), text.repeat(1.9), none.repeat(1e9) === "", text.repeat("2"));
+console.log(text.padStart(6), text.padEnd(6, "-"), text.padStart(-1), text.padEnd(6, ""), text.padStart(gone));
+console.log(n.toFixed(0), n.toFixed(gone), n.toFixed(100).length, n.toPrecision(1), n.toPrecision(100).length);
+console.log(n.toPrecision(gone), n.toString(2), n.toString(36), n.toString(gone));
+console.log(list.reduce(plus), empty.reduce(plus, 7), empty.reduceRight(plus, "r"), list.slice().sort(gone).join());
+console.log(list.slice().sort((a: any, b: any) => b - a).join(), list.map((x: any) => `${x}`).join(""), list.filter((x: any) => x > 1).length);
+console.log(empty.map(plus).length, empty.forEach(plus), empty.find(plus), empty.some(plus), empty.every(plus));
+console.log([...text.matchAll(/t/g)].length, text.replaceAll(/t/g, "T"), text.replaceAll("t", "d"));
+console.log(text.includes("ex"), text.startsWith("te"), text.split(/x/).join(), text.at(-9), text.at(-1));
+console.log(text.toLocaleUpperCase(), text.toLocaleUpperCase("en"), text.toLocaleUpperCase(["de", "en"]));
+console.log((new Date(0) as any).toISOString(), (new Date(8.64e15) as any).toISOString());
+
+const some: any = [1, 2, 3];
+some.length = 1;
+console.log(some.length, some.join());
+some.length = 0;
+console.log(some.length, new Array<number>(some.length as number).fill(1).length);
+
+function all(of: any): string {
+  const out: string[] = [];
+  for (const x of of) {
+    out.push(String(x));
+  }
+  return out.join("|");
+}
+console.log(all("añ"), all([1, null]), all(new Set(["a"])), all(new Map([["k", 1]])), all([]) === "");
+const [first, second] = list;
+console.log(first, second);
+
+console.log(JSON.stringify(null as any), JSON.stringify([gone, () => 1] as any), JSON.stringify({ a: gone } as any));
+console.log(JSON.stringify(new Date(0) as any), JSON.stringify(NaN as any), JSON.stringify(new Map<string, number>() as any));
+console.log(typeof new Proxy({} as any, {} as any), typeof new Proxy((() => 1) as any, {} as any));

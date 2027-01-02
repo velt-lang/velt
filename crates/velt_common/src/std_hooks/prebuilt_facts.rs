@@ -1,6 +1,6 @@
 //! What the prebuilt objects take of the facts of a program (`stdUsed`).
 
-use super::EXECUTOR;
+use super::{EXECUTOR, REGEX};
 
 /// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
@@ -11,6 +11,7 @@ const FACTS_ON: &[(&str, &[&str])] = &[
     // std/prelude/timers.velt and std/task/signal_timeout.velt note the first, std/task/catch_sched.velt
     // the second.
     (EXECUTOR, &["nodeTimers", "catchesPanics"]),
+    (REGEX, &["regexTables"]), // By the check: velt_sema `regex_tables.rs`.
 ];
 
 /// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.

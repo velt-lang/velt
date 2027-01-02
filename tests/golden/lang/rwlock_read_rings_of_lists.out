@@ -1,0 +1,14 @@
+way_list 20 0
+way_list_callers 160 0
+way_object 20 0
+way_object_callers 160 0
+way_literal 40 0
+way_map 20 0
+way_set 20 0
+way_class 20 0
+way_record 20 0
+way_nested 20 0
+way_slice 40 0
+way_tree 160 0
+way_helper 380 0
+readers with another sum: 0 0

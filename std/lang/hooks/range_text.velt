@@ -3,7 +3,9 @@
 // calling function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each
 // throws Node's error where the prelude's method stops the program. The compiler calls them.
 
-import { strByteLen } from "velt/lang/intrinsics";
+import { inline, strByteLen } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { unitString } from "velt/lang/string/unit_string";
 
 // The largest and the smallest count: what an infinite `number` converts to.
 const MOST: i64 = 9223372036854775807;
@@ -53,10 +55,32 @@ export function padEndOrThrow(s: string, target: i64, fill: string): string {
 
 /** `String.fromCodePoint(...codePoints)`, throwing for a number that is no code point. */
 export function fromCodePointOrThrow(codePoints: f64[]): string {
+  if (codePoints.length == 1 && codePoints[0] < 0x10000) {
+    return unitString(checkedPoint(codePoints[0]));
+  }
+  let s = "";
   for (const cp of codePoints) {
-    if (!(cp >= 0 && cp <= 0x10ffff) || Math.trunc(cp) != cp) {
-      throw new RangeError(`Invalid code point ${cp}`);
+    const c = checkedPoint(cp);
+    if (c < 0x10000) {
+      s += unitString(c);
+    } else {
+      // The pair's halves join into one character.
+      s += unitString(0xd800 + ((c - 0x10000) >> 10));
+      s += unitString(0xdc00 + ((c - 0x10000) & 0x3ff));
     }
   }
-  return String.fromCodePoint(...codePoints);
+  return s;
+}
+
+@inline("always")
+function checkedPoint(cp: f64): i64 {
+  if (!(cp >= 0 && cp <= 0x10ffff) || Math.trunc(cp) != cp) {
+    invalidPoint(cp);
+  }
+  return cp as i64;
+}
+
+@cold
+function invalidPoint(cp: f64): never throws RangeError {
+  throw new RangeError(`Invalid code point ${cp}`);
 }

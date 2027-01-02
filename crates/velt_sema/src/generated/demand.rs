@@ -53,6 +53,8 @@ pub(crate) struct Walked {
     std_collected: FxHashSet<DefId>,
     /// It reads every definition of std's unit ([`compare`]).
     every: bool,
+    /// It counts what only code not reached so far calls also where everything is walked ([`of_unit::late`]).
+    late: bool,
 }
 
 /// A call: the caller, the callee and the range of its type arguments ([`Calls`]).
@@ -245,9 +247,15 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         if full || !method_needs {
             return found;
         }
+        let mut calls = Calls::default();
+        if walked.late {
+            calls.unreached = std::mem::take(&mut walked.calls.unreached);
+        }
         *walked = Walked {
             full: true,
             every: walked.every,
+            late: walked.late,
+            calls,
             ..Walked::default()
         };
     }
