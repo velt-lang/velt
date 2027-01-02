@@ -2,15 +2,13 @@
 // what a server handler returns (`serve`), or a response built with `new Response(body, init)`
 // / `Response.json(data)`.
 //
-// A fetched response holds the transport's response (`Fetched` of `#http-transport`: client/fetched.velt,
-// or client/transport/js_fetched.velt on JS hosts) whose head has arrived; its body is received by the first `text()`, `json()`, `bytes()` or
-// `arrayBuffer()`, or chunk by chunk through `res.body` (a second read throws, as in JS). A
-// compressed body (`content-encoding: gzip`, `deflate`, `br`) arrives decoded. Dropping the
-// response closes the connection of a body nobody read. The status text and headers are made
-// into strings the first time they are read (most programs read neither), and stay readable
-// after the body was read. A built response
-// makes no `Headers` until they are read: the `content-type` its body implies waits in
-// `headImplied`, and a server sends it from there.
+// A fetched response holds the transport's (`Fetched` of `#http-transport`), whose head has arrived. Its
+// body is received, decoded, by the first `text()`, `json()`, `bytes()` or `arrayBuffer()`, or chunk by
+// chunk through `res.body`; dropping the response closes the connection of a body nobody read. Status
+// text and headers are made when first read. A built response makes no `Headers` until then: the
+// `content-type` its body implies waits in `headImplied`, and a server sends it from there.
+//
+// `throws never` on what throws an error for wrong arguments: see headers.velt.
 
 import { JSON } from "velt/prelude/json/json";
 import { JsonError } from "velt/prelude/json/json_error";
@@ -30,6 +28,14 @@ import { ResponseInit } from "velt/net/http/fetch/response_init";
 import { Fetched } from "#http-transport";
 import { ResponseParts } from "velt/net/http/fetch/parts";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { absoluteUrl } from "velt/net/http/fetch/request_url";
+import {
+  asStatus,
+  badReason,
+  isReason,
+  refused,
+  takes,
+} from "velt/net/http/fetch/response_init_check";
 import { Remote } from "velt/net/http/fetch/response_remote";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
 import {
@@ -56,9 +62,29 @@ export class Response {
   // The body, which the chunks reading it share (response_cell.velt).
   private cell: BodyCell = new BodyCell();
 
-  constructor(body: BodyInit | null = null, init?: ResponseInit) {
+  /** Throws `RangeError` for a status outside 200-599, `TypeError` for a body of a 204, 205 or 304. */
+  constructor(body: BodyInit | null = null, init?: ResponseInit) throws never {
     if (init == null && typeof body == "string") {
       // Most responses: text and no options, so no parts and no status to check.
+      this.cell.source = TEXT;
+      this.cell.text = body;
+      this.headImplied = TEXT_TYPE;
+      return;
+    }
+    if (init != null && typeof body == "string" && init.headers == null) {
+      // A text and a status, as most of the others.
+      const status = asStatus((init.status ?? 200) as i64);
+      if (!takes(status)) {
+        throw refused(status);
+      }
+      this.headCode = status;
+      const reason = init.statusText;
+      if (reason != null) {
+        if (!isReason(reason)) {
+          throw badReason(reason);
+        }
+        this.headReason = reason;
+      }
       this.cell.source = TEXT;
       this.cell.text = body;
       this.headImplied = TEXT_TYPE;
@@ -70,7 +96,11 @@ export class Response {
   }
 
   // The constructor's work; `type` (if not 0) replaces the `content-type` the body implies.
-  private setUp(body: BodyInit | null, init: ResponseInit | null | undefined, type: u32) {
+  private setUp(
+    body: BodyInit | null,
+    init: ResponseInit | null | undefined,
+    type: u32,
+  ) throws RangeError | TypeError {
     if (init != null) {
       this.init(init);
     }
@@ -79,7 +109,7 @@ export class Response {
     }
     const status = this.headCode;
     if (status == 204 || status == 205 || status == 304) {
-      panic(`TypeError: Response constructor: Invalid response status code ${status}`);
+      throw refused(status);
     }
     let implied = type;
     if (typeof body == "string") {
@@ -101,7 +131,7 @@ export class Response {
         // A blob's or form's type: a header of its own, unless `init` named one.
         const h = this.headers;
         if (!h.has("content-type")) {
-          h.set("content-type", st);
+          h.setEntry("content-type", st);
         }
       }
     }
@@ -112,21 +142,26 @@ export class Response {
     }
     const ct = impliedType(implied);
     if (ct != null && !fields.has("content-type")) {
-      fields.set("content-type", ct);
+      fields.setEntry("content-type", ct);
     }
   }
 
   // The status, status text and headers of `init`.
-  private init(init: ResponseInit) {
-    const status = (init.status ?? 200) as i64;
+  private init(init: ResponseInit) throws RangeError | TypeError {
+    const status = asStatus((init.status ?? 200) as i64);
     if (status < 200 || status > 599) {
-      panic(`RangeError: init["status"] must be in the range of 200 to 599, inclusive.`);
+      throw refused(status);
     }
     this.headCode = status;
-    this.headReason = init.statusText ?? "";
-    const given = init.headers;
-    if (given != null) {
-      this.headFields = new Headers(given);
+    const reason = init.statusText;
+    if (reason != null) {
+      if (!isReason(reason)) {
+        throw badReason(reason);
+      }
+      this.headReason = reason;
+    }
+    if (init.headers != null) {
+      this.headFields = new Headers(init.headers);
     }
   }
 
@@ -158,7 +193,7 @@ export class Response {
    * A response whose body is `JSON.stringify(data)`, with `content-type: application/json`
    * unless `init` sets one.
    */
-  static json<T>(data: T, init?: ResponseInit): Response {
+  static json<T>(data: T, init?: ResponseInit): Response throws never {
     const r = new Response();
     if (init == null) {
       r.cell.source = TEXT;
@@ -177,13 +212,16 @@ export class Response {
     return r;
   }
 
-  /** A redirect to `url` (`status` 301, 302, 303, 307 or 308). */
-  static redirect(url: string, status: i64 = 302): Response {
-    if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
-      panic(`RangeError: Invalid status code ${status}`);
+  /** A redirect to the absolute `url` (`TypeError` for any other); `RangeError` for a `status` other than 301, 302, 303, 307 and 308. */
+  static redirect(url: string, status: i64 = 302): Response throws never {
+    const to = absoluteUrl(url);
+    const code = asStatus(status);
+    if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
+      throw new RangeError(`Invalid status code ${status}`);
     }
-    const r = new Response(null, { status: status as number });
-    r.headers.set("location", url);
+    const r = new Response();
+    r.headCode = code;
+    r.headers.setEntry("location", to);
     return r;
   }
 
@@ -258,7 +296,7 @@ export class Response {
 
   /**
    * A copy of the response whose body can be read on its own: a streamed or fetched body is
-   * teed, each chunk going to both. Throws `IoError` "EINVAL" (JS: `TypeError`) when the body
+   * teed, each chunk going to both. Throws `TypeError` when the body
    * was already read.
    */
   clone(): Response throws IoError {
@@ -273,9 +311,6 @@ export class Response {
     }
     return remote;
   }
-
-  // `body` is in velt/net/http/fetch/streams, loaded with the streams it gives
-  // (std/prelude/global/fetch_body.velt).
 
   // Whether the response has a body to stream (`body` is not null).
   private streams(): bool {
@@ -295,7 +330,7 @@ export class Response {
     return this.cell.read;
   }
 
-  /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
+  /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). `TypeError` when it was read already. */
   async text(): Promise<string> throws IoError | AbortError {
     return await responseText(this);
   }
@@ -314,16 +349,14 @@ export class Response {
     return responseBytes(this);
   }
 
-  // `bytes()` and `arrayBuffer()` are in velt/net/http/fetch/typed, loaded with the typed arrays they
-  // give (std/prelude/global/fetch_bytes.velt).
+  // In files of their own: `body` (streams.velt), `bytes()` and `arrayBuffer()` (typed.velt).
 
   // The body's chunks, for `BodyStream` (std only); reading them uses the body up.
   private chunks(): AsyncIterator<u8[]> {
     return responseChunks(this);
   }
 
-  // What a server writes for this response (`responseParts`, parts.velt; `serverParts`,
-  // response_body.velt).
+  // What a server writes for this response (`responseParts`, parts.velt).
   private serverBody(): ResponseParts throws IoError {
     return serverParts(this);
   }
