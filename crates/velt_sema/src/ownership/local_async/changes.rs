@@ -589,8 +589,7 @@ fn call_changes(
         // joined over what may be called. A new value (`plugin.render(ctx)` of `new Ctx(app)`)
         // is changed only where one of the methods the call may run changes what it may hold,
         // followed like a function whatever the mode (`c.app.n++` borrows `c` only to read
-        // `app`); the library's are not looked into, and a call whose methods are not all known
-        // here changes it.
+        // `app`); the library's are not looked into, and a call whose methods are not all known here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
             if mutable || !direct || mode.is_none() || memo.exact =>
         {
@@ -621,8 +620,7 @@ fn call_changes(
             }
             let targets = all.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)));
             // Methods not all known here may change what a new value holds whatever the mode
-            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the
-            // mode says so.
+            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the mode says so.
             let Some(targets) = targets else {
                 return (!memo.exact || mutable && direct).then(|| (base.to_string(), via));
             };
@@ -665,8 +663,7 @@ fn follow(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<(String, String)> {
-    // For a change that is known, every one of them must make one: one that doesn't may be the one
-    // that runs.
+    // For a change that is known, every one of them must make one: one that doesn't may be the one that runs.
     let every = memo.exact;
     let mut first = None;
     for &(g, skip) in targets {
@@ -754,8 +751,7 @@ pub(super) fn param_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     crate::check_work::add_change_walk();
-    // A body being walked further up (a recursive call) finds no change here; the walk up
-    // there finds it.
+    // A body being walked further up (a recursive call) finds no change here; the walk up there finds it.
     let f = body(cx, d, memo)?;
     let mut found = vec![];
     // A closure's leading params are its captures.
