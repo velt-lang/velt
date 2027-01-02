@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             self.note_frozen_copy(e);
             let v = self.frozen_read(e);
             let ty = self.sub(e.ty);
-            return self.clone_value(v, ty);
+            return self.copy_value(v, ty);
         }
         let v = self.expr(e);
         let named = !read && self.copies_place(e);

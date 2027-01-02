@@ -274,7 +274,7 @@ impl FnLower<'_, '_> {
         if self.frozen_root(v) {
             self.note_frozen_copy(v);
             let ty = self.sub(v.ty);
-            let copy = self.clone_value(val, ty);
+            let copy = self.copy_value(val, ty);
             val = self.own_value(copy, ty);
         }
         self.operand_addr(val, vt)
