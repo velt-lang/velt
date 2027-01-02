@@ -1,0 +1,290 @@
+// check: no leaks
+// A `with` callback that changes a captured object under another name changes the object the
+// program has: it isn't taken along into the lock, where one that is held elsewhere is a copy. What
+// the callback stores into the locked value is still an object of its own.
+interface Counted {
+  n: number;
+  bump(): void;
+}
+
+class Item implements Counted {
+  n = 0;
+  tags: string[] = [];
+  bump(): void {
+    this.n += 9;
+  }
+  self(): Item {
+    return this;
+  }
+  get next(): number {
+    this.n = 9;
+    return this.n;
+  }
+}
+
+class Db {
+  items: Item[] = [];
+  log: number[] = [];
+}
+
+function same(it: Item): Item {
+  return it;
+}
+
+function touch(it: Item): void {
+  it.n = 9;
+}
+
+function touchDeep(it: Item): void {
+  const u = it;
+  touch(u);
+}
+
+type Case = (m: Mutex<Db>, keep: Item[]) => void;
+
+function owned(m: Mutex<Db>, keep: Item[], it: Item): void {
+  keep.push(it);
+  m.with((v) => {
+    const u = it;
+    u.n = 9;
+    v.log.push(u.n);
+  });
+}
+
+const cases: [string, Case][] = [
+  [
+    "local",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        u.n = 9;
+        v.log.push(u.n);
+      });
+    },
+  ],
+  [
+    "object literal",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const o = { it };
+        o.it.n = 9;
+        v.log.push(o.it.n);
+      });
+    },
+  ],
+  [
+    "array and for...of",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        for (const x of [it]) {
+          x.n = 9;
+        }
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "interface",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const c: Counted = it;
+        c.n = 9;
+        v.log.push(c.n);
+      });
+    },
+  ],
+  [
+    "any",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const a = it as any;
+        a.n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "function result",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        same(it).n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "method result",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        it.self().n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "owned parameter",
+    (m, keep) => {
+      owned(m, keep, new Item());
+    },
+  ],
+  [
+    "function that changes it",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        touch(u);
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "function two calls down",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        touchDeep(it);
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "method that changes it",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        u.bump();
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "conditional",
+    (m, keep) => {
+      const it = new Item();
+      const other = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = v.log.length >= 0 ? it : other;
+        u.n = 9;
+      });
+    },
+  ],
+  [
+    "getter that changes it",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        v.log.push(u.next);
+      });
+    },
+  ],
+  [
+    "array element",
+    (m, keep) => {
+      const list = [new Item()];
+      keep.push(list[0]);
+      m.with((v) => {
+        const u = list[0];
+        u.n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  // Right before too.
+  [
+    "written directly",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        it.n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "closure made inside",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        [9].forEach((n) => {
+          u.n = n;
+        });
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "RwLock.write",
+    (_, keep) => {
+      const it = new Item();
+      keep.push(it);
+      new RwLock(new Db()).write((v) => {
+        const u = it;
+        u.n = 9;
+        v.log.push(1);
+      });
+    },
+  ],
+  [
+    "used afterwards",
+    (m, keep) => {
+      const it = new Item();
+      keep.push(it);
+      m.with((v) => {
+        const u = it;
+        u.n = 9;
+        v.log.push(1);
+      });
+      keep.push(it);
+    },
+  ],
+];
+
+// Changed and stored: the program's object has the change, and the lock an object of its own.
+function store(m: Mutex<Db>, keep: Item[], it: Item): void {
+  keep.push(it);
+  m.with((v) => {
+    const u = it;
+    u.n = 9;
+    u.tags.push("in");
+    v.items.push(u);
+  });
+}
+
+function main() {
+  for (const [name, run] of cases) {
+    const keep: Item[] = [];
+    run(new Mutex(new Db()), keep);
+    console.log(name, keep[0].n);
+  }
+  const m = new Mutex(new Db());
+  const keep: Item[] = [];
+  store(m, keep, new Item());
+  console.log("stored", keep[0].n, keep[0].tags.join(), m.with((v) => v.items[0].n));
+}
+
+main();

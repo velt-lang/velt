@@ -236,7 +236,11 @@ fn with_summaries_reach_through_call_chains_declared_callers_first() {
     );
     // A store from the value into the outside array is transferred (copied), not an error.
     ok_src(&src("xs.push(o.inner);"));
-    let r = err_src(&src("o.n += 1; xs.push(o.inner);"));
+    // (Not used again, `out` is taken along into the lock, and nothing leaves it.)
+    let both = src("o.n += 1; xs.push(o.inner);");
+    ok_src(&both);
+    let used = "first(v, out)); console.log(out.length);";
+    let r = err_src(&both.replace("first(v, out));", used));
     assert!(r.contains("also changes that argument"), "{r}");
 }
 
