@@ -82,6 +82,7 @@ pub use dev::{
     called_as, reader, stopped_for, Called, DevSession, Edited, FunctionRead, JitProgram, Reload,
     Rest, Whole,
 };
+pub use eh_pads::PadCalls;
 pub use finished::Finished;
 pub use hook_libraries::{
     hook_library_foreign_import, hook_library_open, load_hook_library, load_lasting_library,

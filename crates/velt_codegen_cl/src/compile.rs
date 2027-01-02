@@ -68,7 +68,7 @@ pub(crate) struct Compiled {
     /// Its calls with cleanup pads, for the Itanium unwinder (eh.rs) and for Windows x64
     /// (eh_pads.rs); empty where the module has no such pads.
     pub sites: Vec<crate::eh::Site>,
-    pub seh_rets: Vec<u32>,
+    pub seh: crate::eh_pads::PadCalls,
     /// Its code came from the cache.
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
@@ -162,14 +162,14 @@ pub(crate) fn compile_function(
         true => crate::eh::sites(&code, false),
         false => vec![],
     };
-    let seh_rets = match target.seh_pads {
-        true => crate::eh_pads::return_offsets(&code),
-        false => vec![],
+    let seh = match target.seh_pads {
+        true => crate::eh_pads::pad_calls(&code)?,
+        false => Default::default(),
     };
     Ok(Compiled {
         code: Machine::new(id, &code, &ctx.func),
         sites,
-        seh_rets,
+        seh,
         hit,
         unwind,
         lines,

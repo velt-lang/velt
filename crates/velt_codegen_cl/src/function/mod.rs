@@ -159,6 +159,8 @@ struct Translator<'a, 'b> {
     shadows: Shadows,
     /// The exception a landing block received, for `velt_eh_resume` (terminator.rs).
     exn: Option<Variable>,
+    /// On Windows x64, where the exception object is left for the calls with pads (eh_pads.rs).
+    pad_slot: Option<ir::StackSlot>,
     /// The landing block of each pad a `try_call` unwinds to, by VIR block.
     landings: FxHashMap<u32, ir::Block>,
     /// References with the SystemV convention to functions a `try_call` calls (terminator.rs).
@@ -289,6 +291,7 @@ fn translate_once(
         srcloc_ids: FxHashMap::default(),
         shadows,
         exn: None,
+        pad_slot: None,
         landings: FxHashMap::default(),
         try_refs: FxHashMap::default(),
         noting: None,
@@ -542,6 +545,7 @@ impl<'p> Translator<'p, '_> {
             let loc = self.place(&Place::local(vir::Local(i as u32)))?;
             self.write(loc, Val::Scalar(value))?;
         }
+        self.make_pad_slot();
         if let Some(notes) = self.notes() {
             let params = self.builder.block_params(entry).to_vec();
             self.noting = notes.start(&mut self.builder, &self.function.symbol, &params);

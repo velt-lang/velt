@@ -9,10 +9,10 @@
 //! routine, which reads it: it claims only Velt's class, at a catch (`velt_eh_try`), and lands at
 //! cleanups in the cleanup phase. The `.eh_frame` writer gives those functions' FDEs a CIE naming
 //! the personality and an LSDA pointer (unwind/eh_frame.rs; for JIT code unwind/jit_systemv.rs, which
-//! registers them). In an object for Windows x64
+//! registers them). On Windows x64
 //! `velt_eh_try` is fixed machine code under `__C_specific_handler` (crate::eh_seh). Elsewhere
-//! (the JIT on Windows, WebAssembly, Windows on arm64) `velt_eh_try` is a plain call that returns null and
-//! nothing has a landing pad.
+//! (WebAssembly, Windows on arm64) `velt_eh_try` is a plain call that returns null and nothing has a
+//! landing pad.
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -200,7 +200,7 @@ pub(crate) fn define<M: Module>(
 }
 
 /// Whether `module`'s `velt_eh_try` catches (see [`define`]): in an object and in the JIT alike, for a
-/// target with the Itanium unwinder.
+/// target with the Itanium unwinder; Windows x64 has its own (crate::eh_seh).
 pub(crate) fn catches(isa: &dyn TargetIsa) -> bool {
     Catching::of_triple(&isa.triple().to_string()) == Catching::Itanium
 }

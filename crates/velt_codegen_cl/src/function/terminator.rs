@@ -249,7 +249,7 @@ impl Translator<'_, '_> {
         {
             return Ok(false);
         }
-        if self.module.seh_pads && !self.function.stops_unwind {
+        if self.module.seh_pads && !self.module.stops_unwind(self.function) {
             self.checked_resume()?;
             return Ok(true);
         }

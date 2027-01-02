@@ -46,7 +46,7 @@ impl Code {
                 return Err(format!("a shared static of {} bytes", s.bytes.len()));
             }
         }
-        let (sites, returns) = (self.sites.iter(), self.pad_returns.iter());
+        let (sites, returns) = (self.sites.iter(), self.pad_calls.rets.iter());
         for at in sites.flat_map(|&(a, b)| [a, b]).chain(returns.copied()) {
             // A call that ends the code returns to its end.
             inside(at, 0, size)?;

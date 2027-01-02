@@ -13,6 +13,7 @@ use super::{
     Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Hole, Placed, SharedStatic,
     Target, TypeName,
 };
+use crate::eh_pads::PadCalls;
 
 impl Code {
     /// Its bytes; `None` for one that uses something no native program has.
@@ -218,7 +219,8 @@ macro_rules! fields {
     };
 }
 
-fields!(Stored { bytes; align, relocs, sites, seh_rets, unwind, lines, start, contained, uses });
+fields!(Stored { bytes; align, relocs, sites, seh, unwind, lines, start, contained, uses });
+fields!(PadCalls { ; slot, rets });
 fields!(StoredReloc { ; at, kind, addend, to });
 fields!(StoredSite { ; ret_addr, pad, catch });
 fields!(Place { ; file, line, col });
@@ -251,7 +253,7 @@ impl Item for Code {
             tables,
             unwind,
             sites,
-            pad_returns,
+            pad_calls,
             lines,
         } = self;
         shape.put(out)?;
@@ -271,7 +273,7 @@ impl Item for Code {
         tables.iter().try_for_each(|t| put_raw(t, out))?;
         unwind.put(out)?;
         sites.put(out)?;
-        pad_returns.put(out)?;
+        pad_calls.put(out)?;
         lines.put(out)
     }
     fn get(from: &mut &[u8]) -> Option<Code> {
@@ -292,7 +294,7 @@ impl Item for Code {
             tables: (Vec::<Raw>::get(from)?.into_iter()).map(|t| t.0).collect(),
             unwind: Item::get(from)?,
             sites: Item::get(from)?,
-            pad_returns: Item::get(from)?,
+            pad_calls: Item::get(from)?,
             lines: Item::get(from)?,
         })
     }
@@ -394,7 +396,6 @@ impl Item for To {
             }
             To::Resume => return 6u8.put(out),
             To::Raise => return 7u8.put(out),
-            To::Slot => return 8u8.put(out),
         };
         kind.put(out)?;
         n.put(out)
@@ -409,7 +410,6 @@ impl Item for To {
             5 => To::Known(Item::get(from)?),
             6 => To::Resume,
             7 => To::Raise,
-            8 => To::Slot,
             _ => return None,
         })
     }

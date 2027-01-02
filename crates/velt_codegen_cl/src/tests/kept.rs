@@ -606,7 +606,10 @@ fn every_kind() -> Code {
         tables: vec![vec![0xff, 0], vec![]],
         unwind: Some(crate::CodeUnwind::WindowsX64(vec![1, 2])),
         sites: vec![(1, 2)],
-        pad_returns: vec![3],
+        pad_calls: crate::PadCalls {
+            slot: -24,
+            rets: vec![3],
+        },
         shared: vec![crate::SharedStatic {
             id: Some(u64::MAX),
             symbol: None,

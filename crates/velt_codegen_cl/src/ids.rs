@@ -36,8 +36,6 @@ pub(crate) enum Data {
     Static(u32),
     /// The storage of a `ThreadLocal`, by the first extern that has it.
     Tls(u32),
-    /// The slot of Windows' cleanup pads (`SehPads::slot`).
-    Slot,
 }
 
 impl Func {
@@ -71,7 +69,6 @@ impl Data {
         let (kind, n) = match self {
             Data::Static(n) => (1, n),
             Data::Tls(n) => (2, n),
-            Data::Slot => (3, 0),
         };
         assert!(n <= NUMBER, "ICE: too many statics");
         DataId::from_u32(kind << KIND | n)
@@ -82,7 +79,6 @@ impl Data {
         Some(match id.as_u32() >> KIND {
             1 => Data::Static(n),
             2 => Data::Tls(n),
-            3 => Data::Slot,
             _ => return None,
         })
     }
@@ -114,7 +110,6 @@ impl Ids<'_> {
                 let call = TlsCall::of_symbol(&self.program.externs.get(n as usize)?.symbol)?;
                 self.decls.tls.get(&call.id()).copied()
             }
-            Data::Slot => self.decls.seh_pads.map(|p| p.slot),
         }
     }
 
@@ -167,12 +162,7 @@ mod tests {
         for f in funcs.into_iter().chain(libs) {
             assert_eq!(Func::of(f.id()), Some(f));
         }
-        for d in [
-            Data::Static(0),
-            Data::Static(NUMBER),
-            Data::Tls(3),
-            Data::Slot,
-        ] {
+        for d in [Data::Static(0), Data::Static(NUMBER), Data::Tls(3)] {
             assert_eq!(Data::of(d.id()), Some(d));
         }
         // The module's own ids are none of them.
