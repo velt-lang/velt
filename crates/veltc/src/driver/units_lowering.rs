@@ -127,7 +127,7 @@ pub(super) fn load(
     }
     let mut by_units = all_std::auto_units(scope.clone());
     // A debug build calls what std's prebuilt objects define, as a whole-program build does.
-    by_units.prebuilt = scope.prebuilt && !scope.jit && !opts.release;
+    by_units.prebuilt = scope.prebuilt && !scope.jit;
     load_where_it_pays(sess, opts, scope, by_units, super::load_stage)
 }
 
