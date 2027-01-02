@@ -1,0 +1,57 @@
+// velt/dev (internal): the C functions a program gave `onSwap` (std/dev/swaps.velt) or `onScript`
+// (std/dev/script.velt), which a thread of `velt dev`'s calls.
+
+import { CFunction } from "velt/ffi/c_function";
+
+/** What functions are called for. */
+export type Event = "swap" | "script";
+
+/** What the last function that was added has for its number. */
+const LAST = new Atomic<u64>(0);
+/** The functions. A list is never changed: adding or taking off one puts a new list here. */
+const WAKES = new Atomic<shared<Wakes> | null>(null);
+
+/** A function to call, and its number. */
+class Wake {
+  constructor(readonly id: u64, readonly on: Event, readonly call: CFunction<() => void>) {}
+}
+
+/** The functions in the order they were added. */
+class Wakes {
+  constructor(readonly list: Wake[]) {}
+}
+
+/** Has `wake` called at each `on`; what it returns takes it off again. */
+export function addWake(on: Event, wake: CFunction<() => void>): () => void {
+  const id = LAST.add(1, "relaxed") + 1;
+  change((list) => [...list, new Wake(id, on, wake)]);
+  return () => change((list) => list.filter((w) => w.id !== id));
+}
+
+/** Puts what `next` makes of the list in its place. */
+function change(next: (list: readonly Wake[]) => Wake[]): void {
+  while (true) {
+    const was = WAKES.load("acquire");
+    const now = shared(new Wakes(next(was?.list ?? [])));
+    if (WAKES.compareExchange(was, now, "acqrel")) {
+      return;
+    }
+  }
+}
+
+/** Calls the functions for `on` that there are as it starts. */
+export function callWakes(on: Event): void {
+  const wakes = WAKES.load("acquire");
+  if (wakes == null) {
+    return;
+  }
+  for (const w of wakes.list) {
+    if (w.on === on) {
+      // SAFETY: a function the program gave to be called on any thread; its address stays for the
+      // program's life.
+      unsafe {
+        w.call();
+      }
+    }
+  }
+}

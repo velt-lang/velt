@@ -526,7 +526,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let absent = self.extras_ask(e, key, Some(out));
-        self.ret_status(super::any_member::ST_OK);
+        self.ret_found();
         self.switch_to(absent);
     }
 

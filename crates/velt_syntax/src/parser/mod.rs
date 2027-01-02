@@ -19,6 +19,7 @@ pub(crate) mod default_types;
 mod expr;
 mod field_types;
 mod fn_exprs;
+mod for_js;
 mod for_loop;
 mod import_meta;
 mod import_types;
@@ -119,6 +120,8 @@ pub(crate) struct Parser<'a> {
     default_overloads: bool,
     /// A `.ts` or `.tsx` file: `export default enum` is refused, as TypeScript refuses it.
     pub(crate) typescript: bool,
+    /// The module is only written as JavaScript ([`crate::ParseOptions::for_js`]).
+    for_js: bool,
     /// The abstract setter of the abstract property just parsed (`members::abstracts`), for
     /// the class body to add after its getter.
     abstract_setter: Option<Method>,
@@ -239,6 +242,7 @@ impl<'a> Parser<'a> {
             anonymous_default: None,
             default_overloads: false,
             typescript: false,
+            for_js: false,
             abstract_setter: None,
             override_field: None,
             static_blocks: 0,
@@ -274,6 +278,12 @@ impl<'a> Parser<'a> {
             c_async_ptrs: false,
             import_types: vec![],
         }
+    }
+
+    /// Before the first token is read: also read what only JavaScript has.
+    pub(crate) fn read_for_js(&mut self) {
+        self.for_js = true;
+        self.lx.read_for_js();
     }
 
     /// Lexer diagnostics followed by parser diagnostics, and the comment ranges.

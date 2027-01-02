@@ -32,7 +32,9 @@ impl Cx<'_> {
         next.any_reflect |= self.facts.any_reflect.get();
         next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
-        next.any_applies |= self.facts.any_applies.get();
+        // A read of a function's property may call its getter (std/lang/hooks/fn_props.velt), which the
+        // pass that builds such reads would only find.
+        next.any_applies |= self.facts.any_applies.get() || fn_props;
         next.any_calls |= self.facts.any_calls.get();
         next.any_indexes |= self.facts.any_indexes.get();
         next.any_promise_types |= (self.facts.dyn_types.iter())
