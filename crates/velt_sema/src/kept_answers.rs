@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::kept_rules::{Rules, Waiting};
 use velt_common::give_up::{until, Pause, Token};
@@ -50,10 +51,14 @@ struct Handed<T>(T);
 // waits until the work stands still or has left, and the work doesn't go on before it is told.
 unsafe impl<T> Send for Handed<T> {}
 
-impl Handed<Ctx<'static>> {
+/// A copy of a kept context, and what the last round of its check began with.
+type Begun = (Ctx<'static>, Assumed);
+
+impl Handed<Begun> {
     // A method, so that the closure captures the wrapper, not its field.
     fn answers(self) -> Handed<Answers> {
-        Handed(crate::kept_rules::of(self.0))
+        let (cx, assumed) = self.0;
+        Handed(crate::kept_rules::of(cx, &assumed))
     }
 }
 
@@ -66,9 +71,9 @@ struct Work {
 }
 
 impl Work {
-    /// Begins on `cx`, a copy of the kept context, and stands still at `pause` as long as `waiting` is
+    /// Begins on a copy of the kept context, and stands still at `pause` as long as `waiting` is
     /// set. `None` without a thread.
-    fn start(cx: Ctx<'static>, waiting: &Waiting, pause: Pause) -> Option<Work> {
+    fn start(begun: Begun, waiting: &Waiting, pause: Pause) -> Option<Work> {
         /// Says that the work has left, also when it panics.
         struct Leaves(Arc<Pause>);
         impl Drop for Leaves {
@@ -78,7 +83,7 @@ impl Work {
         }
         let pause = Arc::new(pause);
         let token = Token::watching(waiting.clone()).standing_at(pause.clone());
-        let (leaves, handed) = (Leaves(pause.clone()), Handed(cx));
+        let (leaves, handed) = (Leaves(pause.clone()), Handed(begun));
         let thread = std::thread::Builder::new()
             .name("velt-sema".into())
             .stack_size(crate::SEMA_STACK_BYTES)
@@ -140,9 +145,14 @@ impl Finding {
 
     /// Finds what the passes over `kept` answer, unless that is done: begins, or goes on where it stood,
     /// and comes back when all is found or when somebody waits (`waiting`). `pause`: where a new one stands.
-    pub(crate) fn go_on(&self, kept: &Ctx<'static>, waiting: &Waiting, pause: Pause) {
+    pub(crate) fn go_on(
+        &self,
+        (kept, assumed): (&Ctx<'static>, &Assumed),
+        waiting: &Waiting,
+        pause: Pause,
+    ) {
         if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
-            self.go_on_or(|| Work::start(kept.clone(), waiting, pause));
+            self.go_on_or(|| Work::start((kept.clone(), assumed.clone()), waiting, pause));
         }
     }
 
@@ -164,7 +174,13 @@ impl Finding {
             }
         };
         *stage = match work.go_on() {
-            Some(answers) => Stage::Found(answers, work.took),
+            Some(mut answers) => {
+                // (Nobody else has them yet.)
+                if let Some(rules) = answers.as_mut().and_then(Rc::get_mut) {
+                    rules.settle();
+                }
+                Stage::Found(answers, work.took)
+            }
             None => Stage::On(work),
         };
     }

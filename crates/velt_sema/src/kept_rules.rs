@@ -162,6 +162,8 @@ pub(crate) struct Rules<'m> {
     generic_conversions: Cell<bool>,
     callbacks: RefCell<Callbacks>,
     draft: RefCell<Option<LockDraft>>,
+    /// The context at the end of the passes (`crate::kept_within`); `None`: no edit goes by it.
+    ended: OnceCell<Option<crate::kept_within::Ended>>,
 }
 
 /// The entries of a table that were written, each as a number for what it holds.
@@ -194,9 +196,14 @@ pub(crate) fn differing<T: Codec>(
 }
 
 /// The answers of the passes over `cx`, a copy of a kept context: `None` where no reload can go by them.
-pub(crate) fn of(mut cx: Ctx<'static>) -> Option<Rc<Rules<'static>>> {
+pub(crate) fn of(
+    mut cx: Ctx<'static>,
+    assumed: &crate::body::lazy_std::Assumed,
+) -> Option<Rc<Rules<'static>>> {
     cx.stack_base = crate::stack_address();
     let types = cx.ty.table.len();
+    let (before, had) = (cx.diags.len(), [cx.defs.len(), types]);
+    let said = crate::timings::pass("kept: said in all", || crate::kept_within::in_all(&cx));
     // As a reload begins (`kept_reload::reanalyze`).
     let kept = cx.for_reload.kept_demand.take();
     if kept.is_some_and(|k| k != crate::demanded(&mut cx)) {
@@ -214,6 +221,8 @@ pub(crate) fn of(mut cx: Ctx<'static>) -> Option<Rc<Rules<'static>>> {
                 _ = rules
                     .views
                     .set(crate::view_refusal::kept::keep(&mut cx, types));
+                let ended = crate::kept_within::keep(cx, said, before, assumed, had);
+                _ = rules.ended.set(ended);
             }
             rules
         }
@@ -252,6 +261,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         generic_conversions: Cell::new(true),
                         callbacks: RefCell::default(),
                         draft: RefCell::default(),
+                        ended: OnceCell::new(),
                     };
                     Asked::On(Rc::new(rules), types)
                 }
@@ -532,6 +542,44 @@ impl<'m> Rules<'m> {
     /// The functions outside every other that reach one of `other`, those that are other.
     pub(crate) fn reached(&self, cx: &Ctx, other: &[DefId]) -> Option<FxHashSet<DefId>> {
         self.checks.get().map(|c| c.reached(cx, other))
+    }
+
+    /// They stay: see [`crate::kept_within::Ended::settle`].
+    pub(crate) fn settle(&mut self) {
+        if let Some(Some(ended)) = self.ended.get_mut() {
+            ended.settle();
+        }
+    }
+
+    /// The kept check at its end, where an edit may go by that.
+    pub(crate) fn ended(&self) -> Option<&crate::kept_within::Ended> {
+        self.ended.get()?.as_ref()
+    }
+
+    /// The modes of the edited functions in `cx`, which are as checked ([`Kept::alone`]).
+    pub(crate) fn modes_alone(
+        &self,
+        cx: &mut Ctx<'m>,
+        edited: &[DefId],
+    ) -> Result<Vec<(DefId, u64)>, &'static str> {
+        self.modes.alone(cx, edited)
+    }
+
+    /// `ownership::check_exclusive` for the functions `all` alone, which the passes before left so in `cx`.
+    pub(crate) fn exclusive_alone(
+        &self,
+        cx: &mut Ctx<'m>,
+        all: &[DefId],
+    ) -> Result<(), &'static str> {
+        let locks = self.locks.get().ok_or("no answers of locks are kept")?;
+        if locks.concern(cx, all) {
+            return Err("what runs under a lock");
+        }
+        let checks = self
+            .checks
+            .get()
+            .ok_or("no answers of the checks are kept")?;
+        checks.exclusive_alone(cx, all)
     }
 
     /// How many types the kept context has.

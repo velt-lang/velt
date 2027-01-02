@@ -23,6 +23,7 @@ pub(super) type Path = Vec<Proj>;
 /// too), of the places it may replace: assign a value that is not Copy to, change in place, or
 /// move out of, itself or through the functions it calls. A place none of them is on the way
 /// to stays where it is while the function runs. A function not here may replace anything.
+#[derive(Clone)]
 pub(super) struct Stores {
     of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
@@ -163,36 +164,13 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
     let mut queued: FxHashSet<DefId> = work.iter().copied().collect();
     while let Some(d) = work.pop() {
         queued.remove(&d);
-        let Some(mut paths) = stores.of.get(&d).cloned() else {
+        let Some(paths) = stores.of.get(&d).cloned() else {
             continue;
         };
-        let mut known = true;
-        let mut changed = false;
-        'calls: for c in &calls[&d] {
-            for callee in &c.callees {
-                let Some(below) = stores.of.get(callee) else {
-                    known = false;
-                    break 'calls;
-                };
-                for at in &c.at {
-                    for p in below {
-                        let mut whole = at.clone().unwrap_or_default();
-                        if at.is_some() {
-                            whole.extend(p);
-                        }
-                        changed |= add(&mut paths, whole);
-                    }
-                }
-            }
-        }
-        match known {
-            true if !changed => continue,
-            true => {
-                stores.of.insert(d, paths);
-            }
-            false => {
-                stores.of.remove(&d);
-            }
+        match through(paths, &calls[&d], |c| stores.of_fn(c)) {
+            Some((_, false)) => continue,
+            Some((paths, true)) => _ = stores.of.insert(d, paths),
+            None => _ = stores.of.remove(&d),
         }
         for u in callers.get(&d).into_iter().flatten() {
             if queued.insert(*u) {
@@ -243,10 +221,120 @@ pub(super) fn say_the_same(cx: &mut Ctx, stores: &Stores, of: &[DefId]) -> bool 
     })
 }
 
+/// Do the functions `all`, each with its closures, say for others what they said when `stores` was made, whatever they
+/// say for themselves? `None`: no. `Some(None)`: they say the same; else `stores` with what they say now, which
+/// is about closures alone: no other function calls one by its name, and as a function value it replaces
+/// what it did.
+pub(super) fn tell_others_the_same(
+    cx: &mut Ctx,
+    stores: &Stores,
+    all: &[DefId],
+) -> Option<Option<Stores>> {
+    // A function of std's, say, that runs nothing of the program and writes nothing.
+    let counts = |cx: &Ctx, c: &DefId| {
+        cx.reaches_writes.contains(c) || Stores::runs_code_fn(cx, *c) || all.contains(c)
+    };
+    let of_note = |cx: &Ctx, callees: &[DefId]| -> FxHashSet<DefId> {
+        callees.iter().copied().filter(|c| counts(cx, c)).collect()
+    };
+    type Own = Option<(Vec<Path>, Vec<Call>)>;
+    let mut calls: FxHashMap<DefId, Own> = FxHashMap::default();
+    for &d in all {
+        let Some(f) = cx.defs.lend(d) else {
+            continue;
+        };
+        let (own, runs, closures) = says(cx, stores, (d, &f));
+        cx.defs.give(d, f);
+        let was = stores.runs.get(&d)?;
+        // One that ran code not known where it is called, and does, may run more or less of it.
+        let runs_any = |cx: &Ctx, runs: &Runs| {
+            runs.runs || runs.callees.iter().any(|c| Stores::runs_code_fn(cx, *c))
+        };
+        let both = runs_any(cx, &runs)
+            && runs_any(cx, was)
+            && !(all.iter()).any(|d| runs.callees.contains(d) != was.callees.contains(d));
+        let passed = |c: &DefId| stores.passed.contains(c) == !cx.fn_info(*c).escaping;
+        let same = runs.runs == was.runs && of_note(cx, &runs.callees) == of_note(cx, &was.callees);
+        if !(same || both) || !closures.iter().all(passed) {
+            return None;
+        }
+        calls.insert(d, own);
+    }
+    let mut now: FxHashMap<DefId, Option<Vec<Path>>> = (calls.iter())
+        .map(|(d, own)| (*d, own.as_ref().map(|(paths, _)| paths.clone())))
+        .collect();
+    loop {
+        let mut changed = false;
+        for d in all {
+            let (Some(Some((_, calls))), Some(Some(paths))) = (calls.get(d), now.get(d)) else {
+                continue;
+            };
+            let found = through(paths.clone(), calls, |c| match now.get(&c) {
+                Some(paths) => paths.as_deref(),
+                None => stores.of_fn(c),
+            });
+            match found {
+                Some((_, false)) => continue,
+                found => now.insert(*d, found.map(|(paths, _)| paths)),
+            };
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let set = |of: Option<&[Path]>| of.map(|p| p.iter().cloned().collect::<FxHashSet<Path>>());
+    now.retain(|d, paths| set(paths.as_deref()) != set(stores.of_fn(*d)));
+    if now.is_empty() {
+        return Some(None);
+    }
+    let mut out = stores.clone();
+    for (d, paths) in &now {
+        if cx.fn_info(*d).kind != FnKind::Closure {
+            return None;
+        }
+        match paths {
+            Some(paths) => _ = out.of.insert(*d, paths.clone()),
+            None => _ = out.of.remove(d),
+        }
+    }
+    let some = |of: &Stores, d: DefId| of.of_fn(d).is_none_or(|p| !p.is_empty());
+    let fields = |of: &Stores, d: DefId| super::overlap::Fields::replaced_by(cx, of, d);
+    let same = now
+        .keys()
+        .all(|&d| some(stores, d) == some(&out, d) && fields(stores, d) == fields(&out, d));
+    same.then_some(Some(out))
+}
+
+/// `paths` with what the calls `calls` replace, by what `of` says of a function, and whether that is more.
+/// `None`: one of them may replace anything.
+fn through<'s>(
+    mut paths: Vec<Path>,
+    calls: &[Call],
+    of: impl Fn(DefId) -> Option<&'s [Path]>,
+) -> Option<(Vec<Path>, bool)> {
+    let mut changed = false;
+    for c in calls {
+        for callee in &c.callees {
+            let below = of(*callee)?;
+            for at in &c.at {
+                for p in below {
+                    let mut whole = at.clone().unwrap_or_default();
+                    if at.is_some() {
+                        whole.extend(p);
+                    }
+                    changed |= add(&mut paths, whole);
+                }
+            }
+        }
+    }
+    Some((paths, changed))
+}
+
 /// What a body says about running code not known where it is called (`runs_code.rs`): it does
 /// itself (`runs`), or through one of `callees` (the functions it calls, constructs, or makes a
 /// value of, which what it gives them to may call).
-#[derive(Hash)]
+#[derive(Clone, Hash)]
 pub(super) struct Runs {
     pub runs: bool,
     pub callees: Vec<DefId>,
