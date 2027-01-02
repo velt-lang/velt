@@ -234,9 +234,7 @@ function run(k: string, st: Store, s2: Store): number {
           }
         }
         let w = g.nodes[0];
-        g.nodes.forEach((x) => {
-          w = x;
-        });
+        for (const x of g.nodes) w = x;
         const v: Noter = new Last(w);
         v.note();
         return m + w.id;

@@ -563,24 +563,6 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return t * 100 + o.c.id * 10 + o.d.id;
     }
-    case "nm_map": {
-      const o = new OwnT(c, d);
-      let t = 0;
-      st.read((g) => {
-        t = [o, o].map(touch).length;
-        return 0;
-      });
-      return t * 100 + o.c.id * 10 + o.d.id;
-    }
-    case "nm_each": {
-      const o = new OwnT(c, d);
-      let t = 0;
-      st.read((g) => {
-        t = each([o, o], touch);
-        return 0;
-      });
-      return t * 100 + o.c.id * 10 + o.d.id;
-    }
     case "a_eachvar": {
       const o = new OwnT(c, d);
       let t = 0;
@@ -684,8 +666,6 @@ async function main() {
     "nm_set",
     "nm_var",
     "nm_list",
-    "nm_map",
-    "nm_each",
     "a_eachvar",
     "d_directvar",
     "thrownew",

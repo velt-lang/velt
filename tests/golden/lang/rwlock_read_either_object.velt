@@ -407,6 +407,47 @@ function listN(l: Hold[], n: Node): void {
   l[0].n = n;
 }
 
+class OwnT implements Nts {
+  c: Node;
+  last: Node | null = null;
+  d: Node;
+  constructor(c: Node, d: Node) {
+    this.c = c;
+    this.d = d;
+  }
+  note(): number {
+    const t = this.last;
+    this.last = this.c;
+    this.c = this.d;
+    this.d = t ?? this.last;
+    return this.c.id;
+  }
+}
+
+interface Nts {
+  note(): number;
+}
+
+function touch(o: Nts): number {
+  return o.note();
+}
+
+function touchO(o: OwnT): number {
+  return o.note();
+}
+
+function setT(h: Hold, n: Node): void {
+  h.n = n;
+}
+
+function each(l: OwnT[], f: (o: OwnT) => number): number {
+  let s = 0;
+  for (const o of l) {
+    s += f(o);
+  }
+  return s;
+}
+
 function run(k: string, st: Store, s2: Store): number {
   const c = new Node(7);
   const d = new Node(9);
@@ -1583,6 +1624,24 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return w.at!.id + n;
     }
+    case "nm_map": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = [o, o].map(touch).length;
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_each": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = each([o, o], touch);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
   }
   return -1;
 }
@@ -1686,6 +1745,8 @@ async function main() {
     "findput",
     "genname",
     "genmethod",
+    "nm_map",
+    "nm_each",
   ];
   let sum = 0;
   for (const k of names) {

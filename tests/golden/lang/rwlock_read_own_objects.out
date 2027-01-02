@@ -25,8 +25,6 @@ rw_mapped 11 11 0
 nm_set 779 779 0
 nm_var 1677 1677 0
 nm_list 1677 1677 0
-nm_map 277 277 0
-nm_each 1677 1677 0
 a_eachvar 79 79 0
 d_directvar 79 79 0
 thrownew 11 11 0

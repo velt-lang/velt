@@ -71,6 +71,9 @@ impl FnLower<'_, '_> {
         if !reads && self.cx.lock_counted(aty) && !caller {
             // A mutating operation: stops a reader of an `RwLock` changing a shared array (not
             // the caller's, caller_stores.rs `caller_object`).
+            if self.of_member(&args[0]) && self.stops_at(&args[0]) {
+                self.cx.facts.reads_mixed.set();
+            }
             self.write_barrier(Operand::Copy(arr.clone()), aty);
         }
         if i == I::ArraySetLen {
