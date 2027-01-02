@@ -1,7 +1,6 @@
 //! Module state (module-level `let`s, hir_encodings.md "Module state"): every slot lives in the
 //! process-wide block that `velt_module_state(&DESC)` returns, allocated and initialized by
-//! `init` on the first access (rt_abi.md "Module state"). A program without module
-//! state gets none of this.
+//! `init` on the first access (rt_abi.md "Module state"). A program without module state gets none of this.
 //!
 //! A program running on the executor in Velt reaches the block through its hooks
 //! (`sched_module_*`, which keep the module lock among its workers); one that runs nothing on it
@@ -25,7 +24,7 @@ pub(super) use lasting::MayLast;
 pub(super) use more_slots::slot_index;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
-pub(super) use used_in_place::UsedInPlace;
+pub(super) use used_in_place::{makes_new_list, only_reads, UsedInPlace};
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -603,16 +602,6 @@ impl FnLower<'_, '_> {
         if self.cx.module_state_needed() {
             self.whole_block();
         }
-    }
-
-    /// `Intrinsic::InitSlots(from, to)`: the root file's slots `from..to`, where the root
-    /// file's statements reach their declarations.
-    pub(super) fn init_slots(&mut self, from: u32, to: u32) {
-        let block = self.whole_block();
-        let slots = (self.cx.root_slots(from, to))
-            .unwrap_or_else(|| super::ice("the initializers of no slot"));
-        let f = self.cx.func(Work::ModuleInit(slots));
-        self.call(vir::Callee::Func(f), vec![block], None, false);
     }
 }
 

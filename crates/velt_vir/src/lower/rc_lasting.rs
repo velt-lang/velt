@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
 
     /// `then` for the (non-null) object `p` of type `ty`, but not for one that lasts.
     pub(super) fn unless_lasting(&mut self, p: &Operand, ty: TyId, then: impl FnOnce(&mut Self)) {
-        if !self.cx.lasting_class(ty) {
+        if !self.cx.may_be_lasting(ty) {
             return then(self);
         }
         let word = Operand::Copy(self.count_place(p.clone()));
@@ -44,7 +44,7 @@ impl FnLower<'_, '_> {
 
     /// On to `done` where the (non-null) object `p` of type `ty` lasts.
     pub(super) fn leave_lasting(&mut self, p: &Operand, ty: TyId, done: BlockId) {
-        if !self.cx.counted(ty) || !self.cx.lasting_class(ty) {
+        if !self.cx.counted(ty) || !self.cx.may_be_lasting(ty) {
             return;
         }
         let word = Operand::Copy(self.count_place(p.clone()));
