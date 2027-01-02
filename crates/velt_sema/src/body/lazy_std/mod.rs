@@ -328,9 +328,9 @@ pub(crate) struct Lazy {
     dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
     /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
-    /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// generic subclasses, the implementations of interfaces and the objects given keys are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: ((usize, usize), (bool, bool), (usize, usize)),
+    cycle_seen: (Vec<usize>, bool, bool),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -397,7 +397,7 @@ impl Lazy {
             tag_named: None,
             dyn_array: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: ((0, 0), (false, false), (0, 0)),
+            cycle_seen: (vec![], false, false),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),

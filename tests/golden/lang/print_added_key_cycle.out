@@ -1,0 +1,4 @@
+<ref *1> { me: [Circular *1] }
+text <ref *1> { x: 1, me: [Circular *1] }
+{ a: <ref *1> { b: { c: [Circular *1] } } }
+{ l: { v: 1 }, r: { v: 1 } }

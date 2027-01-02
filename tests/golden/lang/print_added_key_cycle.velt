@@ -1,0 +1,30 @@
+// check: no leaks
+// An object held as `any` that the program gives itself, or one that holds it, under a key its type lacks:
+// printed with `<ref *1>` and `[Circular *1]`, as Node does, where no declared type can hold itself.
+const o: any = {};
+o.me = o;
+console.log(o);
+o.me = null;
+
+function inFunction(): void {
+  const a: any = { x: 1 };
+  a.me = a;
+  console.log("text", a);
+  console.error(a);
+  a.me = undefined;
+}
+inFunction();
+
+const outer: any = {};
+outer.a = { b: {} };
+outer.a.b.c = outer.a;
+console.log(outer);
+outer.a.b.c = 0;
+
+// No cycle: one object held twice.
+const leaf: any = {};
+leaf.v = 1;
+const twice: any = {};
+twice.l = leaf;
+twice.r = leaf;
+console.log(twice);
