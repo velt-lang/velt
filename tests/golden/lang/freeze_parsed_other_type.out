@@ -1,0 +1,3 @@
+w TypeError Cannot add property extra, object is not extensible
+w TypeError Cannot assign to read only property 'n' of object '#<Object>'
+{"n":1,"s":"a","in":{"k":2}}

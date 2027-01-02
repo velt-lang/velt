@@ -56,7 +56,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => match self.lent_adapter(a) {
+            _ => match self.lent_adapter(a).or_else(|| self.lent_cast(a)) {
                 Some(v) => v,
                 None => self.expr(a),
             },
@@ -153,7 +153,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = cfunc(self.cx.func(Work::Fn(def, targs.clone())));
+        // By the form its type says, as where the closure is made (`closure_value`).
+        let adapter = self.closure_adapter(def, ty);
+        #[cfg(test)]
+        let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
+        let code = match adapter {
+            Some(e) => {
+                let thunk = Work::Thunk(ThunkKind::Closure(e), def, targs.clone());
+                cfunc(self.cx.func(thunk))
+            }
+            None => self.sibling_value_code(def),
+        };
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
@@ -259,9 +269,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let inner = !read_callback
             && (frame_own || reached && self.runs_own(def))
             && self.mode == LkMode::Read
-            && self.own_captures
-            && !self.own_deep;
-        let deep = read_callback && self.mode == LkMode::Deferred && !self.own_captures;
+            && self.own_captures;
+        let deep = match inner {
+            true => self.own_deep,
+            false => read_callback && self.mode == LkMode::Deferred && !self.own_captures,
+        };
         let own = read_callback && (self.mode == LkMode::Plain || self.own_captures || deep);
         let mode = match callback {
             Some((d, m)) if d == def => m,
@@ -279,12 +291,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
             && mode == LkMode::Checked
             && self.mode == LkMode::Read
             && self.own_captures
-            && !self.own_deep
             && !f.is_async
             && !f.is_generator
             && self.cx.has_lock_set()
             // What the `Checked` code runs right it keeps, without asking the mode each call.
             && self.runs_own(def);
+        // A closure made outside read mode that changes what it captured: a `read` callback may
+        // call it, and that is counted by the counts outside read mode there too. Code whose mode is asked makes one of either.
+        let by_caller = !read_callback
+            && mode == LkMode::Checked
+            && self.mode != LkMode::Read
+            && !f.is_async
+            && !f.is_generator
+            && self.cx.has_lock_set()
+            && self.runs_as_callers(def);
         // A generic closure (glue/generic_slots.rs) is only called through its interface
         // value's table, which instantiates its code: the value has none of its own.
         let generic = f.generics as usize > targs.len();
@@ -298,7 +318,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             self.note_closure_code(def, &code, ty);
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
-            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
+            // One made once is told from others by its code, as a declared function is.
+            let identity = self.cx.fn_identity() && !self.cx.is_once_made(def);
+            if identity || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
             match in_frame {
@@ -325,10 +347,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (0, None) if read_callback && self.mode == LkMode::Checked => {
                 self.read_callback_code(def)
             }
+            (0, None) if by_caller && self.mode == LkMode::Checked => {
+                let work = Work::Fn(def, targs.clone());
+                let reader = cfunc(self.cx.func_direct(work.clone(), mode));
+                let caller = cfunc(self.cx.func(Work::ByMode(Box::new(work))));
+                self.code_by_mode(reader, caller)
+            }
             // One that may run after the callback that made it (stored, `fs.push(take)`):
             // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
             // what it captured from the callback is the caller's (`Work::ByMode`).
-            (0, None) if escapes_own => cfunc(
+            (0, None) if escapes_own || by_caller => cfunc(
                 self.cx
                     .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
             ),
@@ -642,6 +670,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
         let weak = lw.cx.boxing.weak_envs.get();
+        lw.answer_last(def, targs, env);
         lw.release_as(Operand::Copy(Place::local(env)), weak, |lw| match glue {
             Some(glue) => lw.bracket_object(Operand::Copy(Place::local(env)), glue, drop),
             None => drop(lw),

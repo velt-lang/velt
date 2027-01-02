@@ -36,6 +36,9 @@ fn rounds() -> String {
 /// (`VELT_UNITS_MORE_ROUNDS`): what the way it goes is told by, whatever program takes that many.
 const OVER: &str = "// over twice the rounds by the unit\n";
 
+/// As [`OVER`], of a program that counts one round more by the unit.
+const ONE_MORE: &str = "// one round more by the unit\n";
+
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
                       const c = new AbortController();\nc.abort();\n\
@@ -361,7 +364,11 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
     let check = |(k, text): (usize, &&str)| {
         let edited = format!("{text}{FETCHES}console.log({k});\n");
         std::fs::write(dir.join(main), edited).unwrap();
-        let more = if text.contains(OVER) { "2" } else { "0" };
+        let more = match text {
+            _ if text.contains(OVER) => "2",
+            _ if text.contains(ONE_MORE) => "1",
+            _ => "0",
+        };
         let (_, _, said) = velt_counting(dir, dir, "cache", &["check", main], None, more);
         assert!(said.contains("the check took"), "{said}");
         said.contains(LOADED)
@@ -379,20 +386,17 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // Rounds whole and by the unit: 1 and 2, 2 and 3.
-    let twice = golden("lang/object_view_of_copy.velt");
-    let told = golden("lang/any_literal_shared.velt");
-    assert_eq!(
-        checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
-        [true; 3]
-    );
+    // Rounds whole and by the unit: 1 and 2, then two or three and one more than two.
+    let twice = ONE_MORE;
+    let told = format!("{ONE_MORE}{}", golden("lang/any_literal_shared.velt"));
+    assert_eq!(checks_by_unit(dir, "twice.velt", &[twice; 3]), [true; 3]);
     let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
     assert_eq!(ways, [true, false, true, true]);
     // An edit brings the rounds and the next takes them away.
     let ways = checks_by_unit(dir, "over.velt", &["", OVER, "", "", "", "", ""]);
     assert_eq!(ways, [true, true, false, false, false, true, true]);
     // The checks that left the unit don't take the build from it.
-    let ways = checks_by_unit(dir, "built.velt", &[&twice, OVER, &twice]);
+    let ways = checks_by_unit(dir, "built.velt", &[twice, OVER, twice]);
     assert_eq!(ways, [true, true, false]);
     let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
     assert!(ok && said.contains(LOADED), "{said}");
@@ -413,14 +417,22 @@ fn a_check_with_errors_leaves_its_rounds() {
 
 /// A module of some 50 KB that the check of a program goes through.
 fn large_module() -> String {
+    module_of(800)
+}
+
+/// One of `functions` functions, 16 of them a KB.
+fn module_of(functions: usize) -> String {
     let function = |k: usize| {
         format!("export function step{k}(n: number): number {{\n  return n * {k} + 1;\n}}\n")
     };
-    (0..800).map(function).collect()
+    (0..functions).map(function).collect()
 }
 
 /// A large program goes by the unit only after a whole check or build of few rounds: one of many
-/// never does, not even once, whether its size is its own or a package's.
+/// never does, not even once, whether its size is its own or a package's. A package that may be in the unit
+/// counts from 500 KB on while nothing is known of it (`units_pay::packages`): with a smaller one the first check
+/// goes over std's unit, which costs the program below 2.03 G instructions against 3.96 G whole (a release
+/// compiler, the package of 50 KB).
 #[test]
 fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     let tmp = with_unit();
@@ -435,8 +447,11 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     std::fs::create_dir_all(dir.join("steps/src")).unwrap();
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(dir.join("steps/package.velt"), package("steps", "")).unwrap();
-    std::fs::write(dir.join("steps/src/lib.velt"), large_module()).unwrap();
-    let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
+    std::fs::write(dir.join("steps/src/lib.velt"), module_of(9600)).unwrap();
+    std::fs::create_dir_all(dir.join("small/src")).unwrap();
+    std::fs::write(dir.join("small/package.velt"), package("small", "")).unwrap();
+    std::fs::write(dir.join("small/src/lib.velt"), large_module()).unwrap();
+    let on_it = ", dependencies: { steps: { path: \"../steps\" }, small: { path: \"../small\" } }";
     std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
     std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
     let many = rounds();
@@ -476,6 +491,12 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         goes(&check, true, "");
         goes(&check, true, "");
     }
+    let light = format!(
+        "import {{ step7 }} from \"small\";\n{many}{FETCHES}console.log(step7(1), typeof f);\n"
+    );
+    std::fs::write(app.join("src/light.velt"), light).unwrap();
+    let (ok, _, said) = velt_in(&app, dir, "cache", &["check", "src/light.velt"], None);
+    assert!(ok && said.contains(LOADED), "{said}");
 }
 
 /// A large program whose check takes one round whole and counts two by the unit goes by the unit once,

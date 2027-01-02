@@ -58,6 +58,8 @@ impl FnLower<'_, '_> {
             return;
         };
         let vt = self.cx.ty(ty);
+        self.cycle_safepoint_cell(ty);
+        self.note_made_in_read(ty);
         let c = self.counted_alloc(vt);
         let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
@@ -72,7 +74,9 @@ impl FnLower<'_, '_> {
     /// in the closure alone (sema `reentrant.rs`). The environment has the only reference.
     pub(super) fn capture_cell(&mut self, id: hir::LocalId, v: Operand) -> Operand {
         let info = &self.info[id.0 as usize];
-        let (l, vt) = (info.vir, self.cx.ty(info.ty));
+        let (l, ty) = (info.vir, info.ty);
+        let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let c = self.counted_alloc(vt);
         let name = l.and_then(|l| self.locals[l.0 as usize].name().map(str::to_string));
@@ -112,6 +116,9 @@ impl FnLower<'_, '_> {
         let weak = self.cx.boxing.weak_envs.get();
         if !weak_var {
             self.held_by_cell(ptr.clone(), ty);
+            if self.cx.cycle_cell(ty) {
+                return self.release_tracked_cell(ptr, ty);
+            }
         }
         self.release_as(ptr.clone(), weak, |lw| {
             let p = lw.operand_place(q.clone(), Ty::Ptr);
@@ -123,6 +130,15 @@ impl FnLower<'_, '_> {
             lw.cell_check(CellCheck::Free, vec![q.clone()]);
             lw.counted_free(q, vt);
         });
+    }
+
+    /// Is the function's reference to the cell `ptr`, of a value of type `ty`, the only one?
+    pub(super) fn cell_is_unique(&mut self, ptr: Operand, ty: hir::TyId) -> Operand {
+        if !self.cx.cycle_cell(ty) {
+            return self.count_is_one(ptr);
+        }
+        let word = Operand::Copy(self.count_place(ptr));
+        self.tracked_unique(word, false)
     }
 
     /// One more reference to the cell `ptr`.
@@ -212,6 +228,7 @@ impl FnLower<'_, '_> {
         }
         let ty = self.info[i].ty;
         let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(self.local_place(p.local));
         let v = match p.mode {
             PassMode::Borrow | PassMode::BorrowMut => self.share_value(v, ty),

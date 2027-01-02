@@ -114,7 +114,8 @@ mod splice;
 mod statics;
 
 pub(crate) use budget::Budget;
-use calls::{calls, library, loop_blocks};
+pub(crate) use calls::loop_blocks;
+use calls::{calls, library};
 use consts::{any_constant, call_args, keeps_nested, Consts};
 use error_exits::cost_without_errors;
 pub(crate) use error_exits::is_result;

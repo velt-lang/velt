@@ -285,8 +285,9 @@ impl<'p> Digests<'p> {
             }
             Aside::Export(i) => hashed(&self.p.c_exports.get(i as usize)?.name),
             Aside::Slot(i) => {
-                let slots = &self.p.module_state.as_ref()?.slots;
-                hashed(self.name(*slots.get(i as usize)?)?)
+                let m = self.p.module_state.as_ref()?;
+                let at = *m.in_order().get(i as usize)?;
+                hashed(self.name(*m.slots.get(at as usize)?)?)
             }
         })
     }

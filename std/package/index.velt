@@ -22,6 +22,7 @@ export type {
   LintLevel,
   Native,
   Package,
+  Tool,
   Workers,
 } from "./manifest";
 export type { LocalPackage } from "./local";

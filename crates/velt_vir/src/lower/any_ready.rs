@@ -248,11 +248,11 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
     ) -> Operand {
         let f = self.cx.fn_def(r.def);
-        let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
+        let modes = self.cx.passed_modes(r.def);
         let owned_this = f
             .params
             .first()
-            .filter(|p| p.mode == PassMode::Owned && self.cx.is_class(p.ty))
+            .filter(|p| modes[0] == PassMode::Owned && self.cx.is_class(p.ty))
             .map(|p| p.ty);
         // Glue has no source location: a standard-library method it calls (a proxy's `__keys`)
         // reports none either, rather than its own line in the prelude.

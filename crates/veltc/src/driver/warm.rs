@@ -4,7 +4,7 @@
 mod before;
 
 pub(super) use before::summarize;
-use before::{align_numbers, other_interfaces, stand_for};
+use before::{align_numbers, is_small, other_interfaces, stand_for};
 
 use std::path::{Path, PathBuf};
 
@@ -19,9 +19,11 @@ use super::{
     VirFor,
 };
 
-/// The name of a "function" a change detection gives for a file whose code is what it was, where comments or
-/// blank lines between its definitions changed: only its lines are others.
+/// The "function" of a file whose code is what it was: only its lines are others (comments, blank lines).
 pub const PLACES: &str = "";
+
+/// Before the name of a function that wasn't there.
+pub const MORE: &str = velt_sema::MORE;
 
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
 /// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
@@ -42,14 +44,12 @@ pub fn compile_for_jit_warm(
         sess.warm_refused = Some("no kept check".into());
         return Ok(None);
     };
-    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the
-    // warm path (an internal error) takes the cold front end instead, without the kept check,
-    // which the panic may have left half-changed: the cold build keeps a new one.
+    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the warm path
+    // takes the cold front end, without the kept check, which may be half-changed: that build keeps a new one.
     let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
-            // A body the kept check's unit left out, read by the reload: a released compiler goes on
-            // with an empty one, and the program is built cold.
+            // A body the kept check's unit left out: a released compiler takes an empty one, and builds cold.
             Ok(_) if velt_sema::left_out_read() => {
                 s.warm_refused = Some("a function's body that std's unit left out was read".into());
                 Ok((Ok(None), None))
@@ -92,16 +92,11 @@ fn warm_inner(
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
-            eager_std: scope.eager_std,
-            units: scope.units,
-            std_key: None,
             wasm32: super::wasm32(opts),
+            library: opts.emit.library(),
             jit: scope.jit,
-            std_stubs: false,
-            check_only: false,
-            make_std_known: false,
-            entry_world: false,
-            ends: false,
+            supervised: scope.jit || opts.supervised,
+            ..Default::default()
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());
@@ -320,15 +315,6 @@ fn warm_lowered(
     sess.dev_program = None;
     sess.debug_kept = None;
     Ok(None)
-}
-
-/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
-/// of an edit that could be checked warm, once, for what only a cold check looks for
-/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
-fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
-    const SMALL: usize = 100_000;
-    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
-    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
 }
 
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).

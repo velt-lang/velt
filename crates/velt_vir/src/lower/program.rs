@@ -2,7 +2,7 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-
+use velt_common::Diagnostic;
 use velt_sema::hir::{self, DefId};
 
 use super::kept::grown::Grown;
@@ -27,6 +27,7 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            throws_solved: 0,
             calm: None,
             calm_checked: None,
             solved_for: None,
@@ -58,6 +59,7 @@ impl<'h> Cx<'h> {
             entries: false,
             heap_hooks: false,
             heap_checks: false,
+            library: false,
             target: String::new(),
             cpu_checks: Default::default(),
             not_there: Default::default(),
@@ -70,6 +72,8 @@ impl<'h> Cx<'h> {
             c_symbols: Default::default(),
             c_globals: Default::default(),
             jit: false,
+            lent_params: FxHashMap::default(),
+            lent_args: 0,
             c_clashes_reported: Default::default(),
             ffi_hooks: Default::default(),
             std_calls: FxHashMap::default(),
@@ -102,10 +106,7 @@ impl<'h> Cx<'h> {
             statics: Grown::of(vec![]),
             module_desc: None,
             static_atomics: FxHashMap::default(),
-            slot_index: (hir.module_state().iter())
-                .flat_map(|m| m.slots.iter().enumerate())
-                .map(|(i, &d)| (d, i as u32))
-                .collect(),
+            slot_index: super::module_state::slot_index(hir),
             fut_header: None,
             sched_tasks: false,
             sched_used: false,
@@ -121,9 +122,15 @@ impl<'h> Cx<'h> {
             traces: Default::default(),
             statics_table: None,
             cycle_descs: Default::default(),
+            cycle_cell_descs: Default::default(),
             cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
+            once_made: None,
+            used_in_place: None,
+            lists_asked: None,
+            list_writes_of: Default::default(),
+            may_last: None,
             assigned_fields: None,
             fields_named: None,
             fn_writes_were: None,
@@ -147,6 +154,7 @@ impl<'h> Cx<'h> {
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
+            was_unique: vec![],
             declared_unique: vec![],
             building: FxHashSet::default(),
             built_log: None,
@@ -159,6 +167,12 @@ impl<'h> Cx<'h> {
             debug_std: false,
             untracked: Default::default(),
             tracked_size: FxHashMap::default(),
+            clean_classes: FxHashMap::default(),
+            constant_classes: None,
+            constant_values: FxHashSet::default(),
+            values_asked: vec![],
+            deep_met: false,
+            lasting_words: FxHashMap::default(),
             kept_params: FxHashMap::default(),
             quiet: Default::default(),
             started_returns: Default::default(),
@@ -203,6 +217,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            asked: Default::default(),
             names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
@@ -214,6 +229,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -248,11 +264,12 @@ impl<'h> Cx<'h> {
         }
     }
 
-    pub(super) fn finish(mut self) -> vir::Program {
+    /// The program, and the error of a function called by another form than it has.
+    pub(super) fn finish(mut self) -> (vir::Program, Option<Diagnostic>) {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        self.check_forms();
+        let wrong = self.wrong_form(None);
         for (id, noted) in std::mem::take(&mut self.noted) {
             if let Some(f) = &mut self.funcs[id.0 as usize] {
                 f.note_refers(noted.refers);
@@ -261,7 +278,7 @@ impl<'h> Cx<'h> {
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());
-        vir::Program {
+        let program = vir::Program {
             aggs: self.aggs.into_all(),
             funcs,
             externs: self.externs,
@@ -270,18 +287,19 @@ impl<'h> Cx<'h> {
                 std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
             }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
-        }
+        };
+        (program, wrong)
     }
 
     /// [`Self::finish`], keeping the context. A reload gives the program the bodies.
-    pub(super) fn finish_kept(&mut self, hand_over: bool) -> vir::Program {
+    pub(super) fn finish_kept(&mut self, hand_over: bool) -> (vir::Program, Option<Diagnostic>) {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        self.check_forms();
+        let wrong = self.wrong_form(None);
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
-        vir::Program {
+        let program = vir::Program {
             aggs: self.aggs.tell_all(),
             funcs,
             externs: self.externs.clone(),
@@ -292,7 +310,8 @@ impl<'h> Cx<'h> {
                 .as_ref()
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
-        }
+        };
+        (program, wrong)
     }
 
     /// Every function asked for is built: one asked for after the queue was empty for good is an
@@ -318,8 +337,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the
-    /// same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }

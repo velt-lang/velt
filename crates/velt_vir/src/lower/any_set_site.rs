@@ -138,10 +138,7 @@ impl FnLower<'_, '_> {
             self.any_set_at(&data, &desc, SetKey::Num(num), va, written);
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
         } else {
             self.any_set_at(&data, &desc, SetKey::Str(kv), va, written);
@@ -295,14 +292,18 @@ impl FnLower<'_, '_> {
                     "TypeError: writing '",
                     "' through `any` is not supported for this value yet (#924)",
                 );
-                self.throw_proto_key(before, k, after);
-                self.panic_with_key(before, k, after);
+                self.throw_refused_key(before, k, after);
+                if !self.dead() {
+                    self.panic_with_key(before, k, after);
+                }
             }
-            None => self.panic_msg(
-                "TypeError: writing an element through `any` is not supported for this value yet (#924)",
+            None => self.refuse_any(
+                "writing an element through `any` is not supported for this value yet (#924)",
             ),
         }
-        self.terminate(Terminator::Unreachable);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
         self.switch_to(good);
         self.proxy_join(done);
     }
@@ -310,7 +311,8 @@ impl FnLower<'_, '_> {
     /// The `TypeError` with the text `before` + the key at `k` + `after`: thrown to the `catch` of this
     /// function that takes it, else the end of the program. Ends the block.
     fn type_error_with_key(&mut self, before: &str, k: &Operand, after: &str) {
-        if self.throw_type_error_key(before, (k, None), after) {
+        let thrown = |lw: &mut Self| lw.throw_type_error_key(before, (k, None), after);
+        if self.refusing_an_any(thrown) {
             return;
         }
         let (_, text, _) = self.key_message(&format!("TypeError: {before}"), k, after);
@@ -319,7 +321,7 @@ impl FnLower<'_, '_> {
 
     /// [`Self::type_error_with_key`] of a known message.
     fn not_added(&mut self, msg: &str) {
-        if !self.throw_type_error(msg) {
+        if !self.refusing_an_any(|lw| lw.throw_type_error(msg)) {
             self.uncaught_type_error(msg);
         }
     }

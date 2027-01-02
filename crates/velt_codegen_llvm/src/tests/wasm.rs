@@ -69,6 +69,7 @@ fn wasm_objects_when_llc_is_available() {
             target: target.into(),
             optimize,
             cpu: None,
+            library: false,
         };
         let obj = emit_object(&sample(), &opts).unwrap();
         assert_eq!(&obj[..4], b"\0asm", "{target}");

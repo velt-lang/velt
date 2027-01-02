@@ -105,10 +105,7 @@ impl FnLower<'_, '_> {
         let Some(m) = self.cx.dispose_of(d) else {
             return false;
         };
-        let f = self.cx.fn_def(m);
-        f.params
-            .first()
-            .is_some_and(|p| p.mode == velt_sema::hir::PassMode::Owned)
+        self.cx.passed_modes(m).first() == Some(&velt_sema::hir::PassMode::Owned)
     }
 
     /// `kept_or_free` in place, for an object of `ty` exactly (a class with no subclass):
