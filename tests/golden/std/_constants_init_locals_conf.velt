@@ -1,0 +1,8 @@
+// The initializers here bind what they read in place of a constant nothing else uses.
+const CONF: { tags?: string[] } = { tags: ["a", "b"] };
+export const COUNT = CONF.tags?.length ?? 0;
+export const FIRST = CONF.tags?.[0] ?? "none";
+
+// So does one that reads a `shared` value.
+const SHARED = shared<{ tags?: string[] }>({ tags: ["c"] });
+export const SHARED_COUNT = SHARED.tags?.length ?? 0;
