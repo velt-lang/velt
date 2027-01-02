@@ -348,7 +348,7 @@ impl Ctx<'_> {
                 };
                 crate::check_work::add_view_pairs(may.len());
                 for s in may.into_iter().map(|i| sources[i]) {
-                    if self.copied_as_before(s, t) {
+                    if self.copied_as_before(s, t, &uses) {
                         continue;
                     }
                     match self.adding_pair((s, t), from, &mut made, (&uses, &mut known)) {
@@ -365,7 +365,7 @@ impl Ctx<'_> {
             };
             let mut more = self.member_pairs(&sources, &mut may);
             more.extend(self.element_pairs(&sources, &mut may));
-            more.retain(|&(s, t)| !self.copied_as_before(s, t));
+            more.retain(|&(s, t)| !self.copied_as_before(s, t, &uses));
             pairs.extend(more);
         }
         crate::timings::record("views: pairs of the casts", began.elapsed());
@@ -400,7 +400,7 @@ impl Ctx<'_> {
         let mut given = timings::pass("views: pairs of the given", || {
             self.given_pairs(&sources, &mut may, &mut held, noted.placed())
         });
-        given.retain(|&(s, t)| !self.copied_as_before(s, t));
+        given.retain(|&(s, t)| !self.copied_as_before(s, t, &uses));
         pairs.extend(given);
         let began = std::time::Instant::now();
         let mut known = known.into_inner();
@@ -481,7 +481,7 @@ impl Ctx<'_> {
                     };
                     let may = may.into_iter().map(|i| sources[i]);
                     let mut more = self.got_elsewhere(may, m, (&uses, &mut known));
-                    more.retain(|&(s, t)| !self.copied_as_before(s, t));
+                    more.retain(|&(s, t)| !self.copied_as_before(s, t, &uses));
                     got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
                     pairs.extend(more);
                 }
@@ -630,7 +630,8 @@ impl Ctx<'_> {
                     }
                     continue;
                 }
-                let takes = match (record, w.value) {
+                let value = self.written_as(w, to, name, &mut *known);
+                let takes = match (record, value) {
                     // Of a type unknown here (`x[k] = v` in a generic body): one of the view's
                     // fields', each of which the record holds as it is.
                     (Some(_), None) => true,

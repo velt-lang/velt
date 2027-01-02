@@ -106,17 +106,29 @@ impl Ctx<'_> {
         }
         let mut out: Vec<TyId> = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
+        // Of a generic class, the instantiations the program makes.
+        let mut generic: FxHashSet<DefId> = FxHashSet::default();
         for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
             let object =
                 |t: TyId| self.literal_struct(t) || self.is_object_type(t) || self.view_class(t);
-            let known = m.generics == 0 && !seen.contains(&m.ty) && object(m.ty);
-            if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
-                seen.insert(m.ty);
-                out.push(m.ty);
+            let class = || self.class_of(m.ty).filter(|_| !self.declared_by_std(m.ty));
+            let known = match m.generics {
+                0 => object(m.ty),
+                _ => class().is_some(),
+            };
+            let met = || (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0));
+            if seen.contains(&m.ty) || !known || !met() {
+                continue;
+            }
+            seen.insert(m.ty);
+            match class().filter(|_| m.generics != 0) {
+                Some((d, _)) => _ = generic.insert(d),
+                None => out.push(m.ty),
             }
         }
         let classes: Vec<DefId> = (out.iter())
             .filter_map(|&t| self.class_of(t).map(|c| c.0))
+            .chain(generic.iter().copied())
             .collect();
         if classes.is_empty() {
             return out;
@@ -126,10 +138,13 @@ impl Ctx<'_> {
         for &d in classes.iter().filter_map(|d| below.get(d)).flatten() {
             let plain = self.adt(d).is_some_and(|a| a.generics.names.is_empty());
             let t = self.ty.intern(TyKind::Adt(d, vec![]));
-            if plain && seen.insert(t) {
+            if !plain {
+                generic.insert(d);
+            } else if seen.insert(t) {
                 out.push(t);
             }
         }
+        out.extend(crate::any_iface_sites::made_instances(self, &generic));
         out
     }
 
@@ -166,12 +181,21 @@ impl Ctx<'_> {
             if !matches!(self.ty.kind(f), TyKind::Dyn(..)) {
                 continue;
             }
+            // An instance of a generic class is of the one that implements the interface.
+            let generic = self.at_own_params(s);
             let types = self.objects_of(f, made);
-            if types.contains(&s) {
+            if types.contains(&s) || generic.is_some_and(|g| types.contains(&g)) {
                 return true;
             }
         }
         false
+    }
+
+    /// The class of the instance type `t` at its own type parameters (`Box<T>` of a `Box<number>`).
+    pub(crate) fn at_own_params(&mut self, t: TyId) -> Option<TyId> {
+        let (d, args) = self.class_of(t).filter(|c| !c.1.is_empty())?;
+        let own = (0..args.len() as u32).map(|i| self.ty.param(i)).collect();
+        Some(self.ty.intern(TyKind::Adt(d, own)))
     }
 
     /// The types of the objects a value of interface type `f` may be. `made`: those of each, once asked.

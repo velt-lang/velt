@@ -1,0 +1,64 @@
+// check: no leaks
+// A cast to an object type is a view of the object, as in Node, also where the type has a type parameter,
+// in generic code, and where the value is an instance of a generic class behind a generic interface (#6430).
+type Cache<T> = { seen?: T };
+class K { x = 1; }
+type O = { x: number };
+function put<T>(k: object, v: T): void { (k as unknown as Cache<T>).seen = v; }
+function get<T>(k: object): T | undefined { return (k as unknown as Cache<T>).seen; }
+function putK<T>(k: K, v: T): void { (k as unknown as Cache<T>).seen = v; }
+function putO<T>(o: O, v: T): void { (o as unknown as Cache<T>).seen = v; }
+const k = new K();
+put<number>(k, 3);
+console.log(get<number>(k), JSON.stringify(k));
+putK<string>(k, "text");
+console.log(get<string>(k), JSON.stringify(k));
+const o: O = { x: 1 };
+putO<number[]>(o, [1]);
+console.log(get<number[]>(o), JSON.stringify(o));
+function both<S extends object, T>(s: S, v: T): S {
+  const c = s as unknown as Cache<T>;
+  c.seen = v;
+  return s;
+}
+console.log(JSON.stringify(both(new K(), [1])), JSON.stringify(both({ a: 1 }, "s")));
+
+interface Marked<T> { mark?: T; n: number }
+class Count { n = 1; }
+class More extends Count { r = "r"; }
+class Memo<T> {
+  constructor(private v: T) {}
+  set(c: Count): void {
+    (c as unknown as Marked<T>).mark = this.v;
+    (c as unknown as Marked<T>).n += 7;
+  }
+  get(c: Count): T | undefined { return (c as unknown as Marked<T>).mark; }
+}
+const memo = new Memo("v");
+for (const c of [new Count(), new More()]) {
+  memo.set(c);
+  console.log(memo.get(c), c.n, JSON.stringify(c));
+}
+function bump<T>(x: unknown): void { (x as Marked<T>).n++; }
+const [p, q] = [{ n: 1, mark: "b" }, { n: 2 }];
+bump<string>(p);
+bump<number>(q);
+console.log(p, q);
+
+interface Box<T> { value: T; twice(): T[] }
+class Held<T> implements Box<T> {
+  constructor(public value: T) {}
+  twice(): T[] { return [this.value, this.value]; }
+}
+class Named<T> extends Held<T> { name = "n"; }
+class Num extends Held<number> { num = true; }
+const boxes: Box<number>[] = [new Held(1), new Named(2), new Num(3)];
+for (const b of boxes) {
+  const m = b as unknown as { mark?: number; value: number };
+  m.mark = b.value * 10;
+  m.value += 1;
+}
+console.log(JSON.stringify(boxes), boxes.map((b) => (b as unknown as { mark?: number }).mark), boxes[0].twice());
+const text: Box<string> = new Named("t");
+(text as unknown as { mark?: number }).mark = 5;
+console.log(JSON.stringify(text), text);

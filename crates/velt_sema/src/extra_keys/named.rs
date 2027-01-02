@@ -61,6 +61,10 @@ pub(crate) struct AddedKeys {
     lists_empty: bool,
     /// They are of any type: an earlier round found that such an object gets keys ([`grown`]).
     pub lists_any: bool,
+    /// The types of the sources that `Object.assign` copies field by field.
+    assigned: Vec<TyId>,
+    /// Those whose objects may have keys their type lacks, by name: an earlier round found them ([`grown`]).
+    pub assigns_given: Vec<String>,
 }
 
 /// The keys (empty: one known when the program runs) such writes give. A unit keeps those of its
@@ -297,6 +301,18 @@ impl Ctx<'_> {
         }
     }
 
+    /// May an object of type `source`, which `Object.assign` copies field by field, have keys its type lacks?
+    /// A `no` holds for this round ([`grown`]).
+    pub(crate) fn assigns_given(&mut self, source: TyId) -> bool {
+        if !self.added_keys.assigned.contains(&source) {
+            self.added_keys.assigned.push(source);
+        }
+        !self.added_keys.assigns_given.is_empty() && {
+            let name = self.display(source);
+            self.added_keys.assigns_given.contains(&name)
+        }
+    }
+
     /// Notes what object the constant `of`, declared with the value `init`, is made of, where it sees it as `any` or as a record.
     pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, at: Declared) {
         let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
@@ -420,7 +436,36 @@ pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
     assumed.view_extends |= gains;
     let lists = cx.added_keys.lists_empty && !assumed.lists_any && fills_empty(cx);
     assumed.lists_any |= lists;
-    asks || gains || lists
+    let assigned = more_than(&assumed.assigns_given, assigned_given(cx, given));
+    let assigns = !assigned.is_empty();
+    grow(&mut assumed.assigns_given, assigned);
+    asks || gains || lists || assigns
+}
+
+/// The names of the types of `Object.assign`'s sources an object of which may be one of `given`, which a
+/// write or a view gives a key.
+fn assigned_given(cx: &mut Ctx, mut given: Vec<TyId>) -> Vec<String> {
+    let sources = std::mem::take(&mut cx.added_keys.assigned);
+    if sources.is_empty() {
+        return vec![];
+    }
+    given.extend(cx.object_impls.views.extended.iter().copied());
+    let mut out = vec![];
+    for &s in &sources {
+        let may = given.iter().any(|&g| {
+            g == s
+                || cx.one_type(g, s)
+                || matches!((cx.ty.kind(g), cx.ty.kind(s)), (TyKind::Adt(g, _), TyKind::Adt(s, _))
+                    if g == s || cx.class_extends(*g, *s))
+        });
+        if may {
+            out.push(cx.display(s));
+        }
+    }
+    cx.added_keys.assigned = sources;
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Does the program give a key to an object of a type without fields?

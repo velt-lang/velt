@@ -1,0 +1,42 @@
+// check: no leaks
+// `Object.assign` copies every key of an object, also one it was given that its type lacks (#6430).
+type P = { x: number; y?: string };
+function give(o: P, v: unknown): void { (o as any).extra = v; }
+const a: P = { x: 1 };
+give(a, { deep: [1] });
+(a as unknown as { more?: string }).more = "m";
+const b: P = { x: 2, y: "y" };
+console.log(Object.assign(b, a) === b, JSON.stringify(b), b);
+class C { x = 0; y?: string; z = 1; }
+class D extends C { w = 2; }
+const d = new D();
+Object.assign(d, a);
+console.log(JSON.stringify(d), Object.keys(d));
+(d as any).tag = "t";
+const r: Record<string, any> = { q: 1 };
+Object.assign(r, a, d);
+console.log(JSON.stringify(r));
+function merge(to: P, ...from: P[]): P {
+  for (const f of from) Object.assign(to, f);
+  return to;
+}
+console.log(JSON.stringify(merge({ x: 0 }, { x: 9, y: "q" }, a)));
+Object.assign(b, a, { x: 3 });
+console.log(JSON.stringify(b), JSON.stringify(a));
+const list: P[] = [{ x: 4 }];
+const holder = { inner: { x: 5 } as P };
+Object.assign(list[0], a);
+Object.assign(holder.inner, a);
+list[0].x = 7;
+console.log(JSON.stringify(list), JSON.stringify(holder), a.x);
+// A target that declares the key gets it as its own, through its setter.
+type T = { x: number; y?: string; extra?: unknown };
+const t: T = { x: 0 };
+Object.assign(t, a);
+console.log(t.extra, Object.keys(t));
+class S { x = 0; y?: string; set more(v: string) { console.log("set", v); } }
+Object.assign(new S(), a);
+// One of a type that nothing is given to.
+const plain = { z: 5 };
+Object.assign(plain, { z: 6 });
+console.log(plain);
