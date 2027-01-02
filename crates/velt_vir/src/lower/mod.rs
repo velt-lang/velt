@@ -125,6 +125,7 @@ pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
 mod c_export;
+pub(crate) use c_export::js_host_export;
 mod c_export_struct;
 pub(crate) mod c_global;
 mod c_handles;
