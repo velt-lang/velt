@@ -428,7 +428,7 @@ pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter format
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, SEEN_UNNOTED, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
