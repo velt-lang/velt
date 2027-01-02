@@ -1,5 +1,6 @@
 //! What a reload builds on: what the version before left, whichever process built it.
 
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use velt_vir::vir::Program;
@@ -12,7 +13,7 @@ use crate::dev::handover::ReadFile;
 use crate::dev::kept_start::Keeper;
 use crate::dev::told::Told;
 use crate::dev::{edits, handed};
-use crate::driver::{self, Session};
+use crate::driver::{self, BuildOptions, Session};
 
 /// What a reload takes from the running version, and leaves for the next one.
 pub struct Carried {
@@ -41,6 +42,11 @@ pub struct Carried {
     pub warm: bool,
     /// How many saves were checked from `kept`.
     pub warm_reloads: usize,
+    /// The last save said something new: what `kept` answers holds for none after it, until it is made
+    /// again ([`Self::renew`]).
+    pub(super) outdated: bool,
+    /// One of those that a save ended.
+    pub(super) leaving: driver::Leaving,
     /// The last version's lowering (velt_vir `KeptLowering`): a warm reload lowers the edited
     /// files' functions into it.
     pub kept_lowering: Option<velt_vir::KeptLowering>,
@@ -119,6 +125,8 @@ impl Carried {
             kept_files: None,
             warm: warm_enabled(),
             warm_reloads: 0,
+            outdated: false,
+            leaving: Default::default(),
             kept_lowering: None,
             closures: handed.map(|h| h.closures.clone()).unwrap_or_default(),
             dev_program: None,
@@ -217,6 +225,7 @@ impl Carried {
     /// Takes what the cold build `sess` keeps for the next version; `own`: the program's definitions.
     pub(super) fn takes_cold(&mut self, sess: &mut Session, own: &edits::Snapshot) {
         self.known = true;
+        self.outdated = false;
         self.c = sess.has_c;
         self.library = driver::library_checked();
         self.lasting = driver::lasting::library();
@@ -374,6 +383,95 @@ impl Carried {
                 ));
             }
         }
+    }
+
+    /// Makes the check the next reload goes by of the version that runs, where the last save said something new
+    /// (`driver::check_again`): what it answers is found after that, as ever ([`Self::prepare`]). One that is
+    /// `waiting` ends it, and it begins anew after that one. What it makes is taken only if it is the very program that
+    /// runs; else the next saves go on as they did.
+    /// Is it another one now?
+    pub(super) fn renew(
+        &mut self,
+        opts: &BuildOptions,
+        flags: Report,
+        waiting: &velt_sema::Waiting,
+    ) -> bool {
+        let due = self.outdated && self.warm && self.ahead.is_none() && self.kept.is_some();
+        if !due || waiting.load(Ordering::Relaxed) {
+            return false;
+        }
+        let Some(files) = self.kept_files.as_ref().zip(self.kept.as_ref()) else {
+            return false;
+        };
+        let files = driver::files_with_later(files.1, files.0);
+        let Some(lowering) = self.kept_lowering.take() else {
+            return false;
+        };
+        let began = Instant::now();
+        let mut sess = super::cold_session(flags, &Default::default(), &self.closures);
+        (sess.counted_seed, sess.dev_start, sess.looks) = (None, Default::default(), None);
+        let mut leaving = std::mem::take(&mut self.leaving);
+        let mut own = None;
+        let same = |sess: &Session| {
+            let now = edits::Snapshot::of_build_after(sess, &opts.input, self.own.as_ref());
+            self.is_of(sess, &now)?;
+            own = Some(now);
+            Ok(())
+        };
+        let done =
+            driver::check_again(sess, opts, &lowering, &files, (waiting, &mut leaving), same);
+        (self.leaving, self.kept_lowering) = (leaving, Some(lowering));
+        let Some(done) = done else {
+            return false;
+        };
+        self.outdated = false;
+        if flags.verbose {
+            let took = began.elapsed().as_millis();
+            let said = match &done {
+                Ok(_) => format!("is of this version now (made in {took} ms)"),
+                Err(why) => format!("stays as it was: {why}"),
+            };
+            crate::style::line(format_args!("velt dev: the kept check {said}"));
+        }
+        let (Ok(mut sess), Some(own)) = (done, own) else {
+            return false;
+        };
+        // (The one before goes first, for the memory.)
+        self.kept = None;
+        self.kept = sess.kept.take();
+        self.kept_own = Some(own);
+        self.kept_files = Some(driver::copy_files(&sess.sm));
+        true
+    }
+
+    /// Was `sess`, which has the sources `own`, checked with all else that the version that runs was?
+    fn is_of(&self, sess: &Session, own: &edits::Snapshot) -> Result<(), String> {
+        let headers = sess.kept.as_ref().map(|k| k.c_inputs());
+        let both = sess.interfaces.as_ref().zip(self.interfaces.as_ref());
+        // (What std's code says of itself alone goes with how much of it each has asked for.)
+        let same = both.map(|(is, was)| was.changes(is).iter().all(|c| c.is_undeclared()));
+        let holds = [
+            (self.own.as_ref() == Some(own), "the files changed"),
+            (same.is_some_and(|same| same), "its interfaces are others"),
+            (
+                (driver::library_checked(), driver::lasting::library())
+                    == (self.library.clone(), self.lasting.clone())
+                    && driver::lasting::refused() == self.refused,
+                "std's hooks are elsewhere",
+            ),
+            (
+                sess.has_c == self.c
+                    && sess.c_libs == self.c_libs
+                    && headers == Some(&self.c_inputs[..]),
+                "its C code is another",
+            ),
+            (
+                sess.read_by_generators() == self.generators,
+                "what a generator reads changed",
+            ),
+        ];
+        let found = holds.into_iter().find(|(holds, _)| !holds);
+        found.map_or(Ok(()), |(_, why)| Err(why.into()))
     }
 
     /// The version checked last is not taken in: `changed` is what it changed of the running one, and

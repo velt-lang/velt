@@ -202,12 +202,15 @@ pub(crate) fn program_or_demand_error(
 /// with [`crate::FALLBACK_STACK_BUDGET`] when no thread can be made.
 pub(crate) fn on_sema_thread<T: Send>(check: impl Fn(usize) -> T + Sync) -> T {
     use velt_common::give_up;
-    let token = give_up::token();
+    let (token, behind) = (give_up::token(), velt_common::behind::now());
     std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .name("velt-sema".into())
             .stack_size(SEMA_STACK_BYTES)
-            .spawn_scoped(s, || give_up::go_on(token, || check(SEMA_STACK_BUDGET)));
+            .spawn_scoped(s, || {
+                velt_common::behind::starts(behind);
+                give_up::go_on(token, || check(SEMA_STACK_BUDGET))
+            });
         match spawned {
             Ok(handle) => handle
                 .join()

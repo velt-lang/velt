@@ -211,6 +211,17 @@ fn what_says_something_new_is_asked_of_the_whole_program() {
 /// each version is what a cold build makes, and many of them stay within their functions.
 #[test]
 fn random_lines_give_the_cold_program() {
+    random_lines(false, 40);
+}
+
+/// Likewise, each on top of the one before, where the kept check is made again after every save that said something
+/// new (`Differential::renew`).
+#[test]
+fn random_lines_after_a_check_made_again_give_the_cold_program() {
+    random_lines(true, 30);
+}
+
+fn random_lines(renews: bool, edits: usize) {
     let lines = [
         "",
         "n += 1;",
@@ -277,16 +288,16 @@ main();
     };
     // Each place has two lines, so that one may come where the other says the same already.
     // (The first place is in a constructor, which is always asked of the whole program.)
-    let begun = [[4usize, 9], [2, 14], [5, 11], [12, 1], [13, 18], [4, 1]];
+    let mut begun = [[4usize, 9], [2, 14], [5, 11], [12, 1], [13, 18], [4, 1]];
     let text = |at: &[[usize; 2]; 6]| {
         (at.iter().enumerate()).fold(src.to_string(), |text, (i, [a, b])| {
             text.replace(&format!("/*{i}*/"), &format!("{} {}", lines[*a], lines[*b]))
         })
     };
     let mut d = Differential::start(&[("main.velt", &text(&begun))]).expect("the program builds");
-    let edits = (std::env::var("VELT_WITHIN_EDITS").ok()).and_then(|n| n.parse().ok());
-    let edits = edits.unwrap_or(40);
-    let (mut refused, mut within, mut values) = (0, 0, 0);
+    let edits_asked = (std::env::var("VELT_WITHIN_EDITS").ok()).and_then(|n| n.parse().ok());
+    let edits = edits_asked.unwrap_or(edits);
+    let (mut refused, mut within, mut values) = (0, 0usize, 0usize);
     for _ in 0..edits {
         // Each from the version the check is kept of: an edit that says something new stays one.
         let mut at = begun;
@@ -309,6 +320,13 @@ main();
         let why = d.kept.as_ref().and_then(|k| k.not_within_its_functions());
         println!("{at:?}: {why:?}");
         within += usize::from(why.is_none());
+        if renews {
+            begun = at;
+            if why.is_some() {
+                let renewed = d.renew(&Default::default());
+                assert_eq!(renewed, Some(Ok(())), "{at:?}");
+            }
+        }
     }
     within -= values;
     values += d.literals;

@@ -480,6 +480,19 @@ before them.
   The guard is that the same passes run first for the *kept* bodies of these functions and have to give what the kept
   context has: a pass that writes into one of them and isn't among these shows there, and the edit goes the other way. In tests each version is compared with a cold
   build. Whatever table such an edit leaves another than the kept check's sends it the other way too, but for those named (`NOTED`), of which it is known why. `VELT_KEPT_WITHIN=off` turns it off.
+- *C10, the kept check made again* (`crates/veltc/src/driver/warm/renewed.rs`, `Carried::renew`). The answers are of the
+  sources the kept check was made of. A save that says something new (C9) leaves them behind: every save after it says
+  the same once more, and goes through all the passes. So once such a save is answered the program is checked again as
+  it is now, by the cold front end and without a lowering, and that check is kept in place of the one before, whose
+  answers are found anew (C4 to C9).
+  It is taken only if it is the program that runs: `KeptCheck::stands_for` gives it the numbers of the finished
+  program at hand (`kept_numbers::align`) and compares every definition with its places. Compiled code names a file by its id, so
+  the check's files have those of the version that runs (`SourceMap::as_in`), and every file that no save changes holds
+  what it held. Where anything is otherwise (a file changed meanwhile, a library of std's hooks that is there now) the kept check
+  stays, and `-v` says why.
+  Nobody waits for it: it runs on one core at the lowest priority (`velt_common::behind`). A save that comes ends it within
+  milliseconds; what it made is dropped on its thread, which another check waits for, as part of what a check finds of std's
+  libraries is the process's (`LastCheck`). At its height it takes as much memory again as the kept check, and gives it back.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again

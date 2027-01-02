@@ -172,6 +172,43 @@ pub(crate) fn library_checked() -> Option<HookLibrary> {
     locked(&FOUND).clone().filter(|_| checked)
 }
 
+/// What the last check found of the libraries. It is put back after a check whose version nothing goes on from, wherever
+/// that ends: when this goes, unless what was found since [`Self::stays`].
+pub(crate) struct LastCheck(Option<Libraries>);
+
+struct Libraries {
+    checked: bool,
+    library: Option<HookLibrary>,
+    files: Vec<String>,
+    lasting: lasting::Last,
+}
+
+impl LastCheck {
+    pub(crate) fn now() -> LastCheck {
+        LastCheck(Some(Libraries {
+            checked: taken().checked,
+            library: locked(&FOUND).clone(),
+            files: library_entries(),
+            lasting: lasting::last(),
+        }))
+    }
+
+    pub(crate) fn stays(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for LastCheck {
+    fn drop(&mut self) {
+        if let Some(last) = self.0.take() {
+            taken().checked = last.checked;
+            *locked(&FOUND) = last.library;
+            *entries() = last.files;
+            lasting::put_back(last.lasting);
+        }
+    }
+}
+
 /// This process runs a version that another one checked with `library`, or with std's modules compiled
 /// in (`None`): it opens that very library, and its own checks take no other, or this version would
 /// not be what its sources give.

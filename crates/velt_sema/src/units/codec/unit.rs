@@ -752,6 +752,18 @@ pub(crate) fn shape_of<T: Codec>(x: &T) -> u64 {
     h.finish()
 }
 
+/// [`content_of`], and which files its places are in: the encoding numbers those of each value anew.
+pub(crate) fn content_in_files<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.write(&w.frags);
+    w.file_list.iter().for_each(|f| h.write_u32(f.0));
+    h.finish()
+}
+
 /// A number for what `x` holds: that of its encoding.
 pub(crate) fn content_of<T: Codec>(x: &T) -> u64 {
     use std::hash::Hasher;

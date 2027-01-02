@@ -155,6 +155,9 @@ pub fn serve_reloads(
                 keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting, flags.verbose);
+                if carried.renew(&opts, flags, &requests.waiting) {
+                    carried.prepare(&requests.waiting, flags.verbose);
+                }
             }
         });
     if let Err(e) = spawned {
@@ -402,6 +405,8 @@ fn attempt(
             Ok(Some(p)) => {
                 warm = true;
                 carried.warm_reloads += 1;
+                carried.outdated |= (carried.kept.as_ref())
+                    .is_some_and(|k| !sess.literals_only && k.not_within_its_functions().is_some());
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
                     let mut cold = cold_session(flags, &running, &carried.closures);
@@ -447,7 +452,10 @@ fn attempt(
             Err(e) => program = Some(Err(e)),
         }
     }
-    let program = program.unwrap_or_else(|| driver::compile_for_jit(&mut sess, opts));
+    let program = program.unwrap_or_else(|| {
+        carried.leaving.wait();
+        driver::compile_for_jit(&mut sess, opts)
+    });
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.

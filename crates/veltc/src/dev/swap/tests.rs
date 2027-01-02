@@ -262,6 +262,8 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         kept_files: None,
         warm: true,
         warm_reloads: 0,
+        outdated: false,
+        leaving: Default::default(),
         kept_lowering: None,
         dev_program: None,
         ahead: Default::default(),

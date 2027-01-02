@@ -20,7 +20,7 @@ use rustc_hash::FxHashMap;
 use crate::hir::numbers::Numbers;
 use crate::hir::{Def, DefId, ImplDef, NewNumbers, Program, TyId, TyKind, TyTable};
 use crate::interface::told_apart;
-use crate::units::codec::content_of;
+use crate::units::codec::{content_in_files, content_of};
 
 /// So many empty places are left at most: with more, the numbers start anew, and the program is lowered whole.
 const MOST_EMPTY: usize = 1_000;
@@ -262,6 +262,44 @@ fn compare(
     None
 }
 
+/// What isn't the same in `new`, which has the numbers of `old` ([`align`]), of the definitions, with the places
+/// of what is written in them: then it isn't the program `old` is.
+pub(crate) fn differs(old: &Program, new: &Program) -> Option<String> {
+    let of_nobody = |i: usize, d: &Def| {
+        let id = DefId(i as u32);
+        let left =
+            matches!(d, Def::Fn(f) if crate::interface::unnumbered(&f.name).len() < f.name.len());
+        left || matches!(d, Def::Absent)
+            || old.unchecked.contains(&id)
+            || new.unchecked.contains(&id)
+    };
+    // A function of std's that the last version's edits took the last use of: nothing of `new` names it, as it would
+    // have its own number for it, and the next version goes on from `new`, as from any without it ([`align`]).
+    let unused = |was: &Def, now: &Def| matches!((was, now), (Def::Fn(f), Def::Absent) if f.name.starts_with("std/"));
+    let absent = Def::Absent;
+    for i in 0..old.defs.len().max(new.defs.len()) {
+        velt_common::give_up::point();
+        let (was, now) = (old.defs.get(i), new.defs.get(i));
+        let (was, now) = (was.unwrap_or(&absent), now.unwrap_or(&absent));
+        if of_nobody(i, was) && of_nobody(i, now)
+            || unused(was, now)
+            || content_in_files(was) == content_in_files(now)
+        {
+            continue;
+        }
+        let of = name(match now {
+            Def::Absent => was,
+            _ => now,
+        });
+        let (was, now) = (format!("{was:?}"), format!("{now:?}"));
+        let (was, now) = crate::program::around_difference(&was, &now);
+        return Some(format!(
+            "`{of}` is made of other parts: …{now}…, not …{was}…"
+        ));
+    }
+    None
+}
+
 /// The number of each of `new`'s implementations in `old`, what is new after the end, and why it can't be told by
 /// them. The definitions and types they name have their numbers in `to`.
 fn pair_impls(old: &Program, new: &Program, to: &NewNumbers) -> (Vec<u32>, Option<String>) {
@@ -381,5 +419,31 @@ mod tests {
         // By another method.
         let new = program(&["I", "A", "B"], &[(1, 0), (2, 1)]);
         assert!(paired(&old, &new).1.is_some_and(|why| why.contains("gone")));
+    }
+
+    /// The same definition written elsewhere isn't the one that code was compiled from: its places name other lines.
+    #[test]
+    fn a_program_written_elsewhere_is_another() {
+        let old = program(&["I", "A"], &[(1, 0)]);
+        assert_eq!(differs(&old, &program(&["I", "A"], &[(1, 0)])), None);
+        for (file, lo) in [(1, 1), (0, 2)] {
+            let at = |file, lo| velt_common::Span::new(velt_common::FileId(file), lo, lo + 4);
+            let of = |span| {
+                let mut p = program(&["I"], &[]);
+                p.defs.push(Def::Enum(crate::hir::EnumDef {
+                    name: "A".into(),
+                    generics: 0,
+                    variants: vec![],
+                    is_copy: true,
+                    is_union: false,
+                    span,
+                }));
+                p
+            };
+            let why = differs(&of(at(0, 1)), &of(at(file, lo)));
+            assert!(why.is_some_and(|why| why.starts_with("`A`")), "{file} {lo}");
+        }
+        let more = differs(&old, &program(&["I", "A", "B"], &[(1, 0)]));
+        assert!(more.is_some_and(|why| why.starts_with("`B`")));
     }
 }

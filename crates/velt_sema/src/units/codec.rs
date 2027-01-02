@@ -753,8 +753,8 @@ pub(crate) use content::names_types_from;
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{
-    content_of, contents_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized,
-    shape_of, unit_module_paths, Opened, FORMAT,
+    content_in_files, content_of, contents_of, contents_of_all, decode_unit, encode_unit,
+    encode_unit_sized, shape_of, unit_module_paths, Opened, FORMAT,
 };
 
 impl Reader<'_> {

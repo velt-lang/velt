@@ -6,6 +6,7 @@ use std::hash::Hasher as _;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+pub mod behind;
 pub mod chunks;
 pub mod cpu_features;
 mod deferred;
@@ -15,6 +16,7 @@ pub mod hook_demand;
 pub mod hook_sig;
 pub mod ice;
 pub mod own_collections;
+mod places;
 pub mod pure_std;
 mod room;
 pub mod shown;
@@ -155,6 +157,8 @@ impl SourceFile {
 pub struct SourceMap {
     files: Vec<SourceFile>,
     missed: Vec<PathBuf>,
+    /// See [`Self::as_in`].
+    places: Option<places::Places>,
 }
 
 impl SourceMap {
@@ -173,7 +177,16 @@ impl SourceMap {
     }
 
     pub fn add(&mut self, path: impl Into<PathBuf>, src: impl Into<String>) -> FileId {
-        self.files.push(SourceFile::new(path, src));
+        self.put(SourceFile::new(path, src))
+    }
+
+    /// `file` at the place it has ([`Self::as_in`]), or after the others.
+    fn put(&mut self, file: SourceFile) -> FileId {
+        if let Some(id) = (self.places.as_mut()).and_then(|p| p.take(&file.path)) {
+            self.files[id.0 as usize] = file;
+            return id;
+        }
+        self.files.push(file);
         FileId(self.files.len() as u32 - 1)
     }
 
@@ -194,26 +207,27 @@ impl SourceMap {
     /// may never be shown (std's files a check by units has stubs of). A read that fails is told
     /// by [`Self::read_failures`].
     pub fn add_deferred(&mut self, path: impl Into<PathBuf>, read: DeferredRead) -> FileId {
-        self.files.push(SourceFile {
+        self.put(SourceFile {
             path: path.into(),
             src: Arc::default(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
             hash: Arc::default(),
-        });
-        FileId(self.files.len() as u32 - 1)
+        })
     }
 
     /// Add a copy of `file` (of this map or another): one added deferred stays so, its text read
     /// once for both.
     pub fn add_file(&mut self, file: &SourceFile) -> FileId {
-        self.files.push(file.copy());
-        FileId(self.files.len() as u32 - 1)
+        self.put(file.copy())
     }
 
     /// Keep only the first `n` files (the ids of a load again start after them).
     pub fn truncate(&mut self, n: usize) {
-        self.files.truncate(n);
+        match &mut self.places {
+            None => self.files.truncate(n),
+            Some(places) => self.files.truncate(places.again(n)),
+        }
     }
 
     pub fn get(&self, id: FileId) -> &SourceFile {

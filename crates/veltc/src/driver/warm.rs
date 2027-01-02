@@ -2,9 +2,11 @@
 //! an edit of function bodies alone, checked from the running version's kept check.
 
 mod before;
+pub(super) mod renewed;
 
 pub(super) use before::summarize;
 use before::{align_numbers, is_small, other_interfaces, stand_for};
+pub use renewed::{check_again, files_with_later, Leaving};
 
 use std::path::{Path, PathBuf};
 

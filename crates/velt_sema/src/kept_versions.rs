@@ -120,6 +120,23 @@ impl crate::KeptCheck {
         Ok(done)
     }
 
+    /// Is `program`, which this check made of its sources just now, `running`, the finished program at hand, which
+    /// another kept check and the saves since made? Then the next reload can go on from this one: it knows the numbers
+    /// that one has. `types`: as in [`Self::align`]. `Err`: in what it isn't.
+    pub fn stands_for(
+        &self,
+        (running, types): (&crate::hir::Program, &crate::hir::TyTable),
+        program: &mut crate::hir::Program,
+    ) -> Result<(), String> {
+        let done = self.align((running, types), program, &[])?;
+        if let Some(why) = (done.apart).or_else(|| crate::kept_numbers::differs(running, program)) {
+            return Err(why);
+        }
+        let mut versions = self.versions.borrow_mut();
+        versions.numbers = std::mem::take(&mut versions.next_numbers);
+        Ok(())
+    }
+
     /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
     /// the edited functions and those they change.
     pub fn over_the_whole_program(&self) -> Option<String> {

@@ -48,6 +48,7 @@ mod proxies;
 mod quiet;
 mod reach_std;
 mod readers;
+mod renewed;
 mod same_types;
 mod self_consts;
 mod sized_numbers;
@@ -446,6 +447,8 @@ function twice(n: number): number { return n * 2; }
             kept_files: Some(driver::copy_files(&sess.sm)),
             warm,
             warm_reloads: 0,
+            outdated: false,
+            leaving: Default::default(),
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),

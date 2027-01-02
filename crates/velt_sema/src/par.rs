@@ -47,7 +47,7 @@ where
     F: Fn(&T) -> R + Sync,
 {
     let n = threads().min(items.len());
-    if n <= 1 || weight < MIN_WEIGHT {
+    if n <= 1 || weight < MIN_WEIGHT || velt_common::behind::now().is_some() {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);

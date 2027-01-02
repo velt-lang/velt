@@ -19,8 +19,11 @@ pub(super) fn on_pipeline_thread<T: Send>(
 ) -> Result<T, BuildError> {
     let _batch = crate::build_cache::batch();
     std::thread::scope(|s| {
-        let parse_here =
-            || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, || located(sess, stage));
+        let behind = velt_common::behind::now();
+        let parse_here = move || {
+            velt_common::behind::starts(behind);
+            velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, || located(sess, stage))
+        };
         let spawned = std::thread::Builder::new()
             .name("velt-compile".into())
             .stack_size(PIPELINE_STACK_BYTES)

@@ -2,12 +2,14 @@
 //! cold build of the same sources.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use velt_vir::vir::Program;
 
 use super::super::compare::comparable;
 use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
+use crate::driver::renewed_for_tests::{HELD, STOPPED};
 use crate::driver::{self, BuildOptions, Session};
 
 /// A cold build kept, and the reloads of edits from it, each compared with a cold build.
@@ -334,6 +336,49 @@ impl Differential {
             );
         }
         Reload::Warm
+    }
+}
+
+impl Differential {
+    /// Makes the kept check again of the version at hand, as the dev loop does behind the program
+    /// (`Carried::renew`): `Err`, why it stays as it was, and `None` where one that waits ended it.
+    pub(super) fn renew(&mut self, waiting: &velt_sema::Waiting) -> Option<Result<(), String>> {
+        let mut sess = Session::new();
+        sess.keep_check = true;
+        sess.interfaces = Some(Default::default());
+        sess.closures_before = Some(self.closures.clone());
+        let kept = self.kept.as_ref().expect("a kept check");
+        let files = driver::files_with_later(kept, &self.cold_files);
+        let lowering = self.lowering.as_ref().expect("a kept lowering");
+        let mut leaving = driver::Leaving::default();
+        let same = |s: &Session| match (&s.interfaces, &self.interfaces) {
+            (Some(is), Some(was)) if was.changes(is).iter().any(|c| !c.is_undeclared()) => {
+                Err(format!("its interfaces are others: {:?}", was.changes(is)))
+            }
+            _ => Ok(()),
+        };
+        // (What these say is the process's.)
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = waiting.load(Ordering::Relaxed);
+        HELD.store(saved, Ordering::Relaxed);
+        let with = (waiting, &mut leaving);
+        let done = driver::check_again(sess, &self.opts, lowering, &files, with, same);
+        // The save may be taken before the check has looked: that ends all the same, and doesn't go on to its end
+        // while the next one waits for it.
+        waiting.store(false, Ordering::Relaxed);
+        HELD.store(false, Ordering::Relaxed);
+        leaving.wait();
+        assert!(!saved || STOPPED.load(Ordering::Relaxed), "it went on");
+        let mut sess = match done? {
+            Ok(sess) => sess,
+            Err(why) => return Some(Err(why)),
+        };
+        self.kept = sess.kept.take();
+        self.base = Snapshot::of_build(&sess, &self.opts.input);
+        self.cold_files = driver::copy_files(&sess.sm);
+        driver::between_saves(self.kept.as_mut(), None, None, waiting);
+        Some(Ok(()))
     }
 }
 

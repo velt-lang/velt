@@ -54,6 +54,19 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the last check found here ([`super::LastCheck`]).
+pub(super) type Last = (Vec<&'static str>, bool, Option<Key>);
+
+pub(super) fn last() -> Last {
+    let state = state();
+    (state.checked.clone(), state.refused, state.missed)
+}
+
+pub(super) fn put_back(last: Last) {
+    let mut state = state();
+    (state.checked, state.refused, state.missed) = last;
+}
+
 /// A check begins.
 pub(super) fn begins() {
     let mut state = state();

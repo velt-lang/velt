@@ -46,6 +46,8 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             kept_files: Some(driver::copy_files(&sess.sm)),
             warm,
             warm_reloads: 0,
+            outdated: false,
+            leaving: Default::default(),
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
