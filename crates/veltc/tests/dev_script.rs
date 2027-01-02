@@ -347,13 +347,17 @@ fn a_program_is_told(mode: &[&str]) {
         format!("keep well {n2} {}", both[1..].join(" "))
     );
 
-    // A mistake is told while it is there.
-    let list = page.change("page/own.ts", "export const own: string = ;\n");
+    // A mistake is told while it is there. The check of the save before may still run and meet it first: it
+    // says the first half of it, with a number of its own, and the page's own reading says it all.
+    page.save("page/own.ts", "export const own: string = ;\n");
+    let whole = |error: &str| error.contains("has no `own`");
+    let list = page.once(|l| l["error"].as_str().is_some_and(whole));
     let n3 = list["number"].as_u64().unwrap();
     assert_eq!(page.ask(n2), format!("keep wrong {n3}"));
     let list = page.change("page/own.ts", "export const own: string = \"2\";\n");
     let n4 = list["number"].as_u64().unwrap();
-    assert_eq!(page.ask(n2), format!("keep well {n4}"));
+    let said = || format!("{list:#}\n{}", page.dev.transcript());
+    assert_eq!(page.ask(n2), format!("keep well {n4}"), "{}", said());
 
     // A number of nobody's, as of a `velt dev` before this one, or one after it.
     for number in [0, 1, n - 1, n4 + 1] {
