@@ -130,6 +130,7 @@ mod loop_source;
 mod loops;
 pub(crate) mod made_again;
 mod meet_narrowing;
+mod missing_elements;
 pub(crate) mod moved_const;
 mod moved_elements;
 mod must_return;

@@ -389,6 +389,10 @@ pub(crate) struct Frame {
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// A new list is taken apart, whose missing elements are `undefined` (`missing_elements.rs`).
+    pub missing_elements: bool,
+    /// The names the body asks for being there (`missing_elements.rs`), once asked.
+    pub asked_names: Option<rustc_hash::FxHashSet<String>>,
     /// The tokens of array elements that were tested and may be other elements now
     /// (`moved_elements`).
     pub moved_elements: rustc_hash::FxHashSet<LocalId>,
@@ -645,6 +649,8 @@ impl Frame {
             record_writes: FxHashMap::default(),
             literal_binding: None,
             checked_copies: Default::default(),
+            missing_elements: false,
+            asked_names: None,
             moved_elements: Default::default(),
             tested: Default::default(),
             asserted_paths: Default::default(),

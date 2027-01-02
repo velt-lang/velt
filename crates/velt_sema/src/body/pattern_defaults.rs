@@ -107,6 +107,18 @@ impl FnCx<'_, '_> {
                             let cond = longer_than(&tmp, k);
                             (pattern.as_ref(), cond_expr(cond, elem, (**value).clone()))
                         }
+                        // One that the code asks for is `undefined` past the end (`missing_elements.rs`).
+                        P::Ident(name)
+                            if self.f.missing_elements
+                                && !dynamic_elems
+                                && !undefined_elems
+                                && self.asks_for_name(&name.name) =>
+                        {
+                            let undefined = mk(E::Lit(ast::Lit::Undefined), elem.span);
+                            let read = cond_expr(longer_than(&tmp, k), elem, undefined);
+                            self.note_cleared_copy(read.span);
+                            (sub, read)
+                        }
                         _ => (sub, elem),
                     };
                     self.decl_with_defaults(kind, value.0, value.1, out);

@@ -462,7 +462,9 @@ impl FnCx<'_, '_> {
         if self.literal_pattern_decl(v, out) || self.computed_key_decl(v, out) {
             return;
         }
-        if super::pattern_defaults::has_default(&v.pattern)
+        let asked = self.names_missing_element(&v.pattern, e);
+        if asked
+            || super::pattern_defaults::has_default(&v.pattern)
             || super::object_rest::has_object_rest(&v.pattern)
             || super::index_keys::has_index_key(&v.pattern)
             || self.tuple_with_rest(v, e, ann)
@@ -472,7 +474,10 @@ impl FnCx<'_, '_> {
                 Some(t) => self.typed_temp(e, t, out),
                 None => e.clone(),
             };
-            return self.decl_with_defaults(v.kind, &v.pattern, e, out);
+            self.f.missing_elements = asked;
+            self.decl_with_defaults(v.kind, &v.pattern, e, out);
+            self.f.missing_elements = false;
+            return;
         }
         let init = match ann {
             Some(t) => self.expr_coerce(e, t, Want::Borrow),

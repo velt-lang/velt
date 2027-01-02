@@ -1,0 +1,40 @@
+// An element that a module's array pattern names is `undefined` past the end where the module asks whether it is there.
+const [cmd, arg] = "stop".split(" ");
+if (!arg) {
+  console.log(`${cmd}: no argument`);
+}
+console.log(arg ?? "default", arg?.length, typeof arg, arg);
+
+const [a, b, c] = "1,22".split(",");
+
+function told(): string {
+  return c === undefined ? `${a} ${b.length}` : `${a} ${b} ${c.length}`;
+}
+
+console.log(told(), b.toUpperCase());
+
+const [n, m] = [7].concat([]);
+const o = { m: m || 5 };
+console.log(n + 1, o.m, [n].map((x) => (m ? x * m : x)));
+
+// A tuple has what it says.
+function pair(): [string, number] {
+  return ["p", 0];
+}
+
+const [p, q] = pair();
+console.log(p, q ? "some" : "none", q + 1);
+
+// A name that stands for something else somewhere.
+const [first, second] = "x y".split(" ");
+
+function other(second: string | null): string {
+  return second ?? "null";
+}
+
+console.log(first, second || "-", other(null));
+
+for (const word of ["a b", "c"]) {
+  const [l, r] = word.split(" ");
+  console.log(l, r ?? "no r");
+}

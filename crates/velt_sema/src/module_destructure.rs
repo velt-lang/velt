@@ -35,7 +35,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
             if !has(m) {
                 return m.clone();
             }
-            m.with_items(m.ast.items.iter().cloned().flat_map(expand).collect())
+            let items = crate::missing_constants::rewrite(m);
+            let items = items.unwrap_or_else(|| m.ast.items.clone());
+            m.with_items(items.into_iter().flat_map(expand).collect())
         })
         .collect();
     Some(out)
@@ -172,7 +174,7 @@ fn constant(name: &ast::Ident, init: ast::Expr, span: Span, item: Span) -> ast::
 }
 
 /// The names `p` binds, in order.
-fn bound_names(p: &ast::Pattern, out: &mut Vec<ast::Ident>) {
+pub(crate) fn bound_names(p: &ast::Pattern, out: &mut Vec<ast::Ident>) {
     match &p.kind {
         ast::PatternKind::Ident(id) => out.push(id.clone()),
         ast::PatternKind::Wildcard => {}
@@ -188,7 +190,7 @@ fn bound_names(p: &ast::Pattern, out: &mut Vec<ast::Ident>) {
     }
 }
 
-fn pattern(kind: ast::PatternKind, span: Span) -> ast::Pattern {
+pub(crate) fn pattern(kind: ast::PatternKind, span: Span) -> ast::Pattern {
     ast::Pattern {
         id: ast::NodeId(u32::MAX),
         kind,
@@ -196,7 +198,7 @@ fn pattern(kind: ast::PatternKind, span: Span) -> ast::Pattern {
     }
 }
 
-fn expr(kind: ast::ExprKind, span: Span) -> ast::Expr {
+pub(crate) fn expr(kind: ast::ExprKind, span: Span) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind,

@@ -1,0 +1,12 @@
+run: FAST stop: no argument
+1 22 3 1 2 no c 1 no b no c
+4 6 3 none gone 3 none gone 3
+one object two one undefined undefined - undefined undefined
+k empty
+a 1
+b nothing
+c 2
+b a?
+p none p 2 empty p 3
+z - 1
+z set 3
