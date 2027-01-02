@@ -516,8 +516,15 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
             .collect()
     };
     let world_of = |module: &str| {
-        let (program, _, _) = world(module, &std_root, &target, None, ObjectHeap::Checks)
-            .unwrap_or_else(|e| panic!("{module}: {e}"));
+        let (program, _, _) = world(
+            module,
+            Version::Full,
+            &std_root,
+            &target,
+            None,
+            ObjectHeap::Checks,
+        )
+        .unwrap_or_else(|e| panic!("{module}: {e}"));
         defined(&program)
     };
     let funcs = world_of("lang_hooks_cpu_found");
@@ -543,7 +550,7 @@ fn every_object_of_webassembly_is_made() {
             .collect();
         objects.sort_unstable();
         objects.dedup();
-        assert!(objects.contains(&"lang_hooks_number_shortest"));
+        assert!(objects.contains(&prebuilt::TEXT));
         for o in objects {
             if let Err(why) = build(o, &std_root, target, None, ObjectHeap::Hooks) {
                 failed.push(format!("{target}: {o}: {why}"));
@@ -569,11 +576,48 @@ fn every_object_is_made() {
     assert!(objects.contains(&prebuilt::TLS) && objects.contains(&prebuilt::EXECUTOR));
     let failed: Vec<String> = (objects.iter())
         .filter_map(|o| {
-            let made = world(o, &std_root, &target, None, ObjectHeap::Checks);
+            let made = world(
+                o,
+                Version::Full,
+                &std_root,
+                &target,
+                None,
+                ObjectHeap::Checks,
+            );
             made.err().map(|why| format!("{o}: {why}"))
         })
         .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Both objects of WebAssembly's executor are made, and the plain one has none of the facts it is said
+/// to be without (`Version::holds`).
+#[test]
+fn both_executors_of_webassembly_are_made() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for target in ["wasm32-unknown-unknown", "wasm32-wasip1"] {
+        let funcs = |version| {
+            let made = world(
+                prebuilt::EXECUTOR,
+                version,
+                &std_root,
+                target,
+                None,
+                ObjectHeap::Hooks,
+            );
+            let (program, _, _) = made.unwrap_or_else(|e| panic!("{target}: {e}"));
+            program
+                .funcs
+                .iter()
+                .filter(|f| !f.blocks.is_empty())
+                .count()
+        };
+        let (plain, full) = (funcs(Version::Plain), funcs(Version::Full));
+        assert!(
+            plain + 50 < full,
+            "{target}: {plain} functions plain, {full} full"
+        );
+    }
 }
 
 /// The executor's object for a browser cuts no text by positions: its note of the top-level `await`
@@ -585,6 +629,7 @@ fn the_browser_s_executor_cuts_no_text_by_positions() {
     let target = "wasm32-unknown-unknown";
     let (program, _, _) = world(
         prebuilt::EXECUTOR,
+        Version::Full,
         &std_root,
         target,
         None,

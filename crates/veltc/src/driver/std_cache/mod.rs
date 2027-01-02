@@ -32,6 +32,7 @@ pub(crate) mod prebuilt;
 mod prebuilt_crossing;
 mod prebuilt_object;
 mod prebuilt_pair;
+mod prebuilt_plain;
 mod select;
 mod serve;
 mod share;

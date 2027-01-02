@@ -541,6 +541,8 @@ pub(crate) struct Linked {
     pub objects: Vec<PathBuf>,
     pub tls: Vec<String>,
     pub statics: Vec<String>,
+    /// The executor's is one of them.
+    pub executor: bool,
 }
 
 /// After lowering: the objects of the prebuilt hooks `program` calls (for WebAssembly: `wasm`)
@@ -589,6 +591,7 @@ pub(crate) fn linked_objects(
             continue;
         }
         linked.objects.push(f.object.clone());
+        linked.executor |= *module_entry == prebuilt::EXECUTOR;
         linked.tls.extend(f.tls.iter().cloned());
         linked.statics.extend(f.statics.iter().cloned());
     }
@@ -658,15 +661,21 @@ pub(in crate::driver) fn link(
     if sess.std_objects.is_empty() {
         place.clear();
     }
-    let catches = super::prebuilt_pair::catches(program);
-    let placed =
-        super::prebuilt_pair::put(&place, &objects, catches).map_err(BuildError::Failed)?;
+    let second = match wasm {
+        true => super::prebuilt_plain::needs_full(program),
+        false => super::prebuilt_pair::catches(program),
+    };
+    let placed = super::prebuilt_pair::put(&place, &objects, second).map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {
         crate::style::line(format_args!(
             "velt: prebuilt hooks: {} objects linked",
             objects.len()
         ));
+        if wasm && linked.executor {
+            let which = if second { "full" } else { "plain" };
+            crate::style::line(format_args!("velt: prebuilt hooks: {which} executor"));
+        }
     }
     Ok(())
 }

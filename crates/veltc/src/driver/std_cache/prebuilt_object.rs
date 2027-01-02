@@ -35,6 +35,7 @@ use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
 use super::prebuilt_crossing::{crosses, keeps_no_argument};
+use super::prebuilt_plain::Version;
 use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::sema_stage::check_program;
 use crate::driver::{BuildOptions, CheckScope, Session};
@@ -67,13 +68,22 @@ pub(super) fn build(
     cpu: Option<&str>,
     heap: ObjectHeap,
 ) -> Result<Built, String> {
-    let (program, plain, mut built) = world(module_entry, std_root, target, cpu, heap)?;
+    let made = |version| world(module_entry, version, std_root, target, cpu, heap);
+    let (program, plain, mut built) = made(Version::Full)?;
     let cg = velt_codegen_cl::CodegenOptions {
         target: target.to_string(),
         optimize: true,
         cpu: cpu.map(str::to_string),
         library: false,
     };
+    if module_entry == prebuilt::EXECUTOR && velt_codegen_llvm::is_wasm(target) {
+        let (plain, _, _) = made(Version::Plain)?;
+        built.object = super::prebuilt_pair::join(
+            &velt_codegen_llvm::emit_hook_object(&plain, &cg)?,
+            &velt_codegen_llvm::emit_hook_object(&program, &cg)?,
+        );
+        return Ok(built);
+    }
     built.object = super::prebuilt_pair::compile(plain.as_ref(), &program, &cg)?;
     Ok(built)
 }
@@ -83,6 +93,7 @@ pub(super) fn build(
 /// (left empty).
 fn world(
     module_entry: &str,
+    version: Version,
     std_root: &Path,
     target: &str,
     cpu: Option<&str>,
@@ -91,6 +102,7 @@ fn world(
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = super::shipped::js_host(target);
     let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
+        .filter(|(_, h)| version.has(h))
         .map(|(i, _)| i)
         .collect();
     if hooks.is_empty() {
@@ -102,7 +114,10 @@ fn world(
         true => super::prebuilt::entries::FACTS,
         false => prebuilt::facts_on(module_entry),
     };
-    let mut root = root_source(&hooks, facts)?;
+    let facts: Vec<&str> = (facts.iter().copied())
+        .filter(|f| !version.without(f))
+        .collect();
+    let mut root = root_source(&hooks, &facts)?;
     if with_entries {
         root.push_str(&super::prebuilt::entries::imports());
     }
@@ -192,6 +207,7 @@ fn world(
         ),
         false => Default::default(),
     };
+    let notes = version.notes(&hir);
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
@@ -201,6 +217,7 @@ fn world(
         &hooks,
         prebuilt::kept_exports(module_entry, host),
     )?;
+    version.holds(&program, &notes)?;
     import_process_statics(&mut program);
     if with_entries {
         entries.extend(super::prebuilt::entries::export(

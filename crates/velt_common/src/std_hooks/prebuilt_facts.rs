@@ -6,7 +6,7 @@ use super::EXECUTOR;
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
 /// object is compiled once for every program, so its world notes them all: a guard turned on
 /// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
+/// program without Node timers; but [`super::in_plain`]). A fact its modules note needs no entry: the object reaches them.
 const FACTS_ON: &[(&str, &[&str])] = &[
     // std/prelude/timers.velt and std/task/signal_timeout.velt note the first, std/task/catch_sched.velt
     // the second.

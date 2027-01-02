@@ -353,7 +353,9 @@ fn process_statics_have_symbols() {
 
 /// The hooks marked pure are prebuilt functions std calls by role, which throw nothing (the
 /// table's `throws`, which velt_sema's test `std_hooks.rs` checks against each definition) and
-/// whose objects keep no state of their own on any target ([`private`]); no other is pure.
+/// whose modules keep no state of their own: natively each has an object of its own, which is refused
+/// where its code reaches state ([`private`]); WebAssembly's object of text ([`TEXT`]) has state of
+/// other modules beside them. No other is pure.
 #[test]
 fn pure_hooks_throw_nothing_and_keep_no_state() {
     for name in PURE {
@@ -364,10 +366,10 @@ fn pure_hooks_throw_nothing_and_keep_no_state() {
             panic!("`{name}` is no function")
         };
         assert!(f.throws.is_none() && !f.is_async, "{name}");
-        for wasm in [false, true] {
-            let object = object_of(h.module_entry, wasm);
-            assert!(private(object).is_empty(), "{name} ({object})");
-        }
+        let object = object_of(h.module_entry, false);
+        assert!(private(object).is_empty(), "{name} ({object})");
+        let wasm = object_of(h.module_entry, true);
+        assert!(!private(wasm).contains(&h.module()), "{name} ({wasm})");
     }
     let marked = HOOKS.iter().filter(|h| pure(h)).count();
     assert_eq!(marked, PURE.len());

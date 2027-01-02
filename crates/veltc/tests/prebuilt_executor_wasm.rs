@@ -318,6 +318,79 @@ fn a_js_host_program_calls_the_executor_s_object() {
     }
 }
 
+/// Programs with something of the executor's the plain object is without, each alone: a Node timer, a
+/// yield, a promise awaited by another task than the one that made it, and its rejection.
+const NEED_MORE: [(&str, &str, &str); 4] = [
+    (
+        "a timer",
+        "await new Promise<void>((done) => { setTimeout(() => done(), 1); });\nconsole.log(\"on\");\n",
+        "on\n",
+    ),
+    (
+        "a yield",
+        "async function f(n: number) { for (let i = 0; i < 2; i++) { console.log(n, i); await yieldNow(); } }\nawait Promise.all([f(1), f(2)]);\n",
+        "1 0\n2 0\n1 1\n2 1\n",
+    ),
+    (
+        "a promise handed over",
+        "async function make(): Promise<number> { await sleep(1); return 7; }\nasync function take(p: Promise<number>): Promise<number> { return (await p) + 1; }\nconsole.log(await spawn(take(make())));\n",
+        "8\n",
+    ),
+    (
+        "a rejection handed over",
+        "async function make(): Promise<number> { await sleep(1); throw new Error(\"no\"); }\nasync function take(p: Promise<number>): Promise<string> { try { return `${await p}`; } catch (e) { return \"caught\"; } }\nconsole.log(await spawn(take(make())));\n",
+        "caught\n",
+    ),
+];
+
+/// A program without any of them.
+const AWAITS: &str = "async function f(n: number): Promise<number> { await sleep(1); return n * 2; }\nconst r = await Promise.all([f(1), f(2)]);\nconsole.log(r.join());\n";
+
+/// A program links the executor's plain object, with which a module for a browser is smaller,
+/// unless it does something the plain one is without: then the full one. The output is that of a build
+/// that links none.
+#[test]
+fn a_program_links_the_full_executor_only_where_it_needs_it() {
+    if let Some(missing) = wasm_tools::missing_tools(JS_HOST, "node") {
+        eprintln!("note: {missing} not available; skipping the executor's two objects");
+        return;
+    }
+    wasm_tools::build_runtime(&repo(), JS_HOST);
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let filled = js_host(dir, AWAITS, &[], &[FILL]);
+    let served = js_host(dir, AWAITS, &["--release"], &[]);
+    assert_linked(&served, &filled, "awaits");
+    assert_eq!(text(&served.stdout), "2,4\n");
+    let plain = "velt: prebuilt hooks: plain executor";
+    assert!(
+        text(&served.stderr).contains(plain),
+        "{}",
+        text(&served.stderr)
+    );
+    let small = std::fs::metadata(dir.join("target/velt/a.wasm"))
+        .unwrap()
+        .len();
+    for (what, src, out) in NEED_MORE {
+        for mode in [&[][..], &["--release"]] {
+            let off = js_host(dir, src, mode, &[OFF]);
+            assert_eq!(text(&off.stdout), out, "{what} {mode:?} without objects");
+            let served = js_host(dir, src, mode, &[]);
+            assert_eq!(text(&served.stdout), out, "{what} {mode:?}");
+            let said = text(&served.stderr);
+            let full = "velt: prebuilt hooks: full executor";
+            assert!(said.contains(full), "{what} {mode:?}: {said}");
+        }
+        let full = std::fs::metadata(dir.join("target/velt/a.wasm"))
+            .unwrap()
+            .len();
+        assert!(
+            small + 8_000 < full,
+            "{what}: {small} bytes plain, {full} full"
+        );
+    }
+}
+
 /// An unsigned LEB128 number at `at`, which moves past it.
 fn leb(wasm: &[u8], at: &mut usize) -> usize {
     let (mut n, mut shift) = (0, 0);

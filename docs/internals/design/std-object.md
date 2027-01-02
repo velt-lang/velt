@@ -311,6 +311,14 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   statics under their symbols (`prebuilt::shares_static`), which stay the program's internal
   statics in every other build. On arm64 Windows, whose debug backend shares no thread-local
   storage, it is a miss.
+  WebAssembly's comes as two objects in one file (`std_hooks/prebuilt_plain.rs`,
+  `std_cache/prebuilt_pair.rs`), since every module downloads what it links: the plain one is
+  without the order of Node's timers, yields and promises handed to another task, a quarter of a
+  small module. A program links it unless it calls a hook only the full one has, which is known once
+  it is lowered, so the choice follows from the program alone.
+- **Text** (`prebuilt::TEXT`, WebAssembly only): one object serves the modules of strings, numbers and
+  console layout (`std_hooks/prebuilt_text.rs`). Each had an object of its own, as natively, with its
+  own copy of the string code.
 - **Entries** (`prebuilt.rs` "Entries", #5249): the executor's native object also defines std's
   plain functions, so a server's debug build leaves out most of the std code it reaches. Of the
   modules in `std_hooks/entry_modules.rs`, every free function that crosses as a hook does, throws

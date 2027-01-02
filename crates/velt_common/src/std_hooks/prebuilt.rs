@@ -13,10 +13,9 @@
 //! program.
 //!
 //! How each value crosses, the convention of the runtime's string externs (rt_abi.md "Strings"):
-//! - a number type (`i8` … `u64`, `isize`, `usize`, `f32`, `f64`): by value, as that integer or
-//!   float type;
+//! - a number type (`i8` … `u64`, `isize`, `usize`, `f32`, `f64`): by value;
 //! - a `bool`: by value, as both backends pass it, a zero-extended byte (as a `u8`);
-//! - a `&string` parameter: the address of the caller's string value (24 bytes), borrowed for
+//! - a `&string` parameter: the address of the caller's string value (24 bytes), lent for
 //!   the call: the callee neither keeps nor releases it;
 //! - a `&mut string` parameter: the address of the caller's string value, which the callee may
 //!   rewrite in place, giving up the reference it held (`strAppend`, `s += t` in place);
@@ -90,6 +89,13 @@ mod facts;
 
 pub use entry_modules::{entry_module, ENTRY_MODULES};
 pub use facts::{facts_on, LIBRARY, TESTS_ONLY};
+#[path = "prebuilt_plain.rs"]
+mod plain;
+pub use plain::{in_plain, PLAIN_WITHOUT};
+#[path = "prebuilt_text.rs"]
+mod text;
+pub use text::TEXT;
+use text::TEXT_MODULES;
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -368,7 +374,15 @@ const PRIVATE: &[(&str, &[&str])] = &[
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
     ("lang_hooks_process_argv", &["std/lang/hooks/process_argv"]),
     // A string's copy and drop (#2196 S4): every program's lowering reaches them by the hooks.
-    ("lang_hooks_str_core", &["std/lang/hooks/str_core"]),
+    (
+        TEXT,
+        &[
+            "std/lang/hooks/str_core",
+            "std/lang/hooks/inspect_layout_text",
+            "std/lang/hooks/inspect_layout_atoms",
+            "std/lang/hooks/inspect_layout_cache",
+        ],
+    ),
     // std's writer of stdout and stderr (#2196): its buffers, its lock and its counts, which the
     // program reaches through its entries alone (std/lang/hooks/out_hooked.velt).
     (
@@ -424,6 +438,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // `charCodeAt`'s translation (#2816): the per-thread cache of the last translations, an entry
     // valid under `STR_EPOCH` alone (rt_abi.md "Breadcrumbs").
     ("lang_string_positions", &["std/lang/string/positions"]),
+    (TEXT, &["std/lang/string/positions"]),
     // The engine of regular expressions reads the positions of a string that isn't ASCII; the marks
     // of a transfer and of a queue of drops, and where an error was thrown, are the thread's, as the
     // TLS engine has them below.
@@ -512,8 +527,8 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
-/// as each only remembers what any thread works out again to the same value.
+/// Per object: the std modules whose static atomics it may keep a copy of beside a program's own:
+/// each copy only remembers what any thread works out again to the same value.
 const COPIED: &[(&str, &[&str])] = &[
     // The performance counter's frequency, fixed at boot (Windows' `#sched-os`; `RwLock` has it too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
@@ -621,13 +636,11 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
 /// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
-/// native build and in debug builds for WebAssembly, and every other.
+/// release build compiles it into the program, and every other.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
         TLS => !release,
-        REGEX => !(wasm && release),
         _ => true,
     }
 }
@@ -645,14 +658,15 @@ pub fn calls_objects(object: &str, wasm: bool) -> &'static [&'static str] {
 }
 
 /// The object that serves the prebuilt hooks of module `module_entry` in a build for
-/// WebAssembly (`wasm`) or not: the executor's for its modules ([`EXECUTOR`]), else the module's
-/// own.
+/// WebAssembly (`wasm`) or not: the executor's for its modules ([`EXECUTOR`]), on WebAssembly that
+/// of std's text ([`TEXT`]) for its own, else the module's own.
 pub fn object_of(module_entry: &'static str, wasm: bool) -> &'static str {
     let executor = EXECUTOR_MODULES.contains(&module_entry);
     let wasm_only = HOST_MODULES.contains(&module_entry) || module_entry == BLOCKS_MODULE_ENTRY;
     match executor || wasm && wasm_only {
         true => EXECUTOR,
         false if TLS_MODULES.contains(&module_entry) => TLS,
+        false if wasm && TEXT_MODULES.contains(&module_entry) => TEXT,
         false => module_entry,
     }
 }
@@ -694,8 +708,9 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
     }
     match wasm {
         true => {
-            object == EXECUTOR
+            matches!(object, EXECUTOR | TEXT)
                 || !EXECUTOR_MODULES.contains(&object)
+                    && !TEXT_MODULES.contains(&object)
                     && !HOST_MODULES.contains(&object)
                     && object != BLOCKS_MODULE_ENTRY
                     && !NATIVE_ONLY.contains(&object)

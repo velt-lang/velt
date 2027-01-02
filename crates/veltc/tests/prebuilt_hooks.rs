@@ -791,7 +791,8 @@ fn wasm_calls_its_own_objects(dir: &Path, target: &str) {
     );
     let err = text(&served.stderr);
     assert!(
-        err.contains("number_shortest: object found"),
+        // The object of text (`prebuilt::TEXT`), asked for by the first of its modules.
+        err.contains("str_core: object found"),
         "{target}: {err}"
     );
     assert!(err.contains("objects linked"), "{target}: {err}");
