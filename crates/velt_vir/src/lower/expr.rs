@@ -245,11 +245,11 @@ impl FnLower<'_, '_> {
             } => {
                 let lit = (&fields[..], (e.span, spread.as_deref()));
                 let proxy = *c == hir::Conversion::ProxyOnly;
-                self.keeping_members(e.ty, |lw| lw.converted_lit(e.ty, lit, proxy))
+                self.keeping_members((e.ty, fields), |lw| lw.converted_lit(e.ty, lit, proxy))
             }
             K::AdtLit { fields, spread, .. } => {
                 let at = (e.span, spread.as_deref());
-                self.keeping_members(e.ty, |lw| lw.adt_lit(e.ty, fields, at))
+                self.keeping_members((e.ty, fields), |lw| lw.adt_lit(e.ty, fields, at))
             }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),

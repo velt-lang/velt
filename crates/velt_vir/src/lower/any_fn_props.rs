@@ -33,8 +33,20 @@ use crate::vir::{self, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The hidden field of a function with members that holds the function (velt_sema `callables.rs`).
 const CALL_FIELD: &str = "#call";
-/// As `FnLower::called`: every function read now keeps its members.
-const KEEPS_MEMBERS: usize = usize::MAX;
+
+/// The address of the expression whose value `e` is, or a share of it.
+fn read_within(mut e: &hir::Expr) -> usize {
+    loop {
+        e = match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            hir::ExprKind::Block(b) if b.value.is_some() => b.value.as_ref().map_or(e, |v| v),
+            _ => return std::ptr::from_ref(e) as usize,
+        };
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Is `ty` a function type whose values may carry properties (a program with writes
@@ -212,11 +224,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_OK);
     }
 
-    /// `literal`, that of an object of the type `t`. A function with members made of another one takes its
-    /// function, and the members beside it.
+    /// `literal`, that of an object of the type `t` with the values `fields`. A function with members made
+    /// of another one takes its function, and the members beside it: that read makes no plain function.
     pub(super) fn keeping_members<R>(
         &mut self,
-        t: TyId,
+        (t, fields): (TyId, &[hir::Expr]),
         literal: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let t = self.sub(t);
@@ -224,7 +236,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(d, _)
                 if (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == CALL_FIELD) =>
             {
-                KEEPS_MEMBERS
+                fields.first().map_or(0, read_within)
             }
             _ => self.called,
         };
@@ -237,7 +249,7 @@ impl FnLower<'_, '_> {
     /// `e` reads field `index` of `base`. Where that is the function of a function with members, and `e` is
     /// not what a call calls, it is a plain function from then on, without the members.
     pub(super) fn note_bared_fn(&mut self, e: &hir::Expr, base: &hir::Expr, index: u32) {
-        if [std::ptr::from_ref(e) as usize, KEEPS_MEMBERS].contains(&self.called) {
+        if std::ptr::from_ref(e) as usize == self.called {
             return;
         }
         let t = self.sub(base.ty);
