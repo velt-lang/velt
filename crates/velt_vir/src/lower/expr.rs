@@ -341,7 +341,9 @@ impl FnLower<'_, '_> {
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
         }
-        if self.cx.is_constant_fn(g) {
+        // One whose initializer has locals is module state; without a slot it is one of a module
+        // that is only imported for its types, whose code never runs but is lowered (#6804).
+        if self.cx.is_constant_fn(g) || super::constant_fn::has_locals(&g.init) {
             return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);
