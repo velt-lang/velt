@@ -38,6 +38,7 @@ mod write;
 mod write_call;
 mod write_fn;
 mod write_later;
+mod write_raw;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;

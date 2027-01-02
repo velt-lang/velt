@@ -513,6 +513,7 @@ const COPIED: &[(&str, &[&str])] = &[
     // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
     // code imports too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
+    (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
 
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).

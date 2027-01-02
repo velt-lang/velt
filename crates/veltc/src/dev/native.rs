@@ -53,7 +53,7 @@ impl Fingerprint {
     }
 }
 
-/// What the C sources held before a build, by hash, of those saved so shortly before it that the watcher can't
+/// What the C sources, and the packages' manifests, held before a build, by hash, of those saved so shortly before it that the watcher can't
 /// tell them from ones saved during it (`watch`'s `SLACK`): else it would build again for a file that is new.
 pub struct Early(HashMap<PathBuf, u64>);
 
@@ -68,22 +68,29 @@ impl Early {
             let hash = contents_hash(&std::fs::read(&path).ok()?);
             Some((path, hash))
         };
-        let all = source_files(graph).into_iter();
+        let all = watched_files(graph).into_iter();
         Early(all.filter(recent).filter_map(read).collect())
     }
 
-    /// The C sources there are after the build.
+    /// The C sources and manifests there are after the build ([`watched_files`]).
     pub fn read_files(&self, graph: Option<&PackageGraph>) -> Vec<ReadFile> {
         let known = |path: PathBuf| ReadFile {
             contents: self.0.get(&path).copied(),
             path,
         };
-        source_files(graph).into_iter().map(known).collect()
+        watched_files(graph).into_iter().map(known).collect()
     }
 }
 
-/// The C sources of the libraries packages build here: the files `velt dev` watches besides the
-/// Velt sources.
+/// The files of `graph`'s packages that `velt dev` watches besides the Velt sources: the C sources
+/// and the manifests that can be edited here.
+pub fn watched_files(graph: Option<&PackageGraph>) -> Vec<PathBuf> {
+    let mut all = source_files(graph);
+    all.extend(super::packages::edited_manifests(graph));
+    all
+}
+
+/// The C sources of the libraries packages build here.
 pub fn source_files(graph: Option<&PackageGraph>) -> Vec<PathBuf> {
     let mut out = vec![];
     // A package's C sources: all of `native/` is what they are built from.
