@@ -1,0 +1,51 @@
+// An object that the callback makes and puts into the locked value stays that object where it is given one of the
+// caller's, before or after: what is copied is the caller's. A later use of that one is warned about.
+class User {
+  tags: string[] = [];
+  friend: User | null = null;
+  constructor(public id: number, public name: string) {}
+}
+
+class Store {
+  users = new Map<number, User>();
+  last: User | null = null;
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const show = (what: string): void => {
+    const all = m.with((s) => [...s.users.values()].map((u) => u.name + ":" + u.tags.join("") + (u.friend?.name ?? "")));
+    console.log(what, all.join(" "));
+  };
+  const tags = ["a", "b"];
+  m.with((s) => {
+    const u = new User(1, "x");
+    s.users.set(1, u);
+    u.tags = tags;
+    u.name = "after";
+    console.log(u === s.users.get(1), s.users.get(1)!.name);
+  });
+  show("after");
+  const more = ["c"];
+  const friend = new User(9, "f");
+  m.with((s) => {
+    const u = new User(2, "x");
+    u.tags = more;
+    u.friend = friend;
+    s.users.set(2, u);
+    s.last = u;
+    u.name = "before";
+    console.log(u === s.users.get(2), s.last === u);
+  });
+  show("before");
+  // Nothing is changed afterwards: nothing to say.
+  const same = ["d"];
+  m.with((s) => {
+    const u = new User(3, "built");
+    u.tags = same;
+    s.users.set(3, u);
+  });
+  show("built");
+  console.log(tags.length, more.length, friend.name, same.length);
+}
+main();

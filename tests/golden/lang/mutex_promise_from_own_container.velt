@@ -1,0 +1,61 @@
+// A function of the locked value that makes a promise, or an object whose method does, taken through a container of the
+// `with` callback that also holds one from outside: it is a copy there, so what it does after the lock is free
+// changes nothing of the value. One that makes no promise stays the one it is.
+class Job {
+  constructor(public id: number) {}
+  later(): Promise<number> {
+    return work(this);
+  }
+}
+async function work(job: Job): Promise<number> {
+  await sleep(1);
+  job.id += 100;
+  return job.id;
+}
+type Work = () => Promise<number>;
+class Store {
+  job = new Job(1);
+  work: Work;
+  plain: () => Job;
+  constructor() {
+    const job = this.job;
+    this.work = () => work(job);
+    this.plain = () => job;
+  }
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex<Store>(new Store());
+  const mine = new Job(50);
+  const own: Work = () => work(mine);
+  const ps: Promise<number>[] = [];
+  m.with((s) => {
+    const list: Work[] = [own];
+    list.push(s.work);
+    ps.push(list[1]!());
+  });
+  m.with((s) => {
+    const all = new Map<string, Work>();
+    all.set("own", own);
+    all.set("its", s.work);
+    ps.push(all.get("its")!());
+  });
+  m.with((s) => {
+    const o: { f: Work } = { f: own };
+    o.f = s.work;
+    ps.push(o.f());
+  });
+  m.with((s) => {
+    const jobs: Job[] = [mine];
+    jobs.push(s.job);
+    ps.push(jobs[1]!.later());
+  });
+  console.log(await Promise.all(ps), m.with((s) => s.job.id));
+  m.with((s) => {
+    const o: { f: () => Job } = { f: () => mine };
+    o.f = s.plain;
+    o.f().id = 2;
+  });
+  console.log(m.with((s) => s.job.id), mine.id);
+}
+await main();

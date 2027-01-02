@@ -15,6 +15,7 @@ use velt_common::Span;
 
 use super::facts::Facts;
 use super::gives::{held, Sums};
+use super::later::Stored;
 use super::links::{Link, Links};
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, PatKind, TyId, TyKind};
@@ -27,17 +28,29 @@ pub(super) const OUT: u8 = 2;
 /// May reach a variable the callback took along into the lock (`super::moves`): released under
 /// the lock, so a part of it may go into the value as it is, but not into the outside state.
 pub(super) const MOVED: u8 = 4;
+/// Went through a container of the callback's own that holds objects of both sides (`super::given`): of a part
+/// of it isn't told which side it is of.
+pub(super) const MIXED: u8 = 8;
+/// Made in the callback, and it, or a part of it, went into the locked value: into the outside state it goes as a
+/// copy, as a part of the value does.
+pub(super) const GIVEN: u8 = 16;
+/// Made in the callback, and a call that gets it as it is put it, or a part of it, outside: into the locked value it
+/// goes as a copy from there on.
+pub(super) const LEFT: u8 = 32;
 
 pub(super) type Key = (DefId, LocalId);
 
+/// See [`Regions::both`].
+pub(super) type BothSides = (Span, Option<String>, Span, bool);
+
 /// The regions of the locals of a callback and its closures.
 pub(super) struct Regions {
-    bits: FxHashMap<Key, u8>,
+    pub(super) bits: FxHashMap<Key, u8>,
     /// A closure's capture local → the captured variable (in the creating body).
     pub(super) alias: FxHashMap<Key, Key>,
     /// The callback's parameter and captures: storing into them is a store across the boundary
     /// (assigning any other local only rebinds it).
-    homes: FxHashSet<Key>,
+    pub(super) homes: FxHashSet<Key>,
     /// Captured variables of each closure (in the creating body).
     captured: FxHashMap<DefId, Vec<LocalId>>,
     /// Parameters of each closure (after its captures).
@@ -45,6 +58,11 @@ pub(super) struct Regions {
     /// Function values called or passed in the bodies that are resolved to closures among the
     /// bodies (their spans): their bodies are checked, so calls need not copy anything.
     pub(super) resolved: FxHashSet<Span>,
+    /// The closures among what each resolved function value may be, and what the bodies return
+    /// (`super::given`).
+    pub(super) closures: FxHashMap<Span, Vec<DefId>>,
+    pub(super) results: FxHashMap<DefId, Rc<Vec<Expr>>>,
+    pub(super) calls_followed: std::cell::Cell<u32>,
     /// The callback's captures: its capture local → the captured variable (in the function
     /// making the callback).
     callback_captures: FxHashMap<LocalId, LocalId>,
@@ -52,6 +70,8 @@ pub(super) struct Regions {
     pub(super) callback: DefId,
     /// The named functions among what each resolved function value may be.
     pub(super) named: FxHashMap<Span, Vec<DefId>>,
+    /// Where something of the outside goes into the value: the body, and the call or the value stored.
+    pub(super) entered: FxHashSet<(DefId, Span)>,
     /// Set when [`Regions::add`] grew a set (the fixpoint goes on).
     pub(super) changed: bool,
     /// The callback is an `RwLock`'s `read` callback (`Some(true)`: one nested in another's).
@@ -77,7 +97,7 @@ pub(super) struct Regions {
     /// `const r = c.rows`) → those roots: what is stored into the first reaches the root too.
     pub(super) roots: FxHashMap<Key, Vec<Key>>,
     /// What the variables may be a part of, or hold (`super::links`).
-    links: Links<Key>,
+    pub(super) links: Links<Key>,
     /// What the program's functions do with their arguments (`super::summary`).
     pub(super) sums: Rc<Sums>,
     /// The sets hold what the variables reach by themselves: stores are followed through
@@ -86,6 +106,28 @@ pub(super) struct Regions {
     pub(super) follow: bool,
     /// Variables of the bodies bound to a call's result (`const g = first(mine)`).
     pub(super) call_locals: FxHashSet<Key>,
+    /// Variables of the bodies that hold a new container or object literal, and never another (`super::given`).
+    pub(super) own_new: FxHashSet<Key>,
+    /// The closures that are only called, each call of which is known (`super::given`).
+    pub(super) only_called: FxHashSet<DefId>,
+    /// Calls that put one object into the locked value and outside it (`super::both`): where, the function's name, the
+    /// argument outside, and whether that is sure.
+    pub(super) both: Vec<BothSides>,
+    /// Values stored as copies, each into an object that goes into the locked value (`super::taken_in`).
+    pub(super) taken: FxHashSet<Span>,
+    /// Something is [`GIVEN`].
+    pub(super) some_given: bool,
+    /// Of each closure among the bodies: may its call make a promise from what it captured (`super::kept`)?
+    pub(super) promise_makers: FxHashMap<DefId, bool>,
+    /// Where calls put a part of an object of the callback's own, which the variable may reach, outside as itself
+    /// ([`LEFT`]), and the loops of the bodies.
+    pub(super) left_at: FxHashMap<Key, Vec<(DefId, Span)>>,
+    pub(super) loops: Vec<Span>,
+    /// The variables declared as an object that a call made and stored into the locked value (`super::made`).
+    pub(super) given_back: FxHashSet<Key>,
+    /// Captured variables stored into what may be of the locked value or a part of what the callback made
+    /// ([`MIXED`]), or through a call that hands them back (`super::handed_back`), with where.
+    pub(super) mixed: Vec<(LocalId, Span, Stored)>,
     /// Stores of a variable of the bodies into the caller's containers (body, variable, where).
     pub(super) outed: Vec<(DefId, LocalId, Span)>,
     /// Stores of what may be the caller's objects into a variable of the bodies (body, variable,
@@ -105,8 +147,12 @@ impl Regions {
             params: FxHashMap::default(),
             resolved: FxHashSet::default(),
             named: FxHashMap::default(),
+            closures: FxHashMap::default(),
+            results: FxHashMap::default(),
+            calls_followed: Default::default(),
             callback_captures: FxHashMap::default(),
             callback: c,
+            entered: FxHashSet::default(),
             changed: false,
             read: None,
             lock_tys: FxHashSet::default(),
@@ -121,6 +167,16 @@ impl Regions {
             sums: Rc::default(),
             follow: false,
             call_locals: FxHashSet::default(),
+            own_new: FxHashSet::default(),
+            only_called: FxHashSet::default(),
+            both: vec![],
+            taken: FxHashSet::default(),
+            some_given: false,
+            promise_makers: FxHashMap::default(),
+            left_at: FxHashMap::default(),
+            loops: vec![],
+            given_back: FxHashSet::default(),
+            mixed: vec![],
             outed: vec![],
             inbound: vec![],
         };
@@ -166,6 +222,19 @@ impl Regions {
                 .insert(*d, f.body.locals.iter().map(|l| l.ty).collect());
         }
         r
+    }
+
+    /// Capture `l` of callback `c` is taken for a variable of its own that holds nothing yet.
+    pub(super) fn forget(&mut self, c: DefId, l: LocalId) {
+        self.bits.remove(&(c, l));
+        self.homes.remove(&(c, l));
+    }
+
+    /// A store in body `d`, at `at`, of what reaches `b` into what reaches `dest`.
+    pub(super) fn enter(&mut self, d: DefId, at: Span, (dest, b): (u8, u8)) {
+        if dest & IN != 0 && b & OUT != 0 {
+            self.entered.insert((d, at));
+        }
     }
 
     pub(super) fn key(&self, mut k: Key) -> Key {
@@ -230,9 +299,9 @@ impl Regions {
         out
     }
 
-    /// Local `l` of body `d` names a part of local `root` (of the same body).
-    pub(super) fn link(&mut self, d: DefId, l: LocalId, root: LocalId) {
-        let (k, r) = (self.key((d, l)), (d, root));
+    /// Local `l` of body `d` names a part of local `root` (of body `of`).
+    pub(super) fn link(&mut self, d: DefId, l: LocalId, (of, root): Key) {
+        let (k, r) = (self.key((d, l)), (of, root));
         let rs = self.roots.entry(k).or_default();
         if !rs.contains(&r) {
             rs.push(r);
@@ -315,13 +384,6 @@ impl Regions {
         }
         self.add(d, l, b);
     }
-
-    /// The regions a value of `e` (in body `d`) may reach.
-    pub(super) fn mentions(&self, cx: &mut Ctx, d: DefId, e: &Expr) -> u8 {
-        let local = |l: LocalId| u64::from(self.get(d, l));
-        let captured = |n: DefId| self.captured.get(&n).cloned().unwrap_or_default();
-        reach(cx, &self.sums, e, &local, &captured) as u8
-    }
 }
 
 /// What a value of `e` may reach: the union of `local(l)` over the locals it mentions (through
@@ -334,6 +396,22 @@ pub(super) fn reach<F: Facts + ?Sized>(
     local: &dyn Fn(LocalId) -> u64,
     captured: &dyn Fn(DefId) -> Vec<LocalId>,
 ) -> u64 {
+    reach_by(cx, sums, e, local, captured, &mut |_, _, _| None)
+}
+
+/// What the call of a function value with these arguments gives, where that is known.
+type Call<'a, F> = dyn FnMut(&mut F, &Expr, &[Expr]) -> Option<u64> + 'a;
+
+/// [`reach`], where `call` may know better what the call of a function value with these arguments gives than
+/// that it is a part of one of them or of what the function captured.
+pub(super) fn reach_by<F: Facts + ?Sized>(
+    cx: &mut F,
+    sums: &Sums,
+    e: &Expr,
+    local: &dyn Fn(LocalId) -> u64,
+    captured: &dyn Fn(DefId) -> Vec<LocalId>,
+    call: &mut Call<F>,
+) -> u64 {
     if cx.inert(e.ty) {
         return 0;
     }
@@ -344,13 +422,14 @@ pub(super) fn reach<F: Facts + ?Sized>(
         E::Block(b) => b
             .value
             .as_ref()
-            .map_or(0, |v| reach(cx, sums, v, local, captured)),
+            .map_or(0, |v| reach_by(cx, sums, v, local, captured, call)),
         E::If { then, els, .. } => {
-            reach(cx, sums, then, local, captured) | reach(cx, sums, els, local, captured)
+            reach_by(cx, sums, then, local, captured, call)
+                | reach_by(cx, sums, els, local, captured, call)
         }
-        E::Match { arms, .. } => arms
-            .iter()
-            .fold(0, |b, a| b | reach(cx, sums, &a.body, local, captured)),
+        E::Match { arms, .. } => arms.iter().fold(0, |b, a| {
+            b | reach_by(cx, sums, &a.body, local, captured, call)
+        }),
         // A copy of anything (`x.clone()`, `structuredClone(x)`) is a new value holding nothing
         // of either side.
         E::Call {
@@ -368,15 +447,22 @@ pub(super) fn reach<F: Facts + ?Sized>(
             Some((of, vars)) => {
                 let b = vars.iter().fold(0, |b, l| b | local(*l));
                 of.iter()
-                    .fold(b, |b, a| b | reach(cx, sums, a, local, captured))
+                    .fold(b, |b, a| b | reach_by(cx, sums, a, local, captured, call))
             }
-            None => (args.iter()).fold(0, |b, a| b | reach(cx, sums, a, local, captured)),
+            None => (args.iter()).fold(0, |b, a| b | reach_by(cx, sums, a, local, captured, call)),
         },
         _ => {
             let mut kids = vec![];
             children(e, &mut kids);
-            kids.iter()
-                .fold(0, |b, k| b | reach(cx, sums, k, local, captured))
+            let all =
+                (kids.iter()).fold(0, |b, k| b | reach_by(cx, sums, k, local, captured, call));
+            match &e.kind {
+                E::Call {
+                    callee: Callee::Indirect(f),
+                    args,
+                } if all != 0 => call(cx, f, args).map_or(all, |given| all & given),
+                _ => all,
+            }
         }
     }
 }

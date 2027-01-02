@@ -1,0 +1,6 @@
+mutex_stored_through_function.velt:37:27: warning: `a` is still used after `with` stored it in the locked value, which got a copy
+mutex_stored_through_function.velt:45:26: warning: `b` is still used after `with` stored it in the locked value, which got a copy
+mutex_stored_through_function.velt:53:37: warning: `c` is still used after `with` stored it in the locked value, which got a copy
+mutex_stored_through_function.velt:60:29: warning: `d` is still used after `with` may have stored it in the locked value, which got a copy
+mutex_stored_through_function.velt:67:3: warning: `e` is still used after `with` may have stored it in the locked value, which got a copy
+mutex_stored_through_function.velt:76:24: warning: `g` is still used after `with` stored it in the locked value, which got a copy
