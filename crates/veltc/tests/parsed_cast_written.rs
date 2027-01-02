@@ -91,6 +91,45 @@ const CHANGES: [(&str, &str); 43] = [
     ("[a].forEach((x) => { x.n = 6; });", "6 a 2"),
 ];
 
+/// Bodies of `main` of their own: what changes the object is on its way before the cast, or the object is
+/// in another when it is changed.
+const WAYS: [(&str, &str); 25] = [
+    ("const a: any = JSON.parse(TEXT); const p = later(a); const o = a as P; await p; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const p = viaLater(a); const o = a as P; await p; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); timer(a); const o = a as P; await sleep(30); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const f = setter(a); const o = a as P; f(); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); keepSetter(a); const o = a as P; for (const f of setters) f(); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const g = steps(a); const o = a as P; for (const s of g) if (s > 9) return; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const b = id(a); const o = a as P; b.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const i = inner(a); const o = a as P; i.k = 6; console.log(o.in.k);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = a ?? null; b.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = a || {}; b.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = o.n > 9 ? null : a; b.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; (a ?? {}).n = 6; console.log(o.n);", "6"),
+    ("const u: unknown = JSON.parse(TEXT); const o = u as P; (u as any).n = 6; console.log(o.n);", "6"),
+    ("const u: unknown = JSON.parse(TEXT); const o = u as P; set(u); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; (a as any).n = 6; console.log(o.n);", "6"),
+    ("const u: unknown = JSON.parse(TEXT); const o = u as P; const b = u as any; b.n = 6; console.log(o.n);", "6"),
+    ("const u: unknown = JSON.parse(TEXT); const o = u as P; kept.push(u as any); bumpKept(); console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = [a]; b[0].in.k++; console.log(o.in.k);", "3"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = { x: a }; b.x.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const list = [a]; const b: any = list; b[0].n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = []; b.push(a); b[0].n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = { x: null }; b.x = a; b.x.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const b: any = { x: null }; setKey(b, \"x\", a); b.x.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const r: Record<string, any> = { x: a }; r.x.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const r: Record<string, any> = {}; r.x = a; r.x.n = 6; console.log(o.n);", "6"),
+];
+
+const LEAVING: &str = r#"const sleep = (ms: number) => new Promise<void>((done) => setTimeout(() => done(), ms));
+async function viaLater(x: any): Promise<void> { await later(x); }
+function timer(x: any) { setTimeout(() => { x.n = 6; }, 1); }
+function setter(x: any): () => void { return () => { x.n = 6; }; }
+const setters: (() => void)[] = [];
+function keepSetter(x: any) { setters.push(() => { x.n = 6; }); }
+function* steps(x: any): Generator<number> { yield 1; x.n = 6; yield 2; }
+"#;
+
 fn velt(dir: &Path, args: &[&str]) -> (bool, String, String) {
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(args)
@@ -115,20 +154,21 @@ fn program(change: &str) -> String {
     )
 }
 
-#[test]
-fn a_cast_parsed_object_shows_each_later_change() {
+/// Runs each program, with what it prints, and fails with those that print something else.
+fn all_print(programs: Vec<(String, &str)>) {
     let wrong: Vec<String> = std::thread::scope(|s| {
-        let parts = CHANGES.chunks(CHANGES.len().div_ceil(4));
+        let parts = programs.chunks(programs.len().div_ceil(4));
         let all: Vec<_> = parts
             .map(|part| {
                 s.spawn(move || {
                     let dir = test_dir::TestDir::new();
                     let mut wrong = vec![];
-                    for (change, expected) in part {
-                        std::fs::write(dir.path().join("main.velt"), program(change)).unwrap();
+                    for (text, expected) in part {
+                        std::fs::write(dir.path().join("main.velt"), text).unwrap();
                         let (ok, out, err) = velt(dir.path(), &["run", "main.velt"]);
                         if !ok || out.trim_end() != *expected {
-                            wrong.push(format!("{change}\n  {out}  not {expected}\n{err}"));
+                            let body = text.split("function main()").nth(1).unwrap_or_default();
+                            wrong.push(format!("{body}\n  {out}  not {expected}\n{err}"));
                         }
                     }
                     wrong
@@ -138,6 +178,19 @@ fn a_cast_parsed_object_shows_each_later_change() {
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_cast_parsed_object_shows_each_later_change() {
+    all_print((CHANGES.iter()).map(|(c, e)| (program(c), *e)).collect());
+}
+
+#[test]
+fn a_cast_parsed_object_shows_what_a_call_before_it_changes_later() {
+    let program = |body: &str| {
+        format!("{START}{LEAVING}async function main(): Promise<void> {{\n  {body}\n}}\nawait main();\n")
+    };
+    all_print((WAYS.iter()).map(|(w, e)| (program(w), *e)).collect());
 }
 
 /// Programs that parse, look at, cast and read: a copy is read faster, and no one can tell.
