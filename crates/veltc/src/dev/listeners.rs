@@ -54,8 +54,8 @@ pub struct Handover {
     stop_channels: StopChannels,
 }
 
-/// Listening sockets by requested address (`host:port` as the program spelled it).
-type Sockets = Arc<Mutex<HashMap<String, TcpListener>>>;
+/// Listening sockets by requested address (`host:port` as the program spelled it) and number.
+type Sockets = Arc<Mutex<HashMap<(String, u32), TcpListener>>>;
 /// Programs' stop channels by process id.
 type StopChannels = Arc<Mutex<HashMap<u32, Stream>>>;
 
@@ -64,19 +64,25 @@ struct State {
     sockets: Sockets,
     stop_channels: StopChannels,
     offered: Offered,
+    /// Who is told of a page's script (`None`: there is none).
+    script: Option<super::script::Listeners>,
     reports: Box<dyn Fn(Report) + Send>,
 }
 
 impl Handover {
     /// Create the dev channel and serve requests on a background thread; build reports go to
-    /// `reports`.
-    pub fn start(reports: impl Fn(Report) + Send + 'static) -> Result<Handover, String> {
+    /// `reports`, programs that want to be told of a page's script to `script`.
+    pub fn start(
+        script: Option<super::script::Listeners>,
+        reports: impl Fn(Report) + Send + 'static,
+    ) -> Result<Handover, String> {
         let mut server = Server::bind().map_err(|e| e.to_string())?;
         let name = server.name().to_os_string();
         let state = State {
             sockets: Sockets::default(),
             stop_channels: StopChannels::default(),
             offered: Offered::default(),
+            script,
             reports: Box::new(reports),
         };
         let offered = state.offered.clone();
@@ -152,7 +158,7 @@ fn sender(stream: &Stream) -> std::io::Result<Option<u32>> {
 /// Handle one request.
 fn serve(stream: Stream, state: &State) {
     match handover::read_request(&stream) {
-        Ok(Request::Listen(addr)) => hand_over(&stream, &addr, &state.sockets),
+        Ok(Request::Listen(addr, nth)) => hand_over(&stream, (addr, nth), &state.sockets),
         Ok(Request::Built {
             ok,
             files,
@@ -189,6 +195,12 @@ fn serve(stream: Stream, state: &State) {
                 (state.reports)(Report::Read(pid));
             }
         }
+        Ok(Request::WatchScript) => match &state.script {
+            Some(listeners) => listeners.add(stream),
+            None => {
+                let _ = handover::reply_err(&stream, "`velt dev` runs without `--js`");
+            }
+        },
         Ok(Request::WatchStop) => keep_stop_channel(stream, &state.stop_channels),
         Err(e) => {
             let _ = handover::reply_err(&stream, &e.to_string());
@@ -196,15 +208,16 @@ fn serve(stream: Stream, state: &State) {
     }
 }
 
-/// Answer a listen request: the socket bound earlier for this address, or a new one.
-fn hand_over(stream: &Stream, addr: &str, sockets: &Sockets) {
+/// Answer a listen request: the socket bound earlier for this address and number, or a new one. Where the
+/// port is fixed the second can't be bound, which is the program's answer.
+fn hand_over(stream: &Stream, which: (String, u32), sockets: &Sockets) {
     let Ok(mut sockets) = sockets.lock() else {
         return;
     };
-    if !sockets.contains_key(addr) {
-        match TcpListener::bind(addr) {
+    if !sockets.contains_key(&which) {
+        match TcpListener::bind(&which.0) {
             Ok(listener) => {
-                sockets.insert(addr.to_string(), listener);
+                sockets.insert(which.clone(), listener);
             }
             Err(e) => {
                 let _ = handover::reply_err(stream, &e.to_string());
@@ -212,7 +225,7 @@ fn hand_over(stream: &Stream, addr: &str, sockets: &Sockets) {
             }
         }
     }
-    let _ = handover::reply_ok(stream, &sockets[addr]);
+    let _ = handover::reply_ok(stream, &sockets[&which]);
 }
 
 /// Keep a program's stop channel until the supervisor stops that program.

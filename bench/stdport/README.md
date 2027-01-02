@@ -218,7 +218,7 @@ crate is); 2026-11-08, commit 34fa799c9.
 | brotli_fast | 45.3 M | 59.3 M | 0.76 | 76,379 | 96,467 |
 | brotli_default | 60.9 M | 61.7 M | 0.99 | 47,575 | 47,346 |
 
-The stream rows are what `compress()` in packages/web does for each response: streams from the
+The stream rows are what `compress()` in packages/http-router does for each response: streams from the
 same JSON at quality 4, one encoder each (`BrotliEncoding`'s `encoder()` against the crate's
 `CompressorWriter`), written once and finished. `brotli_stream_small` is 1,000 streams of 1 KB and
 measures setting an encoder up; `brotli_stream_20k` is 300 of 20 KB and `brotli_stream_300k` 30 of
