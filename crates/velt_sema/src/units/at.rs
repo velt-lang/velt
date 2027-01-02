@@ -417,9 +417,12 @@ pub(super) fn say_taken(cx: &crate::ctx::Ctx) {
     }
 }
 
-/// Does a check by units say nothing about them?
+/// Does a check say nothing about units? One that was asked to go by them (`VELT_UNITS=1` or `2`) says what it does.
+/// Any other needs `VELT_UNITS_SAY`, also where it never looks for one: a start of `velt dev` counts
+/// its rounds where an installed toolchain has a unit.
 pub(crate) fn quiet() -> bool {
-    AUTO.get().is_some() && std::env::var_os("VELT_UNITS_SAY").is_none()
+    let asked = || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "1" || v == "2");
+    std::env::var_os("VELT_UNITS_SAY").is_none() && (AUTO.get().is_some() || !asked())
 }
 
 /// Say `text` on the standard error, unless the check is [`quiet`].
