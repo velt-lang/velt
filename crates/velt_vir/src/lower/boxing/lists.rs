@@ -34,8 +34,9 @@ mod body;
 
 use self::body::lists_of;
 use super::Boxing;
+use crate::lower::record::{self, Say};
 use crate::lower::std_defs::not_there::Mark;
-use crate::lower::{record, Cx};
+use crate::lower::Cx;
 
 /// std's code that writes lists of its own, which it gives to nobody: what a view of a list held as `any` has
 /// read of it, and the keys and values of a `Map` or `Set`; the fields of a `Headers`, the pairs of a query, the
@@ -149,7 +150,7 @@ impl Cx<'_> {
     }
 
     /// Is there a constant that may hold a list, in a field or a function too?
-    fn asks_of_lists(&mut self) -> bool {
+    pub(in crate::lower) fn asks_of_lists(&mut self) -> bool {
         if self.jit || self.has_isolates() || !self.executor_loaded() {
             return false;
         }
@@ -162,7 +163,12 @@ impl Cx<'_> {
 
     /// Notes what instance `def<targs>`, which is being lowered, writes.
     pub(in crate::lower) fn note_list_writes(&mut self, def: DefId, targs: &[TyId]) {
-        if !self.asks_of_lists() {
+        let asks = self.asks_of_lists();
+        // What the function tells depends on it: one that writes a list has asked.
+        if record::on() && !self.written_by(def).is_empty() {
+            record::asked("asks_of_lists", || ().say(), || asks.say());
+        }
+        if !asks {
             return;
         }
         for &(t, how) in self.written_by(def).iter() {
