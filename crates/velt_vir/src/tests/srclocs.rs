@@ -37,6 +37,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
     let opts = LowerOptions {
         source_map: Some(sm),
         std_root: None,
+        std_places_short: false,
         file_names: None,
         edited_files: None,
         debug_as_shown: false,
