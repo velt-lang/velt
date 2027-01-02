@@ -1,0 +1,77 @@
+value { value: 1, writable: false, enumerable: false, configurable: true }
+value, own true
+value, keys 
+value, spread 
+all { value: 5, writable: true, enumerable: true, configurable: true }
+all, own true
+all, keys x,y
+all, spread x,y
+truthy { value: 1, writable: true, enumerable: true, configurable: true }
+truthy, own true
+truthy, keys x,y
+truthy, spread x,y
+empty but configurable {
+  value: undefined,
+  writable: false,
+  enumerable: false,
+  configurable: true
+}
+empty but configurable, own true
+empty but configurable, keys 
+empty but configurable, spread 
+getter {
+  get: [Function: get],
+  set: undefined,
+  enumerable: false,
+  configurable: true
+}
+getter, own true
+getter, keys 
+getter, spread 
+undefined undefined
+undefined, own false
+undefined, keys 
+undefined, spread 
+forwarded { value: 1, writable: true, enumerable: true, configurable: true }
+forwarded, own true
+forwarded, keys x,y
+forwarded, spread x,y
+parsed {
+  value: [ 1 ],
+  writable: false,
+  enumerable: false,
+  configurable: true
+}
+parsed, own true
+parsed, keys 
+parsed, spread 
+a record { value: 2, writable: false, enumerable: false, configurable: true }
+a record, own true
+a record, keys 
+a record, spread 
+a number true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a number, own true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a number, keys true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a number, spread true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+null true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+null, own true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+null, keys true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+null, spread true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a text true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a text, own true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a text, keys true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+a text, spread true 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'x'
+not configurable true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+not configurable, own true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+not configurable, keys true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+not configurable, spread true 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'x' which is either non-existent or configurable in the proxy target
+both true Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+both, own true Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+both, keys true Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+both, spread true Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+thrown true by the trap
+thrown, own true by the trap
+thrown, keys true by the trap
+thrown, spread true by the trap
+watched { value: 3, writable: true, enumerable: false, configurable: true }
+has enumerable,has configurable,get configurable,has value,get value,has writable,get writable,has get,has set
