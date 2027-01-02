@@ -1,5 +1,5 @@
 //! `v.join(sep)` of an `any` `v` (#1462): an array held is joined as `Array.prototype.join` does, by the
-//! hooks `anyJoinMethod` and `anyJoinNone`; of any other value it is the call of its own `join` that a
+//! hooks `anyJoinMethod` and `anyJoinNone`; of any other value, and of a proxy, it is the call of its own `join` that a
 //! call through `any` is, with that call's errors (`v.join is not a function`).
 
 use velt_common::Span;
@@ -9,7 +9,7 @@ use super::any_text::text_site_arg;
 use crate::body::FnCx;
 use crate::body::Want;
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId};
-use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::hook_calls::{self as hooks, ty};
 
 /// The call as it is written: its callee, as a `TypeError` names it, and where.
 struct Join<'a> {
@@ -61,10 +61,8 @@ impl FnCx<'_, '_> {
     fn joins_any(&mut self, join: &Join, v: &ast::Expr, sep: Option<&ast::Expr>) -> hir::Expr {
         let (any, span) = (join.any, join.span);
         let (read, bool_) = (self.expr(v, None, Want::Borrow), self.cx.ty.bool_);
-        let list = match self.uses_proxy() {
-            true => hooks::any_is_array_proxy(ty::Any::of(read)).emit(self, bool_, span),
-            false => self.intrinsic(Intrinsic::AnyIsArray, vec![read], bool_, span),
-        };
+        // (Not a proxy of one, whose traps see what the call of its `join` reads.)
+        let list = self.intrinsic(Intrinsic::AnyIsArray, vec![read], bool_, span);
         let (of, site) = (ty::Any::of(v.clone()), text_site_arg(span));
         let joined = match sep {
             Some(sep) => {
