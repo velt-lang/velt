@@ -196,13 +196,16 @@ fn is_executor(symbol: &str) -> bool {
 }
 
 /// Whether std's function `symbol` does the executor's work when that calls it: the rest of
-/// std/lang/hooks, the environment its switches are read from, and the hand-over of its pool's results.
+/// std/lang/hooks, the environment its switches are read from, the hand-over of its pool's results, and the
+/// functions it calls Winsock by (elsewhere it calls the C library itself, `#net-calls`).
 fn serves_the_executor(symbol: &str) -> bool {
     let env = (symbol.strip_prefix("_V3stdP7processP")).is_some_and(|m| {
         m.trim_start_matches(|c: char| c.is_ascii_digit())
             .starts_with("env__")
     });
-    env || hooks_module(symbol).is_some() || symbol.starts_with("_V3stdP4syncP9hand__offN")
+    env || hooks_module(symbol).is_some()
+        || symbol.starts_with("_V3stdP4syncP9hand__offN")
+        || symbol.starts_with("_V3stdP3netP12calls__win32N")
 }
 
 /// The module of std/lang/hooks the item `symbol` is of, as the mangling writes it (an underscore

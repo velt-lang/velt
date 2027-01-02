@@ -91,7 +91,6 @@ impl Package {
 const CLOCK: &str = "tests/clock.test.velt (ran: not cacheable, it uses the clock)";
 
 #[test]
-#[cfg_attr(windows, ignore = "#8688")]
 fn pure_test_files_are_not_run_again_until_their_program_changes() {
     let p = package();
     assert_eq!(p.running(&[]), [CLOCK, "tests/pure.test.velt"]);
@@ -126,7 +125,6 @@ fn a_failure_is_never_kept() {
 
 /// A result kept without the leak check (`VELT_RC_STATS=1`) doesn't stand for a run with it.
 #[test]
-#[cfg_attr(windows, ignore = "#8688")]
 fn the_leak_check_runs_what_an_ordinary_run_kept() {
     let p = package();
     assert!(p.test(&[]).status.success());
@@ -161,7 +159,6 @@ fn a_test_reaching_the_file_system_runs_every_time() {
 /// A test file's own function named like the harness's registrations (`__velt_r7`) is that file's
 /// code: what it reaches counts, it isn't taken for another file's registration.
 #[test]
-#[cfg_attr(windows, ignore = "#8688")]
 fn a_function_named_like_a_registration_is_the_files_own_code() {
     let p = package();
     p.write("data.txt", "a");
@@ -185,7 +182,6 @@ fn a_function_named_like_a_registration_is_the_files_own_code() {
 /// of its own too. The same are kept whether std's hooks and the executor are in the program or in
 /// objects it links, whose entries the program only declares.
 #[test]
-#[cfg_attr(windows, ignore = "#8688")]
 fn std_s_objects_are_no_input() {
     let p = package();
     std::fs::remove_file(p.dir.join("tests/clock.test.velt")).unwrap();
