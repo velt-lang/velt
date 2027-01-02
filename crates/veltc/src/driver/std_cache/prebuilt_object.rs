@@ -130,6 +130,7 @@ fn world(
     let names = state_names(&hir);
     let mut own = own_state(&names, prebuilt::private(module_entry));
     own.extend(own_state(&names, prebuilt::copied(module_entry)));
+    own.extend(own_state(&names, prebuilt::COPIED_BY_ALL));
     // Thread-local values the program shares, under the same symbols (`prebuilt.rs` "State").
     let mut own_tls = own_state(&names, prebuilt::thread_shared(module_entry));
     own_tls.extend(own.iter().copied());
