@@ -280,6 +280,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 pub(crate) mod made_up;
+mod match_as_exec;
 mod matching;
 mod math_f32;
 mod math_minmax;
@@ -504,6 +505,8 @@ impl FnCx<'_, '_> {
 
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
+        let exec = self.match_read_at_once(e);
+        let e = exec.as_ref().unwrap_or(e);
         let outer = std::mem::take(&mut self.call_temps);
         // What is written for a `OneOrMore<string | null>` is typed by that type written out.
         let exp = exp.map(|t| self.flat_expected(t, e.span).unwrap_or(t));
@@ -522,10 +525,8 @@ impl FnCx<'_, '_> {
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
-        let h = match plain {
-            true => h,
-            false => self.read_as_typed(h, e.span),
-        };
+        let at = e.span;
+        let h = if plain { h } else { self.read_as_typed(h, at) };
         // A string a test found to be an enum's member, where one is wanted (`enum_values`).
         let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
@@ -568,10 +569,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
-        // A `push` whose type is joined with others' (a `?:` branch, an element of an array
-        // literal with no number element type, through the literals written there), an awaited
-        // one, and one where `void` is expected (`mb?.push(1)` too, whose call sees no expected
-        // type) give nothing.
+        // A `push` whose type is joined with others' (a `?:` branch, an element of an array literal with
+        // no number element type, through the literals written there), an awaited one, and one where
+        // `void` is expected (`mb?.push(1)` too, whose call sees no expected type) give nothing.
         let typed = exp.is_some_and(|t| {
             matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
                 || self

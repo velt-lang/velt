@@ -56,7 +56,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The groups of the regex `e`, a literal or a `const` that holds one.
-    fn regex_misses(&self, e: &ast::Expr) -> Option<Misses> {
+    pub(super) fn regex_misses(&self, e: &ast::Expr) -> Option<Misses> {
         let e = strip_parens(e);
         if let Some((source, _)) = regex_literal(e) {
             return Some(may_miss(source).into());

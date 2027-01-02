@@ -1,0 +1,13 @@
+true none true
+[ 'b', undefined, index: 0, input: 'b', groups: undefined ]
+80 noport 0
+http h 80 /p s h 1 / no
+2026 undefined 03 no month no date
+true y no x undefined
+true false false 21 b! other other h:80 h:1 none
+[ 'b', undefined, index: 0, input: 'b', groups: undefined ] null
+2 abc undefined
+1 1 undefined
+a+b 3 3 ab2 2 2 set 3 3
+undefined empty
+true
