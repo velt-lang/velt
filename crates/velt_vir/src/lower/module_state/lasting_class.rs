@@ -68,7 +68,7 @@ impl Cx<'_> {
     /// May the lists, or the counted objects, of type `t` last: does a constant hold one, and does nobody write
     /// one once it is made?
     pub(in crate::lower) fn lasting_value(&mut self, t: TyId) -> bool {
-        if self.jit || !self.executor_loaded() {
+        if self.jit || self.has_isolates() || !self.executor_loaded() {
             return false;
         }
         // In code that several types share, the one its questions are answered for (shape/).
