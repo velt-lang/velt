@@ -38,6 +38,13 @@ use super::{DevSession, State};
 /// module_blocks.velt `takeOver`): beyond it the program restarts, which gives them back.
 const REPLACED_LIMIT: usize = 512 << 20;
 
+/// Do workers of `program` have module state of their own (std's sched_isolate.velt)? Their copies are of the values
+/// there were as they were made, and each is reached by its version's descriptor alone: what is made again would be
+/// so for the other tasks only.
+pub(super) fn workers_have_copies(program: &Program) -> bool {
+    (program.funcs.iter()).any(|f| f.symbol == velt_vir::MODULE_COPY)
+}
+
 impl DevSession {
     /// The names of the module-level values the last reload made again, for the user.
     pub fn made_again(&self) -> &[String] {
@@ -110,6 +117,11 @@ impl DevSession {
         let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
+        }
+        if let (Some(name), true) = (names.first(), workers_have_copies(program)) {
+            return Err(format!(
+                "`{name}` would be made again, and workers have copies of it"
+            ));
         }
         let changed_once = |name: &&String| {
             let name = name.rsplit("::").next().unwrap_or(name);
@@ -316,11 +328,17 @@ impl Edited {
 const STD: &str = "_V3std";
 
 /// What the source calls the function `shown` (`ui/user::User.greet`), whatever closure of it that is;
-/// of a method of a type with type arguments, the type (`Box` of `Box<i64>.get`).
+/// of a method of a type with type arguments, the type (`Box` of `Box<i64>.get`). What has no name in the source is
+/// called by the compiler (`ui/user::<destructured 6>`, the value a pattern takes apart).
 fn source_name(shown: &str) -> &str {
     let name = shown.split("::{closure#").next().unwrap_or(shown);
-    name.split('<').next().unwrap_or(name)
+    let mut args = name.match_indices('<');
+    let first = args.find(|(at, _)| !name[*at..].starts_with(TAKEN_APART));
+    first.map_or(name, |(at, _)| &name[..at])
 }
+
+/// How the name begins of a value that a pattern takes apart.
+const TAKEN_APART: &str = "<destructured ";
 
 /// Is the function with this key one of `functions` (`greet`, `ui/user::User.greet`), or in one?
 pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
@@ -522,6 +540,8 @@ mod tests {
             assert!(!edited.changes(&key(name)), "{name}");
         }
         assert!(!of(&[]).changes(&key("wide")));
+        let taken_apart = key("ui/user::<destructured 6>::{closure#0}");
+        assert!(of(&["<"]).changes(&taken_apart) && !of(&["b"]).changes(&taken_apart));
         assert!(of(&["<"]).touches("<main.velt>") && !of(&["x"]).touches("<main.velt>"));
         // Not known what: std's own differ for themselves all the same.
         let unknown = Edited::default();

@@ -42,6 +42,14 @@ impl<'a> Parser<'a> {
             }
             Tok::Kw(Kw::New) => self.parse_new()?,
             Tok::Kw(Kw::Import) if self.nth(1) == Tok::Dot => self.parse_import_meta()?,
+            Tok::Kw(Kw::Import) if self.for_js && self.nth(1) == Tok::LParen => {
+                self.bump();
+                ExprKind::Ident(Ident {
+                    name: "import".into(),
+                    span,
+                })
+            }
+            Tok::Kw(Kw::Class) if self.for_js => self.parse_class_expr()?,
             Tok::Kw(Kw::Import) if self.nth(1) == Tok::LParen => {
                 self.dynamic_import();
                 return Err(Fail);
@@ -148,6 +156,9 @@ impl<'a> Parser<'a> {
         self.bump(); // new
         if self.at_new_target() {
             return Ok(self.parse_new_target(lo));
+        }
+        if self.for_js && self.at(Tok::LParen) {
+            return self.new_of_expr();
         }
         self.type_args_any_line = true;
         let class = self.parse_named_type();

@@ -1,0 +1,147 @@
+// #8320: what a narrowed function gives on the right of each compound assignment, and as a value used as it is.
+type S = (a: number) => string;
+type N = (a: number) => number;
+type G = <T>(a: T) => T;
+
+class A {
+  s: S | null = null;
+  n: N | null = null;
+  g: G | null = null;
+  t: string | null = null;
+  u?: S;
+  v: number | null = null;
+  fs: (S | null)[] = [];
+}
+
+class B {
+  t = "";
+  n = 1;
+  m: string | null = null;
+  k: number | null = null;
+  xs: string[] = ["", "x"];
+  ns: number[] = [1, 2];
+  f: string | undefined = undefined;
+}
+
+interface I {
+  s?: S;
+  t?: string;
+}
+
+function main() {
+  const a = new A();
+  const b = new B();
+  a.s = (n) => `n${n}`;
+  a.n = (n) => n + 1;
+  a.g = (x) => x;
+  a.t = "t";
+  a.u = (n) => `u${n}`;
+  a.v = 4;
+  a.fs = [(n) => `f${n}`, null];
+  const i: I = { s: (n) => `i${n}`, t: "it" };
+  const r: Record<string, string> = { a: "r" };
+  const m: { [k: string]: string } = {};
+  let ln: string | null = null;
+  let lk: number | null = null;
+  if (a.s !== null && a.n !== null && a.g !== null && a.t !== null && a.v !== null) {
+    let t = "";
+    t += a.s(3);
+    t += (a.s(4));
+    t += a.s!(5);
+    t += (a.s)(6);
+    t += a.g("g");
+    t += a.g(7);
+    t += a.n(7);
+    t += a.t;
+    t += a.v;
+    t += a.s(1).length;
+    t += a.s(1).toUpperCase();
+    t += a.s(a.n(1));
+    t += true ? a.s(8) : "no";
+    t += a.s(8) || "no";
+    t += a.s(8) ?? "no";
+    t += a.s(8) + a.s(9);
+    t += `${a.s(1)}`;
+    t += String(a.s(1));
+    console.log(t);
+    b.t += a.s(3);
+    b.t += a.g("x");
+    b.t += a.t;
+    b.xs[0] += a.s(3);
+    b.xs[1] += a.t;
+    b.n += a.n(3);
+    b.n -= a.n(1);
+    b.n *= a.v;
+    b.n += a.g(3);
+    b.ns[0] += a.n(3);
+    b.ns[1] **= a.v;
+    b.m ??= a.s(3);
+    b.m ||= a.s(4);
+    b.m &&= a.s(5);
+    b.k ??= a.n(3);
+    b.k ||= a.n(4);
+    b.k &&= a.n(5);
+    b.f ??= a.s(1);
+    b.f &&= a.g("gg");
+    r["a"] += a.s(3);
+    r["a"] += a.t;
+    m["q"] ??= a.s(3);
+    m["q"] ||= a.t;
+    m["q"] &&= a.s(9);
+    ln ??= a.s(3);
+    ln += a.s(4);
+    lk ??= a.n(3);
+    lk += a.n(2);
+    lk += a.v;
+    let y: any = "y";
+    y += a.s(3);
+    y += a.t;
+    y += a.n(1);
+    let q: string | number = "q";
+    q += a.s(3);
+    q += a.n(1);
+    console.log(b.t, b.xs, b.n, b.ns, b.m, b.k, b.f, r["a"], m["q"], ln, lk, y, q);
+  }
+  let z = "";
+  if (a.u) {
+    z += a.u(3);
+    b.t += a.u(3);
+    b.xs[0] += a.u(4);
+    b.m ??= a.u(1);
+    b.m &&= a.u(2);
+  }
+  if (i.s && i.t) {
+    z += i.s(3);
+    z += i.t;
+    z += i.s(i.t.length);
+    b.xs[0] += i.s(1);
+  }
+  if (a.fs[0]) {
+    z += a.fs[0](3);
+    b.t += a.fs[0](4);
+  }
+  const f0 = a.fs[0];
+  if (f0) {
+    z += f0(3);
+    b.t += f0(4);
+  }
+  if (typeof a.u === "function") {
+    z += a.u(5);
+  }
+  z += a.u?.(6);
+  z += a.s ? a.s(1) : "none";
+  z += a.s && a.s(2);
+  if (a.s) {
+    const same = a.s(1) === a.s(1);
+    z += same;
+    if (a.s(0)) {
+      z += "yes";
+    }
+    while (a.s(0) === "") {}
+    z += !a.s(1);
+    const w = a.s(3) ?? "k";
+    z += w;
+    z += typeof a.s(1);
+  }
+  console.log(z, b);
+}

@@ -1,0 +1,19 @@
+// The same constants where functions are compared and have properties: each is one function.
+const add = (a: number, b: number): number => a + b;
+const other = (a: number, b: number): number => a + b;
+function twice(n: number): number {
+  return n * 2;
+}
+const again = twice;
+
+async function main() {
+  await Promise.resolve();
+  const held = add;
+  console.log(add === add, held === add, add === other, again === twice);
+  const seen = new Set<(a: number, b: number) => number>([add, other, add]);
+  console.log(seen.size, seen.has(add));
+  const any: any = add;
+  any.label = "sum";
+  console.log((add as any).label, (other as any).label, await spawn(async () => add(1, 2)));
+}
+main();

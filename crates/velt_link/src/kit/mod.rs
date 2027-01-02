@@ -21,6 +21,8 @@
 
 use std::path::{Path, PathBuf};
 
+use velt_common::target::System;
+
 pub mod build;
 
 /// Version of the kit layout; a kit with another `kit.stamp` is not used.
@@ -84,18 +86,14 @@ impl KitKind {
     /// linker only).
     pub fn for_target(target: &str) -> Option<KitKind> {
         let arch = Arch::from_triple(target)?;
-        if target.contains("windows") {
-            (arch == Arch::X86_64 && target.ends_with("msvc")).then_some(KitKind::WindowsMsvc)
-        } else if target.contains("apple") || target.contains("darwin") {
-            Some(KitKind::MacOs)
-        } else if target.contains("linux") {
-            Some(if target.contains("musl") {
-                KitKind::LinuxMusl
-            } else {
-                KitKind::LinuxGnu
-            })
-        } else {
-            None
+        match System::of(target)? {
+            System::Windows => {
+                (arch == Arch::X86_64 && target.ends_with("msvc")).then_some(KitKind::WindowsMsvc)
+            }
+            System::MacOs => Some(KitKind::MacOs),
+            System::Linux if target.contains("musl") => Some(KitKind::LinuxMusl),
+            System::Linux => Some(KitKind::LinuxGnu),
+            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
         }
     }
 }
@@ -332,6 +330,8 @@ mod tests {
             ("x86_64-unknown-linux-musl", Some(LinuxMusl)),
             ("aarch64-apple-darwin", Some(MacOs)),
             ("x86_64-apple-darwin", Some(MacOs)),
+            ("aarch64-apple-ios-sim", None),
+            ("aarch64-linux-android", None),
             ("riscv64gc-unknown-linux-gnu", None),
             ("wasm32-wasip1", None),
         ];

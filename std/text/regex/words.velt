@@ -102,6 +102,14 @@ export function slotAt(list: u64, k: usize): i64 {
   return unsafe { addressLoad<i64>(list as usize + HEAD + 8 * k) };
 }
 
+/** Sets word `k` of the block `list` to `v`. */
+export function setSlot(list: u64, k: usize, v: i64): void {
+  // SAFETY: as `slotAt`.
+  unsafe {
+    addressStore<i64>(list as usize + HEAD + 8 * k, v);
+  }
+}
+
 /** Frees the block `list` (0: none). */
 export function freeWords(list: u64): void {
   if (list != 0) {

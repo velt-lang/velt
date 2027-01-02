@@ -14,6 +14,7 @@ import {
   TOKEN_STRING,
   TOKEN_TRUE,
 } from "velt/encoding/json/reader";
+import { RECORD_PUT } from "velt/lang/hooks/keys";
 import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
 import {
   readJsonBool,
@@ -62,7 +63,7 @@ function readObject(r: Reader): Record<string, any> throws JsonFail {
       throw jsonFailed("value");
     }
     const key = r.key();
-    out[key] = readJsonAny(r);
+    out[RECORD_PUT](key, readJsonAny(r));
   }
 }
 

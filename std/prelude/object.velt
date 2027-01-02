@@ -1,7 +1,7 @@
 // Prelude: TypeScript's `Object` helpers over records (`Object.keys`, `values`, `entries`,
 // `fromEntries`; record.velt).
 
-import { RECORD_ENTRIES, RECORD_KEY_NAMES, RECORD_SET, RECORD_VALUES } from "velt/lang/hooks/keys";
+import { RECORD_ENTRIES, RECORD_KEY_NAMES, RECORD_PUT, RECORD_VALUES } from "velt/lang/hooks/keys";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
@@ -49,7 +49,7 @@ export class Object {
   static fromEntries<V>(entries: readonly (readonly [string, V])[]): Record<string, V> {
     const r: Record<string, V> = {};
     for (const [k, v] of entries) {
-      r[RECORD_SET](k, v);
+      r[RECORD_PUT](k, v);
     }
     return r;
   }
