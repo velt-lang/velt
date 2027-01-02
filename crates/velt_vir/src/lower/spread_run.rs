@@ -78,6 +78,15 @@ struct Plan {
     rest: Vec<usize>,
 }
 
+/// A source's fields read into variables ([`FnLower::read_run`]).
+#[derive(Default)]
+struct ReadRun {
+    of: Option<(LocalId, TyId)>,
+    /// Where in the run a field is read, the variable of its presence flag, the value's, the source and the field.
+    pairs: Vec<(usize, LocalId, (LocalId, LocalId, u32))>,
+    len: usize,
+}
+
 /// What a block's spreads have lowered ahead of their statements.
 #[derive(Default)]
 pub(super) struct SpreadRuns {
@@ -145,6 +154,18 @@ impl FnLower<'_, '_> {
             let posts = |s: &&hir::Stmt| self.post(s, &runs.kept).is_some();
             let run = b.stmts[i..].iter().take_while(posts).count();
             runs.stays = i + run;
+            // Their variables have nothing: the fields are in the objects.
+            if b.stmts[i..i + run].iter().any(|s| {
+                matches!(
+                    self.post(s, &runs.kept),
+                    Some(Post {
+                        from: Some(From::Kept(_)),
+                        ..
+                    })
+                )
+            }) {
+                super::ice("a spread's fields are kept for a run that stays in place");
+            }
             return false;
         };
         let Some(made) = self.post(&b.stmts[i], &runs.kept) else {
@@ -272,11 +293,15 @@ impl FnLower<'_, '_> {
         let value = arg_of(value, I::Share).unwrap_or(value);
         let from = match asked.map(|a| (field_of(a), local_of(a))) {
             Some((Some(asked), _)) if field_of(value) == Some(asked) => {
-                let of = asked.2 == field && self.sub(asked.1) == ty && self.plain_var(asked.0, ty);
+                let same = asked.2 == field && self.sub(asked.1) == ty;
+                let of = same && self.is_of(asked.0, ty, kept);
                 of.then_some(From::Var(asked.0))
             }
             Some((_, Some(flag))) => match (kept.fields.get(&flag), local_of(value)) {
-                (Some(&(v, from, f)), Some(l)) if v == l && f == field => Some(From::Kept(from)),
+                // (Of this type: one of a narrower type has the field in the same place.)
+                (Some(&(v, from, f)), Some(l)) if v == l && f == field => {
+                    (self.info[from.0 as usize].ty == ty).then_some(From::Kept(from))
+                }
                 _ => None,
             },
             _ => None,
@@ -311,15 +336,18 @@ impl FnLower<'_, '_> {
         i.vir.is_some() && !i.cell && i.ty == ty
     }
 
-    /// Where the statements of `b` from `i` read a spread's source into variables, as a later part of
-    /// the literal runs code (velt_sema `written_order.rs`): `const p = FieldPresent(a.f), v =
-    /// Share(a.f)` for each field. The variables only a run of posts reads become one object, copied
-    /// and dropped as one.
-    fn keep_fields(&mut self, b: &hir::Block, i: usize, runs: &mut SpreadRuns) {
-        let mut pairs: Vec<(usize, LocalId, (LocalId, LocalId, u32))> = vec![];
-        let (mut of, mut end) = (None, i);
-        let mut flag: Option<(LocalId, LocalId, u32)> = None;
-        for s in &b.stmts[i..] {
+    /// [`Self::plain_var`], or one that will be: a spread's source the block declares further on.
+    fn is_of(&self, l: LocalId, ty: TyId, kept: &Kept) -> bool {
+        let i = &self.info[l.0 as usize];
+        (i.vir.is_some() || kept.sources.contains(&l)) && !i.cell && i.ty == ty
+    }
+
+    /// The fields of one source that the statements `stmts` begin with read into variables, each with where its two
+    /// are: the source, its type, the fields, and how many statements that is.
+    fn read_run(&mut self, stmts: &[hir::Stmt], kept: &Kept) -> ReadRun {
+        let mut run = ReadRun::default();
+        let mut flag: Option<(LocalId, u32)> = None;
+        for s in stmts {
             let S::Let {
                 local,
                 init: Some(init),
@@ -332,17 +360,30 @@ impl FnLower<'_, '_> {
             let Some((l, ty, f)) = field_of(read) else {
                 break;
             };
-            if of.is_some_and(|o| o != (l, ty)) || !self.plain_read(read, &runs.kept) {
+            if run.of.is_some_and(|o| o != (l, ty)) || !self.plain_read(read, kept) {
                 break;
             }
-            of = Some((l, ty));
+            run.of = Some((l, ty));
             match (asked, flag.take()) {
-                (Some(_), _) => flag = Some((*local, l, f)),
-                (None, Some((p, _, of))) if of == f => pairs.push((end - 1, p, (*local, l, f))),
+                (Some(_), _) => flag = Some((*local, f)),
+                (None, Some((p, of))) if of == f => {
+                    run.pairs.push((run.len - 1, p, (*local, l, f)))
+                }
                 _ => {}
             }
-            end += 1;
+            run.len += 1;
         }
+        run
+    }
+
+    /// Where the statements of `b` from `i` read a spread's source into variables, as a later part of
+    /// the literal runs code (velt_sema `written_order.rs`): `const p = FieldPresent(a.f), v =
+    /// Share(a.f)` for each field. The variables only a run of posts reads become one object, copied
+    /// and dropped as one.
+    fn keep_fields(&mut self, b: &hir::Block, i: usize, runs: &mut SpreadRuns) {
+        let ReadRun { of, mut pairs, len } = self.read_run(&b.stmts[i..], &runs.kept);
+        let end = i + len;
+        pairs.iter_mut().for_each(|p| p.0 += i);
         runs.looked = end.max(i + 1);
         let Some((from, ty)) = of.filter(|_| pairs.len() >= LEAST) else {
             return;
@@ -359,10 +400,12 @@ impl FnLower<'_, '_> {
             }
         };
         walk_block_all(b, &mut count);
-        pairs.retain(|(_, p, (v, _, f))| {
-            uses.get(p) == Some(&1) && uses.get(v) == Some(&1) && self.copies_field(ty, *f)
-        });
-        let mut kept = Kept::default();
+        let once = |l: LocalId| uses.get(&l) == Some(&1);
+        pairs.retain(|(_, p, (v, _, f))| once(*p) && once(*v) && self.copies_field(ty, *f));
+        let mut kept = Kept {
+            fields: runs.kept.fields.clone(),
+            ..Kept::default()
+        };
         kept.fields.extend(pairs.iter().map(|p| (p.1, p.2)));
         for s in &b.stmts[end..] {
             if let S::Let {
@@ -375,7 +418,27 @@ impl FnLower<'_, '_> {
                 }
             }
         }
-        let plan = (end..b.stmts.len()).find_map(|j| self.plan_run(&b.stmts[j..], &kept));
+        // The posts of several sources are one run: those of the ones read after this are kept too, when it is
+        // their turn, by this very plan.
+        let mut at = end;
+        while at < b.stmts.len() {
+            let more = self.read_run(&b.stmts[at..], &kept);
+            at += more.len.max(1);
+            let Some((of, of_ty)) = more.of.filter(|_| more.pairs.len() >= LEAST) else {
+                continue;
+            };
+            if self.is_of(of, ty, &kept) && self.sub(of_ty) == ty {
+                let fields = more.pairs.iter().filter(|p| once(p.1) && once(p.2 .0));
+                kept.fields.extend(fields.map(|p| (p.1, p.2)));
+            }
+        }
+        // (From where a run begins alone: one that is not worth it stays as a whole, `SpreadRuns::stays`.)
+        let (mut plan, mut at) = (None, end);
+        while plan.is_none() && at < b.stmts.len() {
+            plan = self.plan_run(&b.stmts[at..], &kept);
+            let posts = |s: &&hir::Stmt| self.post(s, &kept).is_some();
+            at += b.stmts[at..].iter().take_while(posts).count().max(1);
+        }
         let copied = |f: u32| {
             let of = plan.iter().flat_map(|p| &p.copies);
             of.into_iter()
