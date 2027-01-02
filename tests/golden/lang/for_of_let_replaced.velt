@@ -1,0 +1,71 @@
+// A `for…of` variable that the body assigns is the loop's own: the array, and what it holds, stay.
+const words = ["a", "b"];
+for (let w of words) {
+  w += "!";
+  console.log(w);
+}
+const rows = [
+  { name: "x", n: 1, in: { text: "t" } },
+  { name: "y", n: 2, in: { text: "u" } },
+];
+for (let { name, n } of rows) {
+  name += n;
+  n += 10;
+  console.log(name, n);
+}
+for (let { in: inner, in: { text } } of rows) {
+  text += "!";
+  console.log(text, inner.text);
+  inner = { text: "new" };
+  console.log(inner.text);
+}
+for (let r of rows) {
+  if (r.n === 1) r = { ...r, name: "other" };
+  r.n += 1;
+  console.log(r.name, r.n);
+}
+console.log(words, rows);
+
+const pairs: [string, string[]][] = [
+  ["k", ["v"]],
+  ["l", ["w"]],
+];
+for (let [key, [first]] of pairs) {
+  first += key;
+  key = "";
+  console.log(key, first);
+}
+outer: for (let [key] of pairs) {
+  for (let w of words) {
+    w = key + w;
+    if (w === "kb") continue outer;
+    if (w === "lb") break outer;
+    console.log(w);
+  }
+}
+console.log(pairs);
+
+// Closures see the variable of their round.
+const later: (() => string)[] = [];
+for (let w of words) {
+  w += "1";
+  later.push(() => w);
+  w += "2";
+}
+console.log(later.map((f) => f()).join());
+
+for (let [k, v] of new Map([["a", "b"]])) {
+  v += k;
+  k += v;
+  console.log(k, v);
+}
+for (let s of new Set(words)) {
+  s = s.toUpperCase();
+  console.log(s);
+}
+let maybe: (string | null)[] = ["q", null];
+for (let m of maybe) {
+  m ??= "none";
+  console.log(m);
+}
+console.log(maybe);

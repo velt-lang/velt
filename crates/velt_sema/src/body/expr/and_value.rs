@@ -31,6 +31,11 @@ impl FnCx<'_, '_> {
         if r.ty == self.cx.ty.error {
             return r;
         }
+        // (A call that gives nothing: `undefined`, as in `logical_operands`.)
+        let r = match r.ty == self.cx.ty.unit && exp != Some(r.ty) {
+            true => self.void_as_undefined(r),
+            false => r,
+        };
         let sty = s.ty;
         let missing = (self.cx.ty.nothing_of(sty)).expect("ICE: nullable `&&` operand");
         let ty = self.type_or_nothing(r.ty, missing);
