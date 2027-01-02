@@ -1,0 +1,93 @@
+// The results of tasks that `map` starts are values of their own: changing what each was given and reading only the
+// results loses nothing, so it is no error (#8559).
+type Job = { id: number; out: string };
+type Box = { job: Job; n: number };
+
+async function run(j: Job): Promise<Job> {
+  j.out = `done ${j.id}`;
+  return j;
+}
+
+async function boxed(j: Job): Promise<Box> {
+  j.out = `boxed ${j.id}`;
+  return { job: j, n: 1 };
+}
+
+function make(): Job[] {
+  return [{ id: 1, out: "" }, { id: 2, out: "" }];
+}
+
+async function direct(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map((j) => spawn(run(j))));
+  console.log(done.map((d) => d.out));
+}
+
+async function handles(jobs: Job[]): Promise<void> {
+  const hs = jobs.map((j) => spawn(run(j)));
+  const done = await Promise.all(hs);
+  for (const d of done) {
+    d.out += "!";
+  }
+  console.log(done.map((d) => d.out));
+}
+
+async function awaited(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map(async (j) => {
+    const d = await spawn(run(j));
+    return d;
+  }));
+  console.log(done.map((d) => d.out));
+}
+
+async function byIndex(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map((_, i) => spawn(run(jobs[i]))));
+  console.log(done.map((d) => d.out));
+}
+
+async function mixed(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map(async (j) => {
+    if (j.id > 1) {
+      return await spawn(run(j));
+    }
+    return { id: 0, out: `none for ${j.id}` };
+  }));
+  console.log(done.map((d) => d.out));
+}
+
+async function inBoxes(): Promise<void> {
+  const jobs = make();
+  const boxes = await Promise.all(jobs.filter((j) => j.id > 1).map((j) => spawn(boxed(j))));
+  console.log(boxes.map((b) => b.job.out));
+}
+
+async function settled(): Promise<void> {
+  const jobs = make();
+  for (const r of await Promise.allSettled(jobs.map((j) => spawn(run(j))))) {
+    if (r.status === "fulfilled") {
+      console.log(r.value.out);
+    }
+  }
+}
+
+async function again(): Promise<void> {
+  const jobs = make();
+  const done = await Promise.all(jobs.map((j) => spawn(run(j))));
+  const more = await Promise.all(done.map((j) => spawn(boxed(j))));
+  console.log(more.map((b) => b.job.out));
+}
+
+async function main(): Promise<void> {
+  await direct();
+  await handles(make());
+  await awaited();
+  await byIndex();
+  await mixed();
+  await inBoxes();
+  await settled();
+  await again();
+}
+await main();

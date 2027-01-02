@@ -1,0 +1,10 @@
+spawned_results_of_map_lost.velt:35:31: error: the spawned task changes `out` of `j` (through `run(…)`), and `j` is used after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:17:21: error: the spawned task changes `out` of `j` (through `run(…)`), and `j` is used after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:107:34: error: the spawned task changes `out` of a value reached from `jobs` (through `run(…)`), and `jobs` is used after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:98:34: error: the spawned task changes `out` of a value reached from `read` (through `run(…)`), and the program reads `read` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:88:34: error: the spawned task changes `out` of a value reached from `noted` (through `run(…)`), and the program reads `noted` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:75:34: error: the spawned task changes `out` of a value reached from `seen` (through `run(…)`), and the program reads `seen` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:66:34: error: the spawned task changes `out` of a value reached from `mapped` (through `run(…)`), and the program reads `mapped` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:57:34: error: the spawned task changes `out` of a value reached from `listed` (through `run(…)`), and the program reads `listed` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:44:34: error: the spawned task changes `out` of a value reached from `kept` (through `run(…)`), and the program reads `kept` after the `spawn`: the change is lost
+spawned_results_of_map_lost.velt:25:34: error: the spawned task changes `out` of a value reached from `some` (through `run(…)`), and the program reads `some` after the `spawn`: the change is lost
