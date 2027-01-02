@@ -136,6 +136,7 @@ pub(crate) fn run(cx: &mut Ctx) {
                 // key order.
                 let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
                 crate::key_order::note_parsed(cx, &reached);
+                crate::key_order::note_filled(cx, &reached);
                 let written: Vec<TyId> = reached.iter().flat_map(|(_, a)| a.clone()).collect();
                 crate::object_copies::whole_copies::find(cx, &written);
                 // Only a check that keeps itself compares it (`kept`): no copy otherwise.

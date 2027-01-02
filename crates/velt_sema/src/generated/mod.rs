@@ -403,6 +403,7 @@ pub(crate) fn instances(cx: &mut Ctx) -> Result<bind::Bound, Demand> {
     // Before any model is made: the types `JSON.parse<T>` reads carry their own key order.
     let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
     crate::key_order::note_parsed(cx, &reached);
+    crate::key_order::note_filled(cx, &reached);
     let is_missing = |(d, a, _): &demand::Instance| !bound.contains_key(&(*d, a.clone()));
     // A check that runs no generators (sema's own API, its tests and tools) does not need
     // std's generated code (`JSON.stringify`): it is only built by the driver, which runs them.
