@@ -530,6 +530,33 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
     assert!(funcs.iter().all(|(_, baseline)| !*baseline), "{funcs:?}");
 }
 
+/// A hook that gives a text writes it to the caller's fresh space, which nothing else points at: its
+/// code may write it whole, where three words written apart make the caller's read of two wait.
+/// Nothing is said of the strings a caller lends.
+#[test]
+fn the_space_for_a_text_is_nobody_else_s() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = velt_codegen_llvm::host_triple();
+    let (program, _, _) = world(
+        "lang_hooks_str_core",
+        &std_root,
+        &target,
+        None,
+        ObjectHeap::Checks,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let noalias = |entry: &str| -> Vec<bool> {
+        let symbol = format!("{}{entry}", prebuilt::PREFIX);
+        let f = (program.funcs.iter()).find(|f| f.symbol == symbol);
+        (f.expect("an entry").param_attrs.iter())
+            .map(|a| a.noalias)
+            .collect()
+    };
+    assert_eq!(noalias("str_clone"), [false, true]);
+    assert_eq!(noalias("str_concat"), [false, false, true]);
+    assert_eq!(noalias("str_append"), [false, false]);
+}
+
 /// Every object a debug build of this machine links has a world that checks and lowers, each hook as
 /// its table says. One that doesn't is made by no fill, and nothing but a build's time says so.
 #[test]
