@@ -1,4 +1,4 @@
-error_cause_sent.velt:22:5: error: this async closure modifies captured `a`, so it must stay on the task that created it
-error_cause_sent.velt:33:5: error: this async closure modifies captured `b`, so it must stay on the task that created it
-error_cause_sent.velt:44:7: error: this async closure modifies captured `c`, so it must stay on the task that created it
-error_cause_sent.velt:56:5: error: this async closure modifies captured `d`, so it must stay on the task that created it
+error_cause_sent.velt:22:5: this async closure modifies captured `a` (stored in an `Error`)
+error_cause_sent.velt:33:5: this async closure modifies captured `b` (stored in an `Error`)
+error_cause_sent.velt:44:7: this async closure modifies captured `c` (stored in an `Error`)
+error_cause_sent.velt:56:5: this async closure modifies captured `d` (stored in an `Error`)

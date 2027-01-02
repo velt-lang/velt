@@ -1,0 +1,55 @@
+// Five handlers that never leave their thread, each put in a value that may be anything, and one
+// `spawn` of what came out of such a value. By its type it may be any of them: one error, at the
+// `spawn`, that names all five.
+type Job = () => Promise<void>;
+
+const kept: any[] = [];
+
+function keep(props: { go: Job }): void {
+  kept.push(props);
+}
+
+function start(task: any): void {
+  spawn((task.go as Job)());
+}
+
+async function main(): Promise<void> {
+  let clicks = 0;
+  let keys = 0;
+  let moves = 0;
+  let opened = 0;
+  const log: string[] = [];
+  keep({
+    go: async () => {
+      clicks++;
+    },
+  });
+  keep({
+    go: async () => {
+      keys++;
+    },
+  });
+  keep({
+    go: async () => {
+      moves++;
+    },
+  });
+  keep({
+    go: async () => {
+      opened++;
+    },
+  });
+  keep({
+    go: async () => {
+      log.push("a");
+    },
+  });
+  start({
+    go: async () => {
+      console.log("sent");
+    },
+  });
+  console.log(clicks, keys, moves, opened, log.length);
+}
+
+await main();
