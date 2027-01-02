@@ -95,6 +95,14 @@ export function release(h: usize, f: usize): void {
     // it they reach (sched_isolate.velt): anything else races the hub's own task.
     panic("ICE: a shared promise's holder dropped on another task than the one it is shared on");
   }
+  giveUp(h, f);
+}
+
+/**
+ * [`release`] where nothing else reaches the hub meanwhile, whatever task is current: at a turn's
+ * end under the module lock (sched_share_watch.velt `decided`).
+ */
+export function giveUp(h: usize, f: usize): void {
   const i = wt.waiterIndex(h, f);
   if (i < m.ld(h + sh.H_WLEN)) {
     // Dropped while it awaits the promise (#4247): that await handled it, as a combinator's

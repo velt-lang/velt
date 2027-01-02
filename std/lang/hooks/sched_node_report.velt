@@ -372,7 +372,11 @@ export function report(task: usize): void {
       if ((rev & jn.KEPT) !== 0) {
         jn.dropKept(rev & ~jn.KEPT);
       } else if ((m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
-        sw.checked(rev);
+        if (sw.waits(rev, task)) {
+          hr.list(rev);
+        } else {
+          sw.checked(rev);
+        }
         nd.release(rev);
       } else {
         const watched = (m.and32(rev + nd.N_FLAGS, ~WATCHED) & WATCHED) !== 0;
