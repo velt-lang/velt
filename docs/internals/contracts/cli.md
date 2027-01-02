@@ -5,6 +5,7 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
+velt build --js <file> [-o <dir>] [--locked] [--json]
 velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
 velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
@@ -253,6 +254,25 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
   `velt build --static --target …`), a target that isn't
   Linux, with `--host`. `velt dev` doesn't take it.
+- **`--js`** (`velt build --js <file> [-o <dir>]`): the file, a page's first, and what it imports,
+  written as JavaScript modules (`velt_js`; `commands::js`) into `<dir>`, else
+  `target/velt/js/<stem>`: `<stem>-<hash>.js` with `.js.map` for each, where the hash covers the
+  module and all it reaches, and `js.json`: `entry`, `files` (source, from the package's root, or
+  `<package>/<module>`, to the module's name), `maps` (the source
+  maps, which hold the sources: a server sends them only when it is told to) and `external` (packages left for whoever joins the
+  modules). Modules a build before listed there are removed; other files stay. `--json` prints the
+  list. The build has the condition `browser` (manifest.md) and no target's. What stays are the
+  imports that are used as values, `import("./page")` among them. Three errors, the first two with
+  the imports that lead there: a value of std; a file that a `#name` gives to another build,
+  imported by its path or given as the first file; and whatever `velt check --ts-compat` finds in the
+  files that must mean the same in both: those that the page shares with the program, and every
+  `.velt` file. Not checked are the first file, what a `#name` gives to `browser`, and the `.ts` and `.tsx`
+  files that only those import or that are another package's. A file that only the server imports, but
+  that takes nothing of std and that no `#name` gives to a build, is like any other: a page that names it gets
+  it. The TSX runtime (`jsx.importSource`)
+  needs a form for a page; one that exports `template`, `block`, `child` and `spread` gets shapes, any other
+  calls. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
+  `--emit`, `-g` and `--report`; and no file.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on

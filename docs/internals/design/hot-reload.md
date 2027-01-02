@@ -55,7 +55,9 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
   at run time, so the runtime asks the supervisor for them over a channel named by
   `VELT_DEV_SOCKET` (a Unix socket carrying the listener with `SCM_RIGHTS`; on Windows a named
   pipe carrying `WSADuplicateSocketW` records). The supervisor binds on the first request and
-  returns the same socket to every later process (`crates/veltc/src/dev/handover/`).
+  returns the same socket to every later process (`crates/veltc/src/dev/handover/`). Each listener a
+  program has open is a socket of its own, as without `velt dev`; after a restart they go by the order they
+  are opened in (std/net/fd_handed.velt).
 - The old process gets a stop request, drains in-flight requests, and is killed after a grace
   period of 1.5 s (`VELT_DEV_STOP_GRACE_MS` overrides it). Interrupting the supervisor (Ctrl-C,
   SIGTERM, SIGHUP; console events on Windows) stops the program the same way and waits for it
@@ -124,7 +126,20 @@ a function's parameter, result and error types, and who keeps each argument; the
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
 its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
-restarts the program, even when only a function body changed. This check is by the symbol of
+restarts the program, even when only a function body changed.
+
+**Who keeps an argument in an edited file.** In a file that is edited while the program runs, a function never takes
+an argument over (velt_vir `lower/param_attrs/lent.rs`): the caller releases it after the call, and a function whose body
+keeps it takes a share of its own when it is called. So the first `list.push(p)` changes nothing for its callers, and is
+swapped in. It costs a count up and down for each call. These arguments are taken as in a build, and the first line that
+keeps one restarts the program:
+- a string, or what may be one: `s += t` grows a string in place only while nobody else has a share of it;
+- what can't be shared (a lock, a C struct);
+- a function value, and a param of a generic type.
+
+What a build refuses, `velt dev` refuses too.
+
+**Argument modes of declarations.** The comparison is by the symbol of
 each function that got code. A declaration alone can have provisional argument modes. If a
 name goes away and returns, a caller from before it went away may still reach its slot or use
 its values. The host keeps the earlier signature, fields, captures and counting choices by name.
@@ -261,6 +276,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
    the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
    already ran)`); see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
+   In a program whose workers have copies of the module state (`installOnWorkers`), a
+   save that would make a value again restarts too (`` `made` would be made again, and workers have copies of it ``):
+   the copies are of the values there were as they were made.
    State in `shared(...)` or in class instances owned by `main` or handlers carries over. So do a
    static atomic (`const X = new Atomic<T>(literal)`, not module state) and a `ThreadLocal`'s
    key: the session owns one word or key per constant, named by its qualified name and type,
@@ -333,10 +351,35 @@ order, each with its message:
 | a layout name lost a structure and gained another | `Point gained a field` |
 | the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
-| a signature changed | `the signature of greet changed` |
+| the signature of a function whose address live data may hold changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
-| a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| a key of the program's own whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| a function, a layout or a type's table that earlier versions had is there again, and otherwise | as of one that changed |
 | a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
+
+**Functions called otherwise.** Old and new code share a function's slot, so one that takes or returns other
+machine values can't be put behind it: a frame that still runs calls it the old way. That a function may
+throw doesn't always show in the machine values: a text or an object comes back where a pointer says, with or
+without the tag of an error in front. So the signature holds the size of what each pointer leads to, which the tag
+makes larger (`facts::signature`; not for an async function's step, which only gets frames of its own version). A
+promise's result has the same two forms, and is read by whoever holds the promise, for as long as anyone holds it. So
+the form is part of an async function's signature as well (`facts::result_form`), and where it changes the program
+restarts, unless the function's state only ever lies in its caller's. A function that is only
+called by name gets a slot of its own in the version that changes it, with all its callers compiled again; the
+old slot keeps the old code (`Left::resigned`). A frame that calls it goes on with that code, which is right for a call
+that ends. A loop may never end, and no later edit of the function would show in it; so where any version so far
+calls the function by name in a loop (`rounds.rs`, an async function's and a generator's steps included), the
+program restarts, and says so. Where an earlier version took its address a value may call it,
+and the program restarts.
+
+**Code nobody uses any more.** What an edit leaves of std's functions, or of those the compiler makes for a type of
+std's or a built-in one, without a use (the clone of an `Error`, once no `throw` is left) needs no restart: values made before still
+call it, and it stays as the old code of a changed function does, until 200 swaps keep 128 MB. A function of
+the program's own restarts, as a handler that was taken out would go on being called with no word; so does what is
+made for a type of the program's own, as values of the type before the edit would live on. By name the
+session remembers how each that is gone was called and laid out (`velt_codegen_cl/src/dev/left.rs`): where the
+name comes back otherwise, old values would meet the new, and the program restarts. `velt dev -v` says how many
+such functions there are.
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus the functions the module state's block is reached through when an
@@ -503,6 +546,8 @@ swap does not change. Callbacks in std modules are compiled Velt code, never fun
 runtime keeps.
 
 **Tests**:
+- `VELT_DEV_REASONS=1` prints every reason a save has to restart (`velt dev: restarts, as ...`), where `velt dev` says
+  the first alone: to measure what a change of the rules frees. It compares the whole program once more.
 - `velt_codegen_cl` `src/tests/hot_swap.rs` (hand-built VIR: old code reaching new code through
   direct calls, function values and a pinned entry; restart reasons; repeated swaps) and
   `src/tests/hot_swap_state.rs` (which module state descriptor swapped code reaches);
@@ -594,6 +639,10 @@ slot. `velt build` and `velt run` never use them.
   where a parameter is passed another way than the state stores it, every round goes through the
   entry. The fields of a state are numbered in the order of the locals and not by size, so the
   running code doesn't change when only the size of the child's state does.
+- A generator made in a loop (`for (const x of parts())`, `yield* parts()`, `for await`) is made again each round as
+  well. In a file that is edited the loop holds it as a generator object then, not in its own state (velt_vir
+  `makes_anew`), so each round's is of the newest version. A generator that is under way goes on with the version it
+  began with, as any code that runs.
 - Where a script declares `main` and starts it itself (`main();`), its statements are what
   `velt_main` starts, and `main` counts with them: an edit of its body restarts too.
 - Edits to functions that ran only during startup are swapped but do not run again.
