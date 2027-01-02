@@ -22,6 +22,8 @@
 //! - a generic method takes the call's own type arguments and passes them on: what mentions them
 //!   alone needs no conversion. One whose types don't convert (`[A, K]`) stops the program, and a
 //!   program that calls it is refused (`generic_override_sites::check_adapters`);
+//! - an argument wider than the value's own (`Ev<Input>` as an `Ev<El>`) where the interface only
+//!   reads it (`iface_adapt_wider`);
 //! - another parameter type holding `unknown` (`Box<unknown>`) refuses the conversion, with the
 //!   reason in the mismatch's note ([`FnCx::adapt_refusal`]).
 //!
@@ -50,6 +52,14 @@ use crate::ctx::Ctx;
 use crate::defs::ParamSig;
 use crate::hir::{self, Def, DefId, ExprKind as H, ImplDef, TyId, TyKind};
 use crate::iface_writes::SetterSrc;
+
+#[path = "iface_adapt_containers.rs"]
+mod containers;
+#[path = "iface_adapt_wider.rs"]
+mod wider_args;
+pub(super) use containers::{container, Container};
+pub(super) use wider_args::wider;
+use wider_args::{given_why, taken_why, written_field};
 
 /// The interface, the value's type arguments and the expected ones.
 pub(crate) type AdapterKey = (DefId, Vec<TyId>, Vec<TyId>);
@@ -108,51 +118,6 @@ fn open(cx: &Ctx, t: TyId, generic: bool) -> bool {
 /// Does `t` mention a type parameter?
 pub(crate) fn has_params(cx: &Ctx, t: TyId) -> bool {
     cx.ty.mentions_param(t)
-}
-
-/// A container parameter type the adapter passes as a copy of boxed elements, written back
-/// after the call (std/lang/hooks): `unknown[]`, `Map<unknown, unknown>` and
-/// `Set<unknown>`, the shapes of a serializer's handler table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Container {
-    Array,
-    Map,
-    Set,
-}
-
-impl Container {
-    /// The prelude helpers making the copy and writing it back.
-    pub(super) fn helpers(self) -> (&'static str, &'static str) {
-        use velt_common::std_hook as h;
-        match self {
-            Container::Array => (h!(unknown_array_in), h!(unknown_array_out)),
-            Container::Map => (h!(unknown_map_in), h!(unknown_map_out)),
-            Container::Set => (h!(unknown_set_in), h!(unknown_set_out)),
-        }
-    }
-}
-
-/// Is `t` one of the [`Container`] types?
-pub(super) fn container(cx: &Ctx, t: TyId) -> Option<Container> {
-    let unknown = |x: TyId| cx.dynamic(x) == Some(Dynamic::Unknown);
-    match cx.ty.kind(t) {
-        TyKind::Array(e) if unknown(*e) => Some(Container::Array),
-        TyKind::Adt(d, args) => {
-            let a = cx.adt(*d)?;
-            match (a.qual_name.as_str(), args.as_slice()) {
-                (velt_common::std_item!(prelude_map, "Map"), [k, v])
-                    if unknown(*k) && unknown(*v) =>
-                {
-                    Some(Container::Map)
-                }
-                (velt_common::std_item!(collections_set, "Set"), [e]) if unknown(*e) => {
-                    Some(Container::Set)
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 /// Does `t` hold `unknown` or `any` somewhere inside (not as itself)?
@@ -243,7 +208,11 @@ pub(super) fn adaptable(
     let generic = m.generic;
     let arg_ok = |cx: &mut Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
         true => !generic || matches!(cx.ty.kind(a), TyKind::Param(_)) || !has_params(cx, a),
-        false => a == b || [a, b].contains(&cx.ty.never) || (!generic && has_member(cx, b, a)),
+        false => {
+            a == b
+                || [a, b].contains(&cx.ty.never)
+                || (!generic && (has_member(cx, b, a) || wider(cx, a, b)))
+        }
     };
     if from.len() != to.len()
         || from == to
@@ -268,6 +237,9 @@ pub(super) fn adaptable(
     if m.seen.contains(&key) {
         return true;
     }
+    if !generic && written_field(cx, iface, (from, to), m) {
+        return false;
+    }
     m.seen.push(key);
     let Some(sigs) = slot_sigs(cx, iface) else {
         m.why = Some("an interface with a generic method is not supported yet (#1185)".into());
@@ -284,6 +256,7 @@ pub(super) fn adaptable(
     let in_fn = std::mem::replace(&mut m.in_fn, false);
     let outer = m.at_never;
     m.at_never |= super::iface_adapt_never::at_never(cx, from, to);
+    let widened = !generic && from.iter().zip(to).any(|(a, b)| wider(cx, *a, *b));
     let ok = sigs.iter().all(|s| {
         if s.own > 0 {
             return !m.at_never || super::iface_adapt_never::passes_on(cx, s, &fa, &ta, m);
@@ -295,10 +268,18 @@ pub(super) fn adaptable(
         if m.at_never && super::iface_adapt_never::rejects_otherwise(cx, s, rt, &fa, &ta) {
             return false;
         }
-        value_ok(cx, rf, rt, false, m)
+        let gives = value_ok(cx, rf, rt, false, m);
+        if !gives && !generic && m.why.is_none() && widened {
+            m.why = Some(given_why(cx, &s.name, rf, rt));
+        }
+        gives
             && s.params.iter().all(|p| {
                 let (pf, pt) = (cx.subst(p.ty, &fa), cx.subst(p.ty, &ta));
-                value_ok(cx, pt, pf, true, m)
+                let ok = value_ok(cx, pt, pf, true, m);
+                if !ok && !generic && m.why.is_none() {
+                    m.why = taken_why(cx, &s.name, pf, pt);
+                }
+                ok
             })
     });
     m.in_fn = in_fn;
@@ -353,6 +334,9 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     // A result of a wider union's member, and an argument of the union where one member is taken,
     // checked at run time (`union_as_member`).
     if !m.generic && (!param && has_member(cx, to, from) || param && has_member(cx, from, to)) {
+        return true;
+    }
+    if !m.generic && wider(cx, from, to) {
         return true;
     }
     if let (Some(a), Some(b)) = (cx.ty.opt_payload(from), cx.ty.opt_payload(to)) {

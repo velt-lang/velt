@@ -134,8 +134,10 @@ table! {
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
+    lang_hooks_extra_source => "lang/hooks/extra_source",
     lang_hooks_extra_inspect => "lang/hooks/extra_inspect",
     lang_hooks_extra_into => "lang/hooks/extra_into",
+    lang_hooks_extra_names => "lang/hooks/extra_names",
     lang_hooks_timer_callback => "lang/hooks/timer_callback",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
@@ -270,6 +272,7 @@ table! {
     lang_record => "lang/record",
     lang_record_any_syms => "lang/record/any_syms",
     lang_record_defined_any => "lang/record/defined_any",
+    lang_record_frozen => "lang/record/frozen",
     lang_record_reflect => "lang/record/reflect",
     lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
@@ -308,6 +311,7 @@ table! {
     encoding_json_reader => "encoding/json/reader",
     encoding_json_writer => "encoding/json/writer",
     encoding_json_generated => "encoding/json/generated",
+    encoding_text => "encoding/text",
     /// `velt/arch/x86`, `velt/arch/arm`: a class per CPU feature with its `isSupported()` check
     /// (docs/internals/design/package-machine-code.md §2), which sema knows by these folders.
     arch_x86 => "arch/x86",
@@ -377,6 +381,7 @@ table! {
     host_promise => "host/promise",
     /// `IoError`, what an async host function's promise rejects with.
     io_error => "io/error",
+    io_streams => "io/streams",
     /// The default JSX provider (`jsxImportSource`).
     jsx => "jsx",
     /// `velt/math`'s `BigInt`, whose operators take BigInt operands only (sema
@@ -395,6 +400,7 @@ table! {
     /// The folder of the `fetch` classes (`Headers`, `Request`, `Response`, `Blob`).
     net_http_fetch => "net/http/fetch",
     net_http_fetch_response => "net/http/fetch/response",
+    net_url => "net/url",
     /// `velt/ops/operators`, the interfaces of the operator methods `velt/ops` exports (sema
     /// `collect/operators.rs`).
     ops_operators => "ops/operators",
@@ -412,6 +418,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    task_signal => "task/signal",
     text_regex_engine => "text/regex/engine",
     text_regex_regexp => "text/regex/regexp",
     text_regex_regexp_inspect => "text/regex/regexp_inspect",
@@ -457,9 +464,8 @@ macro_rules! std_dir {
 }
 
 /// The modules that implement `Proxy` and `Reflect` (std/lang/proxy, apart from the array
-/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
-/// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
-/// sites (`ProxyHandler`).
+/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user module's
+/// do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap sites (`ProxyHandler`).
 pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
@@ -500,17 +506,16 @@ pub const PROXY_ARRAY_METHODS: [&str; 18] = [
 pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 /// The standard library modules (and a function of one) that call functions through `any` on their
-/// caller's behalf
-/// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
-/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
-/// callback of `then`, `catch` and `finally` on a promise held as `any`, a
-/// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or
-/// comparator of an array method run on a proxy, those of the built-in methods of a value held as
-/// `any` (an array's, a `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are known at run time, the function
-/// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
-/// extends `Set` for a loop over one held as `any`, the iterator method a
-/// proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
+/// caller's behalf (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read
+/// as a value (`literalMethod`), `Reflect.set`'s write, which runs a setter, a callback of `then`,
+/// `catch` and `finally` on a promise held as `any`, a helper's `toArray()` for a spread of an
+/// `any`, a generator's `next()` and `return()` for a spread or an array pattern of one (or of
+/// another iterator), or for one a typed function returns, the callback or comparator of an array
+/// method run on a proxy, those of the built-in methods of a value held as `any` (an array's, a
+/// `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are
+/// known at run time, the function `toJSON` an object of the program has as a member, the
+/// `[Symbol.iterator]()` of a class that extends `Set` for a loop over one held as `any`, the
+/// iterator method a proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -568,8 +573,7 @@ fn names_one_of(modules: &[&str], name: &str) -> bool {
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
-/// view's and the typed record view's checks at a caught conversion convert their elements
-/// inside a `try` (#5294).
+/// view's and the typed record view's checks at a caught conversion convert their elements in a `try` (#5294).
 pub const CAST_CATCH_MODULES: [&str; 3] = [
     "std/lang/hooks/array_view",
     "std/lang/hooks/any_record",
@@ -627,8 +631,7 @@ pub fn prelude_order(index_src: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The std folders user code never imports: the prelude (implicit) and `lang/` (what
-/// implements the language).
+/// The std folders user code never imports: the prelude (implicit) and `lang/` (what the language is made of).
 const NOT_IMPORTABLE: [&str; 2] = ["prelude", "lang"];
 
 /// Whether user code (any module not loaded from std) may import the std file at `rel_file`

@@ -431,6 +431,11 @@ async function main() {{
             "{text}: {starts:?}"
         );
         case.was_right();
+        assert_eq!(
+            case.said(Mark::default(), "stays as it was made"),
+            0,
+            "{text}"
+        );
         // What the next save builds on is there.
         let next = case.save(
             "main.velt",

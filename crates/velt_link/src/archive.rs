@@ -64,7 +64,7 @@ pub fn write_archive(
     }
     members_of(runtime_lib, &mut members)?;
     let bytes = match os {
-        TargetOs::MacOs | TargetOs::Ios => bsd(&members),
+        TargetOs::MacOs => bsd(&members),
         _ => gnu(&members),
     }?;
     if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -252,7 +252,6 @@ mod tests {
         for (target, format, prefix) in [
             ("aarch64-linux-gnu", object::BinaryFormat::Elf, ""),
             ("aarch64-apple-darwin", object::BinaryFormat::MachO, "_"),
-            ("aarch64-apple-ios-sim", object::BinaryFormat::MachO, "_"),
         ] {
             let dir = std::env::temp_dir().join(format!("velt-archive-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();

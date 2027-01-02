@@ -40,7 +40,7 @@ pub(super) fn calls<'a>(
 }
 
 /// Per block of `func`: whether it lies on a cycle of the control-flow graph (in a loop).
-pub(super) fn loop_blocks(func: &Function) -> Vec<bool> {
+pub(crate) fn loop_blocks(func: &Function) -> Vec<bool> {
     let edges: Vec<Vec<usize>> = func
         .blocks
         .iter()

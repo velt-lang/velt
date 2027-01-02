@@ -78,6 +78,9 @@ impl Emit {
 pub struct BuildArgs {
     /// Root file; `None` → the package around the current directory.
     pub input: Option<PathBuf>,
+    /// The root file belongs to a package that the one around the current directory depends on, and is
+    /// built as that one's program ([`internal::Question::Tool`]).
+    pub tool: bool,
     /// `-o`.
     pub output: Option<PathBuf>,
     /// `--release`.
@@ -110,6 +113,9 @@ pub struct BuildArgs {
     pub json: bool,
     /// `--no-generators`: run no source generator; code that needs one is an error.
     pub no_generators: bool,
+    /// `velt build --js`: write the file and what it imports as JavaScript modules for a page
+    /// (`commands::js`).
+    pub js: bool,
 }
 
 /// How `velt dev` runs each version of the program.
@@ -135,6 +141,8 @@ pub struct DevArgs {
     /// `--control`: builds when a line of its input says so, and says what happened in lines of its
     /// output.
     pub control: bool,
+    /// `--js <file>`: the first file of a page whose script is kept as it is now (`dev/script.rs`).
+    pub js: Option<PathBuf>,
 }
 
 /// A parsed command line.

@@ -509,7 +509,8 @@ impl<'a> Edges<'a, '_> {
 
     /// Does the method `d` of std's arrays move elements within its array?
     fn reorders(&self, d: DefId) -> bool {
-        const NAMES: [&str; 3] = ["reverse", "splice", "copyWithin"];
+        const CUT: &str = velt_common::std_key!(array_cut);
+        const NAMES: [&str; 4] = ["reverse", "splice", "copyWithin", CUT];
         let Some(Some(Def::Fn(f))) = self.cx.defs.get(d.0 as usize) else {
             return false;
         };

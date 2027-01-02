@@ -1,0 +1,120 @@
+// `xs.splice(i, n);` whose removed elements nothing takes: the array is left as JavaScript leaves it.
+class Item {
+  constructor(public name: string) {}
+}
+
+function positions(): void {
+  const starts = [0, 1, 3, 6, 7, 9, -1, -3, -9];
+  const counts = [0, 1, 2, 3, 6, 9, -1];
+  let sum = "";
+  for (const s of starts) {
+    for (const c of counts) {
+      const xs = [0, 1, 2, 3, 4, 5, 6];
+      const names = xs.map((x) => `n${x}`);
+      const items = names.map((n) => new Item(n));
+      xs.splice(s, c);
+      names.splice(s, c);
+      items.splice(s, c);
+      if (names.join() !== xs.map((x) => `n${x}`).join()) {
+        console.log("names", s, c, names);
+      }
+      if (items.map((i) => i.name).join() !== names.join()) {
+        console.log("items", s, c, items);
+      }
+      sum += xs.join("") + " ";
+    }
+    console.log(s, sum);
+    sum = "";
+  }
+}
+
+// The count left out, `undefined`, and a call that isn't there.
+function counts(maybe: number[] | undefined): void {
+  const xs = [1, 2, 3, 4, 5];
+  xs.splice(3);
+  console.log(xs);
+  xs.splice(1, undefined);
+  console.log(xs);
+  maybe?.splice(0, 1);
+  console.log(maybe);
+  void xs.splice(-1, 1);
+  xs.length > 1 && xs.splice(0, 1);
+  console.log(xs);
+}
+
+// What is inserted stays, and the result where something takes it.
+function inserts(): void {
+  const xs = ["a", "b", "c"];
+  xs.splice(1, 1, "x", "y");
+  xs.splice(0, 0, "first");
+  const none: string[] = [];
+  xs.splice(2, 1, ...none);
+  const gone = xs.splice(1, 2);
+  console.log(xs, gone, xs.splice(0, 1).length, xs);
+}
+
+// The last element taken out keeps the list it is in.
+class Owner {
+  parts: Part[] = [];
+  drop(id: number): void {
+    this.parts.splice(this.parts.findIndex((p) => p.id === id), 1);
+  }
+}
+class Part {
+  constructor(public owner: Owner, public id: number) {}
+  leave(): void {
+    this.owner.drop(this.id);
+  }
+}
+
+function owners(): void {
+  const o = new Owner();
+  for (let i = 0; i < 4; i++) {
+    o.parts.push(new Part(o, i));
+  }
+  o.parts[1].leave();
+  o.parts[2].leave();
+  const held = o.parts[0];
+  held.leave();
+  console.log(o.parts.map((p) => p.id), held.id, held.owner.parts.length);
+}
+
+// Through a list another variable, a closure and an `any` hold.
+function shared(): void {
+  const xs = [1, 2, 3, 4, 5, 6];
+  const ys = xs;
+  const off = (): void => {
+    ys.splice(1, 2);
+  };
+  off();
+  const a: any = xs;
+  a.splice(0, 1);
+  console.log(xs, ys === xs);
+  const nested = [[1, 2, 3], [4, 5, 6]];
+  nested[1].splice(1, 1);
+  nested.splice(0, 1);
+  console.log(nested);
+  const mixed: (number | string | null)[] = [1, "b", null, 4];
+  mixed.splice(1, 2);
+  console.log(mixed);
+}
+
+// Promises taken out still settle.
+async function promises(): Promise<void> {
+  const log: string[] = [];
+  const later = async (n: string): Promise<void> => {
+    await null;
+    log.push(n);
+  };
+  const ps = [later("a"), later("b"), later("c")];
+  void ps.splice(1, 1);
+  await Promise.all(ps);
+  console.log(ps.length, log);
+}
+
+positions();
+counts([7, 8]);
+inserts();
+owners();
+shared();
+promises();

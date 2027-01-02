@@ -196,7 +196,7 @@ impl Reader<'_> {
                     );
                 }
                 let from: Vec<&str> = [
-                    ("sources", !lib.sources.is_empty()),
+                    ("sources", lib.has_sources()),
                     ("crate", lib.crate_dir.is_some()),
                     ("system", !lib.system.is_empty()),
                 ]
@@ -214,7 +214,7 @@ impl Reader<'_> {
                         name.span,
                     );
                 }
-                if lib.sources.is_empty() && lib.headers.is_empty() && !lib.includes.is_empty() {
+                if !lib.has_sources() && lib.headers.is_empty() && !lib.includes.is_empty() {
                     self.error(
                         format!(
                             "C library `{}` has `includes` but no `sources` or `headers`: they are where those find their includes",
@@ -223,7 +223,7 @@ impl Reader<'_> {
                         name.span,
                     );
                 }
-                if lib.sources.is_empty() && !lib.defines.is_empty() {
+                if !lib.has_sources() && !lib.defines.is_empty() {
                     self.error(
                         format!(
                             "C library `{}` has `defines` but no `sources`: they are what the package's sources are compiled with",
@@ -232,10 +232,10 @@ impl Reader<'_> {
                         name.span,
                     );
                 }
-                if lib.sources.is_empty() && !lib.platforms.is_empty() {
+                if !lib.has_sources() && !lib.platforms.is_empty() {
                     self.error(
                         format!(
-                            "C library `{}` has `platforms` but no `sources`: they add to the sources it builds on every target",
+                            "C library `{}` has `platforms` but no `sources`, neither its own nor under one of them: they are what its C files need on a target",
                             name.name
                         ),
                         name.span,

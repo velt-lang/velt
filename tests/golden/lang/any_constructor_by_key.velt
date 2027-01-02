@@ -1,0 +1,16 @@
+// check: no leaks
+// `o["constructor"]` is `o.constructor`, and a proxy's target answers it to a `get` trap by `Reflect.get`.
+class A {
+  n = 1;
+}
+
+class B extends A {}
+
+const a: any = new B();
+const o: any = { n: 1 };
+const own: any = { constructor: 5 };
+const rec: Record<string, number> = { n: 1 };
+const r: any = rec;
+console.log(a["constructor"] === B, a["constructor"] === a.constructor, a["constructor"].name);
+console.log(o["constructor"] === Object, r["constructor"] === Object, own["constructor"]);
+console.log(a?.["constructor"] === B, (1 as any)["constructor"] === (2 as any).constructor);

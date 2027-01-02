@@ -18,6 +18,7 @@
 //!   hostModules: { kv: "./src/kv.mjs" }, // JS of `declare host("kv")` (`crate::host_modules`)
 //!   host: { target: "…", condition: "…", entry: "./src/entry.mjs" },
 //!                                       // a host package's platform (`crate::host`)
+//!   tools: { pack: "src/tools/pack.velt" },  // programs for its users' command line (`tools`)
 //!   jsx: { importSource: "sigx" },      // JSX runtime of the package's modules
 //!   native: { c: { z: { system: { default: "z" } } } },  // C libraries (`crate::native`)
 //!   tsCompat: ["src/models"],           // folders kept TypeScript-compatible
@@ -43,6 +44,7 @@ mod lint;
 mod names;
 pub mod read;
 pub mod schema;
+pub mod tools;
 pub use allow_native::{AllowNative, AllowedFrom};
 pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
@@ -120,6 +122,10 @@ pub struct Manifest {
     /// functions import, module name → file (see [`crate::host_modules`]).
     #[serde(skip)]
     pub host_modules: crate::host_modules::HostModules,
+    /// `tools`: the programs the package brings for the command line of the projects that depend on
+    /// it (see [`tools`]).
+    #[serde(skip)]
+    pub tools: tools::Tools,
     /// `host`: the package is a host package, which `velt build --host <package>` builds for
     /// (see [`crate::host`]).
     #[serde(skip)]
@@ -149,7 +155,7 @@ pub struct Manifest {
     pub jsx: Option<JsxConfig>,
     /// `define`: build-time constants, name → the source of a literal (`"false"`,
     /// `"\"1.0.1\""`), as Vite's `define`: every use of the name as a value in the build's
-    /// modules is that literal ([`define_literal`]). Only the root package's apply.
+    /// modules is that literal ([`define_literal`]). A package's apply to its own modules, and the root package's to every module, over theirs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub define: BTreeMap<String, String>,
     /// `tsCompat`: folders, relative to the package root, whose modules stay in the
