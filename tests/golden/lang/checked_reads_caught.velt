@@ -1,0 +1,71 @@
+// The `TypeError` of a value that is missing where the program says it is there is one a `catch`
+// takes, of the same function or of one that calls it (#2691).
+type Shape = { type: "a"; size: number } | { type: "b"; name: string };
+type Wide = Shape | { type: "c" } | undefined;
+
+function said(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError);
+  }
+}
+const none = (): Shape | null => null;
+const wide = (n: number): Wide => (n === 0 ? undefined : { type: "a", size: n });
+
+try {
+  console.log((none() as Shape).type);
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+said("cast member", () => console.log((none() as Shape).type));
+said("cast to some members", () => console.log((wide(0) as Shape).type));
+said("there", () => console.log((wide(2) as Shape).type));
+
+// A variable a closure clears.
+function cleared(): number {
+  let held: { n: number } | null = { n: 1 };
+  const clear = (): void => {
+    held = null;
+  };
+  if (held !== null) {
+    clear();
+    return (held as { n: number }).n;
+  }
+  return 0;
+}
+said("cleared", () => console.log(cleared()));
+
+// What the program throws itself is an error of its own.
+class Own extends Error {}
+class Other extends Error {}
+const failure = (n: number): Own | Other | TypeError | undefined => (n === 0 ? undefined : new Own("own"));
+function throws(n: number): void {
+  throw failure(n) as Own | Other;
+}
+try {
+  throws(1);
+} catch (e) {
+  console.log(e instanceof Own, e instanceof TypeError);
+}
+try {
+  throw failure(2) as Own | Other;
+} catch (e) {
+  console.log(e instanceof Own, e instanceof TypeError);
+}
+
+// `x!`, in the `try` itself.
+const absent = (n: number): { n: number } | undefined => (n === 0 ? undefined : { n });
+try {
+  console.log(absent(1)!.n, absent(0)!.n);
+} catch (e) {
+  console.log("asserted", e instanceof TypeError);
+}
+let after = 1;
+try {
+  after = absent(0)!.n;
+} catch {
+  after += 1;
+}
+console.log(after);

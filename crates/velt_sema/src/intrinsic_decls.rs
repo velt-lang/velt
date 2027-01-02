@@ -41,6 +41,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
+    ("anyClassText", Op(I::AnyClassText)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("holdsString", Op(I::HoldsString)),
     ("ownHashBySecret", Op(I::OwnHashBySecret)),
@@ -57,6 +58,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyToKept", Op(I::AnyTo)),
     ("noteStdUse", Op(I::NoteStdUse)),
     ("stdUsed", Op(I::StdUsed)),
+    ("regexImages", Op(I::RegexImages)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
     ("arrayClearPair", Op(I::ArrayClearPair)),

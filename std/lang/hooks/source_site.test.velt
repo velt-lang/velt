@@ -1,9 +1,14 @@
 // velt/lang/hooks (tests): white-box tests of source_site.velt, run by `velt test std/`: what the
 // warning of a top-level `await` that nothing settles names (sched_end.velt `unfinished`).
 import { describe, expect, it } from "velt/test";
-import { withoutColumn } from "velt/lang/hooks/source_site";
+import { columnLength } from "velt/lang/hooks/source_site";
 
-describe("withoutColumn", () => {
+/** What `writeWithoutColumn` writes of `site`. */
+function withoutColumn(site: string): string {
+  return site.slice(0, (site.length as i64) - (columnLength(site) as i64));
+}
+
+describe("columnLength", () => {
   it("leaves the path and the line", () => {
     expect(withoutColumn("a.velt:12:7")).toBe("a.velt:12");
     expect(withoutColumn("a.velt:90:1234567890")).toBe("a.velt:90");

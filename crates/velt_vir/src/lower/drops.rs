@@ -136,12 +136,12 @@ impl FnLower<'_, '_> {
     }
 
     /// `Scope::pad_keep` of the scopes from `depth` on, before an exit edge changes them.
-    fn pad_kept(&self, depth: usize) -> Vec<usize> {
+    pub(super) fn pad_kept(&self, depth: usize) -> Vec<usize> {
         let scopes = self.scopes.get(depth..).unwrap_or_default();
         scopes.iter().map(|s| s.pad_keep).collect()
     }
 
-    fn restore_pad_kept(&mut self, depth: usize, kept: Vec<usize>) {
+    pub(super) fn restore_pad_kept(&mut self, depth: usize, kept: Vec<usize>) {
         if let Some(scopes) = self.scopes.get_mut(depth..) {
             for (s, k) in scopes.iter_mut().zip(kept) {
                 s.pad_keep = k;
@@ -614,14 +614,16 @@ impl FnLower<'_, '_> {
             self.pads.popped.truncate(held);
         } else if info.indirect {
             // Borrowed param written in place (`Mutex.with` callback): the caller's value is
-            // always initialized. In read mode (a variable a `read` callback captured): the
-            // caller made that value, never the store (what a reader stores there is a copy),
-            // so it is released by the counts outside read mode, `LOCAL` or not, and freed after
-            // the reads (`LkMode::Deferred`).
+            // always initialized. In read mode, a variable a `read` callback captured from code
+            // outside it (`readers_variable` is false): the caller made that value, never the store (what a
+            // reader stores there is a copy), so it is released by the counts outside read
+            // mode, `LOCAL` or not, and freed after the reads (`LkMode::Deferred`). A variable
+            // of the reader's own, which a closure it made assigns, may hold an object of the
+            // store the reader never counted: released by read mode's rules.
             let p = self.local_place(id);
-            let mode = match self.mode {
-                super::LkMode::Plain => super::LkMode::Plain,
-                _ => super::LkMode::Deferred,
+            let mode = match self.mode == super::LkMode::Plain || self.readers_variable(id) {
+                true => self.mode,
+                false => super::LkMode::Deferred,
             };
             let mode = std::mem::replace(&mut self.mode, mode);
             self.drop_glue(p, ty);
@@ -631,6 +633,7 @@ impl FnLower<'_, '_> {
 
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
+        self.note_made_in_read(ty);
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
             let (size, _) = self.cx.size_align(oa);

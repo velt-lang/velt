@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             self.note_frozen_copy(e);
             let v = self.frozen_read(e);
             let ty = self.sub(e.ty);
-            return self.clone_value(v, ty);
+            return self.copy_value(v, ty);
         }
         let v = self.expr(e);
         let named = !read && self.copies_place(e);
@@ -232,7 +232,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Global(d) => self.global(*d),
             K::FnRef(d, targs) => self.fn_ref(*d, targs, e.ty),
-            K::Field { base, index, mode } => self.field_expr(base, *index, *mode),
+            K::Field { base, index, mode } => {
+                self.note_bared_fn(e, base, *index);
+                self.field_expr(base, *index, *mode)
+            }
             K::Index { base, index, .. } => self.index_expr(base, index),
             K::AdtLit {
                 fields,
@@ -241,10 +244,12 @@ impl FnLower<'_, '_> {
                 ..
             } => {
                 let lit = (&fields[..], (e.span, spread.as_deref()));
-                self.converted_lit(e.ty, lit, *c == hir::Conversion::ProxyOnly)
+                let proxy = *c == hir::Conversion::ProxyOnly;
+                self.keeping_members((e.ty, fields), |lw| lw.converted_lit(e.ty, lit, proxy))
             }
             K::AdtLit { fields, spread, .. } => {
-                self.adt_lit(e.ty, fields, (e.span, spread.as_deref()))
+                let at = (e.span, spread.as_deref());
+                self.keeping_members((e.ty, fields), |lw| lw.adt_lit(e.ty, fields, at))
             }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
@@ -341,7 +346,9 @@ impl FnLower<'_, '_> {
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
         }
-        if self.cx.is_constant_fn(g) {
+        // One whose initializer has locals is module state; without a slot it is one of a module
+        // that is only imported for its types, whose code never runs but is lowered (#6804).
+        if self.cx.is_constant_fn(g) || super::constant_fn::has_locals(&g.init) {
             return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);

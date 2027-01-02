@@ -86,7 +86,7 @@ mod vector_extends;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-pub(crate) use declare::fn_placeholder;
+pub(crate) use declare::{fn_placeholder, item_key};
 pub(crate) use declare::{ASYNC_DISPOSE, DISPOSE};
 pub(crate) use exports::export_of;
 pub(crate) use generator_sig::expr_result_args;

@@ -11,11 +11,11 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::assign_paths::is_pure_value;
-use super::range_faults::literal;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, IntTy, Intrinsic, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::range_literals::literal;
 
 /// The number of method `name` in std/lang/hooks/any_range.velt, and the arguments it takes of a
 /// string or a number; for `length`, what an array's may be set to.
@@ -74,7 +74,9 @@ impl FnCx<'_, '_> {
         let spread = |a: &ast::Expr| matches!(a.kind, ast::ExprKind::Spread(_));
         // Asked before they are bound: a bound function is an `any`.
         let refuses = self.refuses(name, &boxed);
-        if self.f.catch_depth == 0
+        // (What the method itself throws leaves the slot. `length` and a date's text have no such method.)
+        let here = self.f.catch_depth > 0 || matches!(name, "length" | "toISOString");
+        if !here
             || self.cx.scopes[self.module].is_std
             || args.iter().any(spread)
             || !(may_fault(name, &boxed) || refuses)

@@ -284,6 +284,10 @@ pub(crate) fn answered_otherwise_since(cx: &Ctx, (types, impls): (u32, usize)) -
         ..OwnTypes::default()
     };
     own.add(cx);
+    // (One interface more is another answer only where the program had none.)
+    let of_program =
+        |i: u32| matches!(&cx.info[i as usize], DefInfo::Iface(i) if !cx.scopes[i.module].is_std);
+    own.interfaces = own.interfaces && !(cx.unit_base..types).any(of_program);
     // (No answer about types is asked of a function.)
     asked
         .iter()

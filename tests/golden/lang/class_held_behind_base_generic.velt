@@ -1,0 +1,17 @@
+// A generic object seen as its base class goes into an any: the class of what it holds has its static members.
+class Parcel {
+  static label = "parcel";
+}
+class Base {}
+class Box<T> extends Base {
+  inner: T;
+  constructor(inner: T) {
+    super();
+    this.inner = inner;
+  }
+}
+function show(b: Base): void {
+  const x: any = b;
+  console.log(x.inner.constructor.label);
+}
+show(new Box<Parcel>(new Parcel()));

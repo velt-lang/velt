@@ -59,6 +59,7 @@ impl FnLower<'_, '_> {
         };
         let vt = self.cx.ty(ty);
         self.cycle_safepoint_cell(ty);
+        self.note_made_in_read(ty);
         let c = self.counted_alloc(vt);
         let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
@@ -73,7 +74,9 @@ impl FnLower<'_, '_> {
     /// in the closure alone (sema `reentrant.rs`). The environment has the only reference.
     pub(super) fn capture_cell(&mut self, id: hir::LocalId, v: Operand) -> Operand {
         let info = &self.info[id.0 as usize];
-        let (l, vt) = (info.vir, self.cx.ty(info.ty));
+        let (l, ty) = (info.vir, info.ty);
+        let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let c = self.counted_alloc(vt);
         let name = l.and_then(|l| self.locals[l.0 as usize].name().map(str::to_string));
@@ -180,6 +183,14 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Report that this thread holds a lock whose callback it runs (`on`), or is about to release it:
+    /// what the lock leads to belongs to whichever task has it.
+    pub(super) fn cell_check_locked(&mut self, on: bool) {
+        if self.cells_checked() {
+            hooks::sched_cell_locked(self, ty::U8::arg(cint(i128::from(on), Ty::U8))).emit(self);
+        }
+    }
+
     /// Says that a call starts whose promise goes to another task with what the call was given: to the
     /// check above, and where a promise may be among that (`promises`) to the first share of one, which
     /// the call takes for the task and not for this one (std's sched_share.velt).
@@ -225,6 +236,7 @@ impl FnLower<'_, '_> {
         }
         let ty = self.info[i].ty;
         let vt = self.cx.ty(ty);
+        self.note_made_in_read(ty);
         let v = Operand::Copy(self.local_place(p.local));
         let v = match p.mode {
             PassMode::Borrow | PassMode::BorrowMut => self.share_value(v, ty),

@@ -1,0 +1,35 @@
+// check: no leaks
+// A property a function doesn't have, read through `any` in a program that writes none through `any`: `undefined`,
+// as in Node. It stopped the program unless something else in it wrote through `any`.
+interface Ref {
+  (): number;
+  __key: string;
+}
+
+function isRef(v: unknown): v is Ref {
+  return typeof v === "function" && typeof (v as { __key?: unknown }).__key === "string";
+}
+
+function read(v: any, key: string): string {
+  return typeof v[key];
+}
+
+function declared(a: number, b: number): number {
+  return a + b;
+}
+
+const ref = (() => 3) as Ref;
+ref.__key = "three";
+const plain: () => number = () => 1;
+const base = 40;
+const captures = (n: number): number => n + base;
+
+console.log(isRef(ref), isRef(plain), isRef(captures), isRef(declared), isRef("text"));
+const f: any = captures;
+console.log(f.displayName, f.displayName === undefined, f.length, f.name);
+const d: any = declared;
+console.log(d.meta?.title ?? "untitled", d.length, d.name);
+console.log(read(plain, "missing"), read(declared, "missing"), read(ref, "__key"), read(ref, "missing"));
+class Shape {}
+const c: any = Shape;
+console.log(c.defaultProps, c.name);

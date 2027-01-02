@@ -520,6 +520,14 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "mutex_lock",
             "mutex_unlock",
             "panic_raise",
+            // A panic's message in parts: WebAssembly's (`lazy_std::panic_parts`).
+            "panic_starts",
+            "panic_text",
+            "panic_whole",
+            "panic_float",
+            "panic_index",
+            "panic_ends",
+            "panic_exit_at",
             // A spawn, here and below: the program has none (`lazy_std::SCHED_JOBS`).
             "sched_spawn",
             // The off-task hub (share_off.velt): a promise without the executor, or a function C
@@ -599,6 +607,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "rw_read_unlock",
             "rw_write",
             "rw_write_unlock",
+            "rw_read_alone",
+            "rw_read_alone_unlock",
             "lk_mode",
             "lk_write",
             "lk_leave",

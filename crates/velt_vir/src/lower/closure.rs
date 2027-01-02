@@ -158,10 +158,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         #[cfg(test)]
         let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
         let code = match adapter {
-            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
-            None => Work::Fn(def, targs.clone()),
+            Some(e) => {
+                let thunk = Work::Thunk(ThunkKind::Closure(e), def, targs.clone());
+                cfunc(self.cx.func(thunk))
+            }
+            None => self.sibling_value_code(def),
         };
-        let code = cfunc(self.cx.func(code));
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
@@ -267,9 +269,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let inner = !read_callback
             && (frame_own || reached && self.runs_own(def))
             && self.mode == LkMode::Read
-            && self.own_captures
-            && !self.own_deep;
-        let deep = read_callback && self.mode == LkMode::Deferred && !self.own_captures;
+            && self.own_captures;
+        let deep = match inner {
+            true => self.own_deep,
+            false => read_callback && self.mode == LkMode::Deferred && !self.own_captures,
+        };
         let own = read_callback && (self.mode == LkMode::Plain || self.own_captures || deep);
         let mode = match callback {
             Some((d, m)) if d == def => m,
@@ -287,12 +291,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
             && mode == LkMode::Checked
             && self.mode == LkMode::Read
             && self.own_captures
-            && !self.own_deep
             && !f.is_async
             && !f.is_generator
             && self.cx.has_lock_set()
             // What the `Checked` code runs right it keeps, without asking the mode each call.
             && self.runs_own(def);
+        // A closure made outside read mode that changes what it captured: a `read` callback may
+        // call it, and that is counted by the counts outside read mode there too. Code whose mode is asked makes one of either.
+        let by_caller = !read_callback
+            && mode == LkMode::Checked
+            && self.mode != LkMode::Read
+            && !f.is_async
+            && !f.is_generator
+            && self.cx.has_lock_set()
+            && self.runs_as_callers(def);
         // A generic closure (glue/generic_slots.rs) is only called through its interface
         // value's table, which instantiates its code: the value has none of its own.
         let generic = f.generics as usize > targs.len();
@@ -335,10 +347,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (0, None) if read_callback && self.mode == LkMode::Checked => {
                 self.read_callback_code(def)
             }
+            (0, None) if by_caller && self.mode == LkMode::Checked => {
+                let work = Work::Fn(def, targs.clone());
+                let reader = cfunc(self.cx.func_direct(work.clone(), mode));
+                let caller = cfunc(self.cx.func(Work::ByMode(Box::new(work))));
+                self.code_by_mode(reader, caller)
+            }
             // One that may run after the callback that made it (stored, `fs.push(take)`):
             // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
             // what it captured from the callback is the caller's (`Work::ByMode`).
-            (0, None) if escapes_own => cfunc(
+            (0, None) if escapes_own || by_caller => cfunc(
                 self.cx
                     .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
             ),
@@ -535,7 +553,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
                 PassMode::Owned if self.frozen.contains(&c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    self.clone_value(Operand::Copy(outer), ty)
+                    self.copy_value(Operand::Copy(outer), ty)
                 }
                 // Also a tuple out of a variable that does not own it (a borrowed parameter):
                 // sema moves it as a value, but it may be counted (boxing/tuples.rs).

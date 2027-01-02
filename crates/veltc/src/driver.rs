@@ -30,6 +30,7 @@ mod last_counted;
 mod load_stage;
 mod looked;
 pub(crate) mod memory;
+mod one_cause;
 mod one_go;
 mod optimize;
 mod options;
@@ -40,6 +41,7 @@ pub(crate) mod package_program;
 mod packages_left_out;
 mod pipeline;
 mod recover;
+mod regex_images;
 mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
@@ -63,14 +65,14 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, MORE, PLACES};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, GONE, MORE, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, lasting, library_checked, library_file_changed, library_is_linked,
-    library_runs, library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, HookLibrary,
-    NOT_STORED, PREBUILT_SAY,
+    compared_with_library, decline_library, lasting, library_checked, library_file_changed,
+    library_is_linked, library_runs, library_waits, pin_library, prebuilt_library_entries,
+    prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
+    HookLibrary, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
@@ -84,7 +86,7 @@ use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 pub(crate) use output::library_name;
 use output::{codegen_units, link_stage, write_file};
-pub use output::{default_dir, OutputPaths};
+pub use output::{default_dir, run_output, OutputPaths};
 pub use outside::check_generator_host;
 use pipeline::on_pipeline_thread;
 
@@ -168,6 +170,8 @@ pub struct Session {
     pub(crate) packages: units_pay::packages::Once,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: all_std::StdList,
+    /// The program's text as its load was guessed from it, for the note after its check.
+    texts: Option<units_pay::Texts>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -327,6 +331,11 @@ pub struct Session {
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
+    pub whole_panics: bool, // `velt_sema::CheckOptions`
+    /// The build has the program's regular expressions compiled ([`regex_images`]).
+    pub regex_images: bool,
+    /// What they were compiled to, until the lowering has it.
+    pub(crate) patterns_made: Option<String>,
     /// Run no source generator: what would need one is an error ([`BuildOptions::no_generators`]).
     pub no_generators: bool,
     /// The errors source generators gave (also in `diagnostics`): what they reported, and their
@@ -379,7 +388,8 @@ impl Session {
     /// All diagnostics rendered, separated by one blank line (empty if none), and after them, where a
     /// terminal shows it, what is to be said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let errors = self.diagnostics.iter().map(|d| d.render(&self.sm));
+        let said = one_cause::grouped(&self.diagnostics);
+        let errors = said.iter().map(|d| d.render(&self.sm));
         let parts: Vec<String> = errors.chain(other_release::said(self)).collect();
         parts.join("\n\n")
     }
@@ -461,6 +471,7 @@ fn compile_to_vir_linking(
         ..CheckScope::default()
     };
     let whole = scope.clone();
+    sess.regex_images = regex_images::wanted(sess, opts, dest);
     sess.hooks_ahead =
         (scope.jit && !sess.generator_build).then(|| std_cache::Ahead::begin(opts, sess.verbose));
     // What a check again starts from: the files and diagnostics from before this one.
@@ -474,6 +485,11 @@ fn compile_to_vir_linking(
     c_sources.keep();
     if let Some(rounds) = rounds {
         rounds.note(sess, opts, true);
+    }
+    if !regex_images::make(sess, &checked)? {
+        let why = "its regular expressions are larger compiled than what compiles them";
+        sess.regex_images = false;
+        return units_lowering::whole_again(sess, opts, dest, &whole, before, why);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -495,6 +511,10 @@ fn lower_checked(
 ) -> Result<vir::Program, BuildError> {
     warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
+    let patterns_made = match sess.patterns_made.take() {
+        Some(made) => Some(made),
+        None => regex_images::of(sess, &checked)?,
+    };
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();
@@ -546,6 +566,7 @@ fn lower_checked(
         library: opts.emit.library(),
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
+        regex_images: patterns_made.as_deref(),
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
@@ -671,7 +692,7 @@ fn lower_checked(
     // functions' names (std's writer, a lock's waits, a harness's other files), which the inliner
     // takes away; and before the std cache, whose declarations hide what their functions reach.
     // Set either way: an earlier compile on this session must not leave its answer for this one.
-    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
+    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program, &sess.prebuilt));
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {

@@ -44,17 +44,27 @@ pub fn build_command(args: &BuildArgs) -> ExitCode {
     }
     match build(args) {
         Ok(Artifact::Vir(text) | Artifact::Llvm(text)) => {
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(text.as_bytes());
-            if !text.ends_with('\n') {
-                let _ = out.write_all(b"\n");
+            match print_text(&mut std::io::stdout().lock(), &text) {
+                // Whoever reads it has seen enough (`| head`).
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                    crate::style::error(&format!("cannot write the output: {e}"));
+                    ExitCode::from(1)
+                }
+                _ => ExitCode::SUCCESS,
             }
-            let _ = out.flush();
-            ExitCode::SUCCESS
         }
         Ok(_) => ExitCode::SUCCESS,
         Err(code) => code,
     }
+}
+
+/// `text` with a line end after it.
+fn print_text(out: &mut impl Write, text: &str) -> std::io::Result<()> {
+    out.write_all(text.as_bytes())?;
+    if !text.ends_with('\n') {
+        out.write_all(b"\n")?;
+    }
+    out.flush()
 }
 
 /// `velt run`: build, then run with inherited stdio and exit with the program's exit code.
@@ -184,6 +194,9 @@ fn build_with_input(
     })?;
     opts.debug_vars = debug_vars;
     if runs_here {
+        if let (None, Some(file)) = (&opts.output, &args.input) {
+            opts.output = driver::run_output(file, &opts.target());
+        }
         opts.names_for = names_here(args).map_err(|msg| {
             crate::style::error(&msg);
             ExitCode::from(1)

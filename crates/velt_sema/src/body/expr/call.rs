@@ -41,6 +41,10 @@ impl FnCx<'_, '_> {
         h
     }
 
+    /// Checks a chain of calls link by link (`s.trim().trim()…`), each inside the check of the next: its
+    /// frame, and those it passes through, are as large as what is inlined into them, so what every call is
+    /// asked first ([`Self::told_call`]) and the rarer callees ([`Self::other_call`]) have frames of their own,
+    /// gone before the next link is checked. A build guided by a profile inlined both, 9 KB a link (#7785).
     #[allow(clippy::too_many_arguments)] // as `call`
     fn call_unnoted(
         &mut self,
@@ -51,80 +55,119 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.told_call(callee, type_args, args, optional, exp, span) {
+            return h;
+        }
+        if let ast::ExprKind::Member {
+            object,
+            prop,
+            optional,
+        } = &callee.kind
+        {
+            if self.iteration_return(object, prop, args).is_none() {
+                return self.member_call(object, prop, *optional, type_args, args, exp, span);
+            }
+        }
+        self.other_call(callee, type_args, args, exp, span)
+    }
+
+    /// The call as one of those told by more than its callee's kind: an optional one, a built-in, a generated
+    /// one; `None` for any other.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)] // as `call`
+    fn told_call(
+        &mut self,
+        callee: &ast::Expr,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        optional: bool,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
-                return h;
+                return Some(h);
             }
         }
         if optional && !self.is_method_member(callee) {
-            return self.chain_with(exp, callee, span, |s, f| {
+            return Some(self.chain_with(exp, callee, span, |s, f| {
                 s.past_link(callee, !args.is_empty(), |s| {
                     s.call_value_as(f, args, exp, span)
                 })
-            });
+            }));
         }
         if !optional {
             // `xs.splice(i, undefined)`: no element is deleted.
             if let Some(args) = self.spliced_none(callee, args) {
-                return self.call(callee, type_args, &args, false, exp, span);
+                return Some(self.call(callee, type_args, &args, false, exp, span));
             }
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
             let h = self.array_param_callback(callee, type_args, args, exp, span);
             if let Some(h) = h {
-                return h;
+                return Some(h);
             }
         }
         if let Some(h) = self.checked_key_call(callee, type_args, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.generated_arm(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.generated_construct(callee, type_args, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.generated_member(callee, type_args, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.generated_key_order(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.generated_set_key_order(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(callee) = self.without_namespace(callee) {
-            return self.call(&callee, type_args, args, false, exp, span);
+            return Some(self.call(&callee, type_args, args, false, exp, span));
         }
         if let Some(h) = self.math_trunc_div(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.math_int32_call(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.math_minmax_call(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.dynamic_is_array_call(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.dynamic_number_test(callee, args, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.object_helper_call(callee, type_args, args, exp, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.object_builtin_call(callee, type_args, args, exp, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.call_apply(callee, type_args, args, exp, span) {
-            return h;
+            return Some(h);
         }
         if let Some(h) = self.json_stringify_layout(callee, type_args, args, span) {
-            return h;
+            return Some(h);
         }
-        if let Some(h) = self.bound_method_call(callee, args, exp, span) {
-            return h;
-        }
+        self.bound_method_call(callee, args, exp, span)
+    }
+
+    /// A call [`Self::told_call`] doesn't know, by its callee.
+    #[inline(never)]
+    fn other_call(
+        &mut self,
+        callee: &ast::Expr,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         match &callee.kind {
             ast::ExprKind::Paren(inner) if !matches!(inner.kind, ast::ExprKind::Arrow { .. }) => {
                 self.call(inner, type_args, args, false, exp, span)
@@ -237,6 +280,7 @@ impl FnCx<'_, '_> {
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
     /// `Some(true)` for `it.return(undefined)` (issue #1144), `Some(false)` for another value?
+    #[inline(never)]
     fn iteration_return(
         &mut self,
         object: &ast::Expr,
@@ -641,6 +685,7 @@ impl FnCx<'_, '_> {
         self.clear_cast_receiver();
         // A method writing a frozen array tests its mark first (`frozen_array.rs`).
         let call = self.frozen_array_call(object, recv_ty, prop, args, call, span);
+        let call = self.frozen_vector_store(recv_ty, &prop.name, call, span);
         self.after_receiver(r.before, call)
     }
 }

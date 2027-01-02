@@ -163,6 +163,9 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     }
     if all {
         hooks_failed.extend(prebuilt_hooks(HooksOf::Others));
+        // What release builds for WebAssembly compile their regular expressions with.
+        let regex = crate::generate::regex::build();
+        hooks_failed.extend(regex.err().map(|why| format!("generate/patterns: {why}")));
     }
     drop(held);
     let _ = std::fs::remove_dir_all(&out);

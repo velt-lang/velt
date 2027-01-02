@@ -1,0 +1,72 @@
+// A function value given on beside an `any` that the call may change is no second way to the object, in
+// `velt check` as in a build (#7378). The `any` may hold the function itself, or let go of it.
+type Put = (to: any, value: any) => void;
+
+class Box {
+  items: string[] = [];
+}
+
+const later: ((to: any, f: Put) => void)[] = [];
+
+class Writer {
+  box = new Box();
+  put(to: any, f: Put): void {
+    f(to, this.box);
+    later[1](to, f);
+  }
+}
+
+function setup(o: any): void {
+  later.push((to: any, f: Put): void => {
+    new Writer().put(to, f);
+  });
+  later.push((to: any, f: Put): void => {
+    f(to, "second");
+  });
+  later[0](o, (to: any, value: any): void => {
+    console.log(value === "second" ? "second" : "box");
+    to["out"] = value;
+  });
+}
+
+function main() {
+  const o: any = { n: 1, out: null };
+  setup(o);
+  console.log(o.n, o.out);
+  held();
+}
+class Keeper {
+  put(to: any, f: Put): void {
+    f(to, "one");
+    to["f"] = null;
+    f(to, "two");
+  }
+  own(to: any, f: () => string): void {
+    to["f"] = null;
+    to["g"] = f;
+    console.log(f());
+    to["g"] = null;
+    console.log(f());
+  }
+}
+const owns: ((to: any, f: () => string) => void)[] = [];
+const puts: ((to: any, f: Put) => void)[] = [];
+function fill(): void {
+  owns.push((to: any, f: () => string): void => { new Keeper().own(to, f); });
+  puts.push((to: any, f: Put): void => { new Keeper().put(to, f); });
+}
+function held() {
+  fill();
+  let n = 0;
+  const text = "t".repeat(20);
+  const o: any = { f: null, g: null, out: null };
+  o.f = () => { n += 1; return text + n; };
+  owns[0](o, o.f as () => string);
+  const own: any = () => "own";
+  owns[0](own, own as () => string);
+  own.f = () => text + "p";
+  owns[0](own, own.f as () => string);
+  puts[0](o, (to, v) => { to["out"] = v; });
+  console.log(o.out, n);
+}
+

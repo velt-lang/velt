@@ -202,6 +202,9 @@ impl FnCx<'_, '_> {
     /// prelude's `anyPrototype(v)`. The prototype of a class Velt doesn't name (std's `Date`)
     /// compares with others, and stops with a `TypeError` where it is shown.
     fn dynamic_prototype(&mut self, s: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
+        if !self.in_hook(velt_common::std_hook!(any_prototype_of)) {
+            return self.in_one_body(s, ret, span, |v| hooks::any_prototype_of(ty::Any::of(v)));
+        }
         let record = self.cx.prelude_adt("Record");
         let proto = self.cx.prelude_adt("ObjectPrototype");
         // (A proxy's is its target's: `new Proxy(t, { getPrototypeOf })` is refused.)

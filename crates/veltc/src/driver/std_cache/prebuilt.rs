@@ -66,14 +66,15 @@ use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 /// The build cache's kind for prebuilt hook modules' objects.
 pub(super) const KIND: &str = "stdhook";
 /// The first line of a manifest; a manifest of another form finds nothing.
-const MANIFEST_HEADER: &str = "velt prebuilt hook module 3";
+const MANIFEST_HEADER: &str = "velt prebuilt hook module 4";
 
 /// A module's object as a build found it.
 #[derive(Clone, Debug)]
 pub(crate) struct Found {
     /// The object: pinned for a build that links ([`pin`]), else the cache's file.
     pub object: PathBuf,
-    /// Per entry point: its symbol and its VIR signature (`entry` lines of the manifest).
+    /// Per entry point: its symbol and its VIR signature (`entry` lines of the manifest), and what it
+    /// reaches outside the program (`outside::entry_lines`).
     pub entries: Vec<String>,
     /// The manifest's `file` entries, for the program's build stamp.
     pub files: Vec<String>,
@@ -702,9 +703,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{
-    decline as decline_library, is_linked as library_is_linked, library_checked, library_entries,
-    library_file_changed, library_files, link_library, pin as pin_library, runs as library_runs,
-    say_link, waits as library_waits, HookLibrary, SAY,
+    compared as compared_with_library, decline as decline_library, is_linked as library_is_linked,
+    library_checked, library_entries, library_file_changed, library_files, link_library,
+    pin as pin_library, runs as library_runs, say_link, waits as library_waits, HookLibrary, SAY,
 };
 
 #[path = "prebuilt_defines.rs"]

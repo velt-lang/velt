@@ -11,7 +11,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_sema::hir::{
-    Arm, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, Lit, Mentions, Pat,
+    Arm, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, Mentions, Pat,
     PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
@@ -546,6 +546,7 @@ impl Body<'_, '_> {
                     Def::Fn(f) => {
                         if quiet_call(p, *d)
                             || f.name.ends_with(".join")
+                            || velt_common::std_hooks::range_fault(&f.name).is_some()
                             || velt_common::std_hooks::fault_variant(&f.name).is_some()
                         {
                             return false;
@@ -596,13 +597,8 @@ impl Body<'_, '_> {
         match i {
             I::ToString | I::ConcatToString | I::TemplateToString => return given == 0,
             I::Panic => {
-                // (A conversion that failed is an error.)
-                let fails = |s: &str| {
-                    velt_sema::hir::failed_conversion(s)
-                        .or(velt_sema::hir::failed_assertion(s))
-                        .is_some()
-                };
-                return !matches!(args, [Expr { kind: E::Lit(Lit::Str(s)), .. }] if fails(s));
+                // (A check of Velt's own that failed is an error.)
+                return !velt_sema::hir::panic_throws(args);
             }
             // A member of a recursive group made a value: itself, or another (`n.f = h` in `h`).
             I::ClosureSibling(_) => return false,

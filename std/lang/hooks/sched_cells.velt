@@ -14,9 +14,14 @@
 // - a collection of the cycle collector may free what another task made (`FREES_GARBAGE`: what lay
 //   behind a lock), and lets go of the cells the garbage's closures captured. Where only garbage
 //   refers to such a cell it is freed with it, and that release is no second user. The cell notes
-//   it, though: one that something else has too, and uses later, is reported then. Not where the
-//   collection held the lock: another closure behind the lock may have the cell too, and nothing
-//   says here whether a later use is under the lock (one that isn't goes unseen);
+//   it, though: one that something else has too, and uses later, is reported then. One that held the
+//   lock uses the cell as any code there does;
+// - `locked` brackets the callback of a `Mutex` or an `RwLock` (not a `read` that others run beside),
+//   and the drop of the value behind a lock that nothing holds any more:
+//   what lies behind the lock belongs to whichever task has it, so a use in between is no second user:
+//   the cell is that task's from then on. A task that kept a closure outside the lock and calls it after
+//   another used the cell under it is stopped (what leaves a lock as its callback's result is a copy, or
+//   given on: `copy`, `give`);
 // - module state (#2830): a use from another task while the user holds the module lock
 //   (sched_module.velt) makes the cell *guarded*; from then on every use must hold the lock, and
 //   one that doesn't stops the program.
@@ -228,12 +233,24 @@ export function schedCellHanding(on: u8): void {
   HANDING.set(on as u32);
 }
 
+/** How many locks this thread holds whose callbacks it runs. */
+const LOCKED = new ThreadLocal<u32>(0);
+
+/** This thread took a lock and runs its callback (1), or is about to release it (0). */
+export function schedCellLocked(on: u8): void {
+  const n = LOCKED.get();
+  LOCKED.set(on !== 0 ? n + 1 : n - 1);
+}
+
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
   if (HANDING.get() !== 0 && cellOwner(cell) === 0) {
     return;
   }
   const me = ownerId();
+  if (LOCKED.get() !== 0 && cellLocked(cell, me)) {
+    return;
+  }
   const frees = FREES_GARBAGE.get();
   if (frees !== 0) {
     if (frees === 1) {
@@ -281,6 +298,27 @@ export function cellLetGo(cell: usize, me: usize): void {
     m.st(e + E_LET_GO, me);
   }
   unlock(h);
+}
+
+/**
+ * Task `me` uses `cell` in the callback of a lock: it is the task's now, whoever's it was. False outside
+ * a task, and for a guarded cell, which every use needs the module lock for.
+ */
+export function cellLocked(cell: usize, me: usize): bool {
+  if (me === 0) {
+    return false;
+  }
+  const h = table();
+  lock(h);
+  const e = find(h, cell, true);
+  const taken = m.ld(e + E_OWNER) !== GUARDED;
+  if (taken) {
+    m.st(e + E_OWNER, me);
+    m.st(e + E_WORKER, worker());
+    m.st(e + E_LET_GO, 0);
+  }
+  unlock(h);
+  return taken;
 }
 
 /**

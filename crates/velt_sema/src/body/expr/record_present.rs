@@ -12,6 +12,8 @@
 //! - a conversion to a `V` (an argument, a return value, a typed variable; `record_value_as`),
 //!   and an operand of arithmetic or ordering, where Node goes on with `undefined` or `NaN`.
 //!
+//! The checks throw where Node's do, and a `catch` takes them, also one of a caller (#7103).
+//!
 //! A local declared without a type from such a read (`const e = r[k]`) keeps the same reads
 //! (`trusted_locals`), and so does a parameter whose `any` default may be `undefined` (#2666).
 
@@ -67,7 +69,7 @@ impl FnCx<'_, '_> {
         self.present_record(h, &msg)
     }
 
-    /// `h` as its `V` where that is a record: a missing one stops the program with `msg`.
+    /// `h` as its `V` where that is a record: a missing one is a `TypeError` with `msg`.
     pub(super) fn present_record(&mut self, h: hir::Expr, msg: &str) -> hir::Expr {
         let record = |v| self.record_args(v).is_some();
         match self.trusted_value(&h).is_some_and(record) {
@@ -270,8 +272,8 @@ impl FnCx<'_, '_> {
         self.record_present(init, &msg)
     }
 
-    /// `h` as its `V` when it is a trusted read, else `h` as it is; a missing value stops the
-    /// program with `msg`.
+    /// `h` as its `V` when it is a trusted read, else `h` as it is; a missing value is a
+    /// `TypeError` with `msg`.
     pub(super) fn record_present(&mut self, h: hir::Expr, msg: &str) -> hir::Expr {
         let Some(v) = self.trusted_value(&h) else {
             return h;

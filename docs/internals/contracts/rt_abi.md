@@ -335,13 +335,15 @@ first task that uses it; uses outside any task are not checked. A cell reached t
 state (a closure stored in a module-level variable) is the exception: a use by another task while
 that task holds the module lock (below) makes the cell *guarded*, and from then on every use must
 hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
-shared through module state, and task … used it without the module lock`` and aborts.
+shared through module state, and task … used it without the module lock`` and aborts. A use in the
+callback of a `Mutex` or an `RwLock` (but a `read` that runs beside others) makes the cell that task's:
+what lies behind a lock belongs to whoever has it.
 Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
-`schedCellCopy`, `schedCellFree`, `schedCellHanding`; velt_vir `lower/cells.rs`): a new cell, each
+`schedCellCopy`, `schedCellFree`, `schedCellHanding`, `schedCellLocked`; velt_vir `lower/cells.rs`): a new cell, each
 count change and each entry to a closure that assigns the captured variable, the transfer glue's
 hand-over of the only reference and its fresh copy of a shared cell, the last reference's free, and
 the start and end of a call whose promise goes to another task (`spawn(run())`), whose copies no
-use in between claims. A program that
+use in between claims, and of a lock's callback. A program that
 runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
 nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
 layout is the same. The runtimes have no cell entries.
@@ -457,7 +459,7 @@ never freed. On wasm32 each table address takes the
 first half of its 8-byte slot.
 
 Symbols are std code (`std/lang/symbol/`); the runtime has none. `Symbol(desc)` at run time
-makes a record in `record.velt`, carved from a 4 KiB chunk of `#symbol-record`'s memory (one
+makes a record in `record.velt`, carved from a 4 KiB chunk of `#sym-mem`'s memory (one
 chunk at a time per thread): the C library's `calloc`, outside the leak counts, or in the browser
 the compiled code's allocator, which does not zero it, so `record.velt` writes all four words
 itself. The description moves into the record's first three words, which keep that reference
@@ -1193,7 +1195,8 @@ std/host/rt.velt, under the glue's names (`@export`, allowed for these in std on
 program loads with a `HostRef`, with a live host function whose values include a string or a
 `u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
 `sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
-one a module defines.
+one a module defines, and for a release module only those that the host functions it still imports
+need, as the turns only for one that runs tasks (crates/velt_link/src/wasm_host.rs).
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/

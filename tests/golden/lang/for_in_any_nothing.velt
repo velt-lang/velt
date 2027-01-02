@@ -1,0 +1,59 @@
+// `for…in` over an `any` that holds `null` or `undefined` runs no turn (#7511).
+function keys(text: string): string {
+  const o: any = JSON.parse(text);
+  const out: string[] = [];
+  for (const k in o.meta) out.push(k);
+  return out.join();
+}
+console.log(keys('{"meta":{"a":1,"b":2}}'), keys('{"meta":null}') === "", keys("{}") === "");
+
+function walk(o: any): number {
+  let n = 0;
+  outer: for (const k in o) {
+    for (const j in o[k]) {
+      if (j === "stop") break outer;
+      if (j === "next") continue outer;
+      n++;
+    }
+    n += 10;
+  }
+  return n;
+}
+console.log(walk(null), walk(undefined), walk({}), walk([{ a: 1 }, null, { b: 1 }]));
+console.log(walk({ a: { x: 1, next: 1, y: 1 }, b: undefined, c: { x: 1, stop: 1 }, d: {} }));
+console.log(walk(5), walk(true));
+
+// The object is read once, and a key deleted in the body is not visited.
+let reads = 0;
+const held = {
+  get meta(): any {
+    reads++;
+    return { a: 1, b: 2, c: 3 };
+  },
+};
+const any: any = held;
+for (const k in any.meta) console.log(k);
+console.log(reads);
+const shrinking: any = { a: 1, b: 2, c: 3 };
+for (const k in shrinking) {
+  console.log(k);
+  delete shrinking.b;
+}
+const box: any = JSON.parse('{"inner":{"a":1,"b":2}}');
+for (const k in box.inner) {
+  console.log(k);
+  box.inner = null;
+}
+let gone: any = { a: 1, b: 2 };
+for (const k in gone) {
+  console.log(k);
+  gone = null;
+}
+for (const k in gone) console.log("never", k);
+
+// `Object.keys` of a nothing is an error still.
+try {
+  Object.keys(gone);
+} catch (e) {
+  console.log((e as Error).message);
+}

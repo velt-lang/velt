@@ -1,0 +1,4 @@
+shared_fn_reads_signal.velt:24:37: error: this closure reads `times.value`, which changes `#reads` of captured `times`, so it must stay on the task that created it
+shared_fn_reads_signal.velt:24:16: but it reaches `shared(...)` here
+= note: each call runs on another thread with its own copy of `times`, so the change would be lost: read `times.value` before, and use what it gave in the closure; or share the object
+shared_fn_reads_signal.velt:27:37: error: this closure changes `#reads` of captured `count` (`count.peek(…)` changes `count.#reads`), so it must stay on the task that created it

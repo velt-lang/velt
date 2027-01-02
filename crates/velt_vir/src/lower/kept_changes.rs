@@ -7,7 +7,8 @@ use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir;
 use velt_sema::interface::{
-    Change, Summary, IMPLEMENTATIONS, KEY_ORDERS, MARKS, MODULE_STATE, SHAPES,
+    Change, Summary, DEFERRED, EXTRA_KEYS, IMPLEMENTATIONS, KEY_ORDERS, MARKS, MODULE_STATE,
+    SHAPES, SHAPE_FNS, VIEWS,
 };
 
 /// The first type of `old`'s whose number stands for another type in `new`, or for none, if there is one.
@@ -46,9 +47,9 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     ))
 }
 
-/// What lowering is asked for again, or notes that it asked (not_there.rs, kept_answers.rs), where it is of new
-/// definitions.
-const ASKED: [&str; 8] = [
+/// What lowering is asked for again, or notes that it asked (not_there.rs, kept_answers.rs, kept_views.rs), where
+/// it is of new definitions.
+const ASKED: [&str; 12] = [
     "declarations",
     "decorators",
     "flags",
@@ -57,6 +58,10 @@ const ASKED: [&str; 8] = [
     KEY_ORDERS,
     IMPLEMENTATIONS,
     MODULE_STATE,
+    DEFERRED,
+    VIEWS,
+    EXTRA_KEYS,
+    SHAPE_FNS,
 ];
 
 /// The closures whose interface changed, and the functions of `files` that only one of the versions has. Refuses
@@ -93,6 +98,7 @@ pub(super) fn changed_closures(
         own.contains(name) && was.has(name) != is.has(name) && !name.contains(['#', '{'])
     };
     let mut closures = FxHashSet::default();
+    let mut others = vec![];
     for change in was.changes(is) {
         match change {
             Change::Fn(name) if closure_of_own(&name) || came_or_went(&name) => {
@@ -102,9 +108,17 @@ pub(super) fn changed_closures(
             // these than it notes.
             Change::News(what) if ASKED.contains(&what) => {}
             Change::Made(MARKS | KEY_ORDERS) => {}
-            fact @ Change::Fact(_) if fact.is_undeclared() => {}
-            other => return Err(format!("the edit changes the interface of {other}")),
+            fact @ Change::Fact(_) if fact.is_undeclared() || fact.is_of_deferred() => {}
+            other => others.push(other.to_string()),
         }
     }
-    Ok(closures)
+    if others.is_empty() {
+        return Ok(closures);
+    }
+    const SHOWN: usize = 5;
+    others.truncate(SHOWN);
+    Err(format!(
+        "the edit changes the interface of {}",
+        others.join(", ")
+    ))
 }

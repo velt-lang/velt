@@ -13,6 +13,7 @@ ctor_this_calls
 decorator_uses
 default_throws
 defaults_checked
+disposed_explicitly
 ext_by_iface
 ext_impls
 extensions
@@ -77,6 +78,7 @@ kept_fns.on?
 kept_fns.parents
 key_orders
 laid_out
+lazy.asked_hooks
 literal_orders
 lock_free_callbacks
 method_facts.glue_keys

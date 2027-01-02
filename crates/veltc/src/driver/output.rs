@@ -179,6 +179,28 @@ pub fn default_dir(input: &Path) -> PathBuf {
     root.join(relative)
 }
 
+/// Where `velt run <file>` without `-o` puts the program of a file that is in no package and in
+/// another directory than the current one: `target/velt/run-<hash of its directory>/<stem>`. Every
+/// such file builds below the current directory, and two `main.velt` of two directories, run one
+/// after the other or at once, are two programs. `None` for any other file: [`default_dir`] keeps
+/// those apart.
+pub fn run_output(input: &Path, target: &str) -> Option<PathBuf> {
+    let dir = input.parent().filter(|d| !d.as_os_str().is_empty())?;
+    if vpm::manifest::find_package_root(dir).is_some() {
+        return None;
+    }
+    let dir = vpm::relpath::absolute(dir);
+    if dir == vpm::relpath::absolute(Path::new(".")) {
+        return None;
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&dir, &mut hash);
+    let of_dir = format!("run-{:016x}", std::hash::Hasher::finish(&hash));
+    let plain = OutputPaths::new(input, None, Emit::Exe, target).executable;
+    let name = plain.file_name()?;
+    Some(plain.with_file_name(of_dir).join(name))
+}
+
 /// Link `objects` into `paths.executable` (nothing to do when its link stamp matches).
 pub(super) fn link_stage(
     sess: &mut Session,
@@ -322,6 +344,33 @@ mod tests {
             paths("hello.velt", None, Emit::Obj, LINUX).1,
             dir.join("hello.o")
         );
+    }
+
+    #[test]
+    fn files_of_two_directories_run_as_two_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |d: &str, file: &str, target: &str| {
+            let dir = dir.path().join(d);
+            std::fs::create_dir_all(&dir).unwrap();
+            run_output(&dir.join(file), target)
+        };
+        let a = of("a", "main.velt", LINUX).unwrap();
+        assert_eq!(a.file_name().unwrap(), "main");
+        assert!(a.starts_with("target/velt"));
+        assert_ne!(Some(&a), of("b", "main.velt", LINUX).as_ref());
+        assert_eq!(Some(&a), of("a", "main.velt", LINUX).as_ref());
+        assert_eq!(a.parent(), of("a", "x.velt", LINUX).unwrap().parent());
+        let wasm = of("a", "main.velt", "wasm32-wasip1").unwrap();
+        assert_eq!(wasm, a.with_extension("wasm"));
+        assert_eq!(
+            of("a", "a.b.velt", WIN).unwrap().file_name().unwrap(),
+            "a.b.exe"
+        );
+        // One in the current directory, or in a package, has a place of its own already.
+        assert_eq!(run_output(Path::new("main.velt"), LINUX), None);
+        assert_eq!(run_output(Path::new("./main.velt"), LINUX), None);
+        std::fs::write(dir.path().join("package.velt"), "").unwrap();
+        assert_eq!(of("a", "main.velt", LINUX), None);
     }
 
     #[test]

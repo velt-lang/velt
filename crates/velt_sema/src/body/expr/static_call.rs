@@ -2,6 +2,8 @@
 //! finding the static (own, inherited or from an `extend` block) and the owner's type
 //! arguments it takes.
 
+mod json_options;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -147,7 +149,7 @@ impl FnCx<'_, '_> {
             && self.cx.declared_in_std(d)
         {
             if let Some(h) = self.json_parse_from_context(d, prop, args, exp, span) {
-                return h;
+                return self.noting_json_options(h, (d, &prop.name), Some(args));
             }
         }
         let lookup = prop.name.as_str();
@@ -231,7 +233,8 @@ impl FnCx<'_, '_> {
         if cname == "Math" && self.cx.prelude_adt("Math") == Some(d) {
             return self.math_call(def, &prop.name, args, ck, span);
         }
-        self.def_call(def, ck, span)
+        let call = self.def_call(def, ck, span);
+        self.noting_json_options(call, (d, &prop.name), Some(args))
     }
 
     /// The call of `def` whose arguments `ck` checked.

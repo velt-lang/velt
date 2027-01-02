@@ -68,14 +68,67 @@ fn a_component(place: &str) -> Vec<String> {
 #[test]
 fn a_component_more_keeps_the_lowering() {
     for place in ["interface TitleProps", "const Title", "function main"] {
-        // The first component with props of its own says something new of the program, and the last one takes the
-        // type of its props with it.
-        let whole = [
-            "used: whole: the edit tells lowering something new of the program (captures)",
-            "gone: whole: the edit changes the interface of the program's shapes",
-        ];
+        // The last one takes the type of its props with it.
+        let whole = ["gone: whole: the edit changes the interface of the program's shapes"];
         assert_eq!(a_component(place), whole, "before {place}");
     }
+}
+
+/// In a program that views objects as other types, a type more is one more whose objects may be viewed: who
+/// converts to the type they are viewed at is lowered again, and no other.
+#[test]
+fn a_type_more_whose_objects_are_viewed_keeps_the_lowering() {
+    let lib = "export interface Named { name: string; at?: number }
+export function named(x: any): string { const n: Named = x; n.name += \"!\"; return n.name; }
+export function other(x: number): number { return x * 2; }
+";
+    let src = "import { named, other } from \"./lib\";
+interface Page { name: string; path: string }
+function main() {
+  const page: Page = { name: \"home\", path: \"/\" };
+  console.log(named(page), page.name, other(2));
+}
+";
+    let mut d = Differential::start(&[("main.velt", src), ("lib.velt", lib)]).expect("it builds");
+    d.handed = true;
+    let more = "interface Card { name: string; size: number }
+function card(size: number): string { const c: Card = { name: \"card\", size }; return named(c) + c.name; }
+";
+    let used = |src: &str| src.replace("other(2)", "other(2), card(3)");
+    let with = src.replace("function main", &format!("{more}function main"));
+    let two = used(&with).replace(
+        "function main",
+        &format!(
+            "{}function main",
+            more.replace("Card", "Tile").replace("card(", "tile(")
+        ),
+    );
+    let texts = [
+        ("used", used(&with)),
+        (
+            "edited",
+            used(&with).replace("return named(c)", "return \"a \" + named(c)"),
+        ),
+        ("two", two.replace("card(3)", "card(3), tile(4)")),
+        ("gone", src.to_string()),
+    ];
+    let mut again = vec![];
+    let mut all = vec![];
+    for (what, text) in texts {
+        all.extend(saves(&mut d, &[(what, text)]));
+        again.push((
+            what,
+            d.again
+                .iter()
+                .any(|f| velt_vir::mangle::demangle(f).contains("other")),
+        ));
+    }
+    // (They were the only objects of the program that keep keys their type lacks.)
+    assert_eq!(
+        all,
+        ["gone: cold: the edit changes the program's extra keys"]
+    );
+    assert!(again.iter().all(|(_, other)| !other), "{again:?}");
 }
 
 /// A module constant more of a class' makes other code reach its objects: a function elsewhere that took one for

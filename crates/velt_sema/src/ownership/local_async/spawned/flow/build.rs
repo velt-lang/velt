@@ -11,12 +11,13 @@ use crate::hir::{
 use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
+use super::super::own_method::puts_back;
 use super::super::touched::{
     changes_it, changes_length, container, element, element_params, given, is_method, object,
     Given, Into, ELEMENT,
 };
-use super::super::{unshared, Whose};
-use super::same::Literals;
+use super::super::{keys, unshared, Whose};
+use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -45,9 +46,14 @@ pub(super) fn build(
     (b.flow, b.places)
 }
 
-/// Does `pat` take the fields of an object by their names?
-fn by_name(pat: &Pat) -> bool {
-    matches!(pat.kind, PatKind::Adt { .. })
+fn plain(at: Node, fields: Vec<String>, span: Span) -> Access {
+    Access {
+        at,
+        fields,
+        into: None,
+        method: false,
+        span,
+    }
 }
 
 /// Where a jump out of a part of the body goes.
@@ -119,8 +125,7 @@ impl Build<'_, '_> {
         self.cur = Some(n);
     }
 
-    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally`
-    /// on the way.
+    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally` on the way.
     fn jump(&mut self, target: Node, inside: usize) {
         let outer = self.jumps.len() - inside;
         let through: Vec<usize> = (outer..self.jumps.len())
@@ -256,7 +261,7 @@ impl Build<'_, '_> {
                         self.flow.closures.insert(*local, k);
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
-                        self.flow.parts.insert(*local, of);
+                        self.flow.names(*local, of, self.cur);
                     }
                 }
                 self.declare(vec![*local]);
@@ -325,7 +330,7 @@ impl Build<'_, '_> {
                         fields.push(ELEMENT.to_string());
                         self.named(v, &fields, binding, of);
                         if let PatKind::Binding(l, _) = binding.kind {
-                            self.flow.parts.insert(l, (v, fields));
+                            self.flow.names(l, (v, fields), self.cur);
                         }
                     }
                     _ => self.expr(iter),
@@ -511,6 +516,7 @@ impl Build<'_, '_> {
                 match place(self.cx, e) {
                     Some((v, fields)) => {
                         self.indexes(e);
+                        self.flow.gives(v, &fields, self.cur);
                         self.read(v, fields, None);
                     }
                     None => self.operands(e),
@@ -527,7 +533,7 @@ impl Build<'_, '_> {
                 self.value(rhs);
             }
             // It may never be called.
-            E::Closure(_) => {}
+            E::Closure(k) => self.flow.makes(self.cx, *k),
             E::Assign { place: to, value } => {
                 let at = place(self.cx, to);
                 match at {
@@ -539,11 +545,13 @@ impl Build<'_, '_> {
                     _ => None,
                 };
                 self.given_to(whole, |b| b.expr(value));
+                let all = at.as_ref().is_some_and(|(_, f)| f.is_empty());
                 if let Some((v, fields)) = at.as_ref().filter(|(_, f)| !f.is_empty()) {
                     let dest = (*v, fields.clone(), &**to);
                     self.literals.assigned(self.cx, dest, value, e.span);
                 }
                 self.assigned(at, false);
+                (self.flow).renews(self.cx, whole.filter(|_| all), value, self.cur);
             }
             E::CompoundAssign {
                 op,
@@ -628,7 +636,7 @@ impl Build<'_, '_> {
                             p => p,
                         };
                         if let PatKind::Binding(l, _) = name {
-                            self.flow.parts.insert(*l, (*v, fields.clone()));
+                            self.flow.names(*l, (*v, fields.clone()), self.cur);
                         }
                     }
                 } else {
@@ -717,31 +725,36 @@ impl Build<'_, '_> {
         let Some((v, mut fields)) = of else {
             return;
         };
+        if i == 0 && puts_back(self.cx, &self.flow, callee, args, (v, &fields)) {
+            return;
+        }
         if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
             }
+            if let Some(e) = keys::changes(self.cx, callee, args) {
+                self.flow.entries.insert(self.span, e);
+            }
             self.store(v, fields.clone(), adds, true);
         }
-        let (more, into) = match given(self.cx, callee, args, i) {
+        if let Some(k) = keys::asks(self.cx, callee, args).filter(|_| i == 0) {
+            self.flow.asked.insert(self.span, k);
+        }
+        let what = given(self.cx, callee, args, i);
+        (self.flow).gives_to(&what, i, (v, &fields), self.cur);
+        let (more, into) = match what {
             Given::Read(more) => (more, None),
             Given::Into(i) => (None, Some(i)),
             Given::Kept => {
                 if i > 0 {
-                    let at = self.step();
-                    let (into, method, span) = (None, false, self.span);
-                    let a = Access {
-                        at,
-                        fields,
-                        into,
-                        method,
-                        span,
-                    };
+                    let a = plain(self.step(), fields, self.span);
                     self.flow.kept.push((v, a));
                 }
                 return;
             }
             Given::Elements => {
+                let at = self.step();
+                self.flow.walk_through(v, at, fields.clone(), self.span);
                 fields.push(ELEMENT.to_string());
                 for x in &args[1..] {
                     if let E::Closure(k) = unshared(x).kind {
@@ -754,20 +767,17 @@ impl Build<'_, '_> {
                 return;
             }
             Given::Unknown => {
-                let at = self.step();
-                let list = self.flow.unknown.entry(v).or_default();
-                let (into, method) = (None, false);
-                return list.push(Access {
-                    at,
-                    fields,
-                    into,
-                    method,
-                    span: self.span,
-                });
+                let a = plain(self.step(), fields, self.span);
+                return self.flow.unknown.entry(v).or_default().push(a);
             }
         };
         fields.extend(more.map(str::to_string));
-        let method = i == 0 && into.is_some_and(|(d, _)| is_method(self.cx, d));
+        // (An object literal's own method is a function in a field, called with the object first.)
+        let own = matches!(callee, Callee::Indirect(_));
+        let method = i == 0 && into.is_some_and(|(d, _)| own || is_method(self.cx, d));
+        if !matches!(callee, Callee::Def(..)) {
+            self.flow.unnamed.insert(self.span);
+        }
         self.read_by(v, fields, into, method);
         self.noted(unshared(a), more, into);
     }

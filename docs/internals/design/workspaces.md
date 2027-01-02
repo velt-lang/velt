@@ -198,7 +198,9 @@ build stamp records what a program reaches: the runtime functions its entry can 
 unreachable functions are removed that touch the file system, network, clock, environment, child
 processes, random numbers or standard input, and native packages' functions. For a test harness
 this is per test file, walked from the function that registers the file's tests, leaving out the
-runner and the other files.
+runner and the other files. What the objects std's hooks are linked from reach is in their
+manifests, entry by entry (`outside::entry_lines`). The executor's own system calls don't count; the
+code of the tasks it runs does.
 
 `<harness>.test-results.json` keeps, under a key over the harness's bytes, `--filter`/`--exact`
 and the leak check, the reports of the files whose tests all passed. The runner prints a kept

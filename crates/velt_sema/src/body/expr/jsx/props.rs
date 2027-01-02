@@ -11,7 +11,7 @@ use velt_syntax::ast;
 use super::super::args::as_arrow;
 use super::super::key_order_sites::PlanItem;
 use super::super::spread::Src;
-use super::attrs::attr_name;
+use super::attrs::{attr_name, str_lit_ast};
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
 use super::key::{is_key, KEY};
@@ -21,17 +21,17 @@ use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
 
 /// The props being built.
-struct Filled {
+pub(super) struct Filled {
     /// Field types, mentioning the component's type parameters (`slots`).
-    fields: Vec<(String, TyId)>,
+    pub(super) fields: Vec<(String, TyId)>,
     /// Values by field index, checked but not yet converted to their field type.
-    values: Vec<Option<hir::Expr>>,
+    pub(super) values: Vec<Option<hir::Expr>>,
     /// Where each value was written: the index of its attribute (`attrs.len()` for the
     /// children).
-    seq: Vec<Option<usize>>,
+    pub(super) seq: Vec<Option<usize>>,
     /// The temporaries of spread sources (and of values an optional spread field may keep),
     /// with the index of the attribute they belong to.
-    staged: Vec<(usize, Vec<hir::Stmt>)>,
+    pub(super) staged: Vec<(usize, Vec<hir::Stmt>)>,
     /// What was written (for the "missing" message).
     given: Vec<(String, TyId)>,
     /// The keys each attribute adds, with its index, for those an object spread here has and its
@@ -42,7 +42,7 @@ struct Filled {
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
     /// The component's type arguments inferred so far.
-    slots: Vec<Option<TyId>>,
+    pub(super) slots: Vec<Option<TyId>>,
     /// `JSX.IntrinsicAttributes` (its def and fields besides `key`): attributes are checked
     /// against these too, as TypeScript checks `Props & IntrinsicAttributes`.
     common: Option<(DefId, Vec<CommonField>)>,
@@ -214,7 +214,11 @@ impl FnCx<'_, '_> {
             .collect();
         let mut props = self.finish_struct(d, slots, values, None, el.span);
         self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
-        if el.attrs.iter().any(is_spread) {
+        // (An attribute the type doesn't name is spread too.)
+        let spread = |(_, items): &(usize, Vec<PlanItem>)| {
+            items.iter().any(|i| !matches!(i, PlanItem::Key(_)))
+        };
+        if el.attrs.iter().any(is_spread) || filled.plan.iter().any(spread) {
             filled.plan.sort_by_key(|(seq, _)| *seq);
             let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
             let sources = self.spread_plan(props.ty, &plan, None);
@@ -542,9 +546,19 @@ impl FnCx<'_, '_> {
                     None => self.plan_sources(&fields),
                 };
                 filled.plan.push((seq, items));
-                for (name, h, optional) in self.held_fields(fields, &mut lets) {
+                // Whether the source has each field that an earlier attribute gave a value.
+                let there: Vec<Option<hir::Expr>> = (fields.iter())
+                    .map(|(n, _, src)| {
+                        let i = filled.fields.iter().position(|(f, _)| f == n)?;
+                        filled.values[i].as_ref()?;
+                        (src.given.clone()).or_else(|| self.source_guard(src, expr.span))
+                    })
+                    .collect();
+                let held = self.held_fields(fields, &mut lets);
+                for ((name, h, optional), there) in held.into_iter().zip(there) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
+                        let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
                     } else {
                         let span = h.span;
@@ -560,6 +574,16 @@ impl FnCx<'_, '_> {
                         self.cx.rec_ref(name_span, Target::Field(d, index));
                         let (h, _) = self.attr_value(p, value, Some(ty), *span);
                         self.push_extra(p, filled, (&n, name_span), h, (seq, None));
+                        return;
+                    }
+                    // As in `tsc`, a name with a hyphen that the type doesn't give isn't held against it. The
+                    // props have it, as a key their type doesn't name: `{...{ "data-id": value }}`.
+                    if let (true, Some(given)) = (n.contains('-'), one_attr(&n, value, *span)) {
+                        let a = ast::JsxAttr::Spread {
+                            expr: given,
+                            span: *span,
+                        };
+                        self.prop_attr(p, &a, seq, d, shown, filled);
                         return;
                     }
                     let mut names: Vec<String> =
@@ -697,6 +721,27 @@ pub(super) fn is_constant(h: &hir::Expr) -> bool {
         H::Variant { args, .. } => args.iter().all(is_constant),
         _ => false,
     }
+}
+
+/// `{ name: value }` for an attribute written at `span`; `None` for an element as its value.
+fn one_attr(name: &str, value: &Option<ast::JsxAttrValue>, span: Span) -> Option<ast::Expr> {
+    let made = |kind, span| ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind,
+        span,
+    };
+    let value = match value {
+        None => made(ast::ExprKind::Lit(ast::Lit::Bool(true)), span),
+        Some(ast::JsxAttrValue::Str { value, span }) => str_lit_ast(value, *span),
+        Some(ast::JsxAttrValue::Expr { expr, .. }) => expr.clone(),
+        Some(ast::JsxAttrValue::Element(_)) => return None,
+    };
+    let key = ast::Ident {
+        name: name.to_string(),
+        span,
+    };
+    let prop = ast::ObjectProp::KeyValue(key, value);
+    Some(made(ast::ExprKind::Object(vec![prop]), span))
 }
 
 fn is_spread(a: &ast::JsxAttr) -> bool {

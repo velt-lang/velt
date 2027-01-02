@@ -1,0 +1,7 @@
+typed true true false true
+unknown true true 2 2
+same true true false true
+nested 1
+zero false true
+tuple true 1 true true 0
+parts 5 true true

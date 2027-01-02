@@ -5,6 +5,8 @@
 //! pre-order walk of the whole hierarchy, a new subclass of `Error` renumbered every class after
 //! it and recompiled every codegen unit of the program).
 
+pub(in crate::lower) mod texts;
+
 use rustc_hash::FxHashMap;
 
 use velt_sema::hir::{self, AdtKind, DefId, TyKind};
@@ -12,15 +14,23 @@ use velt_sema::hir::{self, AdtKind, DefId, TyKind};
 use super::record::{self, Say as _};
 use super::Cx;
 use crate::lower::record::Overview;
-use crate::vir::{StaticData, StaticId};
+use crate::vir::{Const, StaticData, StaticId};
 
 /// Class ids are below this (`class_test::VALUE_IDS` and the marker words are above).
 const ID_BITS: u32 = 48;
 
 /// Every display holds at least this many ids (0 past its class's own), so an `instanceof` test
-/// of a class at a depth below it reads the display's word at `1 + depth` without first reading
+/// of a class at a depth below it reads the display's word of its id without first reading
 /// the depth of the object's class (`class_test.rs` `display_test`).
-pub(in crate::lower) const FIXED_DEPTHS: u64 = 8;
+pub(in crate::lower) const FIXED_DEPTHS: u64 = 6;
+
+/// The words a display starts with: the addresses of its class's texts ([`texts`]), which its depth and
+/// its ids follow.
+pub(in crate::lower) const TEXTS: usize = 2;
+/// What `x.constructor.name` gives.
+const TEXT_NAME: usize = 0;
+/// What `Object.prototype.toString.call(x)` gives.
+const TEXT_TAG: usize = 1;
 
 /// What identifies class `d` at run time: its id, in the class id slot of its tables, and its depth
 /// (0 for a class without a base), the index of its id in its subclasses' displays.
@@ -110,8 +120,9 @@ impl Cx<'_> {
         keys
     }
 
-    /// The display of class `d`: its depth, then the ids of its bases from the root down and its
-    /// own (`class_test.rs` `instance_test`). Plain bytes: every codegen unit may have a copy.
+    /// The display of class `d`: its texts, its depth, then the ids of its bases from the root down and its
+    /// own (`class_test.rs` `instance_test`). Plain bytes where the class has no texts: every codegen
+    /// unit may have a copy.
     pub(in crate::lower) fn class_display(&mut self, d: DefId) -> StaticId {
         record::named("display", || d.say());
         if let Some(&s) = self.lay.class_displays.get(&d) {
@@ -127,7 +138,8 @@ impl Cx<'_> {
         for &c in chain.iter().rev() {
             words.push(self.class_id(c));
         }
-        let s = self.display_static(&words);
+        let texts = self.texts_of_class(d);
+        let s = self.display_static(&words, texts);
         self.lay.class_displays.insert(d, s);
         s
     }
@@ -138,18 +150,22 @@ impl Cx<'_> {
         if let Some(s) = self.lay.empty_display {
             return s;
         }
-        let s = self.display_static(&[0]);
+        let s = self.display_static(&[0], [None; TEXTS]);
         self.lay.empty_display = Some(s);
         s
     }
 
-    /// A display of `words`, padded with ids 0 to [`FIXED_DEPTHS`] ids.
-    fn display_static(&mut self, words: &[u64]) -> StaticId {
+    /// A display of `texts` and `words`, padded with ids 0 to [`FIXED_DEPTHS`] ids.
+    fn display_static(&mut self, words: &[u64], texts: [Option<StaticId>; TEXTS]) -> StaticId {
         let len = words.len().max(1 + FIXED_DEPTHS as usize);
-        let padded = words.iter().copied().chain(std::iter::repeat(0));
+        let padded = words.iter().copied().chain(std::iter::repeat(0)).take(len);
+        let relocs = (0u32..).step_by(8).zip(texts);
         self.statics.push(StaticData {
-            bytes: padded.take(len).flat_map(|w| w.to_le_bytes()).collect(),
+            bytes: ([0; TEXTS].into_iter().chain(padded))
+                .flat_map(|w| w.to_le_bytes())
+                .collect(),
             align: 8,
+            relocs: (relocs.filter_map(|(at, t)| Some((at, Const::Static(t?))))).collect(),
             // A test reads its ids.
             address_free: true,
             ..Default::default()

@@ -166,7 +166,7 @@ source becomes NEON or SSE2 code. The writer (`writer.velt`) escapes as `JSON.st
 | Per-type decoders and writers | generators in `std/encoding/json/generate/` (`read*.velt`, `write.velt`, `check.velt`), declared in `std/encoding/json/generated.velt` |
 | Scanner, pull reader, writer | `std/encoding/json/scan*.velt`, `reader*.velt`, `writer*.velt` |
 | Tape | `std/encoding/json/tape*.velt` |
-| Node's syntax-error messages (computed only after a failure) | `std/encoding/json/node_syntax.velt` |
+| Node's syntax-error messages (computed only after a failure) | `std/encoding/json/node_syntax.velt`, `node_units.velt` |
 | `JSON.stringify(value, keys, space)` | `std/encoding/json/relayout.velt` |
 | Tree of a built or edited `JsonValue`, and what `console.log` prints for one | `std/encoding/json/tree*.velt`, `value_inspect.velt` |
 | Numbers | `std/lang/number/`, `std/lang/hooks/number_parse.velt` |

@@ -40,6 +40,14 @@ export declare function anyPromise(value: unknown): Promise<unknown> | undefined
 export declare function anyIsPromise<T>(value: T): bool;
 
 /**
+ * A text of the class of what `value` holds, read from the class's table: `which` 0 is the name of its
+ * constructor, 1 what `Object.prototype.toString.call(value)` gives. `undefined` where the table doesn't
+ * say (std/lang/hooks/class_object.velt).
+ */
+@intrinsic
+export declare function anyClassText(value: any, which: i64): string | undefined;
+
+/**
  * A constant: is `T` instantiated with `any`, `unknown` or `object`? `probe` is not evaluated,
  * and the branch of an `if` on it that can't run is not compiled.
  */
@@ -130,3 +138,11 @@ export declare function noteStdUse(name: string): void;
  */
 @intrinsic
 export declare function stdUsed(name: string): bool;
+
+/**
+ * A constant: what the build's own run of std's pattern compiler made of the regular expressions of the
+ * program (std/text/regex/image.velt), `""` in a program that compiles them when it runs
+ * (`stdUsed("regexText")`).
+ */
+@intrinsic
+export declare function regexImages(): string;

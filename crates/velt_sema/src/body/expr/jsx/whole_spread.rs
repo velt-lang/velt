@@ -13,9 +13,13 @@ use velt_common::Span;
 
 use super::super::key_order_sites::PlanItem;
 use super::key::KEY;
+use super::props::{is_constant, Filled};
 use crate::body::FnCx;
 use crate::hir::{self, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+
+/// Whether a spread's source has a field, when that is asked, and the field's value.
+type Two = (Option<hir::Expr>, hir::Expr);
 
 impl FnCx<'_, '_> {
     /// The plan's parts for all keys of the spread source `base` (where `there`, of one that may be
@@ -77,6 +81,44 @@ impl FnCx<'_, '_> {
                     left.note(t, (kept.clone(), gone.clone()), at);
                 }
             }
+        }
+    }
+
+    /// A spread's value `h` of field `i`, where the source has it (`there`, when that is asked); the
+    /// earlier attribute's stays where it doesn't, as in `{ ...a, ...b }`. `optional`: the source may
+    /// lack it.
+    pub(super) fn over_earlier(
+        &mut self,
+        filled: &mut Filled,
+        (i, optional): (usize, bool),
+        (there, h): Two,
+    ) -> hir::Expr {
+        let ty = self.cx.subst_known(filled.fields[i].1, &filled.slots);
+        let (Some(prev), Some(at)) = (filled.values[i].take(), filled.seq[i]) else {
+            return h;
+        };
+        // `n={1} {...partial}`: a field that can't hold `undefined` keeps the earlier value.
+        let lacks = optional
+            && self.cx.ty.nothing_of(ty).is_none()
+            && self.present_payload(h.ty) == Some(ty)
+            && self.cx.ty.nothing_of(h.ty) == Some(hir::Nothing::Undefined);
+        let fits = lacks || there.is_some() && self.would_convert(h.clone(), ty);
+        if !fits || !self.would_convert(prev.clone(), ty) {
+            return h;
+        }
+        let (span, mut stmts) = (h.span, vec![]);
+        let prev = match is_constant(&prev) {
+            true => prev,
+            false => self.moved_temp(prev, &mut stmts),
+        };
+        filled.staged.push((at, stmts));
+        let prev = self.coerce(prev, ty);
+        match there.filter(|_| !lacks) {
+            Some(there) => {
+                let h = self.coerce(h, ty);
+                self.spread_if(there, h, prev, span)
+            }
+            None => self.nullish_exprs(h, prev, span),
         }
     }
 }

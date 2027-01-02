@@ -288,7 +288,7 @@ impl FnLower<'_, '_> {
             return self.shared_get(s);
         }
         let (place, inner) = self.shared_value(s, BoxHold::No);
-        self.clone_value(Operand::Copy(place), inner)
+        self.copy_value(Operand::Copy(place), inner)
     }
 
     /// `new Mutex<T>(x)`: `{ lock: 0, value: x }` (an `RwLock`'s: its 19 runtime words, zero,
@@ -365,6 +365,7 @@ impl FnLower<'_, '_> {
             }
             (false, _) => (LockCall::MutexLock, LockCall::MutexUnlock),
             (true, true) => (LockCall::RwLockRead, LockCall::RwLockReadUnlock),
+            (true, false) if read => (LockCall::RwLockReadAlone, LockCall::RwLockReadAloneUnlock),
             (true, false) => (LockCall::RwLockWrite, LockCall::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);
@@ -486,6 +487,10 @@ impl FnLower<'_, '_> {
                 None
             }
         };
+        // A shared `read`'s callback has the value with others: no cell behind it is its alone.
+        if !shared_read {
+            self.cell_check_locked(true);
+        }
         // Objects behind an `RwLock` that its readers share are tracked by no collector; what a
         // reader builds around them is not to be found after the read (boxing/reads_built.rs).
         let no_joins = (!shared_read || self.cx.read_builds(vty)) && self.lock_keeps_tracked(vty);
@@ -513,6 +518,9 @@ impl FnLower<'_, '_> {
                 if let Some(before) = before {
                     let before = ty::U64::arg(Operand::Copy(Place::local(before)));
                     hooks::cycle_unlocked_unwinding(lw, Construct::Cycles, before).emit(lw);
+                }
+                if !shared_read {
+                    lw.cell_check_locked(false);
                 }
                 if !rw {
                     lw.count_held(false);
@@ -595,6 +603,9 @@ impl FnLower<'_, '_> {
         if let Some(before) = before.filter(|_| !self.dead()) {
             let before = ty::U64::arg(Operand::Copy(Place::local(before)));
             hooks::cycle_unlocked(self, Construct::Cycles, before).emit(self);
+        }
+        if !shared_read {
+            self.cell_check_locked(false);
         }
         if !rw {
             self.count_held(false);

@@ -1,0 +1,184 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_DEBUG_ALLOC=1
+// An object behind an interface that leads back to what holds it is freed with it, as in Node: an observer written
+// as an object literal, one of a class, a state that changes its machine, a plugin, one held in two places, in a
+// map, in a tree of interface values; over and over. One that something else still holds stays as it is.
+interface Observer {
+  next(v: number): void;
+  seen(): number;
+}
+
+class Subject {
+  observers: Observer[] = [];
+  n = 0;
+  text = "a subject, long enough for the heap";
+  add(o: Observer): void {
+    this.observers.push(o);
+  }
+  emit(v: number): number {
+    for (const o of this.observers) {
+      o.next(v);
+    }
+    return this.n;
+  }
+}
+
+class Counter implements Observer {
+  to: Subject;
+  constructor(to: Subject) {
+    this.to = to;
+  }
+  next(v: number): void {
+    this.to.n += v;
+  }
+  seen(): number {
+    return this.to.n;
+  }
+}
+
+function literal(i: number): number {
+  const s = new Subject();
+  s.add({
+    next: (v) => {
+      s.n += v;
+    },
+    seen: () => s.n + s.text.length,
+  });
+  return s.emit(i) + s.observers[0].seen();
+}
+
+function ofAClass(i: number): number {
+  const s = new Subject();
+  s.add(new Counter(s));
+  return s.emit(i) + s.observers[0].seen();
+}
+
+// Held by the list, by a variable that its own function reads, and twice in the list.
+function twice(i: number): number {
+  const s = new Subject();
+  const o: Observer = {
+    next: (v) => {
+      s.n += v;
+      if (s.observers.length < 4) {
+        s.add(o);
+      }
+    },
+    seen: () => s.observers.length,
+  };
+  s.add(o);
+  s.add(o);
+  return s.emit(i) + o.seen();
+}
+
+interface State {
+  enter(): number;
+}
+
+class Machine {
+  state: State | null = null;
+  steps = 0;
+  go(): number {
+    return this.state!.enter();
+  }
+}
+
+function off(m: Machine): State {
+  return {
+    enter: () => {
+      m.steps++;
+      m.state = on(m);
+      return m.steps;
+    },
+  };
+}
+
+function on(m: Machine): State {
+  return {
+    enter: () => {
+      m.steps += 2;
+      m.state = off(m);
+      return m.steps;
+    },
+  };
+}
+
+function states(i: number): number {
+  const m = new Machine();
+  m.state = on(m);
+  return m.go() + m.go() + m.go() + (i % 2);
+}
+
+function inAMap(i: number): number {
+  const all = new Map<string, Observer>();
+  all.set("a", { next: () => {}, seen: () => all.size + i });
+  return all.get("a")!.seen();
+}
+
+interface Part {
+  parts: Part[];
+  depth(): number;
+}
+
+function tree(i: number): number {
+  const root: Part = { parts: [], depth: () => 1 };
+  const kid: Part = { parts: [], depth: () => root.depth() + root.parts.length };
+  root.parts.push(kid, { parts: [], depth: () => kid.depth() + 1 });
+  return root.parts[1].depth() + (i % 3);
+}
+
+const kept: Observer[] = [];
+
+// The last ones stay in a list of the module, and what they lead to with them.
+function outside(i: number): number {
+  const s = new Subject();
+  s.add({
+    next: (v) => {
+      s.n += v;
+    },
+    seen: () => s.n + s.text.length,
+  });
+  kept.push(s.observers[0]);
+  if (kept.length > 10) {
+    kept.shift();
+  }
+  let sum = 0;
+  for (const o of kept) {
+    o.next(i % 2);
+    sum += o.seen();
+  }
+  return sum;
+}
+
+const makers = [literal, ofAClass, twice, states, inAMap, tree, outside];
+
+async function task(k: number): Promise<number> {
+  let sum = 0;
+  for (let i = 0; i < 200; i++) {
+    sum += literal(i) + twice(i) + tree(i) + k;
+    if (i % 20 === 0) {
+      await null;
+    }
+  }
+  return sum;
+}
+
+async function main() {
+  console.log(makers.map((f) => f(3)).join());
+  let sum = 0;
+  for (let i = 0; i < 3000; i++) {
+    for (const f of makers) {
+      sum += f(i % 10);
+    }
+  }
+  console.log(sum, kept.length);
+  kept.length = 0;
+  const tasks = [1, 2, 3, 4].map((k) => spawn(task(k)));
+  let all = 0;
+  for (const t of tasks) {
+    all += await t;
+  }
+  console.log(all);
+}
+
+main();

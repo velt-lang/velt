@@ -274,6 +274,8 @@ impl super::super::Cx<'_> {
         ];
         let layout = self.ty(ty);
         let id = self.cycle_desc_with(ty, words, layout, vec![ty]);
+        // std's `D_CELL`: released once, so a task's end keeps it (std/lang/hooks/cycles_kept.velt).
+        self.statics[id.0 as usize].bytes[32] |= 4;
         self.cycle_cell_descs.insert(ty, id);
         id
     }
@@ -448,9 +450,13 @@ impl super::super::Cx<'_> {
             (name, d.0)
         });
         let envs = envs.into_iter().map(|(d, targs)| Work::EnvTrace(d, targs));
+        // The boxes that interface values share (trace_dyn.rs).
+        let mut shared = self.iface_boxes();
+        shared.retain(|&t| leads.contains(&Node::Ty(t)));
         let glue = |g: Glue, tys: Vec<TyId>| tys.into_iter().map(move |t| Work::Glue(g, t));
         (glue(Glue::Trace, blocks).chain(glue(Glue::WeakBoxTrace, cells)))
             .chain(boxes.into_iter().map(|t| Work::Glue(Glue::FnBoxTrace, t)))
+            .chain(glue(Glue::TraceIn, shared))
             .chain(envs)
             .filter_map(|w| self.func_made(w))
             .collect()
