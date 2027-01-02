@@ -1,8 +1,8 @@
 //! The parts of a function body that say where a value gets (`super::confined`).
 
 use crate::hir::{
-    Callee, DefId, Expr, ExprKind as E, Intrinsic as I, LocalId, Pat, PatKind, Stmt, StmtKind as S,
-    TyId,
+    Callee, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, LocalId, Pat, PatKind, Stmt,
+    StmtKind as S, TyId,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -137,4 +137,21 @@ pub(super) fn mentions(e: &Expr) -> Mentions {
     let mut m = Mentions::default();
     walk::expr(e, &mut m);
     m
+}
+
+/// Does body `f` assign local `l` as a whole?
+pub(super) fn reassigns(f: &FnDef, l: LocalId) -> bool {
+    struct Assigns(LocalId, bool);
+    impl Visit for Assigns {
+        fn expr(&mut self, e: &Expr) {
+            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+                if matches!(place.kind, E::Local(x, _) if x == self.0) {
+                    self.1 = true;
+                }
+            }
+        }
+    }
+    let mut v = Assigns(l, false);
+    walk::block(&f.body.block, &mut v);
+    v.1
 }

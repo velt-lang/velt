@@ -344,8 +344,7 @@ impl FnLower<'_, '_> {
         self.goto(ok);
         self.switch_to(fail);
         let msg = self.narrowed_read_error(inner, "a value of another type");
-        let a = self.panic_text(&msg);
-        self.panic_call(a);
+        self.panic_here(&msg);
         self.switch_to(ok);
         self.unset_join(after);
     }

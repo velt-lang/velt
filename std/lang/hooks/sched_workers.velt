@@ -138,7 +138,9 @@ function startOn(e: usize): void {
     // A run that finds a task in transit is an ICE (sched_turn_transit.velt).
     tw.checksOn();
     // The test pause of a join handle's drop (sched_debug.velt `HANDLE_PAUSE`, #3438).
-    dbg.handlePauseSetup();
+    if (th.SUPPORTED) {
+      dbg.handlePauseSetup();
+    }
   }
   t.install(e);
   if (stdUsed("spawns")) {
@@ -162,6 +164,8 @@ function startAlone(e: usize): void {
   m.st(e + t.E_COUNT, 1);
   setUp(e, e, 0);
   m.st32(e + t.E_SOLO, 1);
+  // Where no thread can start a program may pin its tasks to this worker (`startUpTo`).
+  CONFIGURED.store(1, "relaxed");
   mk.joinTable(e, mk.JT_SOLO);
   setHeldWord(e + t.E_HELD, e + t.E_TICK);
   m.st(e + t.E_HELP, sp.HELP);
