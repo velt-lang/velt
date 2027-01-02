@@ -27,6 +27,7 @@ pub(crate) mod entry_stubs;
 mod facts;
 mod kept;
 pub(crate) mod late;
+mod left;
 pub(crate) mod notes;
 mod old_code;
 mod outdated;
@@ -34,6 +35,7 @@ mod part;
 pub(crate) mod positions;
 mod refresh;
 mod roles;
+mod rounds;
 mod running;
 mod statics;
 mod told;
@@ -97,6 +99,8 @@ pub struct DevSession {
     adrift: bool,
     /// The swaps so far, whose code stays.
     old_code: old_code::OldCode,
+    /// What earlier versions had that the running one hasn't.
+    left: left::Left,
     /// Register each version's line tables with debuggers (`debug_info::jit`).
     debug_info: bool,
     /// The slot of each `ThreadLocal`'s operating-system key, by its id (`velt_vir::tls`): one
@@ -219,6 +223,7 @@ impl DevSession {
             known: vec![],
             adrift: false,
             old_code: old_code::OldCode::default(),
+            left: Default::default(),
             debug_info: true,
             tls_keys: FxHashMap::default(),
             static_atomics: FxHashMap::default(),
@@ -346,10 +351,10 @@ impl DevSession {
         let running = &mut self.running.as_mut()?.facts;
         let whole = verifies().then(|| running.clone());
         let start = std::time::Instant::now();
-        let mut change = kept.change(running, program, changed)?;
+        let mut change = kept.change(running, program, changed, &self.left)?;
         if let Some(old) = &whole {
             let new = Facts::update(old, program, &changed.functions);
-            let decision = classify::classify(old, &new);
+            let decision = self.left.classify(old, &new, false, &[]);
             assert_eq!(
                 change.decision, decision,
                 "ICE: a kept comparison decides otherwise"
@@ -393,6 +398,7 @@ impl DevSession {
             }
         }
         kept.apply(running, program, change);
+        self.left.no_longer_taken(kept.no_longer_taken());
         if let Some(old) = &whole {
             let same = Facts::update(old, program, &changed.functions) == *running;
             assert!(same, "ICE: a kept comparison learns otherwise");
@@ -476,10 +482,9 @@ impl DevSession {
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
         let same_sources = same_sources && (share || !classify::main_has_state(running, facts));
-        let decision = match same_sources {
-            true => classify::classify_same_sources(running, facts),
-            false => classify::classify(running, facts),
-        };
+        let resigned = self.left.resigned(running, facts);
+        let callers = left::callers(program, facts, &resigned);
+        let decision = (self.left).classify(running, facts, same_sources, &callers);
         match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
@@ -512,11 +517,13 @@ impl DevSession {
                         &part.program,
                         defined.len(),
                         new_desc,
-                        |k| self.slots.contains_key(k),
+                        |k| self.slots.contains_key(k) && !resigned.iter().any(|r| r == k),
                     ) {
                         Ok(order) => order,
                         Err(why) => return Ok(Reload::Restart(why)),
                     };
+                    // What runs calls them by the slots they had, which are never freed.
+                    resigned.iter().for_each(|k| _ = self.slots.remove(k));
                     let own = |i: usize| part.statics.get(&i).copied();
                     let statics = Statics::of(facts, own);
                     timings.push(("part", start.elapsed()));
@@ -525,7 +532,8 @@ impl DevSession {
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed.map(|c| &c.functions[..]), &compiled);
-                self.running = Some(next);
+                let before = self.running.replace(next);
+                self.leaves(before);
                 self.tell(keys.len());
                 Ok(Reload::Swapped {
                     functions: keys.len(),

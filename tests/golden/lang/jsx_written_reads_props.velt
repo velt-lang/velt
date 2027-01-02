@@ -1,0 +1,33 @@
+/** @jsxImportSource ./_jsx_write/out */
+// A callback in JSX that is written reads the object whose array it runs over, also where the function
+// in that object changes the array meanwhile: it grows it past its room, and writes its elements.
+
+function Same<T>(props: { items: T[]; show: (item: T) => string }) {
+  return (
+    <p>
+      {props.items.map((item) => (
+        <b>{props.show(item)}</b>
+      ))}
+    </p>
+  );
+}
+
+function main() {
+  console.log(<Same items={[1, 2, 3]} show={(n) => `n${n}`} />.text());
+  const grown: number[] = [1, 2];
+  const more = (n: number): string => {
+    for (let i = 0; i < 40; i++) {
+      grown.push(n * 100 + i);
+    }
+    return `g${n}`;
+  };
+  console.log(<Same items={grown} show={more} />.text(), grown.length);
+  const written: string[] = ["a", "b", "c"];
+  const next = (s: string): string => {
+    for (let i = 0; i < written.length; i++) {
+      written[i] = written[i] + s;
+    }
+    return s;
+  };
+  console.log(<Same items={written} show={next} />.text(), written.join(","));
+}
