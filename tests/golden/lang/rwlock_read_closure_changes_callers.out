@@ -88,5 +88,10 @@ pushgeneric 13 13 0
 popdropped 1 1 0
 setadd 1 1 0
 keepsclosure 10 10 0
+optionalcall 14 14 0
+behindbang 7 7 0
+keptandrun 10 10 0
+closurereplaced 7 7 0
+callsitself 7 7 0
 innerread 19 19 0
 readers with another sum: 0 objects changed: 0

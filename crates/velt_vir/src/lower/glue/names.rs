@@ -129,6 +129,7 @@ impl Glue {
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
             Glue::CellRelease => "cellrelease",
+            Glue::EnvRelease => "envrelease",
             Glue::WatchLocked => "watchlocked",
             Glue::EnvReplaced => "envreplaced",
             Glue::ToAny => "toany",

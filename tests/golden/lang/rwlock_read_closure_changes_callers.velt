@@ -1471,6 +1471,96 @@ function run(k: string, st: Store, s2: Store): number {
       h();
       return fs.length + fs[0]();
     }
+    case "optionalcall": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const o = new Last(c);
+      let q: Last | null = o;
+      const h = () => {
+        q?.note();
+        q!.last = c;
+        q?.note();
+      };
+      st.read((g) => {
+        h();
+        h();
+        q?.note();
+        return 0;
+      });
+      h();
+      return o.last!.id + c.id;
+    }
+    case "behindbang": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const q: { a: Hold | null } = { a: new Hold() };
+      const h = () => {
+        q.a!.n = b;
+        q.a!.n = c;
+        q.a = null;
+        q.a = new Hold();
+        q.a!.n = c;
+      };
+      st.read((g) => {
+        h();
+        h();
+        q.a!.n = b;
+        return 0;
+      });
+      h();
+      return q.a!.n!.id;
+    }
+    case "keptandrun": {
+      const c = new Node(7);
+      let b = new Node(9);
+      const fs: (() => void)[] = [];
+      const h = () => {
+        fs.push(() => {
+          b = c;
+        });
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      fs[0]();
+      return b.id + fs.length;
+    }
+    case "closurereplaced": {
+      const c = new Node(7);
+      let b = new Node(9);
+      let f = () => 1;
+      const h = () => {
+        f = () => c.id;
+      };
+      st.read((g) => {
+        h();
+        h();
+        f = () => b.id;
+        f = () => c.id;
+        return 0;
+      });
+      h();
+      return f();
+    }
+    case "callsitself": {
+      const c = new Node(7);
+      let b = new Node(9);
+      st.read((g) => {
+        const go = (n: number): void => {
+          b = n % 2 == 1 ? c : new Node(n);
+          if (n > 0) {
+            go(n - 1);
+          }
+        };
+        go(5);
+        go(4);
+        return 0;
+      });
+      return b.id + c.id;
+    }
     case "innerread": {
       const c = new Node(7);
       let b = new Node(9);
@@ -1597,6 +1687,11 @@ async function main() {
     "popdropped",
     "setadd",
     "keepsclosure",
+    "optionalcall",
+    "behindbang",
+    "keptandrun",
+    "closurereplaced",
+    "callsitself",
     "innerread",
   ];
   let sum = 0;

@@ -286,6 +286,9 @@ impl Scan<'_> {
                 return;
             }
             E::Call { callee, args } => self.call(callee, args),
+            E::Match { scrutinee, arms } => {
+                arms.iter().for_each(|a| self.bind(&a.pat, scrutinee));
+            }
             _ => {}
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
