@@ -255,10 +255,13 @@ fn from_record(
                     ),
                     d.span,
                 )
-                .with_note(format!(
-                    "{} has no entry for it: its author runs `velt native headers` to read every target's",
-                    c_headers::FILE
-                )),
+                .with_note(match super::clang::of_system(zig_target) {
+                    true => super::record::author_s_machine(zig_target),
+                    false => format!(
+                        "{} has no entry for it: its author runs `velt native headers` to read every target's",
+                        c_headers::FILE
+                    ),
+                }),
             ),
         }
     }

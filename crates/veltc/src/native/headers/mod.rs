@@ -40,11 +40,11 @@ use vpm::PackageGraph;
 use clang::Clang;
 use compare::Shape;
 use ctype::Headers;
-use digest::file_digest;
+pub use digest::file_digest;
 use record::{compare_record, library_record};
 use shape::shape;
 
-pub use clang::header_target;
+pub use clang::{header_target, is_missing, machine};
 pub use constants::{inputs_hold, read as read_constants, stamp_entry_holds, Constants};
 pub use std_check::{check_std, never_met};
 
@@ -155,9 +155,21 @@ pub fn check(
         let Some(zig_target) = header_target(target) else {
             continue;
         };
-        // No registry package was checked for a phone's system yet.
-        if clang::of_system(target) && (package.fetched || clang::is_missing(target)) {
-            continue;
+        if clang::of_system(target) {
+            if checked_here(package) {
+                // A program is built without them: what builds its C says what is missing.
+                if clang::is_missing(target) {
+                    continue;
+                }
+            } else if record::has_none(package, &library, zig_target) {
+                diags.push(record::not_checked_for(
+                    package,
+                    &library,
+                    target,
+                    decls[0].span,
+                ));
+                continue;
+            }
         }
         // A crate's header, written here from the crate (a published package has the record).
         let here = checked_here(package);

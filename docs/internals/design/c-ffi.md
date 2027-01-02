@@ -1056,6 +1056,13 @@ native: {
   package may commit the file; one without it is checked where it is used, as one's own is, with the pinned
   zig and the headers of the commit, and what passed is remembered. Any other fetched package's declarations must be in the record for the
   build's target, and each recorded header it ships must have its digest. Users of a published package never run clang.
+- **Phones in the record.** Android's headers come with its NDK and those of iOS with Xcode, so the record
+  gets a phone's entry on a machine that has them: one key more in the same file. Elsewhere an entry that
+  was there is kept while the package's declarations and headers are what they were, and the command says
+  which phones are missing and where to run it. A package whose check fails for a phone alone is recorded
+  without it, with a warning, unless `native.targets` names that phone. A build for a phone of a
+  fetched package without an entry warns that its functions were not checked; a `declare c const` has no
+  value then, which is an error. Both name the package and the machine its author publishes it from.
 - **Every C library a package declares functions of lists `headers` or says `unchecked: true`.**
   `velt check` and the `allowNative` error show which libraries are unchecked.
 - **std** has no manifest, so `velt native headers --std` checks the std files listed in
