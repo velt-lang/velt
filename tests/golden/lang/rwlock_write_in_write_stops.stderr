@@ -1,0 +1,1 @@
+deadlock: `write` on an `RwLock` inside its own `write` callback
