@@ -1,0 +1,12 @@
+loose_literal_of_a_union.velt:6:7: warning: `v == 1` is false where `v` holds "1", and true in JavaScript
+where they are equal `v` is a number: write `===` if that is meant, or convert `v` first
+loose_literal_of_a_union.velt:7:7: warning: `v != "2.5"` is true where `v` holds 2.5, and false in JavaScript
+where they are equal `v` is a string: write `!==` if that is meant, or convert `v` first
+loose_literal_of_a_union.velt:8:7: warning: `b == true` is false where `b` holds 1, and true in JavaScript
+where they are equal `b` is a boolean: write `===` if that is meant, or convert `b` first
+loose_literal_of_a_union.velt:9:7: warning: `v == ""` is false where `v` holds 0, and true in JavaScript
+where they are equal `v` is a string: write `===` if that is meant, or convert `v` first
+loose_literal_of_a_union.velt:10:7: warning: `k == 1` is false where `k` holds "1", and true in JavaScript
+where they are equal `k` is a number: write `===` if that is meant, or convert `k` first
+loose_literal_of_a_union.velt:26:23: error: mismatched types
+expected f64, found string

@@ -1,0 +1,18 @@
+// `==` of two values of a union of primitives converts as in JavaScript (`1 == "1"`), and `===` and a
+// `switch` do not (#1439).
+type NS = number | string;
+type NB = number | boolean;
+type All = number | string | boolean | null | undefined;
+function ns(a: NS, b: NS): string { return `${a == b} ${a != b} ${a === b} ${a !== b}`; }
+function nb(a: NB, b: NB): string { return `${a == b} ${a != b}`; }
+function all(a: All, b: All): string { return `${a == b} ${a != b}`; }
+function str(a: NS, b: string): string { return `${a == b} ${b == a}`; }
+function num(a: NS, b: number): string { return `${a == b} ${b == a}`; }
+function sw(a: NS): string { switch (a) { case 1: return "one"; case "1": return "text"; default: return "none"; } }
+const nss: NS[] = [0, 1, -1, 1.5, NaN, "", "0", "1", " 1 ", "1.5", "a", "NaN", "1e0", "0x1", "-0"];
+for (const a of nss) console.log(JSON.stringify(a), nss.map((b) => ns(a, b)).join(" | "));
+for (const a of nss) console.log(JSON.stringify(a), str(a, "1"), num(a, 1), sw(a));
+const nbs: NB[] = [0, 1, 2, true, false];
+for (const a of nbs) console.log(a, nbs.map((b) => nb(a, b)).join(" | "));
+const alls: All[] = [0, 1, "", "0", "1", "true", true, false, null, undefined];
+for (const a of alls) console.log(a, alls.map((b) => all(a, b)).join(" | "));
