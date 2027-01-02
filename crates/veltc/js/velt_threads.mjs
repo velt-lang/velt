@@ -117,7 +117,7 @@ export async function runVelt(source, options = {}) {
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
         else if (message.end) {
           told = true;
-          end(message.code, message.error, message.writes);
+          end(message.code, message.error && unpacked(message.error), message.writes);
         }
         else if (message.loaded) spare();
       }), (error) => end(0, error), (code) => {
@@ -168,7 +168,7 @@ async function compile(source) {
  * (velt_link `wasm.rs`, `THREAD_ARGS`). A smaller maximum where the engine refuses to reserve that.
  */
 function sharedMemory() {
-  const [initial, maximum] = [512, 32768];
+  const [initial, maximum] = [MEMORY_PAGES, 32768];
   for (let most = maximum; ; most >>= 1) {
     try {
       return new WebAssembly.Memory({ initial, maximum: Math.max(most, initial), shared: true });
@@ -202,16 +202,13 @@ function printer() {
   return (stream, bytes) => fs.writeSync(stream, bytes);
 }
 
-// ---- In a worker ----
-
-/** `velt:threads` and what else of a program of several threads differs from one of one. */
-async function workerMain(message, post, begun) {
-  const { module, main, count, origin } = message;
-  const memory = message.memory ?? sharedMemory();
-  // This thread's own note of the memory's size reaches `end`: an engine may tell a thread late, or
-  // never, that another one grew it, but a growth by nothing gives it the size (velt_codegen_llvm
-  // `function/growth.rs`, which looks for the program itself). An end past that is a wrong address or
-  // length.
+/**
+ * A thread's own note of the memory's size. `seen(end)` has it reach `end`: an engine may tell a thread
+ * late, or never, that another one grew the memory, but a growth by nothing gives it the size
+ * (velt_codegen_llvm `function/growth.rs`, which looks for the program itself). An end past that is a wrong
+ * address or length.
+ */
+function noteOf(memory) {
   const behind = () => {
     throw new Error("velt: this browser does not tell a thread that another one added memory");
   };
@@ -225,6 +222,87 @@ async function workerMain(message, post, begun) {
       memory.grow(0);
     }
   };
+  return { behind, seen };
+}
+
+/**
+ * A thread's own values (velt_codegen_llvm `function/tls.rs`): `begins(at)` copies their `size` bytes at a
+ * thread's start, which lie behind their count, to the thread's block at `at`.
+ */
+function valuesOf(rt, memory, seen) {
+  const { velt_tls_base, velt_tls_start } = rt.exports;
+  const start = velt_tls_start.value;
+  const size = new DataView(memory.buffer).getUint32(start, true);
+  const begins = (at) => {
+    seen(at + size);
+    new Uint8Array(memory.buffer).copyWithin(at, start + 8, start + 8 + size);
+    velt_tls_base.value = at;
+  };
+  return { size, begins };
+}
+
+/** The pages of memory a program of several threads starts with (velt_link `wasm.rs`, `THREAD_ARGS`). */
+export const MEMORY_PAGES = 512;
+
+/**
+ * Opens a program of several threads in this worker, whose own page made it: a page that gives its workers
+ * their work itself calls the program's exports (`@export`) from each. `velt:threads` is not there for it,
+ * so the program starts no threads of its own: `workerCount()` is 1.
+ *
+ * One worker opens it with `first` and runs the modules' starts and `main`, before any other opens it.
+ * Every other one gets a stack and thread-local values of its own, in memory added for it that stays.
+ *
+ * Page:    const memory = new WebAssembly.Memory({ initial: MEMORY_PAGES, maximum: 4096, shared: true });
+ * Workers: const { exports } = await openVelt(module, { memory, first: lane === 0 });
+ *          exports.work(phase, lane);
+ * @param {BufferSource | WebAssembly.Module | Response | Promise<Response>} source
+ * @param {{ memory: WebAssembly.Memory, first?: boolean, stack?: number,
+ *           write?: (stream: number, bytes: Uint8Array) => void,
+ *           imports?: Record<string, Record<string, Function>> }} options `stack`: the bytes of this
+ *        thread's stack, 1 MiB unless given; the first thread's is the program's own, 8 MiB.
+ * @returns the program as `loadVelt` gives it. A call that panics throws a `VeltExit`, one too deep for its
+ *          stack a `WebAssembly.RuntimeError`; the worker may call again after either.
+ */
+export async function openVelt(source, { memory, first = false, stack = 1 << 20, write, imports }) {
+  const { behind, seen } = noteOf(memory);
+  const module = await compile(await source);
+  const alone = { count: () => 1, stack: () => rt.exports.velt_stack_low.value, begin() {}, idle() {} };
+  const provided = { "velt:threads": alone, ...imports };
+  const rt = await loadVelt(module, {
+    memory,
+    seen,
+    behind,
+    write,
+    imports: provided,
+    trapped() {
+      const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
+      return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
+    },
+  });
+  const { velt_tls_first, velt_stack_low, __stack_pointer } = rt.exports;
+  const { size, begins } = valuesOf(rt, memory, seen);
+  if (first) {
+    begins(velt_tls_first.value);
+    velt_stack_low.value = STACK_SPARE;
+    rt.enter(() => rt.exports.velt_start());
+    return rt;
+  }
+  const bytes = Math.max(stack, 2 * STACK_SPARE) + size;
+  const low = memory.grow(Math.ceil(bytes / 65536)) * 65536;
+  const at = (low + bytes - size) & -16;
+  begins(at);
+  rt.stackTop = __stack_pointer.value = at;
+  velt_stack_low.value = low + STACK_SPARE;
+  return rt;
+}
+
+// ---- In a worker ----
+
+/** `velt:threads` and what else of a program of several threads differs from one of one. */
+async function workerMain(message, post, begun) {
+  const { module, main, count, origin } = message;
+  const memory = message.memory ?? sharedMemory();
+  const { behind, seen } = noteOf(memory);
   let rt;
   // Worker 0's wait in its event loop: one `waitAsync` at a time on its reactor's word, which any
   // thread's wake notifies; a wait a timer or a promise ended stays for the next.
@@ -298,20 +376,13 @@ async function workerMain(message, post, begun) {
       return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
     },
     ended: (code, error) =>
-      post({ end: true, code, error, writes: message.sent && Atomics.load(message.sent, 0) }),
+      post({ end: true, code, error: error === undefined ? error : packed(error), writes: message.sent && Atomics.load(message.sent, 0) }),
   });
-  const { velt_tls_base, velt_tls_start, velt_tls_first, velt_stack_low } = rt.exports;
+  const { velt_tls_first, velt_stack_low } = rt.exports;
   const { __stack_pointer, __indirect_function_table } = rt.exports;
-  // A thread's own values (velt_codegen_llvm `function/tls.rs`): their bytes at its start behind
-  // their count, copied to the thread's block at `at`.
-  const begins = (at, size) => {
-    seen(at + size);
-    new Uint8Array(memory.buffer).copyWithin(at, velt_tls_start.value + 8, velt_tls_start.value + 8 + size);
-    velt_tls_base.value = at;
-  };
-  const size = new DataView(memory.buffer).getUint32(velt_tls_start.value, true);
+  const { size, begins } = valuesOf(rt, memory, seen);
   if (main) {
-    begins(velt_tls_first.value, size);
+    begins(velt_tls_first.value);
     // A leaf may write 128 bytes below the pointer without moving it. Even at
     // address zero leave room for that, so the guard trips before the write.
     velt_stack_low.value = STACK_SPARE;
@@ -326,7 +397,7 @@ async function workerMain(message, post, begun) {
   if (message.memory) memory.grow(0);
   // The values at the top of the thread's memory, its stack below them.
   const at = (begin.stack + begin.size - size) & -16;
-  begins(at, size);
+  begins(at);
   rt.stackTop = at;
   __stack_pointer.value = at;
   velt_stack_low.value = begin.stack + STACK_SPARE;
@@ -351,6 +422,66 @@ function onWorkerZero(module, provided, write) {
   return out;
 }
 
+// ---- Errors between threads ----
+
+// A message carries an error's name only where it is one of JavaScript's own, and none of its fields.
+
+/** Those of an error that aren't enumerable, as `new` makes it; the last is an `AggregateError`'s. */
+const HIDDEN = ["name", "message", "stack", "cause", "errors"];
+const KINDS = { AggregateError, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+
+/** What a message can carry of a thrown `value`, for `unpacked`; `what` starts the text of one it can't. */
+function packed(value, what = "") {
+  return carried(value, new Set()) ?? asText(value, what);
+}
+
+function asText(value, what = "") {
+  let text = "a value that has no text was thrown";
+  try {
+    text = String(value);
+  } catch {}
+  return carried(new Error(`velt: ${what}${text}`), new Set());
+}
+
+/** A field that can't be sent is left out, as is an error's way back to one it is in. */
+function carried(value, within) {
+  try {
+    const plain = !(value instanceof Error) || (typeof DOMException === "function" && value instanceof DOMException);
+    if (plain) return { value: structuredClone(value) };
+    if (within.has(value)) return;
+    within.add(value);
+    const kind = Object.keys(KINDS).find((name) => value instanceof KINDS[name]);
+    const fields = [];
+    for (const key of new Set([...HIDDEN, ...Object.keys(value)])) {
+      let field;
+      try {
+        field = value[key];
+      } catch {
+        continue;
+      }
+      if (field === undefined && !Object.hasOwn(value, key)) continue;
+      const errors = key === "errors" && kind === "AggregateError" && Array.isArray(field);
+      const sent = errors ? { list: field.map((e) => carried(e, within) ?? asText(e)) } : carried(field, within);
+      if (sent) fields.push([key, sent]);
+    }
+    within.delete(value);
+    return { kind: kind ?? "Error", fields };
+  } catch {
+    // It can't be cloned.
+  }
+}
+
+function unpacked({ value, list, kind, fields }) {
+  if (list) return list.map(unpacked);
+  if (!fields) return value;
+  const error = new (KINDS[kind] ?? Error)([]);
+  for (const [key, field] of fields) {
+    const enumerable = !HIDDEN.includes(key) || (key === "errors" && kind !== "AggregateError");
+    Object.defineProperty(error, key, { value: unpacked(field), enumerable, writable: true, configurable: true });
+  }
+  return error;
+}
+
 /** A worker's first message says what it is; a later one, which may come while it loads, starts its thread. */
 function listen(on, post) {
   let begun;
@@ -361,16 +492,7 @@ function listen(on, post) {
       workerMain(message, post, begin).catch((reason) => {
         // Never without an error, which would be a program that ended well.
         const error = reason ?? new Error("velt: the program could not start: its host was rejected without a reason");
-        try {
-          post({ end: true, code: 0, error });
-        } catch {
-          // A reason no message can carry, and maybe none that has a text.
-          let text = "its host was rejected with a value that has no text";
-          try {
-            text = String(error);
-          } catch {}
-          post({ end: true, code: 0, error: new Error(`velt: the program could not start: ${text}`) });
-        }
+        post({ end: true, code: 0, error: packed(error, "the program could not start: ") });
       });
     }
   });

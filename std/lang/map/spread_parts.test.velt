@@ -1,0 +1,155 @@
+// velt/lang/map (internal): tests of spread.velt with keys made of parts that have one known hash, run by
+// `velt test std/`: bigints, tuples and `struct` values, also held as `unknown` or an interface.
+import { describe, expect, it } from "velt/test";
+import { Set } from "velt/collections/set";
+import { BigInt } from "velt/math/bigint";
+import { hash, hashBySecret } from "velt/lang/intrinsics";
+import { keyPartBySecret } from "velt/lang/hooks/str_key";
+import { POS_MASK } from "velt/lang/map/layout";
+import { SPREAD } from "velt/lang/map/spread";
+
+const PART: u64 = 0x517cc1b727220a95;
+const KNOWN: u64 = 0x9e3779b97f4a7c15;
+
+/** The longest run of taken slots in the index of `m`. */
+function longestRun<K, V>(m: Map<K, V>): i64 {
+  let longest: i64 = 0;
+  let run: i64 = 0;
+  for (const s of m.slots) {
+    run = s == 0 ? 0 : run + 1;
+    longest = run > longest ? run : longest;
+  }
+  return longest;
+}
+
+/** The second part of a pair with the one known hash whose first is `a`. */
+function second(a: u64): u64 {
+  const h = a * PART;
+  return ((h << 5) | (h >> 59)) ^ 77;
+}
+
+/** A bigint with the one known hash whose lower limb is `a`. */
+function bigOf(a: u64): BigInt {
+  const high = keyPartBySecret(KNOWN ^ 2, a, KNOWN) ^ 77;
+  return BigInt.parse(`${high.toString(16)}${a.toString(16).padStart(16, "0")}`, 16);
+}
+
+/** `"hashes runs found order"` of a map of 3,000 keys: how many hashes they have, whether no run is long. */
+function spreads<K>(key: (i: u64) => K): string {
+  const m = new Map<K, u64>();
+  const hashes = new Set<u64>();
+  for (let i: u64 = 0; i < 3000; i++) {
+    const k = key(i * 7919 + 1);
+    hashes.add(hash(k));
+    m.set(k, i);
+  }
+  let found = 0;
+  for (let i: u64 = 0; i < 3000; i++) {
+    found += m.get(key(i * 7919 + 1)) == i ? 1 : 0;
+  }
+  let next: u64 = 0;
+  for (const v of m.values()) {
+    next += v == next ? 1 : 0;
+  }
+  // By chance a run of 300 among 4,096 slots, 3,000 of them taken, hardly ever comes.
+  return `${hashes.size} ${m.shift >= SPREAD && longestRun(m) < 400} ${found} ${next}`;
+}
+
+struct Pair implements HasSum {
+  a: u64;
+  b: u64;
+
+  sum(): u64 {
+    return this.a + this.b;
+  }
+}
+
+struct Named {
+  name: string;
+  at: Pair;
+}
+
+interface HasSum {
+  sum(): u64;
+}
+
+describe("a map whose keys have one hash", () => {
+  const right = "1 true 3000 3000";
+
+  it("places bigints by its secret", () => {
+    expect(spreads((i) => bigOf(i))).toBe(right);
+    expect(spreads((i): BigInt | null => bigOf(i))).toBe(right);
+    expect(spreads((i): BigInt | string => bigOf(i))).toBe(right);
+    expect(spreads((i): unknown => bigOf(i))).toBe(right);
+  });
+
+  it("places tuples and `struct` values by it", () => {
+    expect(spreads((i): [u64, u64] => [i, second(i)])).toBe(right);
+    expect(spreads((i): [u64, u64] | null => [i, second(i)])).toBe(right);
+    expect(spreads((i): Pair => ({ a: i, b: second(i) }))).toBe(right);
+    expect(spreads((i): Named => ({ name: "n", at: { a: i, b: second(i) } }))).toBe(right);
+    expect(spreads((i): [string, [u64, u64]] => ["n", [i, second(i)]])).toBe(right);
+  });
+
+  it("places a `struct` value by it that an `unknown` or an interface holds", () => {
+    const pair = (i: u64): Pair => ({ a: i, b: second(i) });
+    expect(spreads((i): unknown => pair(i))).toBe(right);
+    expect(spreads((i): any => pair(i))).toBe(right);
+    expect(spreads((i): HasSum => pair(i))).toBe(right);
+    expect(spreads((i): HasSum | null => pair(i))).toBe(right);
+    expect(spreads((i): [unknown, string] => [pair(i), "n"])).toBe(right);
+    const named = (i: u64): Named => ({ name: "n", at: pair(i) });
+    expect(spreads((i): unknown => named(i))).toBe(right);
+  });
+
+  it("finds them after some were deleted, and in a copy", () => {
+    const m = new Map<[u64, u64], u64 | null>();
+    for (let i: u64 = 0; i < 2000; i++) {
+      m.set([i, second(i)], i % 5 == 0 ? null : i);
+    }
+    for (let i: u64 = 0; i < 2000; i += 3) {
+      expect(m.delete([i, second(i)])).toBe(true);
+    }
+    const copy = new Map(m);
+    let seen = 0;
+    m.forEach((v, k) => {
+      seen += copy.get(k) === v && k[0] % 3 != 0 ? 1 : 0;
+    });
+    expect(seen).toBe(1333);
+    expect([m.size, copy.size, m.has([3, second(3)]) ? 1 : 0]).toEqual([1333, 1333, 0]);
+    m.clear();
+    m.set([1, 2], 3);
+    expect(m.get([1, 2])).toBe(3);
+  });
+
+  it("places equal keys alike, whatever holds them", () => {
+    const s: u64 = 0x8f3a5c1d2b4e6f79;
+    const big = BigInt.parse("-123456789012345678901234567890");
+    const same = BigInt.parse("-123456789012345678901234567890");
+    const other = BigInt.parse("123456789012345678901234567890");
+    expect(hashBySecret(big, s)).toBe(hashBySecret(same, s));
+    expect(hashBySecret(big as unknown, s)).toBe(hashBySecret(same as unknown, s));
+    expect(hashBySecret(big as BigInt | null, s)).toBe(hashBySecret(same, s));
+    expect(hashBySecret(big, s) == hashBySecret(other, s)).toBe(false);
+    expect(hashBySecret([0.0, NaN] as [number, number], s)).toBe(
+      hashBySecret([-0.0, NaN] as [number, number], s),
+    );
+    expect(hashBySecret([1 as u64, 2 as u64], s) == hashBySecret([2 as u64, 1 as u64], s)).toBe(
+      false,
+    );
+    expect((hash(big) & POS_MASK) == (hash(other) & POS_MASK)).toBe(false);
+  });
+});
+
+describe("a map of other bigints and pairs", () => {
+  it("draws no secret", () => {
+    const bigs = new Map<BigInt, i64>();
+    const pairs = new Map<[i64, i64], i64>();
+    for (let i: i64 = 0; i < 50000; i++) {
+      bigs.set(BigInt.parse(`${i * 1000000007}`), i);
+      pairs.set([i % 250, i / 250], i);
+    }
+    expect([bigs.size, pairs.size]).toEqual([50000, 50000]);
+    expect([bigs.shift >= SPREAD, pairs.shift >= SPREAD]).toEqual([false, false]);
+  });
+});

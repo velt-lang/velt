@@ -23,6 +23,27 @@ pub(super) enum Event {
     Closure(DefId),
 }
 
+/// Those of `f`; `certain`: only what every way through it comes to.
+pub(super) fn of(cx: &mut Ctx, f: &FnDef, certain: bool) -> Vec<Event> {
+    if certain {
+        return always(cx, f);
+    }
+    let mut events = vec![];
+    walk::block(&f.body.block, &mut Events(&mut events));
+    events
+}
+
+/// May the call of `callee` change what its argument `a` holds, not that alone? A library's method changes
+/// what it is called on, an array's its elements.
+pub(super) fn deep(cx: &Ctx, callee: &Callee, a: &Expr) -> bool {
+    let part = !matches!(a.kind, E::Local(..));
+    match callee {
+        Callee::Def(d, _) => !super::changes::in_library(cx, *d) || part,
+        Callee::Intrinsic(_) => part,
+        _ => true,
+    }
+}
+
 pub(super) struct Events<'a>(pub &'a mut Vec<Event>);
 
 impl Visit for Events<'_> {

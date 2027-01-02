@@ -144,7 +144,7 @@ async function closedSlot(): Promise<string> {
   } catch (err) {
     got = `threw ${(err as IoError).code}`;
   }
-  const want = platform() == "linux" ? "ran, rc=1" : "threw EBADF";
+  const want = (platform() == "linux" || platform() == "android") ? "ran, rc=1" : "threw EBADF";
   return got == want ? "as Node on this OS" : `unexpected: ${got}`;
 }
 

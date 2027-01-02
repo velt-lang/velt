@@ -38,6 +38,8 @@ struct Walk {
     open: usize,
     /// What it asked about the captured value's type, and those it is made of did.
     asked: RefCell<Bits>,
+    /// It, or one it is made of, looked [`Settled::sideways`].
+    side: bool,
     /// How many calls down it started, and the most it went.
     depth: u32,
     deepest: u32,
@@ -50,6 +52,8 @@ struct Answer {
     change: Option<String>,
     /// How many calls further down its walk went.
     height: u32,
+    /// Its walk looked [`Settled::sideways`].
+    side: bool,
 }
 
 /// How many answers of a function other types are compared with. Where most types reply differently,
@@ -68,6 +72,8 @@ pub(super) struct Settled {
     /// The walks that found none and read one still under way: which, in the order they ended.
     open: Vec<Key>,
     opened: FxHashMap<Key, usize>,
+    /// A walk that is in no function called looked [`Settled::sideways`].
+    side: bool,
     /// Was a walk cut short? With [`Memo::deep`] the stack did that, and nothing of the way down is
     /// kept: the walks after it end at [`MAX_DEPTH`], or each would go down there again.
     was_cut: bool,
@@ -111,6 +117,9 @@ impl Settled {
             if let Some(w) = self.walking.last_mut() {
                 w.asked.borrow_mut().add(&a.asked);
                 w.deepest = w.deepest.max(depth + a.height);
+                w.side |= a.side;
+            } else {
+                self.side |= a.side;
             }
             return Some(a.change.clone());
         }
@@ -128,7 +137,7 @@ impl Settled {
     }
 
     /// `change` is the answer for `key`, whose walk asked `asked`.
-    fn keep(&mut self, key: Key, asked: &Bits, change: Option<String>, height: u32) {
+    fn keep(&mut self, key: Key, asked: &Bits, change: Option<String>, height: u32, side: bool) {
         let yes = self.replies.borrow().yes(key.3, asked);
         let answers = self.done.entry((key.0, key.1, key.2)).or_default();
         self.by_type.borrow_mut().insert(key, answers.len());
@@ -137,6 +146,7 @@ impl Settled {
             yes,
             change,
             height,
+            side,
         });
     }
 
@@ -145,6 +155,25 @@ impl Settled {
         if let Some(w) = self.walking.last_mut() {
             w.deepest = w.deepest.max(depth);
         }
+    }
+
+    /// The walk under way goes on in functions the code it is in doesn't name: those of the program's
+    /// function values that fit a call, or those its object literals store in a field.
+    pub(super) fn sideways(&mut self) {
+        match self.walking.last_mut() {
+            Some(w) => w.side = true,
+            None => self.side = true,
+        }
+    }
+
+    /// Did a walk look sideways since this was asked?
+    pub(super) fn looked_sideways(&mut self) -> bool {
+        std::mem::take(&mut self.side)
+    }
+
+    /// Was a walk cut short, whose "none" may be wrong?
+    pub(super) fn was_cut(&self) -> bool {
+        self.was_cut
     }
 
     /// The walk under way was cut short.
@@ -165,6 +194,7 @@ impl Settled {
             on: usize::MAX,
             open: self.open.len(),
             asked: RefCell::default(),
+            side: false,
             depth,
             deepest: depth,
         });
@@ -179,6 +209,7 @@ impl Settled {
             on,
             open,
             asked,
+            side,
             depth,
             deepest,
         }) = self.walking.pop()
@@ -187,8 +218,11 @@ impl Settled {
         };
         let asked = asked.into_inner();
         // The one it is within is made of it.
-        if let Some(w) = self.walking.last() {
+        if let Some(w) = self.walking.last_mut() {
             w.asked.borrow_mut().add(&asked);
+            w.side |= side;
+        } else {
+            self.side |= side;
         }
         self.went(deepest);
         let height = deepest - depth;
@@ -212,11 +246,11 @@ impl Settled {
                     self.opened.remove(&k);
                     // It read some of what this one is made of.
                     if none {
-                        self.keep(k, &asked, None, height);
+                        self.keep(k, &asked, None, height, side);
                     }
                 }
                 if none || r.is_some() {
-                    self.keep(key, &asked, r, height);
+                    self.keep(key, &asked, r, height, side);
                 }
             }
         }

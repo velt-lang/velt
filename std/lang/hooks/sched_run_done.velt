@@ -26,8 +26,10 @@ import * as wk from "./sched_wake";
 /**
  * Task `k`'s root is done: its result to the join handle, its awaiter woken; with the slot's
  * locks on, at the poll's end (`jn.polledFlags`); at a lazy worker 0 (sched_lock.velt) in line,
- * without the slot's lock (`jn.joinDoneLazy`).
+ * without the slot's lock (`jn.joinDoneLazy`). In line always: a call for each task cost 1.3 % where
+ * a program spawns many that end at once (bench/async/spawn_many).
  */
+@inline("always")
 export function rootDone(e: usize, k: usize): void {
   // Its root set of the cycle collector, if it made one: collected before the join completes, so
   // what awaits the task finds its garbage gone.

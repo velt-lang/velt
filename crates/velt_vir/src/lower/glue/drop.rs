@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         self.each_variant(place, ty, true, each);
     }
 
-    fn each_variant(
+    pub(in crate::lower) fn each_variant(
         &mut self,
         place: &Place,
         ty: TyId,

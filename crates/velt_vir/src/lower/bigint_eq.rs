@@ -14,6 +14,9 @@ use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 /// The qualified name of velt/math's `BigInt`.
 const BIGINT: &str = velt_common::std_item!(math_bigint, "BigInt");
 
+/// What a bigint's hash is made with where no map's secret is: 2^64 over the golden ratio, odd.
+const KNOWN: u64 = 0x9e37_79b9_7f4a_7c15;
+
 impl Cx<'_> {
     pub(super) fn is_bigint_type(&self, t: TyId) -> bool {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
@@ -101,35 +104,73 @@ impl FnLower<'_, '_> {
     }
 
     /// The hash of the bigint at `place` as a `Map` or `Set` key, agreeing with comparing them
-    /// by value (`KeyEq` is [`Self::bigint_same`]'s): its `hashKey()`, a hash of its sign and
-    /// every limb, which tells apart any two bigints that differ. (U64 operand.)
+    /// by value (`KeyEq` is [`Self::bigint_same`]'s): its `hashKey` by a number anybody knows, of its
+    /// sign and every limb. (U64 operand.)
     pub(super) fn bigint_hash(&mut self, place: &Place, t: TyId) -> Operand {
+        self.bigint_hash_by(place, t, cint(KNOWN as i128, Ty::U64))
+    }
+
+    /// The `hashKey` of the bigint at `place` by `secret`, a map's own or `KNOWN`.
+    pub(super) fn bigint_hash_by(&mut self, place: &Place, t: TyId, secret: Operand) -> Operand {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
-            ice("bigint_hash of a type that is not BigInt");
+            ice("the hash of a type that is not BigInt");
         };
         let hash_key = self.class_method(d, "hashKey");
         let it = Operand::Copy(place.clone());
-        let x = self.hash_unless_zero(it.clone(), cint(0, Ty::U64), |cx| {
-            cx.call_def(hash_key, vec![], vec![it], &[])
-        });
-        // MurmurHash3's finalizer: `hashKey`'s xor-multiply only carries bits upward, so keys
-        // that differ only in a limb's high bits would share their low bits (the bucket).
-        let x = self.xor_shift(x, 33);
-        let k = cint(0xff51afd7ed558ccd_u64 as i128, Ty::U64);
-        let x = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, x, k));
-        let x = self.xor_shift(x, 33);
-        self.fx_combine(cint(0, Ty::U64), x)
+        self.hash_unless_zero(it.clone(), cint(0, Ty::U64), |cx| {
+            cx.call_def(hash_key, vec![], vec![it, secret], &[])
+        })
     }
 
-    /// `x ^ (x >>> n)` of the `u64` `x`.
-    fn xor_shift(&mut self, x: Operand, n: i128) -> Operand {
-        let x = self.copy_to_temp(x, Ty::U64);
-        let (a, b) = (
-            Operand::Copy(Place::local(x)),
-            Operand::Copy(Place::local(x)),
-        );
-        let hi = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::UShr, a, cint(n, Ty::U64)));
-        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitXor, b, hi))
+    /// `BigInt` where `ty` is `BigInt | null` (or `| undefined`).
+    pub(super) fn nullable_bigint(&mut self, ty: TyId) -> Option<TyId> {
+        match self.cx.kind(ty) {
+            TyKind::Option(e, _) if self.is_bigint(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// [`Self::bigint_same`] of two values of `ty`, `BigInt` (`e`) or nothing: the same nothing, or the
+    /// same number (Bool operand).
+    pub(super) fn nullable_bigint_same(
+        &mut self,
+        a: &Place,
+        b: &Place,
+        ty: TyId,
+        e: TyId,
+    ) -> Operand {
+        let eq = self.identity(a, b, ty);
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(eq.clone()));
+        let (apart, done) = (self.new_block(), self.new_block());
+        self.branch(eq, done, apart);
+        self.switch_to(apart);
+        for p in [a, b] {
+            let some = self.option_is_some(p, ty);
+            self.when(some, done);
+        }
+        let [x, y] = [a, b].map(|p| self.some_payload(p, ty));
+        if let Some(same) = self.bigint_same(&x, &y, e) {
+            self.assign(out.clone(), Rvalue::Use(same));
+        }
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// The hash agreeing with [`Self::nullable_bigint_same`] (U64 operand).
+    pub(super) fn nullable_bigint_hash(&mut self, place: &Place, ty: TyId, e: TyId) -> Operand {
+        let out = Place::local(self.temp(Ty::U64));
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U64)));
+        let some = self.option_is_some(place, ty);
+        let done = self.new_block();
+        self.when(some, done);
+        let payload = self.some_payload(place, ty);
+        let h = self.bigint_hash(&payload, e);
+        self.assign(out.clone(), Rvalue::Use(h));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// Is the bigint at `place` other than `0n` (truthiness, as in JavaScript)? (Bool operand.)
