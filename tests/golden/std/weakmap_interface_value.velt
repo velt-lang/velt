@@ -3,8 +3,8 @@
 // the value's table with those the program built for a class and visits the object with that
 // class's glue (#3119 step 3, #989), so the entry and the key are freed once the key's last
 // outside reference goes. Also an implementation that is a class with a vtable, an interface
-// value in a field and in an array, a value of a struct (left out: kept until the map goes,
-// never freed early) and a key held outside. Node prints `false` for a freed key until its next
+// value in a field and in an array, a value of a struct (in the interface value's own box, whose
+// references are its holder's) and a key held outside. Node prints `false` for a freed key until its next
 // garbage collection (weakref.velt).
 class Raw {
   n: number;
