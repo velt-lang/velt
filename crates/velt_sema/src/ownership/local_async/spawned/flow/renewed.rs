@@ -63,7 +63,7 @@ fn made_here(cx: &Ctx, value: &Expr) -> bool {
 }
 
 /// Does the new value `value` hold nothing but what is made for it: `new C(1)`, `{ n: 0, xs: [] }`?
-fn holds_nothing(value: &Expr) -> bool {
+pub(in super::super) fn holds_nothing(value: &Expr) -> bool {
     let all = |list: &[Expr]| list.iter().all(holds_nothing);
     match &value.kind {
         E::New { args, .. } | E::ArrayLit(args) | E::AdtLit { fields: args, .. } => all(args),
@@ -94,39 +94,62 @@ impl Flow {
         r.whole.extend(at.filter(|_| holds_nothing(value)));
     }
 
-    /// Is what the body changes at `span` by the name of local `l`, `levels` steps in (`None`: not known),
-    /// only ever a new value of its own there (`o = new C(); o.n++`)?
-    pub(in super::super) fn changes_new(
+    /// The locals with the new values of its own that the body changes at `span` by the name of local `l`, at
+    /// `fields` of it (`o = new C(); o.n++`), each with the fields from it on, and whether it was made of
+    /// nothing that was there before; `None` where one may be another value.
+    pub(in super::super) fn changed_new(
         &self,
         l: LocalId,
         span: Span,
-        levels: Option<usize>,
-    ) -> bool {
+        fields: &[String],
+    ) -> Option<Vec<(LocalId, Vec<String>, bool)>> {
         let v = Whose::Local(l);
         let at = |list: Option<&Vec<Access>>| -> Vec<Node> {
             let all = list.into_iter().flatten();
             all.filter(|a| a.span == span).map(|a| a.at).collect()
         };
-        let stores = self
-            .stores
-            .iter()
-            .filter(|(w, a, _)| *w == v && a.span == span);
-        let mut nodes: Vec<Node> = stores.map(|x| x.1.at).collect();
+        let stores = self.stores.iter();
+        let mut nodes: Vec<Node> = (stores.filter(|(w, a, _)| *w == v && a.span == span))
+            .map(|x| x.1.at)
+            .collect();
         nodes.extend(at(self.reads.get(&v)));
         nodes.extend(at(self.unknown.get(&v)));
-        let new = |n: &Node| match self.newness(v, *n, 1) {
-            New::No => self.given_anew(l, *n),
-            _ => Some(&self.renewed.new),
-        };
-        !nodes.is_empty()
-            && nodes.iter().all(|n| {
-                new(n).is_some_and(|list| {
-                    let mut given = list.iter().filter(|x| x.0 == l).peekable();
-                    levels.is_some_and(|k| k < 2)
-                        || given.peek().is_some()
-                            && given.all(|x| self.renewed.whole.contains(&x.1))
-                })
-            })
+        if nodes.is_empty() {
+            return None;
+        }
+        nodes
+            .into_iter()
+            .map(|n| self.new_base(l, n, fields))
+            .collect()
+    }
+
+    /// The local that has the new value which `fields` of local `l` are in at node `at`: `l`, or what it is
+    /// a part of.
+    fn new_base(
+        &self,
+        mut l: LocalId,
+        mut at: Node,
+        fields: &[String],
+    ) -> Option<(LocalId, Vec<String>, bool)> {
+        let mut fields = fields.to_vec();
+        for _ in 0..8 {
+            let list = match self.newness(Whose::Local(l), at, 1) {
+                New::Itself => Some(&self.renewed.new),
+                _ => self.given_anew(l, at),
+            };
+            if let Some(mut given) = list.map(|x| x.iter().filter(|x| x.0 == l).peekable()) {
+                given.peek()?;
+                let whole = given.all(|x| self.renewed.whole.contains(&x.1));
+                return Some((l, fields, whole));
+            }
+            let (Whose::Local(of), before) = self.parts.get(&l)? else {
+                return None;
+            };
+            at = (self.renewed.named.iter()).rfind(|x| x.0 == l)?.1;
+            fields.splice(0..0, before.iter().cloned());
+            l = *of;
+        }
+        None
     }
 
     /// Where local `l`, no part of another value, is given new values, if every way to node `at` has one.

@@ -39,7 +39,7 @@ use super::reach::{plain, reaches};
 use super::targets::{self, Read, Target};
 
 mod anew;
-pub(super) use anew::{steps, NewValues};
+pub(super) use anew::NewValues;
 mod body;
 mod flow;
 mod handed_over;

@@ -1,16 +1,25 @@
 // requires: unwinding
-// A closure that goes to another task hands what it captured to a function that assigns the parameter as
-// well: it is reported where the function may change what it was given, however far down, and not where
-// what it changes is a new value on every way there.
+// A closure that goes to another task hands what it captured to a function that gives a name of it another
+// value as well, or stores it in a new one: whether what is changed is the object isn't known there, so the
+// call is warned about, and the program runs. Where what is changed is a new value on every way there, it
+// isn't. The object itself changed, by names that keep their value, is reported (the first one).
 import { catchPanic } from "velt/task";
 
 class App {
   plugins: string[] = ["a"];
   n = 0;
   next: App | null = null;
+  kids: App[] = [];
   bump(): void {
     this.n++;
   }
+  self(): App {
+    return this;
+  }
+}
+
+function plain(o: App): void {
+  o.bump();
 }
 
 function walked(o: App | null): void {
@@ -448,6 +457,53 @@ function read(o: App | null): void {
   }
 }
 
+function stored(o: App): void {
+  const old = o;
+  o = new App();
+  o.next = old;
+  o.next.n++;
+}
+
+function byName(o: App): void {
+  let v = o;
+  v = new App();
+  const w: any = v;
+  w.next = o;
+  v.next!.n++;
+}
+
+function byCall(o: App): void {
+  const v = new App();
+  v.self().next = o;
+  v.next!.n++;
+}
+
+function inNew(o: App): void {
+  let v = o;
+  v = new App();
+  v.kids = [o];
+  const k = v.kids[0];
+  k.n++;
+}
+
+function beside(o: App): void {
+  let v = o;
+  v = new App();
+  v.next = o;
+  v.kids.push(new App());
+  v.kids[0].n++;
+}
+
+function nested(o: App): void {
+  o = new App();
+  o.next = new App();
+  const z = o.next;
+  z.n++;
+  if (o.next !== null) {
+    o.next.next = new App();
+  }
+}
+
 async function tried(name: string, run: () => Promise<number>): Promise<void> {
   try {
     console.log(name, await catchPanic(run));
@@ -457,6 +513,14 @@ async function tried(name: string, run: () => Promise<number>): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await tried("the object itself", async () => {
+    const l = new App();
+    const work = () => plain(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
   await tried("a list walked", async () => {
     const l = new App();
     const work = () => walked(l);
@@ -513,6 +577,38 @@ async function main(): Promise<void> {
     });
     return l.plugins.length * 100 + l.n;
   });
+  await tried("stored in a new one", async () => {
+    const l = new App();
+    const work = () => stored(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("stored by another name", async () => {
+    const l = new App();
+    const work = () => byName(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("stored in what a call gives", async () => {
+    const l = new App();
+    const work = () => byCall(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("named in a new one", async () => {
+    const l = new App();
+    const work = () => inNew(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
   await tried("a new object", async () => {
     const l = new App();
     const work = () => anew(l);
@@ -548,6 +644,22 @@ async function main(): Promise<void> {
   await tried("a list read", async () => {
     const l = new App();
     const work = () => read(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("beside what is stored", async () => {
+    const l = new App();
+    const work = () => beside(l);
+    await spawn(async () => {
+      work();
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("new ones in a new one", async () => {
+    const l = new App();
+    const work = () => nested(l);
     await spawn(async () => {
       work();
     });

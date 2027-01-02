@@ -28,6 +28,7 @@ pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
 
 use build::build;
+pub(super) use renewed::holds_nothing;
 use renewed::New;
 
 type Node = usize;

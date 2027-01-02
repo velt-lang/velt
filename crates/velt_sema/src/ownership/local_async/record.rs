@@ -6,12 +6,14 @@
 //! that puts a function in `shared(...)`.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{Diagnostic, Severity};
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
+use super::labels::share_fix;
 use super::settled::{body, Asking};
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
@@ -203,7 +205,7 @@ pub(super) fn record_closure_changes(
 /// object, or what holds it, and change something else.
 fn add_object_changes(cx: &mut Ctx) {
     let crossed = std::mem::take(&mut cx.crossed_closures);
-    let mut ask: Option<Asking> = None;
+    let mut ask: Option<Crossed> = None;
     let mut all = std::mem::take(&mut cx.closure_changes);
     let mut closures: Vec<DefId> = all.keys().copied().collect();
     closures.sort_unstable();
@@ -236,24 +238,59 @@ fn add_object_changes(cx: &mut Ctx) {
     cx.closure_changes = all;
 }
 
-/// Does closure `c` change what its capture `l` is?
-fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Asking>) -> bool {
+/// What closures that cross are asked ([`add_object_changes`]).
+struct Crossed {
+    whole: Asking,
+    certain: Asking,
+}
+
+/// Does closure `c` change what its capture `l` is? Where that isn't known, as it is changed by a name that is
+/// given another value too, no: the program runs, with a warning at the change.
+fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>) -> bool {
     let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
         return false;
     };
     let f = f.clone();
     let ask = match ask {
         Some(ask) => ask,
-        None => ask.insert(Asking::whole(&super::WholeProgram::literals(cx))),
+        None => {
+            let lits = super::WholeProgram::literals(cx);
+            ask.insert(Crossed {
+                whole: Asking::whole(&lits),
+                certain: Asking::certain(&lits),
+            })
+        }
     };
-    let ty = f.body.locals[l.0 as usize].ty;
+    let local = &f.body.locals[l.0 as usize];
+    let (name, ty) = (local.name.clone(), local.ty);
     let roots: Roots = [(l, (Root { local: l, ty }, true))].into_iter().collect();
-    ask.changes(
-        cx,
-        &f,
-        &roots,
-        (&FxHashSet::default(), &FxHashMap::default()),
-    )
+    let (none, no_fns) = (FxHashSet::default(), FxHashMap::default());
+    let named = (&none, &no_fns);
+    let Some((_, span, _, via, _)) = ask.whole.change(cx, &f, &roots, named) else {
+        return false;
+    };
+    if ask.certain.changes(cx, &f, &roots, named) {
+        return true;
+    }
+    // (An error there says it already.)
+    let said = |d: &Diagnostic| {
+        let at = d.labels.first().map(|l| l.span);
+        d.severity == Severity::Error
+            && at.is_some_and(|s| s.file == f.span.file && f.span.lo <= s.lo && s.hi <= f.span.hi)
+    };
+    if cx.diags.iter().any(said) {
+        return false;
+    }
+    let by = via.map_or_else(|| "this".to_string(), |call| format!("`{call}`"));
+    let msg = format!(
+        "{by} may change `{name}` in a closure that runs on another task: the change would be made to a copy of it"
+    );
+    let note = format!(
+        "Node changes the one object. Return what the task computes and use that, or {}",
+        share_fix(cx, &name, ty)
+    );
+    cx.error(Diagnostic::warning(msg, span).with_note(note));
+    false
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?

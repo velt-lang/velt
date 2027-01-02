@@ -54,7 +54,7 @@ use super::reach::{constructor, plain, reached_locals, reaches};
 use super::readers::reader;
 use super::record::writer;
 use super::settled::{any_change, asking, body, give_back};
-use super::spawned::{steps, NewValues};
+use super::spawned::NewValues;
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
@@ -209,6 +209,10 @@ pub(super) fn changes(
     let apart = super::deep_copies::apart(cx, f, roots, memo);
     let around = std::mem::replace(&mut memo.apart, apart);
     let taint = reached_locals(cx, f, roots, memo);
+    if memo.certain && taint.keys().any(|l| reassigns(f, *l)) {
+        memo.apart = around;
+        return;
+    }
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     // (Of a walk that is to see everything: a name that is given a new value is followed too.)
     let mut anew = NewValues::of(f);
@@ -245,11 +249,13 @@ pub(super) fn changes(
                     continue;
                 };
                 let site = memo.via_site.take();
-                let new = memo.whole && anew.changed(cx, (base, span), Some(steps(&place)));
+                let new = memo.whole && anew.changed(cx, (&place, span), false);
                 if !new && !has(out, r.local, span, memo) {
                     out.push((r.local, span, text(cx, &names, &place), None, site));
                 }
             }
+            // (Another count on a value: what is changed by it is seen there.)
+            Event::Call(Callee::Intrinsic(Intrinsic::Share), ..) if memo.whole || memo.certain => {}
             Event::Call(callee, args, span) => {
                 let mut reached: Vec<(usize, Root, bool, Option<super::keyed::Site>)> = vec![];
                 for (i, a) in args.iter().enumerate() {
@@ -323,12 +329,13 @@ pub(super) fn changes(
                     else {
                         continue;
                     };
-                    let own = match &callee {
-                        Callee::Def(d, _) => in_library(cx, *d),
-                        c => matches!(c, Callee::Intrinsic(_)),
+                    // (A library's method changes what it is called on, an array's its elements.)
+                    let deep = match &callee {
+                        Callee::Def(d, _) => !in_library(cx, *d) || !matches!(a.kind, E::Local(..)),
+                        Callee::Intrinsic(_) => !matches!(a.kind, E::Local(..)),
+                        _ => true,
                     };
-                    let levels = own.then(|| steps(a) + 1);
-                    if memo.whole && anew.changed(cx, (a, span), levels) {
+                    if memo.whole && anew.changed(cx, (a, span), deep) {
                         continue;
                     }
                     out.push((r.local, span, place, Some(via), site));
