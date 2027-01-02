@@ -1,0 +1,38 @@
+// A generic class made for `never` in a closure that a type-level condition leaves unused (#6663).
+type Item<T> = T extends (infer U)[] ? U : never;
+type AskedList<T> = [T] extends [any[]] ? undefined : null;
+function isList<T>(): bool {
+  const list: any = undefined as AskedList<T>;
+  return list === undefined;
+}
+
+interface Compared {}
+class Typed<U> implements Compared {
+  readonly #old: U[];
+  constructor(list: U[]) {
+    this.#old = list.slice();
+  }
+}
+function hand(typed: (() => Compared) | null): void {}
+
+class Signal<T> {
+  #value: T;
+  constructor(value: T) {
+    this.#value = value;
+  }
+  get value(): T {
+    const value = this.#value;
+    hand(isList<T>() ? () => new Typed<Item<T>>(value as any as Item<T>[]) : null);
+    return this.#value;
+  }
+}
+
+function signal<T>(value: T): Signal<T> {
+  return new Signal<T>(value);
+}
+
+function main(): void {
+  const state = signal({ name: "x" });
+  console.log(state.value.name);
+  console.log(signal(["a"]).value.length);
+}
