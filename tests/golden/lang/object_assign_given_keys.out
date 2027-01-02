@@ -1,0 +1,9 @@
+true {"x":1,"y":"y","extra":{"deep":[1]},"more":"m"} { x: 1, y: 'y', extra: { deep: [ 1 ] }, more: 'm' }
+{"x":1,"z":1,"w":2,"extra":{"deep":[1]},"more":"m"} [ 'x', 'y', 'z', 'w', 'extra', 'more' ]
+{"q":1,"x":1,"extra":{"deep":[1]},"more":"m","z":1,"w":2,"tag":"t"}
+{"x":1,"y":"q","extra":{"deep":[1]},"more":"m"}
+{"x":3,"y":"y","extra":{"deep":[1]},"more":"m"} {"x":1,"extra":{"deep":[1]},"more":"m"}
+[{"x":7,"extra":{"deep":[1]},"more":"m"}] {"inner":{"x":1,"extra":{"deep":[1]},"more":"m"}} 1
+{ deep: [ 1 ] } [ 'x', 'extra', 'more' ]
+set m
+{ z: 6 }

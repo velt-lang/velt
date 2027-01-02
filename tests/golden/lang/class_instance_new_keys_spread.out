@@ -1,0 +1,31 @@
+{"x":1,"e":2} {"base":{"x":1,"e":2}} { x: 1, e: 2 }
+{ x: 1, z: [ 3 ], more: 'a text that is long enough for the heap' } { x: 1, z: [ 3 ], more: 'a text that is long enough for the heap' } {
+  a: 0,
+  x: 1,
+  z: [ 3 ],
+  more: 'a text that is long enough for the heap',
+  b: 1
+} { more: 'a text that is long enough for the heap', x: 1, z: [ 3 ] } { x: 1, z: [ 3 ], more: 0 }
+{ x: 5, z: [ 3, 4 ], more: 'a text that is long enough for the heap' } 1 { x: 1, z: [ 3, 4 ], more: 'changed' }
+{ x: 1, z: [ 3 ] } { x: 1 } 1 { z: [ 3, 4 ], more: 'changed' } { x: 1, z: [ 3, 4 ], more: 'changed' }
+{ x: 1, z: [ 3, 4 ], more: 'changed' } { x: 1, q: 1, z: [ 3, 4 ], more: 'changed' }
+{ kept: 'text', dyn: 1 } kept,dyn 11
+{ dyn: [ 'dyn' ] } { dyn: [ 'dyn' ] } { dyn: [ 'dyn' ] } 7 { dyn: [ 'dyn' ], last: 1 }
+[{"x":1,"e":2,"n":2},{"x":1,"z":[3,4],"more":"changed","n":3},{"x":1,"z":[3],"n":2}]
+E1
+{ x: 1, z: 3, e: [ 1 ] } { x: 1, e: 'same' } { x: 1 } { x: 1, z: 3 }
+[{"x":1,"z":3,"e":[1],"i":1},{"x":1,"e":"same","i":1},{"x":1,"i":1}]
+{"z":3,"e":[1]}1 {"e":"same"}1 {}1
+[ 1 ] x,z,e
+[ 'x', 'z', 'e' ] {"x":1,"z":3,"e":[1]} Below { x: 1, z: 3, e: [ 1 ] } [ 1 ]
+true true true true
+x 1
+z 3
+e [ 1 ]
+[ 'x', 'e' ] {"x":1,"e":"same"} Same { x: 1, e: 'same' } same
+true false true true
+x 1
+e same
+[ 'x' ] {"x":1} Above { x: 1 } undefined
+false false false false
+x 1

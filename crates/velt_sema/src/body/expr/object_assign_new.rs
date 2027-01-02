@@ -30,6 +30,14 @@ impl FnCx<'_, '_> {
         (exp, want): (Option<TyId>, Want),
         span: Span,
     ) -> hir::Expr {
+        // A `null` or `undefined` written as a source copies nothing.
+        let mut args = args.to_vec();
+        let mut at = 0;
+        args.retain(|a| {
+            at += 1;
+            at == 1 || !is_nothing(a)
+        });
+        let args = &args[..];
         let fields = match type_args.is_empty() {
             true => new_object(args),
             false => None,
@@ -224,6 +232,11 @@ fn spread_object(h: &hir::Expr) -> Option<TyId> {
         } => args.first().map(|a| a.ty),
         _ => None,
     }
+}
+
+fn is_nothing(e: &ast::Expr) -> bool {
+    use ast::{ExprKind::Lit, Lit::Null, Lit::Undefined};
+    matches!(strip_parens(e).kind, Lit(Null | Undefined))
 }
 
 fn is_literal(e: &ast::Expr) -> bool {

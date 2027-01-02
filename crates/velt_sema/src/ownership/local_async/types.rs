@@ -409,9 +409,7 @@ fn adt_parts_where(
 /// In the app's stage of a check by units, std's classes come from its unit's summary (reading
 /// every definition would decode all of std's unit), those of the modules the program loads
 /// (`lazy_std::exists`), the app's added after them.
-pub(in crate::ownership) fn subclass_map(
-    cx: &Ctx,
-) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
+pub(crate) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
     match cx.units_stage {
         crate::units::Stage::App => {
             let mut out = cx.unit_sums.subclasses.clone();

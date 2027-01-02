@@ -162,12 +162,21 @@ impl Ctx<'_> {
 
     /// Is an object of type `from`, held as `any` in generic code alone (`ObjectImpls::generic_only`), copied by a
     /// cast to `to`, which is made of the object's members (`Ctx::filled_by_members`, `Views::fills`)? A cast to
-    /// any other type would stop, so there it is seen as that type.
-    pub(super) fn copied_as_before(&mut self, from: TyId, to: TyId) -> bool {
-        self.object_impls.generic_only.contains(&from)
-            && (!self.may_be(from, to)
-                || self.object_impls.views.fills.contains(&to)
-                || self.filled_by_members(to))
+    /// any other type would stop, so there it is seen as that type. So it is where the program writes a field
+    /// of `to`: the copy alone would have what is written.
+    pub(super) fn copied_as_before(&mut self, from: TyId, to: TyId, uses: &Uses) -> bool {
+        if !self.object_impls.generic_only.contains(&from) {
+            return false;
+        }
+        let fills = self.object_impls.views.fills.contains(&to) || self.filled_by_members(to);
+        if fills && self.view_object(to) {
+            let fields = self.view_fields(to).unwrap_or_default();
+            let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+            if self.writes_one(to, &names, uses, false) {
+                return false;
+            }
+        }
+        fills || !self.may_be(from, to)
     }
 
     /// Is field `name` of `to` of literals of the object's type `have` for it, which it fits as `fit`?

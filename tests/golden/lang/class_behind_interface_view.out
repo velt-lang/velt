@@ -1,0 +1,7 @@
+plain tag 0 ["name","tag"]
+plain tag 1 ["name","more","tag"]
+other undefined ["name"]
+literal tag 3 ["name","run","tag"]
+plain! 6,plain! 6,other! 0,literal! 1
+2 plain! tag 1
+t
