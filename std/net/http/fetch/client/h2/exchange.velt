@@ -1,7 +1,8 @@
 // velt/net/http (internal): a `fetch` over HTTP/2. A new connection to an `https:` origin asks
 // for "h2" with ALPN; one that agrees gets a session (h2/session.velt) that every later request to
 // it shares, from any task; one that answers HTTP/1.1 serves the request the HTTP/1.1 way and
-// goes to that pool, whose idle connections later requests take before making a new one.
+// goes to that pool, whose idle connections later requests take before making a new one. The requests
+// that waited for it make HTTP/1.1 connections of their own.
 // Plain `http:` stays HTTP/1.1, as in browsers and undici.
 //
 // A request the server did not process (a GOAWAY's later streams, REFUSED_STREAM, a session
@@ -23,6 +24,7 @@ import {
   EVENT_ERROR,
   H2Event,
   RETRY_ALWAYS,
+  RETRY_HTTP1,
   RETRY_IDEMPOTENT,
   RETRY_NEVER,
 } from "velt/net/http/fetch/client/h2/event";
@@ -178,6 +180,11 @@ export async function h2Exchange(
     }
     if (e.kind == EVENT_ERROR) {
       events.close();
+      if (e.retry == RETRY_HTTP1) {
+        // Not in line for the next connection, which would ask for "h2" again and turn away those
+        // behind it: all of them connect at once, as they do to an `http:` origin.
+        return { fetched: null, stream: null, reused: false };
+      }
       // `once`: the method is not idempotent.
       if (attempt < 2 && (e.retry == RETRY_ALWAYS || (e.retry == RETRY_IDEMPOTENT && !once))) {
         continue;
@@ -200,8 +207,8 @@ export async function h2Exchange(
 
 /**
  * Connects to `t` offering "h2": a session on `calls` (claimed as session `id` of `key`) when
- * the server chooses it (null returned), else the HTTP/1.1 stream (the origin is remembered as
- * HTTP/1.1, and the requests queued on `calls` are told to retry). A failed connect forgets the
+ * the server chooses it (null returned), else the HTTP/1.1 stream (the requests queued on `calls`
+ * are told to go out over HTTP/1.1). A failed connect forgets the
  * claim and fails the queued requests too.
  */
 async function connect(
@@ -230,7 +237,7 @@ async function connect(
   if (p != "h2") {
     // HTTP/1.1: the connection is this request's, then the pool's.
     forget(key, id);
-    turnAway(calls, "the server speaks HTTP/1.1", RETRY_ALWAYS);
+    turnAway(calls, "the server speaks HTTP/1.1", RETRY_HTTP1);
     return stream;
   }
   const s = new ClientSession(stream, calls, key);
