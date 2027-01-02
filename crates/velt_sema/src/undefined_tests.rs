@@ -20,7 +20,8 @@ pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
     }
     for i in 0..cx.defs.len() {
         // Read first: most bodies have no test, and what was kept of a body written is read anew.
-        if cx.is_frozen(DefId(i as u32)) || !has_test(&cx.defs[i]) {
+        let asked = cx.is_asked(DefId(i as u32));
+        if !asked || cx.is_frozen(DefId(i as u32)) || !has_test(&cx.defs[i]) {
             continue;
         }
         match cx.defs.get_mut(i) {
