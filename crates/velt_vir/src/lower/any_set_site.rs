@@ -101,7 +101,7 @@ impl FnLower<'_, '_> {
             self.addr(kp)
         };
         let vt = self.sub(v.ty);
-        let vv = self.consume(v);
+        let vv = self.consume_for_member(v);
         if self.dead() {
             return unit;
         }
@@ -161,7 +161,7 @@ impl FnLower<'_, '_> {
         let unit = Operand::Const(crate::vir::Const::Unit, Ty::Unit);
         self.cx.note_any_write(None);
         let vt = self.sub(v.ty);
-        let vv = self.consume(v);
+        let vv = self.consume_for_member(v);
         if self.dead() {
             return unit;
         }

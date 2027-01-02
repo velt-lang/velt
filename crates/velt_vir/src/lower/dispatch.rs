@@ -211,6 +211,7 @@ impl FnLower<'_, '_> {
         };
         let ret = self.sub(ty);
         self.note_class_call((cls, slot), &args[1..], (ret, throws));
+        self.read_info.as_caller = self.wanted_as_caller(args, ty, Some(slot));
         self.call_ptr(entry, obj, &args[1..], Some(&modes), (ret, throws, on))
     }
 
@@ -338,6 +339,7 @@ impl FnLower<'_, '_> {
             Some(key) => self.dispatch_generic(vt, key, margs),
             None => self.dispatch(vt, slot as i128),
         };
+        self.read_info.as_caller = self.wanted_as_caller(args, ty, Some(slot));
         self.call_ptr(entry, data, &args[1..], modes.as_deref(), (ret, throws, on))
     }
 

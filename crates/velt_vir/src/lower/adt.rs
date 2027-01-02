@@ -362,6 +362,7 @@ impl FnLower<'_, '_> {
         self.own_half_built(obj.clone(), ty);
         let ctor = self.cx.adt_def(d).ctor;
         if let Some(ctor) = ctor {
+            self.note_made(d, args);
             let cargs = self.cx.ctor_type_args(ctor, ty);
             self.call_def(ctor, cargs, vec![Operand::Copy(obj.clone())], args);
         }

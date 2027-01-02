@@ -1,0 +1,301 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// Code that a reader of an `RwLock` calls and the compiler can not see (a virtual or an interface method, a
+// function value, what a map gives, `any`, a generator made outside) changes an object of the caller's. Node,
+// with `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+}
+
+class Hold implements Setter {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Hold2 extends Hold {
+  k = 0;
+  override set(x: Node) {
+    this.k++;
+    this.n = x;
+  }
+}
+
+interface Setter {
+  set(x: Node): void;
+}
+
+type Rec = { n: Node | null; m: Node | null };
+type Store = shared<RwLock<Graph>>;
+
+function bad(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (n.id != i || n.text != `node ${i}, long enough for the heap` || g.lists[i][0].id != i) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+async function virtual_in(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: Hold = r % 2 ? new Hold2() : new Hold();
+  s.read((g) => {
+    const h = () => {
+      o.set(c);
+      o.set(d);
+    };
+    h();
+    h();
+    return 0;
+  });
+  sum += o.n!.id;
+  return sum;
+}
+
+async function iface_in(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: Setter = r % 2 ? new Hold2() : new Hold();
+  s.read((g) => {
+    [1, 2].forEach(() => {
+      o.set(c);
+      o.set(d);
+    });
+    return 0;
+  });
+  o.set(c);
+  sum += (o as Hold).n!.id;
+  return sum;
+}
+
+async function mapget_in(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const m = new Map<number, Hold>([[1, new Hold()]]);
+  s.read((g) => {
+    [1, 2].forEach(() => {
+      m.get(1)!.n = d;
+      m.get(1)!.n = c;
+    });
+    return 0;
+  });
+  sum += m.get(1)!.n!.id;
+  return sum;
+}
+
+async function readers_virtual(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  sum += s.read((g) => {
+    const o: Hold = r % 2 ? new Hold2() : new Hold();
+    const h = () => {
+      o.set(g.nodes[1]);
+      o.set(g.nodes[2]);
+    };
+    h();
+    h();
+    return o.n!.id;
+  });
+  return sum;
+}
+
+async function virtual(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: Hold = r % 2 ? new Hold2() : new Hold();
+  const h = () => {
+    o.set(c);
+    o.set(d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n!.id;
+  return sum;
+}
+
+async function virtual_list(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const os: Hold[] = [new Hold2(), new Hold()];
+  const h = () => {
+    os[r % 2].set(c);
+    os[r % 2].set(d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += os[r % 2].n!.id;
+  return sum;
+}
+
+async function iface(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: Setter = r % 2 ? new Hold2() : new Hold();
+  const h = () => {
+    o.set(c);
+    o.set(d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += (o as Hold).n!.id;
+  return sum;
+}
+
+async function fnvalue(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o = new Hold();
+  const put = (q: Hold, x: Node) => {
+    q.n = x;
+  };
+  const ps = [put];
+  const h = () => {
+    ps[0](o, c);
+    ps[0](o, d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n!.id;
+  return sum;
+}
+
+async function mapget(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const m = new Map<number, Hold>([[1, new Hold()]]);
+  const h = () => {
+    m.get(1)!.n = d;
+    m.get(1)!.n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += m.get(1)!.n!.id;
+  return sum;
+}
+
+async function generator_direct(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  function* g1() {
+    while (true) {
+      at = d;
+      yield 1;
+      at = c;
+      yield 2;
+    }
+  }
+  const it = g1();
+  s.read((g) => {
+    it.next();
+    it.next();
+    it.next();
+    return 0;
+  });
+  it.next();
+  sum += at.id;
+  return sum;
+}
+
+async function any(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: any = new Hold();
+  const h = () => {
+    o.n = d;
+    o.n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n.id;
+  return sum;
+}
+
+async function any_var(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at: any = c;
+  const h = () => {
+    at = d;
+    at = c;
+    at = d;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += at.id;
+  return sum;
+}
+
+async function main() {
+  const s: Store = shared(new RwLock<Graph>(new Graph()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      g.lists.push([n]);
+    }
+  });
+  const ways: [string, (s: Store, r: number, c: Node, d: Node) => Promise<number>][] = [
+    ["virtual_in", virtual_in],
+    ["iface_in", iface_in],
+    ["mapget_in", mapget_in],
+    ["readers_virtual", readers_virtual],
+    ["virtual", virtual],
+    ["virtual_list", virtual_list],
+    ["iface", iface],
+    ["fnvalue", fnvalue],
+    ["mapget", mapget],
+    ["generator_direct", generator_direct],
+    ["any", any],
+    ["any_var", any_var],
+  ];
+  for (const [name, way] of ways) {
+    let sum = 0;
+    for (let r = 0; r < 20; r++) {
+      sum += await way(s, r, new Node(7), new Node(8));
+    }
+    console.log(name, sum, bad(s));
+  }
+}
+
+main();

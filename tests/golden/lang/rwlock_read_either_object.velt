@@ -1,0 +1,1768 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// A reader of an `RwLock` changes an object that is either its own or of the code outside every read,
+// which the program decides at run time, or steps through a generator that code made and leaves it half
+// way: readers take turns then. Node, with `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+  words: string[] = [];
+}
+
+type Pair = { a: Node; n: number };
+
+class Hold {
+  n: Node | null = null;
+}
+
+type Store = shared<RwLock<Graph>>;
+
+function fill(s: Store) {
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      if (i > 0) {
+        n.next = g.nodes[i - 1];
+      }
+      g.lists.push([n]);
+      g.words.push(`word ${i}, long enough for the heap`);
+    }
+  });
+}
+
+// How many of the store's objects are not as they were made.
+function changed(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (
+        n.id != i ||
+        n.text != `node ${i}, long enough for the heap` ||
+        g.lists[i][0].id != i ||
+        g.words[i] != `word ${i}, long enough for the heap`
+      ) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+interface Box2 {
+  put(x: Node): Node | null;
+  each(f: (x: Node) => void): void;
+}
+
+class B1 implements Box2 {
+  n: Node | null = null;
+  put(x: Node): Node | null {
+    const o = this.n;
+    this.n = x;
+    return o;
+  }
+  each(f: (x: Node) => void): void {
+    if (this.n !== null) {
+      f(this.n);
+    }
+  }
+}
+
+class B2 implements Box2 {
+  ns: Node[] = [];
+  put(x: Node): Node | null {
+    this.ns.push(x);
+    return this.ns.length > 2 ? this.ns.shift()! : null;
+  }
+  each(f: (x: Node) => void): void {
+    for (const n of this.ns) {
+      f(n);
+    }
+  }
+}
+
+class B4 implements Box2 {
+  n: Node | null = null;
+  put(x: Node): Node | null {
+    this.n = x;
+    if (x.id === 8) {
+      throw new Error("eight");
+    }
+    return this.n;
+  }
+  each(f: (x: Node) => void): void {
+    if (this.n !== null) {
+      f(this.n);
+    }
+  }
+}
+
+class Pairs {
+  a: Box2;
+  b: Box2;
+  constructor(a: Box2, b: Box2) {
+    this.a = a;
+    this.b = b;
+  }
+}
+
+function pick(a: Box2, b: Box2, k: boolean): Box2 {
+  return k ? a : b;
+}
+
+function same(a: Box2): Box2 {
+  return a;
+}
+
+function count(bs: Box2[]): number {
+  let t = 0;
+  for (const b of bs) {
+    b.each((x) => {
+      t = t * 10 + x.id;
+    });
+  }
+  return t;
+}
+
+function counts(hs: Hold[]): number {
+  let t = 0;
+  for (const h of hs) {
+    t = t * 10 + (h.n?.id ?? 0);
+  }
+  return t;
+}
+
+class Own {
+  a: Node;
+  b: Node | null = null;
+  l: Node[] = [];
+  v = 1;
+  constructor(a: Node, b: Node) {
+    this.a = a;
+    this.b = b;
+  }
+  note(): number {
+    this.v++;
+    this.b = this.a;
+    return this.v;
+  }
+  turn(): number {
+    this.l.push(this.a);
+    this.l[0] = this.a;
+    if (this.l.length > 2) {
+      this.l.pop();
+    }
+    return this.l.length;
+  }
+  get size(): number {
+    return this.l.length;
+  }
+}
+
+function* walk(h: Hold, c: Node, d: Node): Generator<number> {
+  let at = c;
+  for (const x of [c, d, c]) {
+    h.n = x;
+    at = x;
+    yield x.id;
+  }
+  h.n = at;
+}
+
+class Walks {
+  at: Node | null = null;
+  c: Node;
+  d: Node;
+  constructor(c: Node, d: Node) {
+    this.c = c;
+    this.d = d;
+  }
+  *steps(): Generator<number> {
+    for (const x of [this.c, this.d, this.c]) {
+      this.at = x;
+      yield x.id;
+    }
+  }
+}
+
+class Maker {
+  k = 1;
+  last: Box2 | null = null;
+  make(x: Node): Box2 {
+    const b = new B1();
+    b.n = x;
+    return b;
+  }
+  keep(x: Node): Box2 {
+    const b = new B1();
+    b.n = x;
+    this.last = b;
+    return b;
+  }
+}
+
+function fresh(m: Box2[], x: Node): Box2 {
+  const b = new B1();
+  b.n = x;
+  return m.length > 50 ? m[0] : b;
+}
+
+function freshHold(m: Hold[], x: Node): Hold {
+  const b = new Hold();
+  b.n = x;
+  return m.length > 50 ? m[0] : b;
+}
+
+function wrapd(m: Box2[], x: Node): Box2[] {
+  const b = new B1();
+  b.n = x;
+  return [b, m[0]];
+}
+
+class V1 {
+  last: Node | null = null;
+  all: Node[] = [];
+  go(f: () => Node): void {
+    this.last = new Node(f().id);
+  }
+  keep(f: () => Node): void {
+    this.last = f();
+  }
+  each(f: (n: Node) => Node): void {
+    for (const n of this.all) {
+      this.last = f(n);
+    }
+  }
+}
+
+interface IV {
+  go(f: () => Node): void;
+  keep(f: () => Node): void;
+  each(f: (n: Node) => Node): void;
+}
+
+class V2 implements IV {
+  last: Node | null = null;
+  all: Node[] = [];
+  go(f: () => Node): void {
+    this.last = new Node(f().id);
+  }
+  keep(f: () => Node): void {
+    this.last = f();
+  }
+  each(f: (n: Node) => Node): void {
+    for (const n of this.all) {
+      this.last = f(n);
+    }
+  }
+}
+
+class Fn {
+  f: () => Node;
+  constructor(f: () => Node) {
+    this.f = f;
+  }
+}
+
+type Rec = { n: Node | null; m: Node | null };
+
+interface Ch {
+  fix(t: [Node | null, number]): void;
+  recs(r: Rec): void;
+  rows(r: (Node | null)[][]): void;
+  pairs(r: [number, Node][]): void;
+  hold(h: Hold): void;
+}
+
+class ChA implements Ch {
+  d: Node;
+  constructor(d: Node) {
+    this.d = d;
+  }
+  fix(t: [Node | null, number]): void {
+    t[0] = this.d;
+  }
+  recs(r: Rec): void {
+    r.n = this.d;
+    r.m = this.d;
+  }
+  rows(r: (Node | null)[][]): void {
+    r[0][0] = this.d;
+    r.push([this.d]);
+    r.shift();
+  }
+  pairs(r: [number, Node][]): void {
+    r[0][1] = this.d;
+    r.pop();
+  }
+  hold(h: Hold): void {
+    h.n = this.d;
+  }
+}
+
+function tup(r: Rec): [Node | null, number] {
+  return [r.n, 1];
+}
+
+function rowsOf(r: Rec): (Node | null)[][] {
+  return [[r.n, r.m]];
+}
+
+function recOr(r: Rec, x: Rec | null): Rec {
+  return x ?? r;
+}
+
+function firstOf(l: Hold[]): Hold {
+  const h = l[0];
+  return h;
+}
+
+function either2(l: Hold[], o: Hold | null): Hold {
+  if (o !== null) {
+    return o;
+  }
+  for (const h of l) {
+    if (h.n === null) {
+      return h;
+    }
+  }
+  return l[0];
+}
+
+function twins(x: Hold): Hold[] {
+  return [x, x];
+}
+
+function made(x: Node): Hold {
+  const h = new Hold();
+  h.n = x;
+  return h;
+}
+
+function viaLocal(l: Hold[]): Hold {
+  let h = l[0];
+  h = made(l[0].n!);
+  return h;
+}
+
+type Wrap = { h: Hold };
+
+class Bag {
+  h: Hold;
+  l: Hold[] = [];
+  constructor(h: Hold) {
+    this.h = h;
+  }
+}
+
+interface Dh {
+  wrap(w: Wrap, n: Node): void;
+  bag(b: Bag, n: Node): void;
+  list(l: Hold[], n: Node): void;
+  pair(p: [Hold, number], n: Node): void;
+}
+
+class DhA implements Dh {
+  wrap(w: Wrap, n: Node): void {
+    w.h.n = n;
+  }
+  bag(b: Bag, n: Node): void {
+    b.h.n = n;
+    for (const h of b.l) {
+      h.n = n;
+    }
+  }
+  list(l: Hold[], n: Node): void {
+    l[0].n = n;
+  }
+  pair(p: [Hold, number], n: Node): void {
+    p[0].n = n;
+  }
+}
+
+function wrapN(w: Wrap, n: Node): void {
+  w.h.n = n;
+}
+
+function bagN(b: Bag, n: Node): void {
+  b.h.n = n;
+  for (const h of b.l) {
+    h.n = n;
+  }
+}
+
+function listN(l: Hold[], n: Node): void {
+  l[0].n = n;
+}
+
+class OwnT implements Nts {
+  c: Node;
+  last: Node | null = null;
+  d: Node;
+  constructor(c: Node, d: Node) {
+    this.c = c;
+    this.d = d;
+  }
+  note(): number {
+    const t = this.last;
+    this.last = this.c;
+    this.c = this.d;
+    this.d = t ?? this.last;
+    return this.c.id;
+  }
+}
+
+interface Nts {
+  note(): number;
+}
+
+function touch(o: Nts): number {
+  return o.note();
+}
+
+function touchO(o: OwnT): number {
+  return o.note();
+}
+
+function setT(h: Hold, n: Node): void {
+  h.n = n;
+}
+
+function each(l: OwnT[], f: (o: OwnT) => number): number {
+  let s = 0;
+  for (const o of l) {
+    s += f(o);
+  }
+  return s;
+}
+
+function run(k: string, st: Store, s2: Store): number {
+  const c = new Node(7);
+  const d = new Node(9);
+  const bs: Box2[] = [new B1(), new B2()];
+  const hs: Hold[] = [new Hold(), new Hold()];
+  switch (k) {
+    case "condnew": {
+      st.read((g) => {
+        const b: Box2 = c.id > 3 ? bs[0] : new B1();
+        b.put(c);
+        b.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "condother": {
+      st.read((g) => {
+        const b: Box2 = c.id < 3 ? bs[0] : new B1();
+        b.put(c);
+        b.put(d);
+        return 0;
+      });
+      return count(bs) + c.id;
+    }
+    case "condthen": {
+      st.read((g) => {
+        (c.id > 3 ? bs[0] : new B1()).put(c);
+        (c.id > 3 ? bs[0] : new B1()).put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "condturn": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        const e = c.id > 3 ? o : new Own(c, d);
+        e.turn();
+        return e.turn() + e.note();
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "condforeach": {
+      st.read((g) => {
+        (c.id > 3 ? hs : [new Hold()]).forEach((h) => {
+          h.n = c;
+          h.n = d;
+        });
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "switched": {
+      st.read((g) => {
+        let b: Box2;
+        switch (c.id % 2) {
+          case 0:
+            b = bs[0];
+            break;
+          default:
+            b = new B1();
+        }
+        b.put(c);
+        b.put(d);
+        return 0;
+      });
+      return count(bs) + c.id;
+    }
+    case "reboundnew": {
+      st.read((g) => {
+        let b: Box2 = bs[0];
+        b.put(c);
+        b = new B2();
+        b.put(d);
+        b = bs[1];
+        b.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "holdcond": {
+      st.read((g) => {
+        const h = c.id > 3 ? hs[0] : new Hold();
+        h.n = c;
+        h.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "holdcoal": {
+      const o: { h: Hold | null } = { h: hs[0] };
+      st.read((g) => {
+        const h = o.h ?? new Hold();
+        h.n = c;
+        h.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "holdlist": {
+      st.read((g) => {
+        const l = [new Hold()];
+        l.push(hs[0]);
+        l[1].n = c;
+        l[1].n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "ownlist": {
+      st.read((g) => {
+        const l: Box2[] = [new B1()];
+        l.push(bs[0]);
+        l[1].put(c);
+        l[1].put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "ownobject": {
+      st.read((g) => {
+        const o = { b: bs[0], n: 1 };
+        o.b.put(c);
+        o.b.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "ownfor": {
+      st.read((g) => {
+        for (const b of [bs[0], new B1()]) {
+          b.put(c);
+          b.put(d);
+        }
+        return 0;
+      });
+      return count(bs);
+    }
+    case "ownforeach": {
+      st.read((g) => {
+        [bs[0], new B1()].forEach((b) => {
+          b.put(c);
+          b.put(d);
+        });
+        return 0;
+      });
+      return count(bs);
+    }
+    case "closureset": {
+      st.read((g) => {
+        let b: Box2 = bs[0];
+        bs.forEach((x) => {
+          b = x;
+        });
+        b.put(c);
+        b.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "closureuse": {
+      st.read((g) => {
+        const b: Box2 = c.id > 3 ? bs[0] : new B1();
+        const h = () => {
+          b.put(c);
+          b.put(d);
+        };
+        h();
+        h();
+        return 0;
+      });
+      return count(bs);
+    }
+    case "closureknown": {
+      st.read((g) => {
+        const b = bs[0];
+        const h = () => {
+          b.put(c);
+          b.put(d);
+        };
+        h();
+        h();
+        return 0;
+      });
+      return count(bs);
+    }
+    case "fromcall": {
+      const get = () => bs[0];
+      st.read((g) => {
+        get().put(c);
+        get().put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "fromfn": {
+      st.read((g) => {
+        pick(bs[0], new B1(), c.id > 3).put(c);
+        pick(bs[0], new B1(), c.id > 3).put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "castany": {
+      const o: any = bs[0];
+      st.read((g) => {
+        const q = c.id > 3 ? o : new B1();
+        q.put(c);
+        q.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "ownliteral": {
+      st.read((g) => {
+        const l = [bs[0], bs[1]];
+        l[0].put(c);
+        l[1].put(c);
+        l[0].put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "helperreturns": {
+      const same = (x: Hold) => x;
+      const h = () => {
+        same(hs[0]).n = c;
+        same(hs[0]).n = d;
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return counts(hs);
+    }
+    case "anycall": {
+      const o = new B1();
+      const q: any = o;
+      st.read((g) => {
+        q.put(c);
+        q.put(d);
+        return 0;
+      });
+      return count([o]);
+    }
+    case "goname": {
+      const v = new V1();
+      st.read((g) => {
+        v.go(() => c);
+        v.go(() => d);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goname_keep": {
+      const v = new V1();
+      st.read((g) => {
+        v.keep(() => c);
+        v.keep(() => d);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goname_each": {
+      const v = new V1();
+      v.all.push(c);
+      v.all.push(d);
+      st.read((g) => {
+        v.each((n) => n);
+        v.each((n) => c);
+        return 0;
+      });
+      return v.last!.id + c.id + d.id;
+    }
+    case "goiface_keep": {
+      const o = new V2();
+      const v: IV = o;
+      st.read((g) => {
+        v.keep(() => c);
+        v.keep(() => d);
+        return 0;
+      });
+      return o.last!.id + c.id + d.id;
+    }
+    case "goiface_each": {
+      const o = new V2();
+      o.all.push(c);
+      o.all.push(d);
+      const v: IV = o;
+      st.read((g) => {
+        v.each((n) => n);
+        v.each((n) => c);
+        return 0;
+      });
+      return o.last!.id + c.id + d.id;
+    }
+    case "retvar": {
+      st.read((g) => {
+        const gi = (): Box2 => bs[0];
+        const b = gi();
+        b.put(c);
+        b.put(d);
+        gi().put(c);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "mapname": {
+      st.read((g) => {
+        const m = new Map<string, Hold>();
+        m.set("a", hs[0]);
+        m.get("a")!.n = c;
+        m.get("a")!.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "setown": {
+      st.read((g) => {
+        const hs2 = new Set<Hold>();
+        hs2.add(hs[0]);
+        for (const h of hs2) {
+          h.n = c;
+          h.n = d;
+        }
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "fresh": {
+      let t = 0;
+      st.read((g) => {
+        const b = fresh(bs, c);
+        b.put(d);
+        b.put(c);
+        const q = b.put(d);
+        t = q === null ? 0 : q.id;
+        for (let j = 0; j < 5; j++) {
+          const e = fresh(bs, c);
+          e.put(d);
+        }
+        return 0;
+      });
+      return t + count(bs);
+    }
+    case "freshhold": {
+      let t = 0;
+      st.read((g) => {
+        const b = freshHold(hs, c);
+        b.n = d;
+        b.n = c;
+        b.n = d;
+        t = b.n!.id;
+        return 0;
+      });
+      return t + counts(hs);
+    }
+    case "makerkeep": {
+      const m = new Maker();
+      st.read((g) => {
+        const b = m.keep(c);
+        b.put(d);
+        b.put(c);
+        b.put(d);
+        m.make(c).put(d);
+        return 0;
+      });
+      return count([m.last!]);
+    }
+    case "wrapped": {
+      st.read((g) => {
+        const l = wrapd(bs, c);
+        l[0].put(d);
+        l[1].put(d);
+        l[1].put(c);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "mapped": {
+      st.read((g) => {
+        const l = hs.map((h) => {
+          const k2 = new Hold();
+          k2.n = h.n;
+          return k2;
+        });
+        l[0].n = c;
+        l[0].n = d;
+        l.forEach((h) => {
+          h.n = c;
+          h.n = d;
+        });
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "sliced": {
+      st.read((g) => {
+        const l = hs.slice();
+        l[0].n = c;
+        l[0].n = d;
+        for (const h of hs.filter((x) => x.n !== null)) {
+          h.n = c;
+        }
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "genleft": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        for (const x of [d, c, d]) {
+          at = x;
+          yield x.id;
+        }
+      };
+      const n = st.read((g) => {
+        const it = gen();
+        it.next();
+        it.next();
+        return 1;
+      });
+      return at.id + n;
+    }
+    case "genleftfor": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        for (const x of [d, c, d]) {
+          at = x;
+          yield x.id;
+        }
+      };
+      const n = st.read((g) => {
+        let m = 0;
+        for (const v of gen()) {
+          m += v;
+          if (m > 8) {
+            break;
+          }
+        }
+        return m;
+      });
+      return at.id + n;
+    }
+    case "genleftthrow": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        for (const x of [d, c, d]) {
+          at = x;
+          yield x.id;
+        }
+      };
+      let n = 0;
+      try {
+        st.read((g) => {
+          const it = gen();
+          it.next();
+          it.next();
+          throw new Error("out");
+        });
+      } catch (e) {
+        n = 1;
+      }
+      return at.id + n;
+    }
+    case "genfinally": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        try {
+          for (const x of [d, c, d]) {
+            at = x;
+            yield x.id;
+          }
+        } finally {
+          at = d;
+          at = c;
+        }
+      };
+      const n = st.read((g) => {
+        let m = 0;
+        for (const v of gen()) {
+          m += v;
+          if (m > 8) {
+            break;
+          }
+        }
+        const it = gen();
+        it.next();
+        it.return();
+        return m;
+      });
+      return at.id + n;
+    }
+    case "genouter": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        for (const x of [d, c, d]) {
+          at = x;
+          yield x.id;
+        }
+      };
+      const its = [gen()];
+      const n = st.read((g) => {
+        its[0].next();
+        its[0].next();
+        return 1;
+      });
+      return at.id + n;
+    }
+    case "genset": {
+      let at = c;
+      const gen = function* (): Generator<number> {
+        try {
+          for (const x of [d, c, d]) {
+            at = x;
+            yield x.id;
+          }
+        } finally {
+          at = d;
+          at = c;
+        }
+      };
+      let it = gen();
+      it.next();
+      const o = { g: gen() };
+      o.g.next();
+      const n = st.read((g) => {
+        it = gen();
+        o.g = gen();
+        it.next();
+        return 2;
+      });
+      return at.id + n + (it.next().value as number);
+    }
+    case "dp_bagn": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const o = new Bag(hs[0]);
+        o.l.push(hs[1]);
+        bagN(o, c);
+        bagN(o, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_bagv": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const o = new Bag(hs[0]);
+        o.l.push(hs[1]);
+        dh.bag(o, c);
+        dh.bag(o, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_field": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const o: { w: Wrap | null } = { w: null };
+        o.w = { h: hs[0] };
+        o.w.h.n = c;
+        o.w.h.n = d;
+        const b = new Bag(new Hold());
+        b.h = hs[1];
+        b.h.n = c;
+        b.h.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_listn": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        listN([hs[0]], c);
+        listN([hs[0]], d);
+        const l = [hs[1]];
+        listN(l, c);
+        listN(l, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_listv": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        dh.list([hs[0]], c);
+        dh.list([hs[0]], d);
+        const l = hs.slice(1);
+        dh.list(l, c);
+        dh.list(l, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_pair": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const p: [Hold, number] = [hs[0], 1];
+        dh.pair(p, c);
+        dh.pair(p, d);
+        dh.pair([hs[1], 2], d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_pushed": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const l: Hold[] = [];
+        l.push(hs[0]);
+        listN(l, c);
+        listN(l, d);
+        dh.list(l, c);
+        dh.list(l, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_wrapn": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const o: Wrap = { h: hs[0] };
+        wrapN(o, c);
+        wrapN(o, d);
+        wrapN({ h: hs[1] }, c);
+        wrapN({ h: hs[1] }, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "dp_wrapv": {
+      const dh: Dh = new DhA();
+      st.read((g) => {
+        const o: Wrap = { h: hs[0] };
+        dh.wrap(o, c);
+        dh.wrap(o, d);
+        dh.wrap({ h: hs[1] }, c);
+        dh.wrap({ h: hs[1] }, d);
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "val_alias": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const w: Box2 = own;
+          w.put(c);
+          w.put(d);
+          return 1;
+        };
+        const k2 = f0;
+        const o = { f: f0 };
+        return k2() + [f0].map((f) => f())[0] + o.f();
+      });
+      return own.n!.id;
+    }
+    case "val_any": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const w: any = own;
+          w.put(c);
+          w.put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_as": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          (own as Box2).put(c);
+          (own as Box2).put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_cond": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const w: Box2 = c.id > 3 ? own : new B1();
+          w.put(c);
+          w.put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_for": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          for (const w of [own as Box2]) {
+            w.put(c);
+            w.put(d);
+          }
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_list": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const l: Box2[] = [new B1(), own];
+          l[1].put(c);
+          l[1].put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_nested": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = () => () => {
+          const w: Box2 = own;
+          w.put(c);
+          w.put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]()() + fs[0]()();
+      });
+      return own.n!.id;
+    }
+    case "val_obj": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const o: { o: Box2 } = { o: own };
+          o.o.put(c);
+          o.o.put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "val_wide": {
+      const own = new B1();
+      st.read((g) => {
+        const f0 = (): number => {
+          const w: Box2 = own;
+          w.put(c);
+          w.put(d);
+          return 1;
+        };
+        const fs = [f0];
+        return fs[0]() + fs[0]();
+      });
+      return own.n!.id;
+    }
+    case "z_coal": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = (c.id > 100 ? hs[0] : null) ?? made(c);
+        ch.hold(x);
+        x.n = c;
+        ch.hold(x);
+        t = x.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_deep": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const o = { a: { h: hs[0] } };
+        ch.hold(o.a.h);
+        o.a.h.n = c;
+        ch.hold(o.a.h);
+        t = o.a.h.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_deep2": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const o = [{ h: made(c) }, { h: hs[0] }];
+        ch.hold(o[0].h);
+        o[1].h.n = c;
+        ch.hold(o.at(1)!.h);
+        t = o[0].h.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_either": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = either2(hs, null);
+        ch.hold(x);
+        x.n = c;
+        const y = either2(hs, made(c));
+        ch.hold(y);
+        y.n = c;
+        ch.hold(y);
+        t = y.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_entries": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        for (const e of m) {
+          ch.fix([e[1], 1]);
+        }
+        const es = [...m.entries()];
+        ch.pairs(es);
+        t = es[0][1].id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_first": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = firstOf(hs);
+        ch.hold(x);
+        x.n = c;
+        ch.hold(x);
+        t = x.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_flat": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = [hs, hs].flat();
+        ch.hold(x[0]);
+        x[1].n = c;
+        ch.hold(x[3]);
+        t = x[0].n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_mapfn": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = hs.map((h) => ({ n: h.n, m: c as Node | null }));
+        ch.recs(x[0]);
+        ch.recs(x[0]);
+        t = x[0].n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_pairs": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = Array.from(m);
+        ch.pairs(x);
+        t = x[0][1].id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_recor": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = recOr(r1, { n: c, m: null });
+        ch.recs(x);
+        ch.recs(x);
+        t = x.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_recvar": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const o: Rec = { n: c, m: null };
+        const x = recOr(r1, o);
+        ch.recs(x);
+        ch.recs(o);
+        ch.recs(x);
+        t = x.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_rows": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = rowsOf(r1);
+        ch.rows(x);
+        ch.rows(x);
+        t = x[0][0]!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_slices": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = [hs.slice(), hs.slice()];
+        x[0].pop();
+        x[0].push(made(c));
+        ch.hold(x[0][1]);
+        ch.hold(x[1][0]);
+        t = x.length;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_spread": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = [...hs];
+        ch.hold(x[0]);
+        x[0] = made(c);
+        ch.hold(x[0]);
+        x[0].n = c;
+        t = x[1].n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_tuple": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = tup(r1);
+        ch.fix(x);
+        ch.fix(x);
+        t = x[0]!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_twins": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = twins(hs[0]);
+        ch.hold(x[0]);
+        x[1].n = c;
+        ch.hold(x[1]);
+        t = x[0].n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_twinsmade": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = twins(made(c));
+        ch.hold(x[0]);
+        x[1].n = c;
+        ch.hold(x[1]);
+        t = x[0].n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "z_vialocal": {
+      const ch: Ch = new ChA(d);
+      const r1: Rec = { n: c, m: d };
+      const m = new Map<number, Node>([
+        [1, c],
+        [2, d],
+      ]);
+      hs[0].n = c;
+      hs[1].n = d;
+      let t = 0;
+      st.read((g) => {
+        const x = viaLocal(hs);
+        ch.hold(x);
+        x.n = c;
+        ch.hold(x);
+        t = x.n!.id;
+        return 0;
+      });
+      return t * 1000 + c.id * 100 + d.id * 10 + r1.n!.id + counts(hs) + m.size;
+    }
+    case "findput": {
+      st.read((g) => {
+        bs.find((b) => b instanceof B2)!.put(c);
+        bs.filter((b) => b instanceof B1).forEach((b) => {
+          b.put(c);
+          b.put(d);
+        });
+        return 0;
+      });
+      return count(bs);
+    }
+    case "genname": {
+      const n = st.read((g) => {
+        let m = 0;
+        for (const v of walk(hs[0], c, d)) {
+          m += v;
+          if (m > 8) {
+            break;
+          }
+        }
+        return m;
+      });
+      return counts(hs) + n;
+    }
+    case "genmethod": {
+      const w = new Walks(c, d);
+      const n = st.read((g) => {
+        let m = 0;
+        for (const v of w.steps()) {
+          m += v;
+          if (m > 8) {
+            break;
+          }
+        }
+        const it = w.steps();
+        it.next();
+        it.next();
+        return m;
+      });
+      return w.at!.id + n;
+    }
+    case "nm_map": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = [o, o].map(touch).length;
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+    case "nm_each": {
+      const o = new OwnT(c, d);
+      let t = 0;
+      st.read((g) => {
+        t = each([o, o], touch);
+        return 0;
+      });
+      return t * 100 + o.c.id * 10 + o.d.id;
+    }
+  }
+  return -1;
+}
+
+async function reader(st: Store, s2: Store, names: string[]): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 30; r++) {
+    for (const k of names) {
+      sum += run(k, st, s2);
+    }
+    await Promise.resolve(0);
+  }
+  return sum;
+}
+
+async function main() {
+  const st: Store = shared(new RwLock<Graph>(new Graph()));
+  const s2: Store = shared(new RwLock<Graph>(new Graph()));
+  fill(st);
+  fill(s2);
+  const names = [
+    "condnew",
+    "condother",
+    "condthen",
+    "condturn",
+    "condforeach",
+    "switched",
+    "reboundnew",
+    "holdcond",
+    "holdcoal",
+    "holdlist",
+    "ownlist",
+    "ownobject",
+    "ownfor",
+    "ownforeach",
+    "closureset",
+    "closureuse",
+    "closureknown",
+    "fromcall",
+    "fromfn",
+    "castany",
+    "ownliteral",
+    "helperreturns",
+    "anycall",
+    "goname",
+    "goname_keep",
+    "goname_each",
+    "goiface_keep",
+    "goiface_each",
+    "retvar",
+    "mapname",
+    "setown",
+    "fresh",
+    "freshhold",
+    "makerkeep",
+    "wrapped",
+    "mapped",
+    "sliced",
+    "genleft",
+    "genleftfor",
+    "genleftthrow",
+    "genfinally",
+    "genouter",
+    "genset",
+    "dp_bagn",
+    "dp_bagv",
+    "dp_field",
+    "dp_listn",
+    "dp_listv",
+    "dp_pair",
+    "dp_pushed",
+    "dp_wrapn",
+    "dp_wrapv",
+    "val_alias",
+    "val_any",
+    "val_as",
+    "val_cond",
+    "val_for",
+    "val_list",
+    "val_nested",
+    "val_obj",
+    "val_wide",
+    "z_coal",
+    "z_deep",
+    "z_deep2",
+    "z_either",
+    "z_entries",
+    "z_first",
+    "z_flat",
+    "z_mapfn",
+    "z_pairs",
+    "z_recor",
+    "z_recvar",
+    "z_rows",
+    "z_slices",
+    "z_spread",
+    "z_tuple",
+    "z_twins",
+    "z_twinsmade",
+    "z_vialocal",
+    "findput",
+    "genname",
+    "genmethod",
+    "nm_map",
+    "nm_each",
+  ];
+  let sum = 0;
+  for (const k of names) {
+    const v = run(k, st, s2);
+    sum += v;
+    console.log(k, v, run(k, st, s2), changed(st) + changed(s2));
+  }
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, s2, names)));
+  }
+  let wrong = 0;
+  for (const t of all) {
+    if ((await t) != sum * 30) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, "objects changed:", changed(st) + changed(s2));
+}

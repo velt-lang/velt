@@ -14,6 +14,8 @@
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
 //!   from its body and its callees'; transitive as well.
+//! - `changed_args`: whether a function changes what a parameter names
+//!   (takes_out/captured_stores.rs), from its body and its callees'.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
@@ -112,7 +114,7 @@
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry
+//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` and `as_caller` (each closure's entry
 //! is forgotten, and written again when it is made again), `debug`, `map_fields`, `unwinding`, `forms`.
 //! And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
@@ -141,6 +143,7 @@ pub(super) struct Asked {
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
     plain_returns: Vec<(DefId, bool)>,
+    changed_args: FxHashMap<(DefId, u32), bool>,
     callers_captures: FxHashMap<DefId, Vec<u32>>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
@@ -298,11 +301,13 @@ impl Cx<'_> {
         self.by_ref_params.retain(|(d, _)| !edited(*d));
         // Asked of a closure before it is made (keep_pretest.rs): not known yet, as in a cold build.
         self.closure_parents.retain(|d, _| !edited(*d));
+        self.as_caller.forget(edited);
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
         let plain_returns = (self.plain_returns.iter())
             .map(|(d, plain)| (*d, *plain))
             .collect();
         self.plain_returns = Default::default();
+        let changed_args = std::mem::take(&mut self.changed_args);
         let callers_captures = std::mem::take(&mut self.callers_captures);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
@@ -331,6 +336,7 @@ impl Cx<'_> {
             by_ref,
             cpu_checks,
             plain_returns,
+            changed_args,
             callers_captures,
             observers,
             whole,
@@ -404,6 +410,18 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` only returns tuples it made"
+                ));
+            }
+        }
+        for ((d, i), was) in asked
+            .changed_args
+            .into_iter()
+            .filter(|((d, _), _)| there(*d))
+        {
+            if self.changes_arg(d, i) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` changes what it is given"
                 ));
             }
         }

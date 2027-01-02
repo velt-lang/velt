@@ -586,7 +586,7 @@ struct FnLower<'c, 'h> {
     /// Those of them the call's own values, dropped after that in the mode given.
     kept_drops: Vec<(Place, TyId, LkMode)>,
     /// What a `read` callback's body says, and how its stores go (caller_aliases.rs).
-    read_info: caller_aliases::ReadInfo,
+    read_info: caller_aliases::ReadInfo<'h>,
     /// With debug info: where the block declaring a local ends (debug_vars.rs).
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).

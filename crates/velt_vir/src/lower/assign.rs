@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
             }
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
-        let v = match self.captured_root(place) {
+        let v = match self.callers_place(place) {
             true => self.keep_stored(value),
             false => self.consume(value),
         };
@@ -239,7 +239,7 @@ impl FnLower<'_, '_> {
         // still point at it uncounted).
         let mode = self.mode;
         let outside = match &place.kind {
-            hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => self.captured_root(place),
+            hir::ExprKind::Field { .. } | hir::ExprKind::Index { .. } => self.callers_place(place),
             _ => false,
         };
         if mode != super::LkMode::Plain && outside {

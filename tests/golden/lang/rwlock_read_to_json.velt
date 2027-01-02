@@ -1,0 +1,43 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// An object's `toJSON` puts one into a list of the code outside every read, called by `JSON.stringify` in a
+// `read` callback. Node, with `read(f)` as `f(value)`, prints the same.
+class Item {
+  constructor(public n: number) {}
+  v: number[] = [1, 2, 3];
+}
+
+class Store {
+  xs: Item[] = [new Item(1), new Item(2)];
+}
+
+class Keep {
+  all: Item[] = [];
+}
+
+class Json {
+  constructor(public k: Keep, public m: Item) {}
+  toJSON(): number {
+    this.k.all.push(this.m);
+    return 1;
+  }
+}
+
+function main() {
+  const p = shared(new RwLock(new Store()));
+  const k = new Keep();
+  let s = 0;
+  for (let i = 0; i < 100; i++) {
+    const m = new Item(i);
+    s += p.read((v) => v.xs.length + JSON.stringify(new Json(k, m)).length);
+    s += p.read((v) => v.xs.length + JSON.stringify(new Json(k, new Item(i))).length);
+  }
+  let h = 0;
+  for (const x of k.all) {
+    h += x.n * x.v.length + x.v[2]!;
+  }
+  console.log(s, k.all.length, h);
+}
+
+main();

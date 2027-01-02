@@ -1,0 +1,546 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// A reader of an `RwLock` calls code that is only known at run time (a subclass's or an interface's
+// method, a function value, a member of an `any`, an outside generator) on what the code outside the
+// lock holds, which that code changes; the method may read a store itself, or throw. Node, with
+// `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+  words: string[] = [];
+}
+
+type Pair = { a: Node; n: number };
+
+class Hold {
+  n: Node | null = null;
+}
+
+type Store = shared<RwLock<Graph>>;
+
+function fill(s: Store) {
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      if (i > 0) {
+        n.next = g.nodes[i - 1];
+      }
+      g.lists.push([n]);
+      g.words.push(`word ${i}, long enough for the heap`);
+    }
+  });
+}
+
+// How many of the store's objects are not as they were made.
+function changed(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (
+        n.id != i ||
+        n.text != `node ${i}, long enough for the heap` ||
+        g.lists[i][0].id != i ||
+        g.words[i] != `word ${i}, long enough for the heap`
+      ) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+interface Noter {
+  note(): void;
+}
+
+interface Taker {
+  take(n: Node): Node | null;
+  each(f: (n: Node) => void): void;
+}
+
+class Last implements Noter {
+  last: Node | null = null;
+  c: Node;
+  constructor(c: Node) {
+    this.c = c;
+  }
+  note() {
+    this.last = this.c;
+  }
+}
+
+class Twice extends Last {
+  n = 0;
+  override note() {
+    this.n++;
+    super.note();
+    this.last = this.c;
+  }
+}
+
+class Reads implements Noter {
+  last: Node | null = null;
+  c: Node;
+  s: Store;
+  sum = 0;
+  constructor(c: Node, s: Store) {
+    this.c = c;
+    this.s = s;
+  }
+  note() {
+    this.last = null;
+    this.sum += this.s.read((h) => {
+      let b = h.nodes[0];
+      h.nodes.forEach((x) => {
+        b = x;
+      });
+      const own = new Last(b);
+      const q: Noter = own;
+      q.note();
+      return own.last!.id;
+    });
+    this.last = this.c;
+  }
+}
+
+class Throws implements Noter {
+  last: Node | null = null;
+  c: Node;
+  constructor(c: Node) {
+    this.c = c;
+  }
+  note() {
+    this.last = this.c;
+    throw new Error("no");
+  }
+}
+
+class Keeps implements Taker {
+  last: Node | null = null;
+  all: Node[] = [];
+  take(n: Node): Node | null {
+    const was = this.last;
+    this.last = n;
+    this.all.push(n);
+    return was;
+  }
+  each(f: (n: Node) => void) {
+    for (const n of this.all) {
+      f(n);
+    }
+  }
+}
+
+class Outer {
+  in: Noter;
+  constructor(n: Noter) {
+    this.in = n;
+  }
+  go() {
+    this.in.note();
+  }
+}
+
+function pick(a: Noter, b: Noter, k: boolean): Noter {
+  return k ? a : b;
+}
+
+function run(k: string, st: Store, s2: Store): number {
+  const c = new Node(7);
+  let b = new Node(9);
+  switch (k) {
+    case "calls": {
+      const o = new Last(c);
+      const q: Noter = o;
+      st.read((g) => {
+        q.note();
+        q.note();
+        return 0;
+      });
+      q.note();
+      return o.last!.id + c.id;
+    }
+    case "subclass": {
+      const o: Last = k.length > 3 ? new Twice(c) : new Last(c);
+      st.read((g) => {
+        o.note();
+        o.note();
+        return 0;
+      });
+      o.note();
+      return o.last!.id + c.id;
+    }
+    case "optional": {
+      const o: { a: Last | null } = { a: new Twice(c) };
+      st.read((g) => {
+        o.a?.note();
+        const h = () => {
+          o.a?.note();
+        };
+        h();
+        h();
+        return 0;
+      });
+      return o.a!.last!.id;
+    }
+    case "readsinside": {
+      const o = new Reads(c, s2);
+      const q: Noter = o;
+      st.read((g) => {
+        q.note();
+        q.note();
+        return g.nodes[1].id;
+      });
+      q.note();
+      return o.last!.id + o.sum;
+    }
+    case "readssame": {
+      const o = new Reads(c, st);
+      const q: Noter = o;
+      st.read((g) => {
+        let w = g.nodes[2];
+        q.note();
+        g.nodes.forEach((x) => {
+          w = x;
+        });
+        q.note();
+        return w.id;
+      });
+      return o.last!.id + o.sum;
+    }
+    case "throwsinside": {
+      const o = new Throws(c);
+      const q: Noter = o;
+      const n = st.read((g) => {
+        let m = 0;
+        for (let i = 0; i < 2; i++) {
+          try {
+            q.note();
+          } catch (e) {
+            m += g.nodes[i].id + 1;
+          }
+        }
+        let w = g.nodes[0];
+        for (const x of g.nodes) w = x;
+        const v: Noter = new Last(w);
+        v.note();
+        return m + w.id;
+      });
+      return n + o.last!.id;
+    }
+    case "throwsout": {
+      const o = new Throws(c);
+      const q: Noter = o;
+      let n = 0;
+      try {
+        st.read((g) => {
+          q.note();
+          return 0;
+        });
+      } catch (e) {
+        n++;
+      }
+      n += st.read((g) => {
+        let w = g.nodes[0];
+        g.nodes.forEach((x) => {
+          w = x;
+        });
+        const v = new Last(w);
+        const u: Noter = v;
+        u.note();
+        return v.last!.id;
+      });
+      return n + o.last!.id;
+    }
+    case "oldvalue": {
+      const o = new Keeps();
+      o.take(b);
+      const q: Taker = o;
+      const n = st.read((g) => {
+        const was = o.last!;
+        q.take(c);
+        q.take(c);
+        return was.id;
+      });
+      return n + o.last!.id + o.all.length;
+    }
+    case "result": {
+      const o = new Keeps();
+      o.take(b);
+      const q: Taker = o;
+      const n = st.read((g) => {
+        const was = q.take(c);
+        const w2 = q.take(c);
+        return was!.id + w2!.id;
+      });
+      return n + o.last!.id + o.all.length;
+    }
+    case "newarg": {
+      const o = new Keeps();
+      const q: Taker = o;
+      const n = st.read((g) => {
+        q.take(new Node(3));
+        q.take(new Node(4));
+        return o.all.length;
+      });
+      return n + o.last!.id + o.all[0].id;
+    }
+    case "eachof": {
+      const o = new Keeps();
+      o.take(b);
+      o.take(c);
+      const q: Taker = o;
+      let n = 0;
+      st.read((g) => {
+        q.each((x) => {
+          n += x.id;
+        });
+        return 0;
+      });
+      return n;
+    }
+    case "listeach": {
+      const q = [new Last(c), new Last(b)];
+      st.read((g) => {
+        q.forEach((z) => {
+          z.note();
+          z.last = z.c;
+        });
+        q.forEach((z) => z.note());
+        return 0;
+      });
+      return q[0].last!.id + q[1].last!.id;
+    }
+    case "ifacelist": {
+      const o = new Last(c);
+      const q: Noter[] = [o, new Throws(b)];
+      st.read((g) => {
+        for (const z of q) {
+          try {
+            z.note();
+          } catch (e) {}
+        }
+        q[0].note();
+        return 0;
+      });
+      return o.last!.id;
+    }
+    case "mapvalue": {
+      const q = new Map<string, Last>();
+      q.set("a", new Twice(c));
+      st.read((g) => {
+        q.get("a")!.note();
+        q.get("a")!.last = b;
+        const e = q.get("a")!;
+        e.last = c;
+        e.note();
+        return 0;
+      });
+      return q.get("a")!.last!.id;
+    }
+    case "picked": {
+      const o = new Last(c);
+      const p = new Last(b);
+      const h = () => {
+        pick(o, p, true).note();
+        pick(o, p, false).note();
+      };
+      h();
+      st.read((g) => {
+        o.note();
+        return 0;
+      });
+      return o.last!.id + p.last!.id;
+    }
+    case "through": {
+      const o = new Last(c);
+      const q = new Outer(o);
+      st.read((g) => {
+        q.go();
+        q.go();
+        const h = () => {
+          q.go();
+        };
+        h();
+        return 0;
+      });
+      q.go();
+      return o.last!.id;
+    }
+    case "function": {
+      const o = new Last(c);
+      const put = (q: Last, x: Node) => {
+        q.last = x;
+      };
+      const ps = [put];
+      st.read((g) => {
+        ps[0](o, b);
+        ps[0](o, c);
+        return 0;
+      });
+      ps[0](o, c);
+      return o.last!.id;
+    }
+    case "anyfield": {
+      const o: any = new Last(c);
+      st.read((g) => {
+        o.last = b;
+        o.last = c;
+        const h = () => {
+          o.last = b;
+          o.last = c;
+        };
+        h();
+        return 0;
+      });
+      return o.last.id;
+    }
+    case "anyvariable": {
+      let o: any = c;
+      const h = () => {
+        o = b;
+        o = c;
+      };
+      st.read((g) => {
+        h();
+        h();
+        return 0;
+      });
+      h();
+      return o.id;
+    }
+    case "generator": {
+      const h = function* (): Generator<number> {
+        b = c;
+        yield 1;
+        b = new Node(4);
+        b = c;
+        yield 2;
+      };
+      let n = 0;
+      const g1 = h();
+      st.read((g) => {
+        n += g1.next().value as number;
+        n += g1.next().value as number;
+        return 0;
+      });
+      return b.id + n;
+    }
+    case "replaced": {
+      let o: Noter = new Last(c);
+      const h = () => {
+        o = new Twice(c);
+        o.note();
+      };
+      st.read((g) => {
+        h();
+        h();
+        o.note();
+        return 0;
+      });
+      h();
+      return c.id;
+    }
+    case "newthenset": {
+      let o = new Last(c);
+      st.read((g) => {
+        const h = () => {
+          o = new Last(b);
+          o.last = c;
+          o = new Twice(c);
+          o.note();
+        };
+        h();
+        h();
+        return 0;
+      });
+      return o.last!.id;
+    }
+    case "readersown":
+      return st.read((g) => {
+        const o = new Twice(g.nodes[2]);
+        const q: Noter = o;
+        q.note();
+        g.nodes.forEach((x) => {
+          q.note();
+          o.last = x;
+        });
+        q.note();
+        return o.last!.id + o.n;
+      });
+  }
+  return -1;
+}
+
+async function reader(st: Store, s2: Store, names: string[]): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 3; r++) {
+    for (const k of names) {
+      sum += run(k, st, s2);
+    }
+    await Promise.resolve(0);
+  }
+  return sum;
+}
+
+async function main() {
+  const st: Store = shared(new RwLock<Graph>(new Graph()));
+  const s2: Store = shared(new RwLock<Graph>(new Graph()));
+  fill(st);
+  fill(s2);
+  const names = [
+    "calls",
+    "subclass",
+    "optional",
+    "readsinside",
+    "readssame",
+    "throwsinside",
+    "throwsout",
+    "oldvalue",
+    "result",
+    "newarg",
+    "eachof",
+    "listeach",
+    "ifacelist",
+    "mapvalue",
+    "picked",
+    "through",
+    "function",
+    "anyfield",
+    "anyvariable",
+    "generator",
+    "replaced",
+    "newthenset",
+    "readersown",
+  ];
+  let sum = 0;
+  for (const k of names) {
+    const v = run(k, st, s2);
+    sum += v;
+    console.log(k, v, run(k, st, s2), changed(st) + changed(s2));
+  }
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, s2, names)));
+  }
+  let wrong = 0;
+  for (const t of all) {
+    if ((await t) != sum * 3) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, "objects changed:", changed(st) + changed(s2));
+}

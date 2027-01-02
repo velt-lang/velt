@@ -1,0 +1,15 @@
+// A `write` inside a `write` of the same `RwLock` stops the program with a message that names both: it
+// would wait for itself.
+class Store {
+  name = "a";
+  onChange: (() => void) | null = null;
+}
+
+function inner(store: shared<RwLock<Store>>): string {
+  return store.write((s) => s.name);
+}
+
+const store = shared(new RwLock(new Store()));
+console.log("before", inner(store));
+console.log(store.write((s) => s.name + inner(store)));
+console.log("not reached");

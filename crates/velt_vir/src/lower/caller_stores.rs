@@ -316,7 +316,10 @@ impl FnLower<'_, '_> {
     pub(super) fn kept_args_of(&mut self, args: &[hir::Expr], modes: &[PassMode]) -> u64 {
         let mut mask = 0;
         for (i, (a, m)) in args.iter().zip(modes).enumerate().take(64) {
-            if !matches!(m, PassMode::Borrow | PassMode::BorrowMut) || self.captured_root(a) {
+            if !matches!(m, PassMode::Borrow | PassMode::BorrowMut)
+                || self.captured_root(a)
+                || self.callers_outside(a)
+            {
                 continue;
             }
             let ty = self.sub(a.ty);
@@ -588,7 +591,7 @@ impl FnLower<'_, '_> {
     /// Can the argument `x` give a callee nothing of the value: a type that cannot hold its
     /// objects, or a closure literal capturing only such variables and the caller's
     /// (`out.find((x) => x.v == k)`)?
-    fn gives_none_of_value(&mut self, x: &hir::Expr) -> bool {
+    pub(super) fn gives_none_of_value(&mut self, x: &hir::Expr) -> bool {
         let t = self.sub(x.ty);
         if !self.cx.reaches_lock_set(t) {
             return true;

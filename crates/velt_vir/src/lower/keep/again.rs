@@ -32,8 +32,13 @@ macro_rules! questions {
 }
 
 /// Questions whose answer the pass may still change: asked again each time.
-pub(super) const CHANGING: [&str; 4] =
-    ["by_ref_param", "closure_parent", "rest_closure", "sketches"];
+pub(super) const CHANGING: [&str; 5] = [
+    "by_ref_param",
+    "closure_parent",
+    "given_callers",
+    "rest_closure",
+    "sketches",
+];
 
 /// Those about a function and all it calls, whose answers are found together (cyclic.rs).
 const CIRCLES: [&str; 4] = ["quiet", "returns_lazy", "returns_plain", "tracks_caller"];
@@ -241,6 +246,7 @@ impl<'h> Cx<'h> {
             value_throws: |t| TyId => cx.value_throws(t);
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
+            given_callers: |d| DefId => cx.given_callers(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
             cycle_cell: |t| TyId => cx.cycle_cell(t);
             cycle_object: |t| TyId => cx.cycle_object(t);
@@ -250,6 +256,7 @@ impl<'h> Cx<'h> {
             no_cause: |d| DefId => cx.no_cause(d);
             returns_literals: |d| DefId => cx.returns_literals(d);
             returns_plain: |d| DefId => cx.returns_plain_tuples(d);
+            changes_arg: |d, i| DefId, u32 => cx.changes_arg(d, i);
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();

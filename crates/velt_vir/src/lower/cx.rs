@@ -332,6 +332,8 @@ pub(super) struct Cx<'h> {
     pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: cyclic::Cyclic<DefId>,
+    /// Whether a function changes what a parameter names (takes_out/captured_stores.rs).
+    pub(super) changed_args: FxHashMap<(DefId, u32), bool>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
@@ -418,6 +420,8 @@ pub(super) struct Cx<'h> {
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.
     pub(super) cur_own: bool,
     pub(super) cur_own_deep: bool,
+    /// What a `read` callback's calls for the caller ask (rw_calls/as_caller.rs).
+    pub(super) as_caller: super::rw_calls::AsCaller,
     /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
     pub(super) by_mode_target: Option<FuncId>,
     /// The functions that ask the thread's read mode (`Work::Checked`) and may run

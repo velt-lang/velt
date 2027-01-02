@@ -7,13 +7,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, ExprKind as K, Intrinsic, LocalId};
 
 use super::frozen::place_root;
+use super::rw_calls::Whose;
+use super::whole::Whole;
 use super::FnLower;
 
 /// What a `read` callback's body says, each part once asked.
 #[derive(Default)]
-pub(super) struct ReadInfo {
+pub(super) struct ReadInfo<'h> {
     /// Its variables naming the caller's objects (`caller_alias`).
-    pub(super) aliases: Option<Aliases>,
+    pub(super) aliases: Option<Aliases<'h>>,
     /// The frames its stores put what they transfer in, by the address of each transfer's
     /// arguments (leave_levels.rs).
     pub(super) leave_levels: Option<FxHashMap<usize, u64>>,
@@ -25,11 +27,22 @@ pub(super) struct ReadInfo {
     /// The array literal lowered next gives each element to the caller's container on its own
     /// (caller_stores.rs `Held::Elems`).
     pub(super) elems_to_caller: bool,
+    /// The next call through a pointer runs for the caller (rw_calls/as_caller.rs).
+    pub(super) as_caller: bool,
+    /// The arguments being lowered are such a call's.
+    pub(super) args_for_caller: bool,
+    /// The member of an `any` being lowered is the caller's.
+    pub(super) any_for_caller: bool,
+    /// The arguments being lowered are of a call that may give a closure among them what the code
+    /// outside every read holds (rw_calls/whose.rs `gives`).
+    pub(super) gives: Option<Whose>,
+    /// The same of the next call through a pointer, whose code isn't known.
+    pub(super) gives_next: Option<Whose>,
 }
 
 /// What `caller_alias` and `call_alias` found in a `read` callback's body, once asked.
 #[derive(Default)]
-pub(super) struct Aliases {
+pub(super) struct Aliases<'h> {
     /// Bound to a place rooted in a captured variable of the caller's, or in another of these.
     places: FxHashSet<LocalId>,
     /// Bound to a call's result that `caller_object` finds the caller's (`first(mine)`).
@@ -39,9 +52,15 @@ pub(super) struct Aliases {
     /// The other variables bound to a place and never given another value, with its root: one
     /// rooted in a call's variable is one too (`const k = g`).
     rest: Vec<(LocalId, LocalId)>,
+    /// Every value a variable is given, and whether it gets a part of it (`const [a] = xs`).
+    given: Given<'h>,
+    /// The closures it makes.
+    closures: Vec<hir::DefId>,
 }
 
-impl FnLower<'_, '_> {
+type Given<'h> = Vec<(LocalId, &'h hir::Expr, bool)>;
+
+impl<'h> FnLower<'_, 'h> {
     /// Is `l` a variable of this `read` callback naming one of the caller's objects: bound to
     /// a part of what the callback captured (`captured_root`, or of another such variable),
     /// directly as a `for…of` element or in a `match` (`o.a?.set(v)`), and never given another value? Code changing what it
@@ -52,11 +71,19 @@ impl FnLower<'_, '_> {
                 Some(hir::Def::Fn(f)) => {
                     let caps: Vec<LocalId> = f.captures.iter().map(|c| c.inner).collect();
                     let captures = caps.into_iter().filter(|&c| self.caller_capture(c));
+                    let captures = captures.collect::<FxHashSet<_>>();
+                    let params = self.callers_params(f);
                     let mut b = Bindings {
-                        captures: captures.collect(),
+                        captures,
+                        params: params.into_iter().collect(),
                         ..Bindings::default()
                     };
                     b.block(&f.body.block);
+                    for d in b.closures.clone() {
+                        let changed = self.cx.fn_def(d).captures.iter();
+                        let changed = changed.filter(|c| c.mode == hir::PassMode::BorrowMut);
+                        b.assigned.extend(changed.map(|c| c.outer));
+                    }
                     b.aliases()
                 }
                 _ => Aliases::default(),
@@ -67,6 +94,29 @@ impl FnLower<'_, '_> {
             .aliases
             .as_ref()
             .is_some_and(|a| a.places.contains(&l))
+    }
+
+    /// The variables this `read` callback gives what `l` holds, or a part of it.
+    pub(super) fn aliases_of(&mut self, l: LocalId) -> Vec<LocalId> {
+        self.caller_alias(l);
+        let given = self.read_info.aliases.as_ref().map(|a| &a.given);
+        let names = given.into_iter().flatten().filter(|&&(v, e, _)| {
+            v != l && place_root(super::takes_out::strip(unshared(e))) == Some(l)
+        });
+        names.map(|&(v, ..)| v).collect()
+    }
+
+    /// What a variable of this `read` callback is given: each value, and whether the variable gets a
+    /// part of it. Also, does a closure give it one?
+    pub(super) fn values_given(&mut self, l: LocalId) -> (Vec<(&'h hir::Expr, bool)>, bool) {
+        self.caller_alias(l);
+        let Some(a) = self.read_info.aliases.as_ref() else {
+            return (vec![], true);
+        };
+        let given = a.given.iter().filter(|(v, ..)| *v == l);
+        let given = given.map(|&(_, e, part)| (e, part)).collect();
+        let hir = self.cx.hir;
+        (given, a.closures.iter().any(|&d| gives_one(hir, d, l)))
     }
 
     /// Is `l` a variable of this `read` callback bound to what a method or function takes out
@@ -128,10 +178,25 @@ impl FnLower<'_, '_> {
     }
 }
 
+/// Does closure `def`, or one in it, give the variable `l` it captured another value?
+fn gives_one(hir: Whole<'_>, def: hir::DefId, l: LocalId) -> bool {
+    let hir::Def::Fn(f) = hir.def(def) else {
+        return true;
+    };
+    let Some(c) = f.captures.iter().find(|c| c.outer == l) else {
+        return false;
+    };
+    let mut b = Bindings::default();
+    b.block(&f.body.block);
+    b.assigned.contains(&c.inner) || b.closures.iter().any(|&d| gives_one(hir, d, c.inner))
+}
+
 /// What `caller_alias` looks at in a body.
 #[derive(Default)]
-struct Bindings {
+pub(super) struct Bindings<'h> {
     captures: FxHashSet<LocalId>,
+    /// Its parameters that are the caller's (`callers_params`).
+    params: FxHashSet<LocalId>,
     /// Each variable bound to a place, with the place's root.
     bound: Vec<(LocalId, LocalId)>,
     /// Each variable bound to a method's or function's result given a place first.
@@ -139,10 +204,33 @@ struct Bindings {
     /// Variables given a value more than once (assigned, or bound twice), or bound to no place.
     changed: FxHashSet<LocalId>,
     /// Variables assigned.
-    assigned: FxHashSet<LocalId>,
+    pub(super) assigned: FxHashSet<LocalId>,
+    /// The closures it makes, which may assign what they capture.
+    pub(super) closures: Vec<hir::DefId>,
+    pub(super) given: Given<'h>,
+    /// What it returns.
+    pub(super) returns: Vec<&'h hir::Expr>,
 }
 
-impl Bindings {
+impl<'h> Bindings<'h> {
+    /// The variables of `p` get `e`, or parts of it.
+    fn give(&mut self, p: &hir::Pat, e: &'h hir::Expr, part: bool) {
+        match &p.kind {
+            hir::PatKind::Binding(l, _) => self.given.push((*l, e, part)),
+            hir::PatKind::Some(p) => self.give(p, e, part),
+            hir::PatKind::Or(ps) => ps.iter().for_each(|p| self.give(p, e, part)),
+            hir::PatKind::Variant { args: ps, .. } | hir::PatKind::Tuple(ps) => {
+                ps.iter().for_each(|p| self.give(p, e, true));
+            }
+            hir::PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.give(p, e, true)),
+            hir::PatKind::Array { elems, rest } => {
+                elems.iter().for_each(|p| self.give(p, e, true));
+                rest.iter().for_each(|l| self.given.push((*l, e, true)));
+            }
+            _ => {}
+        }
+    }
+
     /// `l` bound to `init` (`call`: a variable's own value, not an element of `init`).
     fn bind(&mut self, l: LocalId, init: &hir::Expr, call: bool) {
         if self.bound.iter().any(|(b, _)| *b == l) || self.called.iter().any(|(b, _)| *b == l) {
@@ -172,8 +260,9 @@ impl Bindings {
         }
     }
 
-    fn aliases(self) -> Aliases {
-        let mut out = FxHashSet::default();
+    fn aliases(self) -> Aliases<'h> {
+        let given = self.params.iter().filter(|l| !self.assigned.contains(l));
+        let mut out: FxHashSet<LocalId> = given.copied().collect();
         loop {
             let before = out.len();
             for &(l, root) in &self.bound {
@@ -203,34 +292,48 @@ impl Bindings {
             rest: rest.copied().collect(),
             places: out,
             calls: None,
+            given: self.given,
+            closures: self.closures,
         }
     }
 }
 
-impl Bindings {
-    fn block(&mut self, b: &hir::Block) {
+impl<'h> Bindings<'h> {
+    /// `block` of a function's body, whose value it returns.
+    pub(super) fn body(&mut self, b: &'h hir::Block) {
+        self.block(b);
+        self.returns.extend(b.value.as_deref());
+    }
+
+    fn block(&mut self, b: &'h hir::Block) {
         b.stmts.iter().for_each(|s| self.stmt(s));
         if let Some(e) = &b.value {
             self.expr(e);
         }
     }
 
-    fn stmt(&mut self, s: &hir::Stmt) {
+    fn stmt(&mut self, s: &'h hir::Stmt) {
         use hir::StmtKind as S;
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(init) = init {
                     self.bind(*local, init, true);
+                    self.given.push((*local, init, false));
                     self.expr(init);
                 }
             }
             S::LetPat { pat, init } => {
+                self.give(pat, init, false);
                 if let hir::PatKind::Binding(l, _) = pat.kind {
                     self.bind(l, init, true);
                 }
                 self.expr(init);
             }
-            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::Expr(init) => self.expr(init),
+            S::Return(Some(init)) => {
+                self.returns.push(init);
+                self.expr(init);
+            }
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);
@@ -250,6 +353,7 @@ impl Bindings {
                 body,
                 ..
             } => {
+                self.give(binding, iter, true);
                 if let hir::PatKind::Binding(l, _) = binding.kind {
                     self.bind(l, iter, false);
                 }
@@ -269,16 +373,21 @@ impl Bindings {
         }
     }
 
-    fn expr(&mut self, e: &hir::Expr) {
-        if let K::Assign { place, .. } | K::CompoundAssign { place, .. } = &e.kind {
+    fn expr(&mut self, e: &'h hir::Expr) {
+        if let K::Assign { place, value } | K::CompoundAssign { place, value, .. } = &e.kind {
             if let K::Local(l, _) = place.kind {
+                self.given.push((l, value, false));
                 self.changed.insert(l);
                 self.assigned.insert(l);
             }
         }
+        if let K::Closure(d) = &e.kind {
+            self.closures.push(*d);
+        }
         // `o.a?.set(v)`: the arm's variable is the object `o.a` holds.
         if let K::Match { scrutinee, arms } = &e.kind {
             for a in arms {
+                self.give(&a.pat, scrutinee, false);
                 let mut p = &a.pat;
                 while let hir::PatKind::Some(inner) = &p.kind {
                     p = inner;

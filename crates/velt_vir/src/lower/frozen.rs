@@ -223,6 +223,15 @@ impl FnLower<'_, '_> {
         self.changed.as_ref().is_some_and(|c| c.contains(&l))
     }
 
+    /// The same of what `l` holds, not of `l` given another value as a whole.
+    pub(super) fn body_changes_part(&mut self, l: LocalId) -> bool {
+        self.body_changes(l)
+            && match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
+                Some(hir::Def::Fn(f)) => changed_in(self.cx.hir, &f.body.block, true).contains(&l),
+                _ => true,
+            }
+    }
+
     /// Is the place `e` part of what this `read` callback captured from code outside read mode
     /// (`Work::ReadOwn`: the caller's variable, never a store's object, since what a reader
     /// stores there is a copy)?
@@ -658,8 +667,14 @@ fn simple_bindings(pat: &Pat, out: &mut Vec<LocalId>) -> bool {
 /// the root of an assigned place), used mutably (`BorrowMut`, also as the root of a projection
 /// used so), or captured mutably by a closure.
 pub(super) fn changed_locals(hir: Whole<'_>, body: &hir::Block) -> FxHashSet<LocalId> {
+    changed_in(hir, body, false)
+}
+
+/// [`changed_locals`]; `parts`: not those that are only given another value as a whole.
+fn changed_in(hir: Whole<'_>, body: &hir::Block, parts: bool) -> FxHashSet<LocalId> {
     let mut c = Changed {
         hir,
+        parts,
         out: FxHashSet::default(),
     };
     c.block(body);
@@ -668,6 +683,7 @@ pub(super) fn changed_locals(hir: Whole<'_>, body: &hir::Block) -> FxHashSet<Loc
 
 struct Changed<'h> {
     hir: Whole<'h>,
+    parts: bool,
     out: FxHashSet<LocalId>,
 }
 
@@ -738,7 +754,10 @@ impl Changed<'_> {
                     self.out.extend(changed.map(|c| c.outer));
                 }
             }
-            K::Assign { place, .. } | K::CompoundAssign { place, .. } => {
+            K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
+                if self.parts && matches!(place.kind, K::Local(..)) {
+                    return self.expr(value);
+                }
                 self.out.extend(place_root(place));
             }
             K::Local(l, UseMode::BorrowMut) => {

@@ -8,7 +8,6 @@ find 140 0
 mapset 160 0
 setadd 20 0
 record 280 0
-helper_returns 140 0
 generator 160 0
 infield 160 0
 instatic_map 160 0

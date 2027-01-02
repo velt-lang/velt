@@ -81,6 +81,8 @@ macro_rules! with_fields {
             unmet
             lock_values
             read_indirect
+            as_caller
+            reads_mixed
             made_in_read
             made_asked
             read_asks

@@ -198,7 +198,7 @@ impl FnLower<'_, '_> {
     /// The code `read` in read mode, `own` outside it, in code whose mode is asked.
     pub(super) fn code_by_mode(&mut self, read: Operand, own: Operand) -> Operand {
         let m = self.lk_mode();
-        let reading = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, m, cint(0, Ty::U8)));
+        let reading = self.reads_as(m);
         let code = self.temp(Ty::Ptr);
         let (r, o, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(reading, r, o);
@@ -223,7 +223,7 @@ impl FnLower<'_, '_> {
     pub(super) fn by_mode_entry(&mut self, target: FuncId, n: usize, ret: Ty) {
         let start = self.cur;
         let m = self.lk_mode();
-        let reading = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, m, cint(0, Ty::U8)));
+        let reading = self.reads_as(m);
         let (read, plain) = (self.new_block(), self.new_block());
         self.branch(reading, read, plain);
         self.switch_to(read);

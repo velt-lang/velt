@@ -109,7 +109,7 @@ impl Cx<'_> {
     }
 
     /// `[T, E]` of a `Generator<T, E, N>` value type.
-    pub(super) fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
+    pub(in crate::lower) fn gen_value_args(&mut self, t: TyId) -> (TyId, TyId) {
         match self.kind(t) {
             TyKind::Adt(_, a) if a.len() >= 2 => (a[0], a[1]),
             _ => crate::lower::ice("generator operand is not a `Generator<T, E>`"),
@@ -347,8 +347,8 @@ impl FnLower<'_, '_> {
     /// `GeneratorResume(g)`: true when a value was yielded; an error thrown by the body is
     /// rethrown here (to the enclosing handler, or out of this function).
     pub(in crate::lower) fn gen_resume(&mut self, g: &hir::Expr) -> Operand {
-        let gr = self.gen_ref(g);
-        let r = self.gen_step(&gr, cint(0, Ty::Ptr));
+        let (caller, gr) = (self.steps_as_caller(g, None), self.gen_ref(g));
+        let r = self.step_as_caller(caller, |lw| lw.gen_step(&gr, cint(0, Ty::Ptr)));
         self.gen_result(g, &gr, r, 0)
     }
 
@@ -522,21 +522,8 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::Local(l, _) = &g.kind {
             self.info[l.0 as usize].gen_object = None;
         }
-        let gr = self.gen_ref(g);
-        let state = self.gen_state(&gr);
-        let r = match &gr {
-            GenRef::Inline { gen, .. } => {
-                let f = self.cx.func(Work::GenReturn(gen.def, gen.targs.clone()));
-                let r = self.temp(Ty::U32);
-                let callee = vir::Callee::Func(f);
-                self.call(callee, vec![state, how], Some(Place::local(r)), false);
-                Operand::Copy(Place::local(r))
-            }
-            GenRef::Boxed { obj, .. } => {
-                let f = self.gen_table_entry(obj.clone(), TABLE_RETURN);
-                self.call_entry(f, vec![state, how], vec![Ty::Ptr; 2], Ty::U32)
-            }
-        };
+        let (caller, gr) = (self.steps_as_caller(g, None), self.gen_ref(g));
+        let r = self.step_as_caller(caller, |lw| lw.gen_leave(&gr, how));
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
         let gty = self.sub(g.ty);
         if self.steps_throw(g) {
@@ -693,6 +680,7 @@ impl FnLower<'_, '_> {
         }
         self.note_generator(def, self.mode == LkMode::Plain);
         let f = self.cx.fn_def(def);
+        self.note_unknown(def, args, (0, f.ret));
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
         self.push_scope(crate::lower::ScopeKind::Temps);
         let vals = self.async_args(args, &modes);

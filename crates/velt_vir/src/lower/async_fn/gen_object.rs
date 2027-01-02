@@ -12,6 +12,7 @@
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
+use super::generator::GenRef;
 use super::AsyncInfo;
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
@@ -316,6 +317,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.call_entry(f, vec![ptr], vec![Ty::Ptr], Ty::Unit);
     }
 
+    /// `gen_return`'s call of the return function of `gr`, told `how`.
+    pub(super) fn gen_leave(&mut self, gr: &GenRef, how: Operand) -> Operand {
+        let state = self.gen_state(gr);
+        match gr {
+            GenRef::Inline { gen, .. } => {
+                let f = self.cx.func(Work::GenReturn(gen.def, gen.targs.clone()));
+                let r = self.temp(Ty::U32);
+                let callee = vir::Callee::Func(f);
+                self.call(callee, vec![state, how], Some(Place::local(r)), false);
+                Operand::Copy(Place::local(r))
+            }
+            GenRef::Boxed { obj, .. } => {
+                let f = self.gen_table_entry(obj.clone(), super::generator::TABLE_RETURN);
+                self.call_entry(f, vec![state, how], vec![Ty::Ptr; 2], Ty::U32)
+            }
+        }
+    }
+
     /// A call of generator `def<targs>(args)` creating its object (not the declared interface
     /// value): [`Work::GenNew`].
     pub(in crate::lower) fn gen_new_call(
@@ -326,6 +345,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
+        self.note_unknown(def, args, (0, f.ret));
         let fid = self.cx.func(Work::GenNew(def, targs.clone()));
         let argv = self.lower_args(
             args,

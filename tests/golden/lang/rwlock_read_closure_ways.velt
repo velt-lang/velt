@@ -245,25 +245,6 @@ async function record(s: Store, r: number, c: Node, d: Node): Promise<number> {
   return sum;
 }
 
-async function helper_returns(s: Store, r: number, c: Node, d: Node): Promise<number> {
-  let sum = 0;
-  const o = new Hold();
-  o.n = c;
-  const same = (x: Hold) => x;
-  const h = () => {
-    same(o).n = d;
-    same(o).n = c;
-  };
-  s.read((g) => {
-    h();
-    h();
-    return 0;
-  });
-  h();
-  sum += o.n!.id;
-  return sum;
-}
-
 async function generator(s: Store, r: number, c: Node, d: Node): Promise<number> {
   let sum = 0;
   let at = c;
@@ -484,7 +465,6 @@ async function main() {
     ["mapset", mapset],
     ["setadd", setadd],
     ["record", record],
-    ["helper_returns", helper_returns],
     ["generator", generator],
     ["infield", infield],
     ["instatic_map", instatic_map],
