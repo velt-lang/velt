@@ -50,11 +50,16 @@ function st64(p: usize, v: u64): void {
   }
 }
 
-/**
- * 1 when this thread is in read mode, 2 when it is but runs code for the caller (`lkAsCaller`),
- * which counts as outside a read but frees what goes last once the reads end, else 0.
- */
+/** 1 when this thread is in read mode, else 0. */
 export function lkMode(): u8 {
+  return inRead(h.reader()) ? 1 : 0;
+}
+
+/**
+ * `lkMode` in a program that runs code for the caller (`lkAsCaller`): 2 there, which counts as
+ * outside a read but frees what goes last once the reads end.
+ */
+export function lkCallerMode(): u8 {
   const r = h.reader();
   if (!inRead(r)) {
     return 0;

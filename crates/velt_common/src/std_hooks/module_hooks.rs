@@ -68,6 +68,8 @@ macro_rules! with_module_hooks {
             // `glue/transfer.rs`, `callers_own.rs`) on every target.
             /// 1 when this thread runs a `read` callback.
             lk_mode => lang_hooks_mutex_slow, "lkMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
+            /// The same in a program with `lkAsCaller`'s calls: 2 in code that runs for the caller.
+            lk_caller_mode => lang_hooks_mutex_slow, "lkCallerMode", sig(() -> u8), lowered, prebuilt, constructs(RwLock);
             /// About to write the object whose count word is at the address.
             lk_write => lang_hooks_mutex_slow, "lkWrite", sig((usize) -> void), lowered, prebuilt, constructs(RwLock);
             /// `(count word, object, drop glue, keeps)`: the reader's own object leaves a callback.

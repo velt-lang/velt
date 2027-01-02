@@ -122,7 +122,10 @@ impl FnLower<'_, '_> {
                 put(self, call, dest);
             }
             LockCall::LkMode => {
-                let call = hooks::lk_mode(self, c);
+                let call = match self.cx.boxing.as_caller.get() {
+                    true => hooks::lk_caller_mode(self, c),
+                    false => hooks::lk_mode(self, c),
+                };
                 put(self, call, dest);
             }
             _ => self.rw_call_void(r, a.collect()),

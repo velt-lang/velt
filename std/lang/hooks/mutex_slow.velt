@@ -195,6 +195,10 @@ export function lkMode(): u8 {
   return rm.lkMode();
 }
 
+export function lkCallerMode(): u8 {
+  return rm.lkCallerMode();
+}
+
 export function lkWrite(p: usize): void {
   rm.lkWrite(p);
 }

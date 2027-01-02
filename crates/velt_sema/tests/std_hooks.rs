@@ -602,6 +602,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "rw_read_alone",
             "rw_read_alone_unlock",
             "lk_mode",
+            "lk_caller_mode",
             "lk_write",
             "lk_leave",
             "lk_leave_to",

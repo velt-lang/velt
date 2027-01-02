@@ -5,7 +5,7 @@
 //! `read` it would count as a reader: an object of the lock set the reader did not make not at
 //! all. What it changes here is the caller's, where the old value was counted and the new one has
 //! to be (`this.last = item`). So the callback tells the thread, around the call, that it runs for
-//! the caller (std's `lkAsCaller`): `lkMode` is 2 there, and the code counts as outside a read,
+//! the caller (std's `lkAsCaller`): `lkCallerMode` is 2 there, and the code counts as outside a read,
 //! but frees what goes last once the reads end (rc.rs `release_of`), since the reader may still
 //! point at it uncounted. A call of a function known by name needs none of this: its instance for
 //! the caller's counts is called (`LkMode::Deferred`).
