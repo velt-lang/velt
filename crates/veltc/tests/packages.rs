@@ -432,7 +432,7 @@ package_tests! {
     velt_cli_11 = "velt-cli" in 11 of 12,
     velt_cli_12 = "velt-cli" in 12 of 12,
     velt_launcher = "velt-launcher",
-    web = "web",
+    http_router = "http-router",
 }
 
 #[test]

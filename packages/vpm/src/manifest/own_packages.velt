@@ -1,6 +1,6 @@
 // vpm: velt's own packages in a `package.velt`. A release of velt tags its repository, and a package
 // of it is written for the velt of its tag, so `velt update` moves such a dependency to the tag of the velt
-// that runs. Nothing but the tag's text changes.
+// that runs. Nothing but the text of the tag changes, and of the path where the package has moved.
 
 import {
   Data,
@@ -14,7 +14,7 @@ import {
 } from "registry-core";
 import { VpmError } from "../vpm_error";
 import { apply, Change, stringLiteral } from "./edit";
-import { directoryOf, renamedPackage } from "./official";
+import { directoryNow, directoryOf, renamedPackage } from "./official";
 
 /** Where velt's packages are released. */
 const REPOSITORY = "https://github.com/velt-lang/velt";
@@ -27,6 +27,7 @@ export const RELEASED: string[] = [
   "cloudflare",
   "gui",
   "host-cloudflare",
+  "http-router",
   "http-server",
   "registry-conformance",
   "registry-core",
@@ -34,7 +35,6 @@ export const RELEASED: string[] = [
   "velt-cli",
   "velt-launcher",
   "vpm",
-  "web",
 ];
 
 /** Those an older release had there, by their directory, and what they are called now. */
@@ -106,7 +106,9 @@ export function withReleaseTags(
       if (older == null || older.compare(release) >= 0) {
         continue;
       }
-      const directory = (dep.get("path")?.str ?? directoryOf(name)).replace(/^packages\//, "");
+      const path = dep.get("path") ?? null;
+      const then = (path?.str ?? directoryOf(name)).replace(/^packages\//, "");
+      const directory = directoryNow(then);
       const moved = MOVED.get(directory) ?? null;
       const now = renamedPackage(name);
       // The new tag's package has its new name, which the imports have to say too: nothing is done by halves.
@@ -115,6 +117,10 @@ export function withReleaseTags(
         // Said, not changed.
       } else if (RELEASED.includes(directory)) {
         changes.push({ lo: tag.span.lo, hi: tag.span.hi, text: stringLiteral(releaseTag) });
+        if (path != null && directory != then) {
+          const text = stringLiteral(`packages/${directory}`);
+          changes.push({ lo: path.span.lo, hi: path.span.hi, text });
+        }
       } else if (moved == null) {
         continue;
       }

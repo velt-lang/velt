@@ -8,9 +8,10 @@ use velt_syntax::ast;
 
 use super::key::is_key;
 use super::open_spread::Open;
+use super::props::is_constant;
 use super::provider::Provider;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, DefId, ExprKind as H, TyId};
+use crate::hir::{self, DefId, ExprKind as H, FloatTy, TyId, TyKind};
 use crate::ide::record::Target;
 
 /// An intrinsic attribute as the runtime receives it.
@@ -18,6 +19,9 @@ pub(super) struct Attr {
     pub name: String,
     /// The value converted to `JSX.AttrValue`.
     pub value: hir::Expr,
+    /// The value as a `string`, `number`, `boolean` or function, for a runtime that takes one of any type
+    /// (`Writer::any_value`); `None` for any other value, which it gets as `JSX.AttrValue`.
+    pub own: Option<hir::Expr>,
     /// The value when it is known at compile time (the precompile lowering writes it out).
     pub fixed: Option<Fixed>,
     /// Written as `name=…` (not taken from a spread source).
@@ -34,6 +38,7 @@ impl Attr {
         Attr {
             name,
             value,
+            own: None,
             fixed: None,
             explicit: true,
             written,
@@ -70,9 +75,20 @@ impl FnCx<'_, '_> {
     ) -> Option<Vec<Attr>> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
         let mut out: Vec<Attr> = vec![];
-        for a in el.attrs.iter().filter(|a| !is_key(a)) {
+        let mut spread = false;
+        for a in &el.attrs {
             match a {
+                // `createElement(tag, { ...o, key })`: after a spread the key has its place.
+                _ if is_key(a) => {
+                    if spread {
+                        self.bind_attrs(&mut out, lets);
+                        let key = self.jsx_key(p, el);
+                        open.key = Some(self.temp("<key>", key, lets));
+                    }
+                }
                 ast::JsxAttr::Spread { expr, span } => {
+                    spread = true;
+                    self.bind_attrs(&mut out, lets);
                     let fields = self.spread_source(expr, lets);
                     let names = fields.iter().map(|f| f.0.clone()).collect();
                     self.open_spread(names, open, lets);
@@ -85,6 +101,7 @@ impl FnCx<'_, '_> {
                         let attr = Attr {
                             name,
                             value,
+                            own: None,
                             fixed: None,
                             explicit: false,
                             written,
@@ -102,10 +119,12 @@ impl FnCx<'_, '_> {
                     let exp = fty.unwrap_or(p.attr_value);
                     let (h, fixed) = self.attr_value(p, value, Some(exp), *span);
                     let written = h.ty;
+                    let own = (p.writer.filter(|w| w.any_value())).and_then(|_| self.own_value(&h));
                     let value = self.attr_converted(p, h, fty, &n, tag);
                     let attr = Attr {
                         name: n,
                         value,
+                        own,
                         fixed,
                         explicit: true,
                         written,
@@ -118,6 +137,17 @@ impl FnCx<'_, '_> {
             self.missing_attrs(t, &out, tag_span);
         }
         Some(out)
+    }
+
+    /// Evaluates the attributes so far, before what `lets` gets next (a spread source, a key).
+    fn bind_attrs(&mut self, out: &mut [Attr], lets: &mut Vec<hir::Stmt>) {
+        for a in out.iter_mut().filter(|a| a.fixed.is_none()) {
+            if a.explicit && !is_constant(&a.value) {
+                let none = self.unit_expr(a.value.span);
+                let value = std::mem::replace(&mut a.value, none);
+                a.value = self.temp("<attr>", value, lets);
+            }
+        }
     }
 
     /// TS2741 for every attribute the tag requires (a field that is not `T | null`) but `el`
@@ -255,6 +285,36 @@ impl FnCx<'_, '_> {
             Some(ast::JsxAttrValue::Expr { expr, .. }) => (self.expr(expr, exp, Want::Move), None),
             Some(ast::JsxAttrValue::Element(el)) => (self.jsx_element(p, el), None),
         }
+    }
+
+    /// Attribute value `h` by itself ([`Attr::own`]): one of a literal type, a union of them, an enum or
+    /// another type of numbers is the `string`, `number` or `boolean` it is, so that a runtime that asks
+    /// for these three misses none.
+    fn own_value(&mut self, h: &hir::Expr) -> Option<hir::Expr> {
+        if self.cx.dynamic(h.ty).is_some() {
+            return None;
+        }
+        let h = self.enum_as_base(h.clone());
+        let h = self.mixed_as_number(h);
+        // (Its type is an `i64` where the attribute's is not `number`, but it is no such number.)
+        let literal = self.cx.widened(h.ty) != h.ty;
+        let mut h = self.widen_value(h);
+        let (f64_, str_, bool_) = (self.cx.ty.f64, self.cx.ty.str_, self.cx.ty.bool_);
+        let exact = match self.cx.ty.kind(h.ty) {
+            // (A 64-bit one may be more than a `number` holds.)
+            TyKind::Int(t) => literal || t.bits() <= 32,
+            TyKind::Float(FloatTy::F32) => true,
+            _ => false,
+        };
+        if literal && exact {
+            // (No conversion of an `i64` by itself: only a literal's is known to fit.)
+            let span = h.span;
+            h = self.mk(H::Cast(Box::new(h)), f64_, span);
+        } else if exact {
+            h = self.try_coerce(h, f64_).ok()?;
+        }
+        let function = matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
+        ([f64_, str_, bool_].contains(&h.ty) || function).then_some(h)
     }
 
     /// `h` converted to the attribute's declared type `fty` (if checked), then to

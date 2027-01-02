@@ -160,6 +160,18 @@ impl Cx<'_> {
         }
     }
 
+    /// The attributes of a generated function whose last of `params` params is the out-pointer of a result of
+    /// type `out`. Only for a program run at once: `velt dev` tells by the size of what it points to whether the
+    /// function may throw (velt_codegen_cl `dev/facts.rs`), and nothing else asks.
+    pub(super) fn sized_out(&self, params: usize, out: Option<Ty>) -> Vec<ParamAttrs> {
+        let Some(out) = out.filter(|_| self.jit) else {
+            return vec![];
+        };
+        let mut attrs = vec![ParamAttrs::default(); params];
+        attrs[params - 1] = self.out_ptr_attrs(out);
+        attrs
+    }
+
     /// Does a value of `ty` (a class: its object) contain a `Mutex` or an `Atomic` (which a
     /// borrowed param's method changes, docs/internals/design/atomics.md) in its own memory? Values
     /// behind pointers (arrays, other objects, `shared`) don't count: writes to them are not

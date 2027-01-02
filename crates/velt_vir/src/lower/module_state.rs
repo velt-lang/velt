@@ -324,6 +324,7 @@ impl FnLower<'_, '_> {
         self.cx.note_slot(slot);
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
+            false if self.fixed_by_type(slot) => Access::Fixed,
             false => Access::State,
         };
         let f = self.cx.func(Work::ModuleAccess(access));

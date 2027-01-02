@@ -11,6 +11,7 @@ export {
   fileNameOf,
   isRoot,
   isValidDependencyName,
+  isValidLowerSegment,
   isValidPackageName,
   isValidScopePart,
   isValidSegment,
