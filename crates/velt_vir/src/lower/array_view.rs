@@ -39,6 +39,7 @@
 mod checked;
 mod flush;
 mod past;
+mod vectors;
 pub(crate) use past::ViewPart;
 
 use rustc_hash::FxHashSet;
