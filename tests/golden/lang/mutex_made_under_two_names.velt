@@ -1,0 +1,93 @@
+// An object made in a `with` callback that has two names no variable tells: a function gives it twice, a `WeakMap` or a
+// `WeakRef` gives it back, an error is thrown with it. Where one goes into the locked value and the other outside, the
+// one outside is a copy. In the callback it stays one object.
+class Job {
+  constructor(public id: number) {}
+}
+class Failed extends Error {
+  constructor(public job: Job) {
+    super("failed");
+  }
+}
+class Store {
+  jobs: Job[] = [new Job(1)];
+}
+function pair(id: number): [Job, Job] {
+  const job = new Job(id);
+  return [job, job];
+}
+function named(id: number): { inside: Job; outside: Job } {
+  const job = new Job(id);
+  const both = { inside: job, outside: job };
+  return both;
+}
+function two(): [Job, Job] {
+  return [new Job(20), new Job(21)];
+}
+function fail(job: Job): never {
+  throw new Failed(job);
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const out: Job[] = [];
+  m.with((s) => {
+    const [a, b] = pair(2);
+    s.jobs.push(a);
+    out.push(b);
+    const { inside, outside } = named(3);
+    s.jobs.push(inside);
+    out.push(outside);
+    const weak = new WeakMap<Job, Job>();
+    const job = new Job(4);
+    weak.set(job, job);
+    s.jobs.push(job);
+    out.push(weak.get(job)!);
+    const ref = new WeakRef<Job>(job);
+    out.push(ref.deref()!);
+    try {
+      const late = new Job(5);
+      s.jobs.push(late);
+      throw new Failed(late);
+    } catch (e) {
+      if (e instanceof Failed) {
+        out.push(e.job);
+      }
+    }
+    try {
+      fail(s.jobs[0]!);
+    } catch (e) {
+      if (e instanceof Failed) {
+        out.push(e.job);
+      }
+    }
+  });
+  const ids = (): string => m.with((s) => s.jobs.map((j) => j.id).join());
+  console.log(out.map((j) => j.id).join(), ids());
+  for (const job of out) {
+    job.id += 100;
+  }
+  console.log(ids());
+
+  m.with((s) => {
+    const [a, b] = pair(6);
+    s.jobs = [a];
+    b.id = 60;
+    const weak = new WeakMap<Job, Job>();
+    weak.set(a, a);
+    weak.get(a)!.id += 1;
+    try {
+      throw new Failed(a);
+    } catch (e) {
+      if (e instanceof Failed) {
+        e.job.id += 1;
+      }
+    }
+    const [c, d] = two();
+    s.jobs.push(c);
+    out.push(d);
+    d.id = 210;
+  });
+  console.log(ids(), out.at(-1)!.id);
+}
+main();

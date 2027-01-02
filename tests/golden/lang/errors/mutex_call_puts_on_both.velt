@@ -20,6 +20,18 @@ class Store {
       this.add(log, i);
     }
   }
+  make(id: number): Job {
+    const job = new Job(id);
+    this.jobs.push(job);
+    return job;
+  }
+  addMade(log: Job[], id: number): void {
+    const job = this.make(id);
+    log.push(job);
+  }
+  addDirectly(log: Job[], id: number): void {
+    log.push(this.make(id));
+  }
   hold(h: Holder): Job {
     const job = new Job(3);
     this.last = job;
@@ -39,6 +51,8 @@ function main(): void {
   m.with((s) => {
     s.add(log, 1);
     s.through(log);
+    s.addMade(log, 2);
+    s.addDirectly(log, 2);
     s.hold(holder).done = true;
     both(s.jobs, log, new Job(4));
   });

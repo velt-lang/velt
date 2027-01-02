@@ -287,6 +287,7 @@ impl Stores<'_, '_, '_, '_> {
         let mut ls = vec![];
         pat_locals(p, &mut ls);
         let to = self.sources(of);
+        self.relate_twice(&ls, of);
         for l in ls {
             self.r.add(self.def, l, b);
             self.r.relate(self.def, l, Link::Part, self.def, &to);

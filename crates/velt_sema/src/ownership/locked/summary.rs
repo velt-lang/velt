@@ -47,6 +47,8 @@ pub(crate) struct Summary {
     /// Arguments the result may hold a part of, as the body returns it ([`Summary::returned`]): also those a
     /// part of the result was stored into (`this.last = o; return o;`).
     returns: u64,
+    /// Those of them only because the result was stored into them: it is a new object, and no part of what they held.
+    pub(super) gives: u64,
     /// The pairs of arguments that one object goes into (`super::both`).
     pub(super) both: BTreeSet<Both>,
 }
@@ -197,6 +199,7 @@ impl Summaries {
                         new.flows.extend(old.flows.iter().copied());
                         new.promises |= old.promises;
                         new.returns |= old.returns;
+                        new.gives &= old.gives;
                         new.both.extend(old.both.iter().copied());
                     }
                 }
@@ -337,6 +340,8 @@ fn summarize<F: Facts + ?Sized>(
         both: BTreeSet::new(),
         std,
         hands: false,
+        made: FxHashMap::default(),
+        held: 0,
         at: Span::DUMMY,
         names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
@@ -365,6 +370,7 @@ fn summarize<F: Facts + ?Sized>(
                 w.both.extend(more);
             }
             w.out.both = std::mem::take(&mut w.both);
+            w.out.gives = w.out.returns & !w.held;
             return (w.out, w.callees, w.hands);
         }
     }
@@ -389,9 +395,13 @@ pub(super) struct Walk<'a, 's, F: Facts + ?Sized> {
     pub(super) both: BTreeSet<Both>,
     /// A function of the library: what its calls give is told by its types (`super::gives`), and none puts an object
     /// into two arguments.
-    std: bool,
+    pub(super) std: bool,
     /// The result may hold an argument only because it was stored into that.
     hands: bool,
+    /// The locals declared as an object that a call made and stored into what reaches these parameters.
+    pub(super) made: FxHashMap<LocalId, u64>,
+    /// The parameters that the results may be a part of by themselves.
+    held: u64,
     /// The store the walk is at.
     pub(super) at: Span,
     /// May the body name a function as a value ([`passed_fns`])?
@@ -405,7 +415,7 @@ pub(super) struct Walk<'a, 's, F: Facts + ?Sized> {
 }
 
 impl<F: Facts + ?Sized> Walk<'_, '_, F> {
-    fn mentions(&mut self, e: &Expr) -> u64 {
+    pub(super) fn mentions(&mut self, e: &Expr) -> u64 {
         let bits = &self.bits;
         let local = |l: LocalId| bits.get(&l).copied().unwrap_or(0);
         let s = self.s;
@@ -471,6 +481,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         if !self.std {
             let itself = matches!(stored(value).kind, E::Local(..));
             self.give(&held, dest, itself);
+            self.made_goes(value, dest);
         }
     }
 
@@ -533,6 +544,9 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
     fn returned(&mut self, e: &Expr) {
         let mut b = self.out.returns | self.mentions(e);
         let own = b;
+        if self.made_by(e).is_none() {
+            self.held |= self.mentions(e);
+        }
         for of in self.sources(e) {
             for l in self.links.reached(of) {
                 b |= self.given.get(&l).copied().unwrap_or(0);
@@ -693,6 +707,15 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 let b = self.mentions(init);
                 self.add_alias(*local, b);
                 self.relate(*local, link_of(init), init);
+                if let Some(into) = self.made_by(init) {
+                    self.made.insert(*local, into);
+                    self.puts.push(Put {
+                        what: *local,
+                        itself: true,
+                        into,
+                        at: init.span,
+                    });
+                }
             }
             S::LetPat { pat, init } => {
                 let b = self.mentions(init);
@@ -756,5 +779,5 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
 }
 
 crate::units::codec::structs! {
-    Summary { flows, promises, returns, both }
+    Summary { flows, promises, returns, gives, both }
 }

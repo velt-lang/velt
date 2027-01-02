@@ -1,5 +1,7 @@
-mutex_call_puts_on_both.velt:40:5: error: `add` puts one object into the locked value and into what is outside it, where it is used without the lock
-mutex_call_puts_on_both.velt:41:5: error: `through` puts one object into the locked value and into what is outside it, where it is used without the lock
-mutex_call_puts_on_both.velt:42:5: error: `hold` puts one object into the locked value and into what is outside it, where it is used without the lock
-mutex_call_puts_on_both.velt:43:5: error: `both` puts one object into the locked value and into what is outside it, where it is used without the lock
-mutex_call_puts_on_both.velt:47:5: error: `both` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:52:5: error: `add` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:53:5: error: `through` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:54:5: error: `addMade` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:55:5: error: `addDirectly` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:56:5: error: `hold` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:57:5: error: `both` puts one object into the locked value and into what is outside it, where it is used without the lock
+mutex_call_puts_on_both.velt:61:5: error: `both` puts one object into the locked value and into what is outside it, where it is used without the lock

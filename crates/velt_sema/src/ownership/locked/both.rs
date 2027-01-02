@@ -136,10 +136,46 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
+    /// Is `e` what a call made and stored into one of its arguments, or a local declared as that: which parameters that
+    /// one reaches?
+    pub(super) fn made_by(&mut self, e: &Expr) -> Option<u64> {
+        if self.std {
+            return None;
+        }
+        let (g, args) = match &stored(e).kind {
+            E::Local(l, _) => return self.made.get(l).copied(),
+            E::Call {
+                callee: Callee::Def(g, _),
+                args,
+            } => (*g, args),
+            _ => return None,
+        };
+        let s = self.s.sums.get(&g)?;
+        let (gives, all) = (s.gives, s.returned());
+        if gives == 0 || gives != all {
+            return None;
+        }
+        let into = bits_of(gives).filter_map(|i| args.get(i));
+        Some(into.fold(0, |b, a| b | self.mentions(a)))
+    }
+
+    /// The call at hand puts `value` into what reaches `dest`: where a call in `value` made it and stored it elsewhere,
+    /// it is in both.
+    pub(super) fn made_goes(&mut self, value: &Expr, dest: u64) {
+        if matches!(stored(value).kind, E::Local(..)) {
+            return;
+        }
+        if let Some(into) = self.made_by(value) {
+            let pairs = pairs(into, dest).into_iter();
+            self.both.extend(pairs.map(|(i, j, one)| (None, i, j, one)));
+        }
+    }
+
     /// Which parameter local `l` is, `Some(None)` for none; `None`: it may be a part of one.
     pub(super) fn param(&self, l: LocalId) -> Option<Option<usize>> {
         match self.params.iter().position(|p| *p == l) {
             Some(i) => Some(Some(i)),
+            None if self.made.contains_key(&l) => Some(None),
             None => self.alias.get(&l).is_none_or(|&a| a == 0).then_some(None),
         }
     }

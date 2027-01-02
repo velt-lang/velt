@@ -30,6 +30,7 @@ use crate::visit::{self, VisitMut};
 
 mod in_read;
 mod into;
+mod twice;
 pub(super) use into::grow;
 
 /// One pass over body `f` (of `def`): grow the regions (`rewrite: false`, repeated to a
@@ -217,6 +218,7 @@ impl Stores<'_, '_, '_, '_> {
                 self.given_to(f.span, args, &bits);
             }
             self.given_beside(callee, span, args, &bits);
+            self.weakly_held(callee, args, &bits);
             // A closure passed to a call is given what the other arguments reach.
             for (i, a) in args.iter().enumerate() {
                 if let E::Closure(n) = a.kind {
@@ -689,6 +691,11 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
             } if self.r.read.is_some() => {
                 self.r.caught(self.cx, self.def, *l, body);
             }
+            S::Try {
+                body,
+                catch: Some((Some(l), _)),
+                ..
+            } => self.caught(*l, body),
             _ => {}
         }
     }
