@@ -161,6 +161,8 @@ fn a_constant_used_any_other_way_is_read_with_the_lock() {
         ("a pair of it written", format!("{pairs}function up() {{ for (const p of P) {{ p[1]++; }} }}"), "up()", "P[1][0]"),
         ("a pair given by find", "const P: [string, number][] = [[\"a\", 1], [\"b\", 2]];\nfunction up() { const p = P.find((p) => p[1] === 1)!; p[1]++; }".to_string(), "up()", "P[1][0]"),
         ("made of another list", "const A = [[\"a\"], [\"b\"]];\nconst B = A.slice(0);\nfunction up() { A[0].push(\"x\"); }".to_string(), "up()", "B[1][0]"),
+        ("a list of a loop, given another", "const A = [[\"a\"], [\"b\"]];\nfunction up() { for (let r of A) { r.push(\"x\"); r = []; } }".to_string(), "up()", "A[1][0]"),
+        ("a list of a pattern, given another", "const A = [[\"a\"], [\"b\"]];\nfunction up() { let [r] = A; r.push(\"x\"); r = []; }".to_string(), "up()", "A[1][0]"),
         ("made by a function that keeps it", format!("{list}const k = new Keeps();\nfunction make(): string[] {{ const w = [\"one\"]; k.list = w; return w; }}\nconst W = make();"), "", "W[0]"),
         ("a search that moves", "const R = /a/g;".to_string(), "", "R.test(\"xa\")"),
         ("a search from where it is", "const R = /a/y;".to_string(), "", "R.test(\"ax\")"),
@@ -324,6 +326,10 @@ fn a_list_of_a_type_that_is_written_is_read_with_the_lock() {
         ("through a record by a task", "const given: Record<string, any>[] = [];\nasync function puts() {\n  const a: any = all();\n  const seen = a as Record<string, any>;\n  given.push(seen);\n  await null;\n  seen[\"0\"] = null;\n}\nfunction act() {\n  void puts();\n}"),
         ("by its toJSON", "class Shown {\n  items: Product[] = all();\n  toJSON(): number {\n    this.items.push({ id: 9, name: \"x\" });\n    return 1;\n  }\n}\nfunction act() {\n  JSON.stringify(new Shown());\n}"),
         ("frozen", "function act() {\n  Object.freeze(all());\n}"),
+        ("of a loop, given a new list", "const both = [all()];\nfunction act() {\n  for (let xs of both) {\n    xs.push({ id: 9, name: \"x\" });\n    xs = [];\n  }\n}"),
+        ("of a pattern, given a new list", "const both = [all()];\nfunction act() {\n  let [xs] = both;\n  xs.push({ id: 9, name: \"x\" });\n  xs = [];\n}"),
+        ("of entries, given a new list", "const both = [all()];\nfunction act() {\n  for (let [i, xs] of both.entries()) {\n    xs.push({ id: 9, name: \"x\" });\n    xs = [];\n    i = 0;\n  }\n}"),
+        ("of an object pattern, given a new list", "const both = { xs: all() };\nfunction act() {\n  let { xs } = both;\n  xs.push({ id: 9, name: \"x\" });\n  xs = [];\n}"),
     ];
     let declared = "type Product = { id: number; name: string };\n\
                     const P: Product[] = Array.from({ length: 3 }, (_, i) => ({ id: i, name: `p${i}` }));\n\
@@ -392,6 +398,8 @@ fn rows_of_a_type_that_is_written_are_read_with_the_lock() {
             "for (const r of TABLE) {\n    r.name = \"x\";\n  }",
         ),
         ("by another name", "const r = pick(0);\n  r.name = \"x\";"),
+        ("in a loop, given another", "for (let r of TABLE) {\n    r.name = \"x\";\n    r = { id: 1, name: \"\", by: { text: \"\" } };\n  }"),
+        ("of a pattern, given another", "let [r] = TABLE;\n  r.name = \"x\";\n  r = { id: 1, name: \"\", by: { text: \"\" } };"),
         ("by a function given it", "rename(pick(0));"),
         ("by a method given it", "new Names().rename(pick(0));"),
         ("by a closure given it", "renames[0](pick(0));"),

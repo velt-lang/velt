@@ -20,6 +20,7 @@ pub(super) fn lists_of(hir: Whole<'_>, def: DefId) -> Found {
         suspends: false,
         params: FxHashMap::default(),
         made: FxHashMap::default(),
+        declared: FxHashSet::default(),
         aliases: FxHashMap::default(),
         kept: FxHashSet::default(),
         writes: vec![],
@@ -68,6 +69,9 @@ struct Lists<'h> {
     /// The locals declared with a list: whether each of its values is a new one, as far as that is known
     /// without the others...
     made: FxHashMap<LocalId, bool>,
+    /// The locals a `let` declares, so that all they were given is known. What a loop, a pattern or a
+    /// `catch` gives one that it declares is held elsewhere, also where the variable is given a new list later.
+    declared: FxHashSet<LocalId>,
     /// ... and the locals whose lists it was given.
     aliases: FxHashMap<LocalId, Vec<LocalId>>,
     /// The locals whose lists go elsewhere than back to the caller.
@@ -99,6 +103,9 @@ enum Value {
 impl<'h> Lists<'h> {
     /// What the body does, now that every local is known.
     fn settle(mut self) -> Found {
+        for (l, new) in &mut self.made {
+            *new &= self.declared.contains(l);
+        }
         loop {
             let held: Vec<LocalId> = (self.aliases.iter())
                 .filter(|(l, from)| {
@@ -224,6 +231,7 @@ impl<'h> Lists<'h> {
     fn stmt(&mut self, s: &'h hir::Stmt) {
         match &s.kind {
             S::Let { local, init } => {
+                self.declared.insert(*local);
                 if let Some(e) = init {
                     self.give(*local, e);
                     self.expr(e);
