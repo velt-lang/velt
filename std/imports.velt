@@ -1,5 +1,4 @@
 // The std's conditional imports, a package's `imports` (https://veltlang.com/docs/reference/modules/).
-
 import type { Imports } from "velt/package";
 
 /**
@@ -136,6 +135,9 @@ export const imports: Imports = {
     wasm: "./lang/hooks/heap_check_guard_none.velt",
     default: "./lang/hooks/heap_check_guard_posix.velt",
   },
+  /** The powers that printing and reading a double multiply by: tables, or made when asked for. */
+  "#powers": { native: "./lang/number/powers.velt", default: "./lang/number/powers_small.velt" },
+  "#fives": { native: "./lang/number/fives.velt", default: "./lang/number/fives_small.velt" },
   /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /**
@@ -158,10 +160,7 @@ export const imports: Imports = {
     default: "./lang/hooks/stdout_buffer.velt",
   },
   /** The wait for the threads' output at an error on a C library's thread: native targets only. */
-  "#stdout-await": {
-    wasm: "./lang/hooks/out_await_none.velt",
-    default: "./lang/hooks/out_await.velt",
-  },
+  "#out-wait": { wasm: "./lang/hooks/out_await_none.velt", default: "./lang/hooks/out_await.velt" },
   /**
    * The output a busy worker holds back, written once it is 10 ms old: native targets only
    * (WebAssembly's one thread writes it when it goes idle, and its prebuilt executor may not reach
@@ -201,6 +200,14 @@ export const imports: Imports = {
     wasm: "./lang/hooks/process_start_none.velt",
     default: "./lang/hooks/process_start_posix.velt",
   },
+  /** The system's log, where a program's output goes that leads nowhere else (`#stdout-os`): a phone's. */
+  "#out-log": {
+    ios: "./lang/hooks/log_lines.velt",
+    android: "./lang/hooks/log_lines.velt",
+    default: "./lang/hooks/log_none.velt",
+  },
+  /** How each of those logs is written to, and where a stream leads. */
+  "#log-entry": { ios: "./lang/hooks/log_ios.velt", android: "./lang/hooks/log_android.velt" },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",
@@ -211,10 +218,7 @@ export const imports: Imports = {
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
    * library's where there is one, the compiled code's allocator (not zeroed) in the browser.
    */
-  "#symbol-record": {
-    js: "./lang/symbol/record_mem_js.velt",
-    default: "./lang/symbol/record_mem.velt",
-  },
+  "#sym-mem": { js: "./lang/symbol/record_mem_js.velt", default: "./lang/symbol/record_mem.velt" },
   /**
    * The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): `clock_gettime`
    * on macOS and Linux, the performance counter and precise system time on Windows, WASI's
@@ -335,7 +339,7 @@ export const imports: Imports = {
    * WebAssembly's one thread, which build no string.
    */
   "#panic-line": {
-    threads: "./lang/hooks/panic_line.velt",
+    threads: "./lang/hooks/panic_line_many.velt",
     native: "./lang/hooks/panic_line.velt",
     default: "./lang/hooks/panic_line_one.velt",
   },
@@ -379,6 +383,8 @@ export const imports: Imports = {
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
   "#bytes-move": { js: "./lang/bytes/move_js.velt", default: "./lang/bytes/move_c.velt" },
+  /** The scan of a regular expression that looks at sixteen bytes a step, and where a build's programs of patterns are. */
+  "#regex": { wasm: "./text/regex/on_wasm.velt", default: "./text/regex/on_native.velt" },
   /**
    * velt/lang/bytes's largest allocation (std/lang/bytes/raw.velt): a 32-bit target's on
    * WebAssembly, none natively.
@@ -651,10 +657,7 @@ export const imports: Imports = {
    * Whether every build for the processor has an FMA instruction (arm64), so `pow` uses its
    * copy with `fma` without a check (std/lang/math/pow.velt).
    */
-  "#math-fma": {
-    arm64: "./lang/math/fma_arm64.velt",
-    default: "./lang/math/fma_check_needed.velt",
-  },
+  "#fma": { arm64: "./lang/math/fma_arm64.velt", default: "./lang/math/fma_check_needed.velt" },
   /**
    * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): on x86-64 and arm64,
    * through std/lang/hooks/cpu_found.velt's hooks; nothing on WebAssembly.

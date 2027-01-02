@@ -45,6 +45,7 @@ import { envTrace, setTable } from "./cycles_table";
 import { callbackEnds, callbackLeft, joinCallback, lockGone, lockSet } from "./cycles_callback";
 import { DUE, KEPT, LOCK, lockWord, OPEN, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
+import { cellsExit, keepCells } from "./cycles_kept";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "./cycles_owner_sched";
 
 export { cycleCollections, cycleFreed } from "./cycles_stats";
@@ -265,15 +266,16 @@ export function cycleCollect(): void {
  */
 export function cyclesExit(): void {
   const set = ownerSet();
-  if (set === 0) {
-    return;
+  if (set !== 0) {
+    while (collect(set) !== 0) {}
   }
-  while (collect(set) !== 0) {}
+  cellsExit();
 }
 
 /**
  * Task `k` ends (`k` the running task): its set is collected until a collection frees nothing,
- * and given back; what it still tracks stays allocated, in no set.
+ * and given back; what it still tracks stays allocated, in no set but for captured variables
+ * (cycles_kept.velt).
  */
 export function cyclesTaskEnd(k: usize): void {
   const set = taskSet(k);
@@ -283,9 +285,20 @@ export function cyclesTaskEnd(k: usize): void {
   // A set whose objects were all freed (or sent away) has nothing to collect or give up.
   if (!isEmpty(set)) {
     while (collect(set) !== 0) {}
+    if (ld(set + ts.TS_LEFT) !== 0) {
+      keep(k, set);
+    }
     untrackAll(set);
   }
   dropSet(takeTaskSet(k));
+}
+
+/** `cyclesTaskEnd` of a set with objects left: captured variables among them join the program's. */
+@noInline
+function keep(k: usize, set: usize): void {
+  while (keepCells(k, set)) {
+    while (collect(set) !== 0) {}
+  }
 }
 
 /** `cyclesTaskEnd`, as the executor calls it: through `T_CYCLES_END`, with the task as a word. */

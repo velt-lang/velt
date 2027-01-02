@@ -1,0 +1,74 @@
+// check: no leaks
+// What a built-in method refuses of a value held as `any` is an error for the `catch` of the function
+// that calls it, or of one that calls that.
+class Plain {}
+
+function said(f: () => any): string {
+  try {
+    return typeof f();
+  } catch (e) {
+    return `${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+const list = JSON.parse("[]") as any;
+const two: any = [2, 1];
+const text: any = "text";
+const n: any = 1.5;
+const five: any = 5;
+const re: any = /t/;
+const gone: any = undefined;
+
+console.log(said(() => list.reduce((x: any, y: any) => x + y)));
+console.log(said(() => list.reduceRight((x: any, y: any) => x + y)));
+for (const call of [
+  () => two.map(five),
+  () => two.forEach(gone),
+  () => two.filter("x"),
+  () => two.sort(five),
+  () => two.find(null),
+  () => two.some(),
+]) {
+  console.log(said(call));
+}
+// A class called as the callback, without `new`.
+const plain: any = Plain;
+console.log(said(() => two.map(plain)));
+console.log(said(() => two.filter(plain)));
+for (const count of [-1, Infinity, 2e9] as any[]) {
+  console.log(said(() => text.repeat(count)));
+}
+console.log(said(() => text.padStart(3e9)), said(() => text.padEnd(Infinity, "xy")));
+console.log(said(() => text.padEnd(3e9, "")), said(() => text.padStart(9, "é")));
+console.log(said(() => n.toFixed(101)));
+console.log(said(() => n.toString(1)));
+console.log(said(() => n.toPrecision(0)));
+console.log(said(() => text.includes(re)));
+console.log(said(() => text.matchAll(re)));
+console.log(said(() => text.replaceAll(re, "")));
+console.log(said(() => text.toLocaleUpperCase("*")));
+console.log(said(() => (new Date(NaN) as any).toISOString()));
+console.log(
+  said(() => {
+    two.length = -1;
+  }),
+);
+console.log(said(() => gone.constructor), said(() => Object.keys(gone)));
+console.log(
+  said(() => {
+    const { a, ...rest } = gone;
+    return rest;
+  }).split(":")[0],
+);
+
+function first(of: any): any {
+  for (const x of of) {
+    return x;
+  }
+}
+
+console.log(
+  first([4]),
+  said(() => first(five)).split(":")[0],
+  said(() => first(gone)).split(":")[0],
+);

@@ -1,0 +1,56 @@
+// check: no leaks
+// A store of records behind a lock whose values link to each other: what the program lets go of is
+// freed, also where nothing walks the store for functions after a `with`.
+class Node {
+  name: string;
+  links: Record<string, Node> = {};
+  notes: Record<string, string> = {};
+
+  constructor(name: string) {
+    this.name = name;
+    this.notes["of"] = `the node ${name}, written out long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Record<string, Node> = {};
+}
+
+function ring(g: Graph, n: number) {
+  for (let i = 0; i < n; i++) {
+    g.nodes[`n${i}`] = new Node(`n${i}`);
+  }
+  for (let i = 0; i < n; i++) {
+    const node = g.nodes[`n${i}`]!;
+    node.links["next"] = g.nodes[`n${(i + 1) % n}`]!;
+    node.links["self"] = node;
+  }
+}
+
+function walk(g: Graph, from: string, steps: number): string {
+  let at = g.nodes[from]!;
+  for (let i = 0; i < steps; i++) {
+    at = at.links["next"]!;
+  }
+  return `${at.name} ${at.links["self"]!.name} ${Object.keys(at.notes).join()}`;
+}
+
+function main() {
+  const inMutex = shared(new Mutex<Graph>(new Graph()));
+  const inRw = shared(new RwLock<Graph>(new Graph()));
+  for (let round = 0; round < 3; round++) {
+    inMutex.with((g) => ring(g, 5));
+    inRw.write((g) => ring(g, 4));
+    console.log(inMutex.with((g) => walk(g, "n1", 7)), inRw.read((g) => walk(g, "n1", 7)));
+    inMutex.with((g) => {
+      delete g.nodes["n3"];
+    });
+    inRw.write((g) => {
+      g.nodes = {};
+    });
+  }
+  console.log(
+    inMutex.with((g) => Object.keys(g.nodes).join()),
+    inRw.read((g) => Object.keys(g.nodes).length),
+  );
+}

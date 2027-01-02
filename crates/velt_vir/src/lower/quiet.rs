@@ -31,6 +31,9 @@
 //!   no `try`), which drops nothing that needs a drop. Not quiet in the strict sense: that call
 //!   may write memory (view_unswitch/plain.rs relies on a quiet call not writing any).
 
+#[path = "walk_args.rs"]
+mod walk_args;
+
 use velt_sema::hir::{self, DefId, ExprKind as H, StmtKind as S};
 
 use super::Cx;
@@ -44,6 +47,24 @@ pub(super) enum Quiet {
     Borrows,
     /// `Borrows` where the arrays it is given are no views: reading one of them runs no trap.
     PlainArrays,
+    /// `Strict` of a closure, which may read what it captured, and compare strings where they are
+    /// (walk_args.rs). What it calls is asked whether it is `Strict`.
+    Callback,
+}
+
+impl Quiet {
+    /// Only what the callee may do while it reads through what it was lent?
+    fn lends(self) -> bool {
+        matches!(self, Quiet::Borrows | Quiet::PlainArrays)
+    }
+
+    /// What a function that one of this level calls is asked.
+    fn of_called(self) -> Quiet {
+        match self {
+            Quiet::Callback => Quiet::Strict,
+            q => q,
+        }
+    }
 }
 
 impl Cx<'_> {
@@ -62,7 +83,8 @@ impl Cx<'_> {
     pub(super) fn quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
         // What the definition alone rules out is no question of its own.
         let may = matches!(self.hir.def(def), hir::Def::Fn(f)
-            if f.generics == 0 && !f.is_async && !f.is_generator && f.captures.is_empty());
+            if f.generics == 0 && !f.is_async && !f.is_generator
+                && (f.captures.is_empty() || level == Quiet::Callback));
         may && super::record::answer("quiet", (def, level as u32), |_| {
             self.find_quiet_as(def, level)
         })
@@ -148,6 +170,9 @@ impl Cx<'_> {
                 _ => false,
             },
             H::Unary { expr: x, .. } | H::Cast(x) => self.quiet_expr(x, level),
+            H::Binary { op, lhs, rhs } if level == Quiet::Callback && equality(*op) => {
+                self.quiet_compared(lhs) && self.quiet_compared(rhs)
+            }
             H::Binary { lhs, rhs, .. } | H::Logical { lhs, rhs, .. } => {
                 self.quiet_expr(lhs, level) && self.quiet_expr(rhs, level)
             }
@@ -186,22 +211,29 @@ impl Cx<'_> {
                     && !self.needs_drop(e.ty)
                     && fields.iter().all(|f| self.quiet_value(f, level))
             }
+            // `a === b` of functions, objects and others that are no number: whether they are the same.
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Same),
+                args,
+            } if level == Quiet::Callback => args.iter().all(|a| self.quiet_compared(a)),
             H::Call { callee, args } => {
                 let callee_quiet = match callee {
                     hir::Callee::Def(def, targs) => match self.hir.def(*def) {
                         // Whatever a call that never returns runs, runs after the borrows'
                         // last use (module docs), if it is lent none of them.
-                        hir::Def::Fn(f) if level != Quiet::Strict && self.is_never(f.ret) => {
+                        hir::Def::Fn(f) if level.lends() && self.is_never(f.ret) => {
                             return args.iter().all(|a| {
                                 matches!(a.kind, H::Lit(_)) || self.quiet_value(a, level)
                             });
                         }
-                        hir::Def::Fn(_) => targs.is_empty() && self.quiet_as(*def, level),
+                        hir::Def::Fn(_) => {
+                            targs.is_empty() && self.quiet_as(*def, level.of_called())
+                        }
                         hir::Def::ExternFn(x) => !x.is_async && x.symbol.starts_with("velt_simd_"),
                         _ => false,
                     },
                     // Onto an array the function reaches itself, a value that needs no drop.
-                    hir::Callee::Intrinsic(hir::Intrinsic::ArrayPush) if level != Quiet::Strict => {
+                    hir::Callee::Intrinsic(hir::Intrinsic::ArrayPush) if level.lends() => {
                         return match args.as_slice() {
                             [array, value] => {
                                 self.quiet_place(array, level) && self.quiet_value(value, level)
@@ -231,6 +263,21 @@ impl Cx<'_> {
         }
     }
 
+    /// An operand a callback compares by `===` or `!==`: a string in a field is read where it is.
+    fn quiet_compared(&mut self, e: &hir::Expr) -> bool {
+        match &e.kind {
+            H::Field { base, mode, .. }
+                if *mode != hir::UseMode::Move
+                    && matches!(self.raw_kind(e.ty), hir::TyKind::Str)
+                    && !self.proxiable(base.ty)
+                    && !self.traps_at(base, Quiet::Callback) =>
+            {
+                self.quiet_expr(base, Quiet::Callback)
+            }
+            _ => self.quiet_expr(e, Quiet::Callback),
+        }
+    }
+
     /// The target of an assignment: a local, or an element or field reached from one.
     fn quiet_place(&mut self, p: &hir::Expr, level: Quiet) -> bool {
         match &p.kind {
@@ -248,6 +295,10 @@ impl Cx<'_> {
             _ => false,
         }
     }
+}
+
+fn equality(op: hir::BinOp) -> bool {
+    matches!(op, hir::BinOp::Eq | hir::BinOp::NotEq)
 }
 
 /// Intrinsics that only read their arguments and compute: no user code (unlike `MutexWith`,
