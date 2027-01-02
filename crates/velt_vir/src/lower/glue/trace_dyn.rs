@@ -122,11 +122,16 @@ impl FnLower<'_, '_> {
     /// The interface value of interface `iface` at `place`: its object, visited with its class's
     /// glue when its table is one the program built for a class (module docs).
     pub(super) fn trace_iface(&mut self, place: Place, iface: DefId, tv: (vir::Local, vir::Local)) {
-        let cands = self.cx.iface_counted(None, iface);
+        let mut cands = self.cx.iface_counted(None, iface);
         let mut boxed = self.cx.iface_boxed(None, iface);
         boxed.retain(|&(_, c)| self.cx.refers(c));
         if cands.is_empty() && boxed.is_empty() {
             return;
+        }
+        // By name: a generic implementation has a table for each of its types, whose ids follow the order the
+        // check met them in, which another way to load std changes.
+        for tables in [&mut cands, &mut boxed] {
+            tables.sort_by_cached_key(|&(index, c)| (index, self.cx.type_key(c), c.0));
         }
         let data = self.rvalue_temp(
             Ty::Ptr,

@@ -23,8 +23,7 @@ import { cycleFreed } from "./cycles_stats";
 import { step } from "./cycles_steps";
 import { objectsOf } from "./cycles_walks";
 import * as ts from "./cycles_roots";
-import { ISOLATED } from "./sched_isolate_fields";
-import { T_FLAGS, TOUCHED } from "./worker_here";
+import { ISOLATED, T_FLAGS, TOUCHED } from "./worker_here";
 
 /** The program's set of such cells (0: none yet), guarded by the module lock. */
 const CELLS = new Atomic<u64>(0);

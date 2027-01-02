@@ -230,6 +230,7 @@ table! {
     lang_hooks_str_key => "lang/hooks/str_key",
     lang_hooks_str_order => "lang/hooks/str_order",
     lang_hooks_panic => "lang/hooks/panic",
+    lang_hooks_panic_parts => "lang/hooks/panic_parts",
     lang_hooks_string => "lang/hooks/string",
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
@@ -401,8 +402,7 @@ table! {
     net_http_fetch => "net/http/fetch",
     net_http_fetch_response => "net/http/fetch/response",
     net_url => "net/url",
-    /// `velt/ops/operators`, the interfaces of the operator methods `velt/ops` exports (sema
-    /// `collect/operators.rs`).
+    /// The interfaces of the operator methods `velt/ops` exports (sema `collect/operators.rs`).
     ops_operators => "ops/operators",
     process_child_reactor => "process/child/child_reactor",
     process_stdout => "process/stdout",
@@ -418,6 +418,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    task_install => "task/install",
     task_signal => "task/signal",
     text_regex_engine => "text/regex/engine",
     text_regex_regexp => "text/regex/regexp",
@@ -430,10 +431,8 @@ table! {
 /// The path below the std root of the table entry named `name` (`"lang_proxy"` →
 /// `"lang/proxy"`), for code that reads the macros' uses as text.
 pub fn rel(name: &str) -> Option<&'static str> {
-    ENTRIES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, rel)| *rel)
+    let (_, rel) = ENTRIES.iter().find(|(n, _)| *n == name)?;
+    Some(rel)
 }
 
 /// The canonical module path of table entry `name`: `std_module!(lang_proxy)` is

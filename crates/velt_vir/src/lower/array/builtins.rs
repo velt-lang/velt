@@ -3,6 +3,7 @@
 
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
+use crate::lower::panic_parts::Said;
 use crate::lower::rt::Rt;
 use crate::lower::{cint, unit, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Ty};
@@ -129,6 +130,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let len = lw.new_local(Ty::U64, Some("len".into()));
         let idx = lw.new_local(ity, Some("index".into()));
         let at = lw.new_local(Ty::Ptr, Some("at".into()));
+        let sym = if signed { "_Goob_i64" } else { "_Goob_u64" };
+        if lw.panics_in_parts() {
+            let index = lw.cast_to(Operand::Copy(Place::local(idx)), ity, Ty::U64);
+            let mut text = |t: &str| {
+                let lit = lw.str_lit(t);
+                Said::Text(lw.operand_addr(lit, Ty::Agg(vir::STR_AGG)))
+            };
+            let parts = vec![
+                text("index out of bounds: the len is "),
+                Said::Whole(Operand::Copy(Place::local(len)), false),
+                text(" but the index is "),
+                Said::Whole(index, signed),
+            ];
+            lw.panic_call_parts(parts, Operand::Copy(Place::local(at)));
+            return lw.finish(sym.into(), vec![Ty::U64, ity, Ty::Ptr], Ty::Unit);
+        }
         lw.push_scope(ScopeKind::Block);
         let str_ty = lw.cx.str_ty();
         let mut parts = vec![];
@@ -157,7 +174,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let msg = lw.operand_addr(acc, str_vt);
         lw.panic_call(msg);
         lw.scopes.clear();
-        let sym = if signed { "_Goob_i64" } else { "_Goob_u64" };
         lw.finish(sym.into(), vec![Ty::U64, ity, Ty::Ptr], Ty::Unit)
     }
 }

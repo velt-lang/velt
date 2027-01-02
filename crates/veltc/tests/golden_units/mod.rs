@@ -23,6 +23,25 @@ const KNOWN: &[&str] = &[
     ": no unit for that",
 ];
 
+/// Goldens built without the unit for a reason that is right for them and would be a fault of another: by a
+/// part of the path, and what the build says.
+const KNOWN_OF: &[(&str, &str)] = &[
+    // A method only a dynamic value may run, at a type a generator might refuse: it has no code on purpose
+    // (velt_sema `generated::demand`), and only a whole build tells that from an instance that was missed.
+    (
+        "lang/any_method_json",
+        "built whole-program: no generated code for an instance of",
+    ),
+];
+
+/// Is `why` the known reason of the golden `rel` ([`KNOWN_OF`])?
+fn known_of(rel: &str, why: &str) -> Option<&'static str> {
+    let of = KNOWN_OF
+        .iter()
+        .find(|(path, said)| rel.contains(path) && why.contains(said));
+    of.map(|(_, said)| *said)
+}
+
 /// What a build says that finds std's unit, but none with the program's packages in it.
 const NO_PACKAGES: &str = "no unit on disk with the program's packages";
 
@@ -195,6 +214,10 @@ pub fn took(rel: &str, mode: Option<&str>, stderr: &str, built: bool) -> Option<
         Some(why) => How::Whole(why),
         None => how(stderr, built),
     };
+    let how = match how {
+        How::Whole(why) => known_of(rel, &why).map_or(How::Whole(why), How::Known),
+        how => how,
+    };
     let (as_, failure) = match how {
         How::Unit => ("from std's unit".into(), None),
         How::Known(k) => (format!("without it: {}", k.trim_start_matches(": ")), None),
@@ -314,6 +337,16 @@ fn a_build_without_the_unit_fails_unless_its_reason_is_known() {
     // Nothing said: a program that was built looked for a unit, one that doesn't parse did not.
     assert!(matches!(how("", true), How::Whole(_)));
     assert_eq!(how("error: expected `;`\n", false), How::NotReached);
+}
+
+/// The reason of one golden is a fault of every other, and another reason is one of that golden too.
+#[test]
+fn a_reason_known_of_one_golden_is_none_for_another() {
+    let (path, said) = KNOWN_OF[0];
+    let why = format!("{said} `std/encoding/json/generated::parseJsonTop`");
+    assert_eq!(known_of(&format!("{path}.velt"), &why), Some(said));
+    assert_eq!(known_of("lang/any_method.velt", &why), None);
+    assert_eq!(known_of(path, "built whole-program: no body"), None);
 }
 
 /// A reason the compiler words anew fails the first golden that has it, and none may have it

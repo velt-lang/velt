@@ -150,6 +150,10 @@ impl Cx<'_> {
     /// the call keys under the prefix U+0001, and grows from pass to pass like them. A method a
     /// program itself names with that prefix could only turn a guard on, which is safe.
     pub(super) fn std_used(&self, name: &str) -> bool {
+        // Without the patterns' programs the program makes them.
+        if name == velt_sema::REGEX_TEXT && self.regex_images.is_none() {
+            return true;
+        }
         let name = format!("\u{1}{name}");
         let yes = self.boxing.any_call_keys.contains(&name);
         if !yes {
@@ -165,7 +169,10 @@ impl Cx<'_> {
         if name == "errorCause" && !self.hir.gives_cause() {
             return;
         }
-        self.note_any_call_key(&format!("\u{1}{name}"));
+        // (What the patterns are the build has read: no code asks.)
+        if velt_sema::regex_noted(name).is_none() {
+            self.note_any_call_key(&format!("\u{1}{name}"));
+        }
     }
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.

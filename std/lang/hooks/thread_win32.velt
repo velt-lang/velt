@@ -7,6 +7,7 @@
 //
 // The handle is closed at once: no thread is ever joined, and one that returns ends then.
 
+import { inline, noteStdUse } from "velt/lang/intrinsics";
 import { Ptr } from "velt/ffi/ptr";
 import * as cq from "./cpu_quota";
 import * as m from "./sched_mem";
@@ -147,4 +148,10 @@ function startThread(start: usize, arg: usize): bool {
     CloseHandle(h);
   }
   return true;
+}
+
+/** A task is spawned, or the workers counted: the program has the code for several. */
+@inline("always")
+export function severalWorkers(): void {
+  noteStdUse("spawns");
 }
