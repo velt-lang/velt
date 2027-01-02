@@ -89,6 +89,7 @@ mod keyed;
 mod labels;
 mod leftovers;
 mod lits;
+mod map_spawns;
 mod memo;
 mod module_installs;
 mod named;
